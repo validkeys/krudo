@@ -162,13 +162,13 @@ const send = (res: ServerResponse) => (reply: Reply) => {
 
 const listen = (handle: (req: IncomingMessage, res: ServerResponse) => void) =>
   Effect.acquireRelease(
-    Effect.async<ReturnType<typeof createServer>>((resume) => {
+    Effect.callback<ReturnType<typeof createServer>>((resume) => {
       const server = createServer(handle)
       server.once('listening', () => resume(Effect.succeed(server)))
       server.listen(0, '127.0.0.1')
     }),
     (server) =>
-      Effect.async<void>((resume) => {
+      Effect.callback<void>((resume) => {
         server.close(() => resume(Effect.void))
         server.closeAllConnections()
       })
@@ -186,9 +186,9 @@ export interface ServerService {
 }
 
 /** The cart's HTTP surface, pages and API, on a random local port. */
-export class Server extends Context.Tag('cart/server')<Server, ServerService>() {}
+export class Server extends Context.Service<Server, ServerService>()('cart/server') {}
 
-export const ServerLive = Layer.unwrapScoped(
+export const ServerLive = Layer.unwrap(
   Effect.gen(function* () {
     const db = yield* Db
     const deps: Deps = {

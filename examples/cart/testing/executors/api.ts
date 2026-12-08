@@ -22,7 +22,7 @@ export interface ApiHandle {
 }
 
 /** The `api` executor: the cart over HTTP. */
-export class Api extends Context.Tag('api')<Api, ApiHandle>() {}
+export class Api extends Context.Service<Api, ApiHandle>()('api') {}
 
 /** Provides `Api`. Needs `Server` and `Sessions`. */
 export const ApiLive = Layer.effect(

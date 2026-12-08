@@ -10,7 +10,7 @@ export interface DbService {
 }
 
 /** The database for the current registration: one connection, one schema. */
-export class Db extends Context.Tag('db')<Db, DbService>() {}
+export class Db extends Context.Service<Db, DbService>()('db') {}
 
 const databaseUrl = process.env.KRUDO_DATABASE_URL ?? 'postgres://127.0.0.1:5432/krudo_example'
 
@@ -46,7 +46,7 @@ CREATE TABLE sessions (
  * A database for one registration. It creates its own schema, points the
  * connection at it, and drops it when the scope closes.
  */
-export const DbLive = Layer.unwrapScoped(
+export const DbLive = Layer.unwrap(
   Effect.gen(function* () {
     const client = new Client({ connectionString: databaseUrl })
     yield* Effect.promise(() => client.connect())

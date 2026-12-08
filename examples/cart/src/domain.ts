@@ -62,7 +62,7 @@ export interface UsersService {
   readonly byName: (name: string) => Effect.Effect<User | null, never, Db>
 }
 
-export class Users extends Context.Tag('cart/Users')<Users, UsersService>() {}
+export class Users extends Context.Service<Users, UsersService>()('cart/Users') {}
 
 type UserRow = { readonly id: string; readonly name: string }
 
@@ -84,7 +84,7 @@ export interface ProductsService {
   readonly list: Effect.Effect<ReadonlyArray<Product>, never, Db>
 }
 
-export class Products extends Context.Tag('cart/Products')<Products, ProductsService>() {}
+export class Products extends Context.Service<Products, ProductsService>()('cart/Products') {}
 
 type ProductRow = {
   readonly id: string
@@ -123,7 +123,7 @@ export interface CartsService {
   readonly getCart: (userId: string) => Effect.Effect<Cart, never, Db>
 }
 
-export class Carts extends Context.Tag('cart/Carts')<Carts, CartsService>() {}
+export class Carts extends Context.Service<Carts, CartsService>()('cart/Carts') {}
 
 type ItemRow = { readonly product_id: string; readonly quantity: number }
 
@@ -160,7 +160,7 @@ export interface SessionsService {
   readonly resolve: (token: string) => Effect.Effect<User | null, never, Db>
 }
 
-export class Sessions extends Context.Tag('cart/Sessions')<Sessions, SessionsService>() {}
+export class Sessions extends Context.Service<Sessions, SessionsService>()('cart/Sessions') {}
 
 type SessionRow = { readonly token: string; readonly user_id: string }
 

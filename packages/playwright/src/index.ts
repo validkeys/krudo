@@ -3,13 +3,13 @@ import { Context, Effect, Layer, type Scope } from 'effect'
 import { type Feature, plan, type RegisterOptions } from '@krudo/core'
 
 /** The Playwright `browser` for the current test. */
-export class PlaywrightBrowser extends Context.Tag('playwright/browser')<PlaywrightBrowser, BrowserType>() {}
+export class PlaywrightBrowser extends Context.Service<PlaywrightBrowser, BrowserType>()('playwright/browser') {}
 
 /** The Playwright `context` for the current test. */
-export class PlaywrightContext extends Context.Tag('playwright/context')<PlaywrightContext, BrowserContext>() {}
+export class PlaywrightContext extends Context.Service<PlaywrightContext, BrowserContext>()('playwright/context') {}
 
 /** The Playwright `page` for the current test. */
-export class PlaywrightPage extends Context.Tag('playwright/page')<PlaywrightPage, PageType>() {}
+export class PlaywrightPage extends Context.Service<PlaywrightPage, PageType>()('playwright/page') {}
 
 export { VacuousPass, type RegisterOptions } from '@krudo/core'
 

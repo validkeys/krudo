@@ -5,7 +5,7 @@ import { executor, feature, given, givensLayer, plan, registrationName, run } fr
 interface DoublerService {
   readonly double: (n: number) => number
 }
-class Doubler extends Context.Tag('doubler')<Doubler, DoublerService>() {}
+class Doubler extends Context.Service<Doubler, DoublerService>()('doubler') {}
 
 const DoublerLive = Layer.succeed(Doubler, { double: (n) => n * 2 })
 

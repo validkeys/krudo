@@ -43,11 +43,11 @@
   },
   "peerDependencies": {
     "@playwright/test": ">=1.50.0",
-    "effect": ">=3.14.0"
+    "effect": ">=4.0.0"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
-    "effect": "3.14.7",
+    "effect": "4.2.1",
     "typescript": "7.0.2"
   }
 }

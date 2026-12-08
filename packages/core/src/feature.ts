@@ -13,7 +13,7 @@ export type AnySpec = Spec<any, any, any, any, any>
 /** One executor registered on a feature. */
 export interface Registration {
   /** The executor's handle. Its key is the test name's suffix. */
-  readonly tag: Context.Tag<any, any>
+  readonly tag: Context.Key<any, any>
   readonly spec: AnySpec
 }
 
@@ -47,7 +47,7 @@ type UsesHandle<Id, R, R2> = Id extends R | R2
  */
 export const executor =
   <Id, S, A, E, R, E2, R2>(
-    tag: Context.Tag<Id, S>,
+    tag: Context.Key<Id, S>,
     spec: Spec<A, E, R, E2, R2> & UsesHandle<Id, R, R2>
   ): ((feature: Feature) => Feature) =>
   (feature) =>

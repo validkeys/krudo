@@ -14,7 +14,7 @@ export interface DomainHandle {
 }
 
 /** The `domain` executor: the cart's services, in process. */
-export class App extends Context.Tag('domain')<App, DomainHandle>() {}
+export class App extends Context.Service<App, DomainHandle>()('domain') {}
 
 /** Provides `App`. Needs `Carts`. */
 export const AppLive = Layer.effect(

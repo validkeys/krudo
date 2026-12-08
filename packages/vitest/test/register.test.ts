@@ -6,7 +6,7 @@ import { register } from '../src/index.js'
 interface GreeterService {
   readonly greet: Effect.Effect<string>
 }
-class Greeter extends Context.Tag('greeter')<Greeter, GreeterService>() {}
+class Greeter extends Context.Service<Greeter, GreeterService>()('greeter') {}
 
 const who = given(Effect.succeed({ name: 'Sam' }))
 

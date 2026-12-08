@@ -13,7 +13,7 @@ export interface WebHandle {
 }
 
 /** The `browser` executor: the cart's pages in a real browser. */
-export class Web extends Context.Tag('browser')<Web, WebHandle>() {}
+export class Web extends Context.Service<Web, WebHandle>()('browser') {}
 
 /** Provides `Web`. Needs `PlaywrightBrowser`, `Server` and `Sessions`. */
 export const WebLive = Layer.effect(

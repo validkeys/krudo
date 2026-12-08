@@ -7,7 +7,7 @@ export type TypeId = typeof TypeId
  * Setup data for a feature: an Effect that builds it, yielded as a service
  * inside `act` and `observe`.
  */
-export interface Given<A, E = never, R = never> extends Context.Tag<TypeId, A> {
+export interface Given<A, E = never, R = never> extends Context.Key<TypeId, A> {
   readonly effect: Effect.Effect<A, E, R>
 }
 
@@ -20,4 +20,4 @@ let givenCount = 0
 
 /** Declares a feature's setup. The Effect's success type is the data. */
 export const given = <A, E = never, R = never>(effect: Effect.Effect<A, E, R>): Given<A, E, R> =>
-  Object.assign(Context.GenericTag<TypeId, A>(`krudo/Given${++givenCount}`), { effect })
+  Object.assign(Context.Service<TypeId, A>(`krudo/Given${++givenCount}`), { effect })

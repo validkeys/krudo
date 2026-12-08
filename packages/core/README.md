@@ -25,7 +25,7 @@ export const addToCart = feature('I can add a product to my shopping cart', cart
 )
 ```
 
-`App` is a `Context.Tag` whose key, `domain`, becomes the test's suffix. Executors are defined once, as layers, next to the factories; see [the example](../../examples/cart/README.md) for a complete one.
+`App` is a `Context.Service` whose key, `domain`, becomes the test's suffix. Executors are defined once, as layers, next to the factories; see [the example](../../examples/cart/README.md) for a complete one.
 
 ## API
 

@@ -15,15 +15,15 @@
     "@krudo/core": "workspace:*",
     "@krudo/playwright": "workspace:*",
     "@krudo/vitest": "workspace:*",
-    "effect": "3.14.7",
+    "effect": "4.2.1",
     "pg": "^8"
   },
   "devDependencies": {
-    "@effect/vitest": "^0.20.7",
+    "@effect/vitest": "^4.2.1",
     "@playwright/test": "1.65.2",
     "@types/node": "^26.0.0",
     "@types/pg": "^8",
     "typescript": "7.0.2",
-    "vitest": "4.1.7"
+    "vitest": "5.1.2"
   }
 }

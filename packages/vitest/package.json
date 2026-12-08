@@ -42,14 +42,14 @@
     "@krudo/core": "workspace:*"
   },
   "peerDependencies": {
-    "@effect/vitest": ">=0.20.0",
-    "effect": ">=3.14.0",
-    "vitest": ">=3.0.0"
+    "@effect/vitest": ">=4.0.0",
+    "effect": ">=4.0.0",
+    "vitest": ">=5.0.0"
   },
   "devDependencies": {
-    "@effect/vitest": "^0.20.7",
-    "effect": "3.14.7",
+    "@effect/vitest": "^4.2.1",
+    "effect": "4.2.1",
     "typescript": "7.0.2",
-    "vitest": "4.1.7"
+    "vitest": "5.1.2"
   }
 }
