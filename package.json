@@ -1,0 +1,26 @@
+{
+  "name": "krudo",
+  "private": true,
+  "type": "module",
+  "description": "A testing library written in Effect. A feature names a business claim and declares its givens; executors are piped onto it, each saying how to drive the feature through one boundary and how to check the result.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/validkeys/krudo.git"
+  },
+  "homepage": "https://github.com/validkeys/krudo#readme",
+  "bugs": "https://github.com/validkeys/krudo/issues",
+  "packageManager": "pnpm@9.15.5",
+  "scripts": {
+    "test": "pnpm -r run test",
+    "typecheck": "pnpm -r run typecheck",
+    "lint": "oxlint --deny-warnings .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test"
+  },
+  "devDependencies": {
+    "oxlint": "^1.94.0",
+    "prettier": "^3.1.1"
+  }
+}

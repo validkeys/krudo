@@ -1,0 +1,213 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { Context, Effect, Layer } from 'effect'
+import { Db } from './db.js'
+import {
+  CartError,
+  type CartRejection,
+  Carts,
+  type CartsService,
+  Products,
+  type ProductsService,
+  Sessions,
+  type SessionsService,
+  type User,
+  Users,
+  type UsersService
+} from './domain.js'
+import { cartPage, indexPage, loginPage, notFoundPage, productPage } from './pages.js'
+
+/** The cookie that carries a session. */
+export const SESSION_COOKIE = 'krudo_session'
+
+interface Reply {
+  readonly status: number
+  readonly headers: Record<string, string>
+  readonly body: string
+}
+
+const json = (status: number, body: unknown): Reply => ({
+  status,
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body)
+})
+
+const html = (status: number, body: string): Reply => ({
+  status,
+  headers: { 'content-type': 'text/html' },
+  body
+})
+
+const redirect = (location: string): Reply => ({ status: 302, headers: { location }, body: '' })
+
+const statusFor: Record<CartRejection, number> = { OUT_OF_STOCK: 409, UNKNOWN_PRODUCT: 404 }
+
+interface Deps {
+  readonly carts: CartsService
+  readonly products: ProductsService
+  readonly sessions: SessionsService
+  readonly users: UsersService
+}
+
+const readJson = (req: IncomingMessage): Promise<Record<string, unknown>> =>
+  new Promise((resolve, reject) => {
+    let body = ''
+    req.on('data', (chunk) => {
+      body += chunk
+    })
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(body) as Record<string, unknown>)
+      } catch (error) {
+        reject(error)
+      }
+    })
+  })
+
+const cookie = (req: IncomingMessage, name: string): string | null => {
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const [key, ...rest] = part.trim().split('=')
+    if (key === name) return rest.join('=')
+  }
+  return null
+}
+
+const wantsHtml = (req: IncomingMessage): boolean => (req.headers.accept ?? '').includes('text/html')
+
+/** The user a request's session cookie names, or null when it names none. */
+const sessionUser = (req: IncomingMessage, deps: Deps): Effect.Effect<User | null, never, Db> => {
+  const token = cookie(req, SESSION_COOKIE)
+  return token === null ? Effect.succeed(null) : deps.sessions.resolve(token)
+}
+
+/** The page a GET asks for, or null when the request is not for a page. */
+const getPage = (url: URL, deps: Deps): Effect.Effect<Reply | null, never, Db> =>
+  Effect.gen(function* () {
+    if (url.pathname === '/') {
+      return html(200, indexPage(yield* deps.products.list))
+    }
+    if (url.pathname === '/login') {
+      return html(200, loginPage())
+    }
+    if (url.pathname.startsWith('/products/')) {
+      const product = yield* deps.products.bySlug(url.pathname.slice('/products/'.length))
+      return product === null ? html(404, notFoundPage()) : html(200, productPage(product))
+    }
+    return null
+  })
+
+/** Signs a user in by name and sets the session cookie. */
+const signIn = (req: IncomingMessage, deps: Deps): Effect.Effect<Reply, never, Db> =>
+  Effect.gen(function* () {
+    const body = yield* Effect.promise(() => readJson(req))
+    const user = yield* deps.users.byName(String(body.name))
+    if (user === null) {
+      return json(404, { reason: 'UNKNOWN_USER' })
+    }
+    const session = yield* deps.sessions.create(user.id)
+    return {
+      status: 200,
+      headers: {
+        'content-type': 'application/json',
+        'set-cookie': `${SESSION_COOKIE}=${session.token}; Path=/; HttpOnly; SameSite=Lax`
+      },
+      body: JSON.stringify({ userId: user.id })
+    }
+  })
+
+/** Adds a product to the signed-in user's cart. */
+const addToCart = (req: IncomingMessage, userId: string, deps: Deps): Effect.Effect<Reply, CartError, Db> =>
+  Effect.gen(function* () {
+    const body = yield* Effect.promise(() => readJson(req))
+    return json(201, yield* deps.carts.addItem(userId, String(body.productId), Number(body.quantity)))
+  })
+
+/** The signed-in user's cart, as a page for a browser or as JSON. */
+const showCart = (req: IncomingMessage, userId: string, deps: Deps): Effect.Effect<Reply, never, Db> =>
+  Effect.map(deps.carts.getCart(userId), (cart) => (wantsHtml(req) ? html(200, cartPage(cart)) : json(200, cart)))
+
+/**
+ * Everything the cart serves. Pages and the session endpoint are public;
+ * everything else is for a signed-in user.
+ */
+const route = (req: IncomingMessage, deps: Deps): Effect.Effect<Reply, CartError, Db> =>
+  Effect.gen(function* () {
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    const method = req.method
+
+    if (method === 'GET') {
+      const page = yield* getPage(url, deps)
+      if (page !== null) return page
+    }
+    if (method === 'POST' && url.pathname === '/session') {
+      return yield* signIn(req, deps)
+    }
+
+    const user = yield* sessionUser(req, deps)
+    if (user === null) {
+      return wantsHtml(req) ? redirect('/login') : json(401, { reason: 'UNAUTHENTICATED' })
+    }
+    if (method === 'POST' && url.pathname === '/cart/items') {
+      return yield* addToCart(req, user.id, deps)
+    }
+    if (method === 'GET' && url.pathname === '/cart') {
+      return yield* showCart(req, user.id, deps)
+    }
+    return json(404, { reason: 'NOT_FOUND' })
+  })
+
+const send = (res: ServerResponse) => (reply: Reply) => {
+  res.writeHead(reply.status, reply.headers)
+  res.end(reply.body)
+}
+
+const listen = (handle: (req: IncomingMessage, res: ServerResponse) => void) =>
+  Effect.acquireRelease(
+    Effect.async<ReturnType<typeof createServer>>((resume) => {
+      const server = createServer(handle)
+      server.once('listening', () => resume(Effect.succeed(server)))
+      server.listen(0, '127.0.0.1')
+    }),
+    (server) =>
+      Effect.async<void>((resume) => {
+        server.close(() => resume(Effect.void))
+        server.closeAllConnections()
+      })
+  ).pipe(
+    Effect.flatMap((server) => {
+      const address = server.address()
+      return address === null || typeof address === 'string'
+        ? Effect.die('the HTTP server has no address')
+        : Effect.succeed(address.port)
+    })
+  )
+
+export interface ServerService {
+  readonly origin: string
+}
+
+/** The cart's HTTP surface, pages and API, on a random local port. */
+export class Server extends Context.Tag('cart/server')<Server, ServerService>() {}
+
+export const ServerLive = Layer.unwrapScoped(
+  Effect.gen(function* () {
+    const db = yield* Db
+    const deps: Deps = {
+      carts: yield* Carts,
+      products: yield* Products,
+      sessions: yield* Sessions,
+      users: yield* Users
+    }
+    const port = yield* listen((req, res) => {
+      void Effect.runPromise(
+        route(req, deps).pipe(
+          Effect.provideService(Db, db),
+          Effect.catchTag('CartError', (error) =>
+            Effect.succeed(json(statusFor[error.reason], { reason: error.reason, message: error.message }))
+          ),
+          Effect.map(send(res))
+        )
+      )
+    })
+    return Layer.succeed(Server, { origin: `http://127.0.0.1:${port}` })
+  })
+)

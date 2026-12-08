@@ -1,0 +1,29 @@
+{
+  "name": "@krudo/example-cart",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A shopping cart used to prove the krudo API: three features, three executors, a real database and a real browser.",
+  "license": "MIT",
+  "scripts": {
+    "db:setup": "node scripts/db-setup.mjs",
+    "test": "vitest run && playwright test",
+    "test:browser": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@krudo/core": "workspace:*",
+    "@krudo/playwright": "workspace:*",
+    "@krudo/vitest": "workspace:*",
+    "effect": "3.14.7",
+    "pg": "^8"
+  },
+  "devDependencies": {
+    "@effect/vitest": "^0.20.7",
+    "@playwright/test": "1.65.2",
+    "@types/node": "^26.0.0",
+    "@types/pg": "^8",
+    "typescript": "7.0.2",
+    "vitest": "4.1.7"
+  }
+}

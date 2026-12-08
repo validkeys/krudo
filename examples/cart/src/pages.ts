@@ -1,0 +1,77 @@
+import type { Cart, Product } from './domain.js'
+
+const layout = (title: string, body: string) => `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>${title}</title></head>
+<body>
+<header><a href="/">Shop</a> <a href="/cart">Cart</a> <span id="cart-count"></span></header>
+<main>${body}</main>
+<script>
+  const refreshCount = () =>
+    fetch('/cart')
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((c) => { document.getElementById('cart-count').textContent = String(c.items.reduce((n, i) => n + i.quantity, 0)) })
+  refreshCount()
+</script>
+</body>
+</html>`
+
+const money = (cents: number) => `$${(cents / 100).toFixed(2)}`
+
+export const indexPage = (products: ReadonlyArray<Product>): string =>
+  layout(
+    'Shop',
+    `<h1>Products</h1><ul>${products
+      .map((p) => `<li><a href="/products/${p.slug}">${p.name}</a> ${money(p.price)}</li>`)
+      .join('')}</ul>`
+  )
+
+export const productPage = (product: Product): string =>
+  layout(
+    product.name,
+    `<h1>${product.name}</h1>
+<p>${money(product.price)}</p>
+<button id="add" type="button">Add to cart</button>
+<p id="status" role="status"></p>
+<script>
+  document.getElementById('add').onclick = async () => {
+    const res = await fetch('/cart/items', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ productId: ${JSON.stringify(product.id)}, quantity: 1 })
+    })
+    if (res.status === 401) { location.href = '/login'; return }
+    document.getElementById('status').textContent =
+      res.status === 201 ? 'Added to cart' : res.status === 409 ? 'Out of stock' : 'Something went wrong'
+    refreshCount()
+  }
+</script>`
+  )
+
+export const cartPage = (cart: Cart): string =>
+  layout(
+    'Cart',
+    `<h1>Your cart</h1><ul>${cart.items.map((item) => `<li>${item.productId} × ${item.quantity}</li>`).join('')}</ul>`
+  )
+
+export const notFoundPage = (): string => layout('Not found', '<h1>Not found</h1>')
+
+export const loginPage = (): string =>
+  layout(
+    'Sign in',
+    `<h1>Sign in</h1>
+<form id="login">
+  <label>Name <input name="name" autocomplete="off"></label>
+  <button type="submit">Sign in</button>
+</form>
+<p id="status" role="status"></p>
+<script>
+  document.getElementById('login').onsubmit = async (event) => {
+    event.preventDefault()
+    const name = new FormData(event.target).get('name')
+    const res = await fetch('/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) })
+    if (res.ok) location.href = '/'
+    else document.getElementById('status').textContent = 'Unknown user'
+  }
+</script>`
+  )

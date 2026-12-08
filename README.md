@@ -1,0 +1,71 @@
+# krudo
+
+A testing library for the agentic era, written in Effect. A **feature** names a business claim and declares its **givens**. **Executors** are piped onto it; each says how to drive the feature through one boundary (`act`) and how to check the result (`observe`).
+
+```ts
+export const addToCart = feature('I can add a product to my shopping cart', shopper, cart)
+
+addToCart.pipe(
+  executor(App, {
+    act: Effect.gen(function* () {
+      const { user, product } = yield* cart
+      return yield* (yield* App).as(user).addItem(product.id, 1)
+    }),
+    observe: (result) => Effect.sync(() => expect(result.items).toHaveLength(1))
+  }),
+  executor(Api, {
+    act: Effect.gen(function* () {
+      const { user, product } = yield* cart
+      return yield* (yield* Api).as(user).addItem(product.id, 1)
+    }),
+    observe: (res) => Effect.sync(() => expect(res.status).toBe(201))
+  })
+)
+```
+
+The same feature runs again in a real browser, from a Playwright spec file, with its own `act` and `observe`.
+
+Three rules:
+
+- The feature owns its name and its givens. It never names an executor or a runner.
+- An executor owns `act` and `observe`. It never defines data.
+- Givens and executor handles are services. `act` and `observe` `yield*` what they need.
+
+The data model belongs to you. There is no step DSL and nothing to declare: a product, a factory or a rejection reason is yours to define.
+
+Status: prototype. The API is being proven against a real example before anything is built further. Nothing is published yet.
+
+## Layout
+
+| Package                                                | What it holds                                                                                             |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| [`packages/core`](packages/core/README.md)             | `given`, `feature`, `executor`, and `plan`, which runners turn into tests. No runner, no filesystem       |
+| [`packages/vitest`](packages/vitest/README.md)         | `register`: turns a feature's executors into `it.effect` tests                                            |
+| [`packages/playwright`](packages/playwright/README.md) | `register`: turns them into Playwright tests, with the browser fixtures as services                       |
+| [`examples/cart`](examples/cart/README.md)             | A shopping cart with a database, cookie sessions, a UI, and three executors: in process, HTTP and browser |
+
+## Develop
+
+Node 26 (see `.nvmrc`) and pnpm 9.
+
+```sh
+pnpm install
+pnpm check
+```
+
+`pnpm check` typechecks, lints, checks formatting and runs every test. The example needs a local Postgres and Chromium:
+
+```sh
+pnpm --filter @krudo/example-cart db:setup        # creates the krudo_example database
+pnpm --filter @krudo/example-cart exec playwright install chromium
+```
+
+It expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to point elsewhere.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## License
+
+[MIT](LICENSE)

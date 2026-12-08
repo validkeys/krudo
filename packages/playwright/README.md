@@ -1,0 +1,23 @@
+# @krudo/playwright
+
+Registers krudo features as Playwright tests, on a live clock, one test per executor.
+
+```ts
+import { register } from '@krudo/playwright'
+
+register(addToCart.pipe(executor(Web, { act, observe })), { executors: webLayer })
+```
+
+It takes the same options as [`@krudo/vitest`](../vitest/README.md): `executors`, and `vacuity` on by default.
+
+Playwright's fixtures are provided as services, so an executor's layer can yield them:
+
+- `PlaywrightBrowser`: the test's `browser`
+- `PlaywrightContext`: the test's `context`
+- `PlaywrightPage`: the test's `page`
+
+The feature and its executors come from [`@krudo/core`](../core/README.md).
+
+## License
+
+MIT

@@ -1,0 +1,85 @@
+import { Data, Effect, Exit, Layer } from 'effect'
+import { type Feature, type Registration, registrationName } from './feature.js'
+
+/**
+ * Provides every given of a feature. A given may yield any given declared before it.
+ * The types are erased because a feature does not carry what its givens need.
+ */
+export const givensLayer = (feature: Feature): Layer.Layer<any, any, any> =>
+  feature.givens.reduce(
+    (provided, g) => Layer.provideMerge(Layer.effect(g, g.effect), provided),
+    // Layer.empty is Layer<never>, which no cast reaches directly because of the contravariant output.
+    Layer.empty as unknown as Layer.Layer<any, any, any>
+  )
+
+/** Runs one registration: `act`, then `observe` with what `act` returned. */
+export const run = (registration: Registration): Effect.Effect<void, any, any> =>
+  Effect.gen(function* () {
+    const result = yield* registration.spec.act
+    const observe = registration.spec.observe
+    yield* typeof observe === 'function' ? observe(result) : observe
+  }).pipe(Effect.withSpan(registration.tag.key))
+
+/** A registration that still passed with its `act` replaced by a no-op. Runners raise it. */
+export class VacuousPass extends Data.TaggedError('VacuousPass')<{
+  readonly test: string
+  readonly message: string
+}> {}
+
+/** The same registration with `act` doing nothing. */
+export const vacuous = (registration: Registration): Registration => ({
+  ...registration,
+  spec: { act: Effect.void, observe: registration.spec.observe }
+})
+
+/** Runs a registration with `act` doing nothing, and fails with `VacuousPass` if it still passes. */
+export const runVacuityCheck = (
+  registration: Registration,
+  feature: Feature
+): Effect.Effect<void, VacuousPass, any> => {
+  const name = registrationName(feature, registration)
+  return run(vacuous(registration)).pipe(
+    Effect.exit,
+    Effect.flatMap((exit) =>
+      Exit.isSuccess(exit)
+        ? Effect.fail(new VacuousPass({ test: name, message: `${name} still passes with act replaced by a no-op` }))
+        : Effect.void
+    )
+  )
+}
+
+/** What a runner needs to know to register a feature's tests. */
+export interface RegisterOptions {
+  /** Layers that provide the executor handles the registrations yield. */
+  readonly executors: Layer.Layer<any, any, any>
+  /** Also run each registration with `act` as a no-op and fail if it still passes. Default true. */
+  readonly vacuity?: boolean | undefined
+}
+
+/** One test a feature produces, ready for a runner to schedule. */
+export interface Test {
+  readonly name: string
+  /** The test body, with the feature's givens and the executors already provided. */
+  readonly effect: Effect.Effect<void, any, any>
+}
+
+/**
+ * Every test a feature produces: one per registration, each followed by its
+ * vacuity check unless `vacuity` is false. Runners map these onto their own
+ * test function.
+ */
+export const plan = (feature: Feature, options: RegisterOptions): ReadonlyArray<Test> => {
+  const env = Layer.provideMerge(givensLayer(feature), options.executors)
+  const tests: Array<Test> = []
+  for (const registration of feature.registrations) {
+    const name = registrationName(feature, registration)
+    tests.push({ name, effect: run(registration).pipe(Effect.provide(env)) })
+    if (options.vacuity !== false) {
+      tests.push({
+        name: `${name} (not vacuous)`,
+        effect: runVacuityCheck(registration, feature).pipe(Effect.provide(env))
+      })
+    }
+  }
+  return tests
+}
