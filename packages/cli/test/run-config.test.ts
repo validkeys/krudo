@@ -966,7 +966,7 @@ export default defineConfig([{ runner: 'vitest', tags: [Handle], executors: Laye
   // D7: the lock message names the lock file
   // ---------------------------------------------------------------------------
 
-  runnerFails(
+  runnerIt(
     'a lock held by a process that is not krudo is refused, and the message names the lock',
     async () => {
       const p = pkg(join(scratch(), 'pkg'), { config: true })

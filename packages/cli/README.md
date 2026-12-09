@@ -81,7 +81,8 @@ exits 2 and leaves the evidence alone.
 
 Runner shims are written to `.krudo/` inside the package directory and deleted after the run. An
 interrupted run (`Ctrl-C`) cleans them up too. A package runs one `krudo run` at a time: a second one
-exits with 1 and names the package.
+exits with 1 and names the package. The lock is `.krudo/run.lock` in the package. When "another krudo
+run is active" appears and no `krudo run` is running, delete the lock file.
 
 Exit codes: the test command's exit code, 1 when no evidence was recorded or another `krudo run` is
 active in the package, or 2 when no claim matches the filter.

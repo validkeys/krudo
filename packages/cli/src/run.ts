@@ -152,11 +152,16 @@ const isLiveLock = (lock: string): boolean => {
 /**
  * Refuses a package while another run holds its lock. The `CliError` makes the
  * dispatcher print the message and exit with 1. The package is named as the
- * message that skips a package without a config names it.
+ * message that skips a package without a config names it. The lock path is
+ * included so the user can delete it when no krudo run is active.
  */
-const refuseIfLocked = (pkg: WorkspacePackage): void => {
-  if (isLiveLock(join(pkg.path, SHIM_FOLDER, LOCK_FILE))) {
-    throw new CliError({ message: `another krudo run is active in ${pkg.dir || pkg.name}` })
+const refuseIfLocked = (pkg: WorkspacePackage, root: string): void => {
+  const lockPath = join(pkg.path, SHIM_FOLDER, LOCK_FILE)
+  if (isLiveLock(lockPath)) {
+    const relLock = relativeTo(root, lockPath)
+    throw new CliError({
+      message: `another krudo run is active in ${pkg.dir || pkg.name} (lock: ${relLock}; delete it when no krudo run is)`
+    })
   }
 }
 
@@ -416,7 +421,7 @@ const executeWithConfig = (
       // main looked before anything ran. Looked at again here, and before the stale folder
       // is deleted: a run may have started since, while an earlier package ran, and its
       // folder is what the deletion would take.
-      refuseIfLocked(pkg)
+      refuseIfLocked(pkg, workspace.root)
 
       // Delete any stale shim folder left from a previous interrupted run before
       // writing new ones, so we never execute shims from a past invocation.
@@ -717,7 +722,7 @@ Example:
       // here: no evidence folder, no shims. The first such package in scope is the one named.
       for (const pkg of workspace.packages) {
         const config = configByPkg.get(pkg.path)
-        if (config !== undefined && !isAbsent(config)) refuseIfLocked(pkg)
+        if (config !== undefined && !isAbsent(config)) refuseIfLocked(pkg, workspace.root)
       }
 
       const evidenceDir_ = await runEffect(
