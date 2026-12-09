@@ -1,0 +1,101 @@
+# AGENTS.md
+
+Agent and contributor guidelines for the krudo monorepo.
+
+---
+
+## Project Overview
+
+**krudo** is a testing library for the agentic era, written in [Effect](https://effect.website). A **feature** names a business claim and declares its **givens**. **Executors** are piped onto it; each says how to drive the feature through one boundary (`act`) and how to check the result (`observe`).
+
+---
+
+## Monorepo Layout
+
+```text
+krudo/
+├── packages/
+│   ├── core/        # @krudo/core — given, feature, executor, plan primitives
+│   ├── vitest/      # @krudo/vitest — registers features as vitest tests
+│   ├── playwright/  # @krudo/playwright — registers features as Playwright tests
+│   └── cli/         # @krudo/cli — krudo claims, krudo run, krudo done
+├── examples/
+│   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
+└── scripts/         # Dev tooling
+```
+
+---
+
+## Temporary & Generated Files
+
+**All agent-created reports, summaries, and temporary files must be placed in `.tmp-docs/` at the repo root — never in the repo root itself or any source directory.**
+
+- This includes implementation summaries, fix reports, code review outputs, research notes, and any other ephemeral markdown or script files generated during a session.
+- `.tmp-docs/` is gitignored and will not be committed.
+- Never create named summary files (e.g. `*-SUMMARY.md`, `*-COMPLETE.md`, `*-FIXES.md`) outside of `.tmp-docs/`.
+
+### Code Review Outputs
+
+**All code review reports and findings must be written to `.tmp-docs/code-reviews/`** — never to the repo root.
+
+- File naming convention: `<date>-<branch-or-issue>-<type>.md` (e.g. `2026-10-21-issue-42-standards.md`).
+
+---
+
+## Package Boundaries
+
+- `packages/core` has no runner or filesystem dependencies. It is the only source of `feature`, `given`, `executor`, and `plan` types.
+- `packages/vitest` and `packages/playwright` depend on `@krudo/core` only. Runner-specific wiring stays in these packages.
+- `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `run`, `done`).
+- The `examples/cart` application must not depend on any krudo package directly — it consumes krudo through the testing layer under `examples/cart/testing/` and `examples/cart/features/`.
+
+---
+
+## Key Conventions (Quick Reference)
+
+- **Imports:** Use `@krudo/core` for all kernel types (`feature`, `given`, `executor`, `plan`). Never import from sibling package internals.
+- **Relative imports** must end in `.js` (Node ESM requirement).
+- **JSDoc** on every export. Inline comments explain *why*, not *what*.
+- **Minimal changes:** The smallest change that solves the problem, touching only what the request needs.
+- **Commits:** Conventional commits — `feat:`, `fix:`, `test:`, `refactor:`, `chore:`, `docs:`.
+- **Layout (CONTRIBUTING.md):**
+  - `packages/core/src` — kernel: `given.ts`, `feature.ts`, `plan.ts`; `index.ts` is the public surface.
+  - `packages/vitest`, `packages/playwright` — one `register` each.
+  - `packages/cli/src` — one file per command; results to stdout, diagnostics to stderr.
+  - `examples/cart/src` — application code (no krudo dependency).
+  - `examples/cart/testing` — executors, factories, layer graphs.
+  - `examples/cart/features` — claims and registrations.
+
+---
+
+## Running the Project
+
+```bash
+pnpm install
+pnpm check          # typecheck + lint + format check + all tests
+pnpm test           # run all tests
+pnpm typecheck      # tsc --noEmit across all packages
+pnpm lint           # oxlint
+pnpm format         # prettier --write
+```
+
+The example requires a local Postgres instance and Chromium:
+
+```bash
+pnpm --filter @krudo/example-cart db:setup
+pnpm --filter @krudo/example-cart exec playwright install chromium
+```
+
+Postgres is expected on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to override.
+
+The `krudo` CLI can be run against this repo:
+
+```bash
+pnpm krudo claims                # list all feature claims
+pnpm krudo run examples/cart     # run the example's tests
+pnpm krudo done examples/cart    # check which claims are satisfied
+```
+
+Node 26 (see `.nvmrc`) and pnpm 9 are required.
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for full contributor guidance.
