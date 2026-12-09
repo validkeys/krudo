@@ -18,7 +18,7 @@ afterEach(() => vi.restoreAllMocks())
 const writer = (status: 'passed' | 'failed', exit = 0): ReadonlyArray<string> => [
   'node',
   '-e',
-  `require('node:fs').appendFileSync(process.env.KRUDO_EVIDENCE + '/one.jsonl', JSON.stringify({ claim: 'a', boundary: 'api', vacuous: false, status: '${status}', cwd: process.cwd() }) + '\\n'); process.exit(${exit})`
+  `require('node:fs').appendFileSync(process.env.KRUDO_EVIDENCE + '/one.jsonl', JSON.stringify({ id: 'test.a', boundary: 'api', vacuous: false, status: '${status}' }) + '\\n'); process.exit(${exit})`
 ]
 
 const tempRoot = (): string => {
@@ -33,9 +33,9 @@ it.effect('the command runs with KRUDO_EVIDENCE set, and what it records is gath
     const result = yield* execute(yield* resolveWorkspace({ start: root }), writer('passed'))
     expect(result).toMatchObject({ code: 0, unreadable: 0 })
     expect(result.evidence.records).toEqual([
-      { claim: 'a', boundary: 'api', vacuous: false, status: 'passed', cwd: '' }
+      { id: 'test.a', boundary: 'api', vacuous: false, status: 'passed' }
     ])
-    expect(result.evidence.known).toEqual({ '::a': ['api'] })
+    expect(result.evidence.known).toEqual({ 'test.a': ['api'] })
   })
 )
 

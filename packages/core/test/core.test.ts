@@ -1,6 +1,16 @@
 import { Context, Effect, Layer } from 'effect'
 import { expect, it } from '@effect/vitest'
-import { executor, evidence, feature, given, givensLayer, plan, registrationName, run } from '../src/index.js'
+import {
+  executor,
+  evidence,
+  feature,
+  given,
+  givensLayer,
+  plan,
+  registrationName,
+  requirement,
+  run
+} from '../src/index.js'
 
 interface DoublerService {
   readonly double: (n: number) => number
@@ -12,15 +22,17 @@ const DoublerLive = Layer.succeed(Doubler, { double: (n) => n * 2 })
 const base = given(Effect.map(Doubler, (d) => ({ n: d.double(2) })))
 const derived = given(Effect.map(base, (b) => ({ n: b.n + 1 })))
 
+const F = feature('doubles')
+
 it.effect('executor adds a registration and keeps the name and givens', () =>
   Effect.sync(() => {
-    const f = feature('doubles', base, derived).pipe(
+    const r = requirement('doubles', F, base, derived).pipe(
       executor(Doubler, { act: Effect.map(Doubler, (d) => d.double(3)), observe: Effect.void })
     )
-    expect(f.name).toBe('doubles')
-    expect(f.givens).toEqual([base, derived])
-    expect(registrationName(f, f.registrations[0]!)).toBe('doubles › doubler')
-    expect(f.registrations[0]!.tag).toBe(Doubler)
+    expect(r.name).toBe('doubles')
+    expect(r.givens).toEqual([base, derived])
+    expect(registrationName(r, r.registrations[0]!)).toBe('doubles › doubler')
+    expect(r.registrations[0]!.tag).toBe(Doubler)
   })
 )
 
@@ -45,24 +57,24 @@ it.effect('givensLayer provides each given, and a later given can yield an earli
   Effect.gen(function* () {
     expect((yield* base).n).toBe(4)
     expect((yield* derived).n).toBe(5)
-  }).pipe(Effect.provide(givensLayer(feature('f', base, derived)).pipe(Layer.provideMerge(DoublerLive))))
+  }).pipe(Effect.provide(givensLayer(requirement('f', F, base, derived)).pipe(Layer.provideMerge(DoublerLive))))
 )
 
 it.effect('a given is fresh each time its layer is built', () =>
   Effect.gen(function* () {
     const counter = given(Effect.sync(() => ({ n: Math.random() })))
-    const f = feature('f', counter)
+    const r = requirement('f', F, counter)
     const first = yield* Effect.gen(function* () {
       return (yield* counter).n
-    }).pipe(Effect.provide(givensLayer(f)))
+    }).pipe(Effect.provide(givensLayer(r)))
     const second = yield* Effect.gen(function* () {
       return (yield* counter).n
-    }).pipe(Effect.provide(givensLayer(f)))
+    }).pipe(Effect.provide(givensLayer(r)))
     expect(first).not.toBe(second)
   })
 )
 
-const doubling = feature('doubles', base, derived).pipe(
+const doubling = requirement('doubles', F, base, derived).pipe(
   executor(Doubler, {
     act: Effect.gen(function* () {
       const { n } = yield* base
@@ -84,15 +96,14 @@ it.effect('plan yields each registration as a test, followed by its vacuity chec
   })
 )
 
-it.effect('evidence names the claim, the boundary and the outcome of a test', () =>
+it.effect('evidence names the id, the boundary and the outcome of a test', () =>
   Effect.sync(() => {
     const [test] = plan(doubling, { executors: DoublerLive })
-    expect(evidence(test!, 'passed', '/repo/packages/shop')).toEqual({
-      claim: 'doubles',
+    expect(evidence(test!, 'passed')).toEqual({
+      id: 'doubles.doubles',
       boundary: 'doubler',
       vacuous: false,
-      status: 'passed',
-      cwd: '/repo/packages/shop'
+      status: 'passed'
     })
   })
 )
@@ -105,7 +116,7 @@ it.effect('plan skips the vacuity checks when asked', () =>
 
 it.effect('a vacuity check fails with VacuousPass when observe ignores what act did', () =>
   Effect.gen(function* () {
-    const careless = feature('careless', base).pipe(
+    const careless = requirement('careless', F, base).pipe(
       executor(Doubler, { act: Effect.map(Doubler, () => undefined), observe: Effect.void })
     )
     const [, vacuity] = plan(careless, { executors: DoublerLive })

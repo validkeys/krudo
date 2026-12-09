@@ -1,6 +1,10 @@
 import { Effect } from 'effect'
-import { feature, given } from '@krudo/core'
+import { feature, given, requirement } from '@krudo/core'
 import { createProduct, createUser } from '../testing/env.js'
+
+// ---------------------------------------------------------------------------
+// Givens
+// ---------------------------------------------------------------------------
 
 export const shopper = given(
   Effect.gen(function* () {
@@ -25,8 +29,18 @@ export const outOfStock = given(
   })
 )
 
-export const addToCart = feature('I can add a product to my shopping cart', shopper, cart)
+// ---------------------------------------------------------------------------
+// Feature
+// ---------------------------------------------------------------------------
 
-export const cannotAddOutOfStock = feature('I cannot add an out-of-stock product', shopper, cart, outOfStock)
+export const Cart = feature('Shopping cart')
 
-export const mustBeSignedIn = feature('I must be signed in to add a product', shopper, cart)
+// ---------------------------------------------------------------------------
+// Requirements
+// ---------------------------------------------------------------------------
+
+export const addToCart = requirement('I can add a product to my shopping cart', Cart, shopper, cart)
+
+export const cannotAddOutOfStock = requirement('I cannot add an out-of-stock product', Cart, shopper, cart, outOfStock)
+
+export const mustBeSignedIn = requirement('I must be signed in to add a product', Cart, shopper, cart)

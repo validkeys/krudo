@@ -12,6 +12,9 @@ playwright-report/
 .playwright-mcp/
 krudo/evidence/
 
+# Agent-generated notes
+.tmp-docs/
+
 # Environment variables
 .env
 .env.*

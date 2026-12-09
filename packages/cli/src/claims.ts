@@ -1,6 +1,13 @@
 import { pathToFileURL } from 'node:url'
 import { Context, Effect } from 'effect'
-import { FeatureTypeId, type Feature, type Given } from '@krudo/core'
+import {
+  FeatureTypeId,
+  RequirementTypeId,
+  type Feature,
+  type Requirement,
+  type Given,
+  requirementPath
+} from '@krudo/core'
 import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
 import {
   featureFiles,
@@ -11,11 +18,19 @@ import {
   type WorkspaceError
 } from './workspace.js'
 
-/** A claim: one exported feature. */
+/** A claim: one exported requirement. */
 export interface Claim {
-  /** The claim, in the feature's own words. */
+  /** The stable dot-path identity, e.g. `"shopping-cart.i-can-add-a-product"`. */
+  readonly id: string
+  /** The requirement's plain-text name. */
   readonly name: string
-  /** The name the feature is exported under. */
+  /** The parent feature's plain-text name. */
+  readonly feature: string
+  /** The parent domain's plain-text name, if any. */
+  readonly domain: string | undefined
+  /** The parent system's plain-text name, if any. */
+  readonly system: string | undefined
+  /** The name the requirement is exported under. */
   readonly export: string
   /** The feature file, relative to the workspace root. */
   readonly file: string
@@ -23,8 +38,14 @@ export interface Claim {
   readonly package: string
   /** The package's directory, relative to the workspace root. */
   readonly dir: string
-  /** The givens by the names they are exported under; null for one that is exported from nowhere. */
+  /** The givens by the names they are exported under; null for one exported from nowhere. */
   readonly givens: ReadonlyArray<string | null>
+  /** Metadata attached to the requirement. */
+  readonly meta: {
+    readonly description?: string | undefined
+    readonly tickets?: ReadonlyArray<string> | undefined
+    readonly outcome?: 'fulfilled' | 'constrained' | undefined
+  }
 }
 
 /** A feature file that could not be loaded. */
@@ -49,6 +70,9 @@ const load: Loader = (file) => import(pathToFileURL(file).href)
 
 const isFeature = (value: unknown): value is Feature =>
   typeof value === 'object' && value !== null && FeatureTypeId in value
+
+const isRequirement = (value: unknown): value is Requirement =>
+  typeof value === 'object' && value !== null && RequirementTypeId in value
 
 const isGiven = (value: unknown): value is Given.Any => Context.isKey(value) && 'effect' in value
 
@@ -100,15 +124,20 @@ const indexPackage = (
         errors.push({ file, message: entry.error })
         continue
       }
-      for (const [name, value] of entry.exports) {
-        if (isFeature(value)) {
+      for (const [exportName, value] of entry.exports) {
+        if (isRequirement(value)) {
           claims.push({
+            id: requirementPath(value),
             name: value.name,
-            export: name,
+            feature: value.parent.name,
+            domain: value.parent.parent?.name,
+            system: value.parent.parent?.parent?.name,
+            export: exportName,
             file,
             package: pkg.name,
             dir: pkg.dir,
-            givens: value.givens.map((g) => givenNames.get(g) ?? null)
+            givens: value.givens.map((g) => givenNames.get(g) ?? null),
+            meta: value.meta
           })
         }
       }
@@ -127,18 +156,53 @@ export const index = (workspace: Workspace, loader: Loader = load): Effect.Effec
     }
   })
 
-/** The claims as text, grouped by package. */
+/** The claims as text, grouped by system › domain › feature › requirement. */
 export const format = (indexed: Index): string => {
   const lines: Array<string> = []
+
+  // Group by dir first (package boundary), then by system/domain/feature tree.
   const byDir = new Map<string, ReadonlyArray<Claim>>()
   for (const claim of indexed.claims) {
     byDir.set(claim.dir, [...(byDir.get(claim.dir) ?? []), claim])
   }
+
   for (const [dir, claims] of byDir) {
     lines.push('', `${dir === '' ? '.' : dir}  ${claims[0]?.package ?? ''}`)
+
+    // Build a tree: system → domain → feature → requirements
+    type Tree = Map<string | undefined, Map<string | undefined, Map<string, Array<Claim>>>>
+    const tree: Tree = new Map()
     for (const claim of claims) {
-      const givens = claim.givens.map((g) => g ?? '?')
-      lines.push(`  ${claim.name}  (${claim.export}${givens.length === 0 ? '' : `, given ${givens.join(', ')}`})`)
+      const sysKey = claim.system
+      const domKey = claim.domain
+      const featKey = claim.feature
+      if (!tree.has(sysKey)) tree.set(sysKey, new Map())
+      const domMap = tree.get(sysKey)!
+      if (!domMap.has(domKey)) domMap.set(domKey, new Map())
+      const featMap = domMap.get(domKey)!
+      if (!featMap.has(featKey)) featMap.set(featKey, [])
+      featMap.get(featKey)!.push(claim)
+    }
+
+    for (const [sys, domMap] of tree) {
+      if (sys !== undefined) lines.push(`  ${sys}`)
+      for (const [dom, featMap] of domMap) {
+        const domIndent = sys !== undefined ? '    ' : '  '
+        if (dom !== undefined) lines.push(`${domIndent}${dom}`)
+        for (const [feat, reqs] of featMap) {
+          const featIndent = dom !== undefined ? domIndent + '  ' : domIndent
+          lines.push(`${featIndent}${feat}`)
+          for (const claim of reqs) {
+            const reqIndent = featIndent + '  '
+            const givens = claim.givens.map((g) => g ?? '?')
+            const outcomeTag = claim.meta.outcome !== undefined ? ` [${claim.meta.outcome}]` : ''
+            const ticketTag = claim.meta.tickets?.length ? ` (${claim.meta.tickets.join(', ')})` : ''
+            lines.push(
+              `${reqIndent}${claim.name}${outcomeTag}${ticketTag}  (${claim.export}${givens.length === 0 ? '' : `, given ${givens.join(', ')}`})`
+            )
+          }
+        }
+      }
     }
   }
   return lines.join('\n')
@@ -147,12 +211,12 @@ export const format = (indexed: Index): string => {
 /** `krudo claims`: what the workspace says its software does. */
 export const claims: Command = {
   name: 'claims',
-  summary: 'List the claims: each feature, its givens and its file',
+  summary: 'List the claims: each requirement, its feature hierarchy and its givens',
   help: `krudo claims: list the claims a workspace makes
 
-A claim is a feature. Its name is a sentence a business person would say, and
-its givens say the situation. krudo finds the *.feature.ts files and imports
-them; they are data until registered, so nothing runs.
+A claim is a requirement. Its name is a sentence a business person would say,
+grouped under a feature, optionally under a domain and system. krudo finds the
+*.feature.ts files and imports them; they are data until registered, so nothing runs.
 
 Usage:
   krudo claims [--root <dir>] [--json] [package]
@@ -171,12 +235,17 @@ Example:
     "root": "/repo",
     "claims": [
       {
+        "id": "shopping-cart.i-can-add-a-product-to-my-shopping-cart",
         "name": "I can add a product to my shopping cart",
+        "feature": "Shopping cart",
+        "domain": null,
+        "system": null,
         "export": "addToCart",
         "file": "examples/cart/features/cart.feature.ts",
         "package": "@krudo/example-cart",
         "dir": "examples/cart",
-        "givens": ["shopper", "cart"]
+        "givens": ["shopper", "cart"],
+        "meta": {}
       }
     ],
     "errors": []

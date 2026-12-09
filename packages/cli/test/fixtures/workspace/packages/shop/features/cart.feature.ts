@@ -1,8 +1,10 @@
 import { Effect } from 'effect'
-import { feature, given } from '@krudo/core'
+import { feature, given, requirement } from '@krudo/core'
 
 export const shopper = given(Effect.succeed({ user: 'Sam' }))
 
-export const addToCart = feature('I can add a product to my shopping cart', shopper)
+export const Cart = feature('Shopping cart')
 
-export const cannotAddOutOfStock = feature('I cannot add an out-of-stock product', shopper)
+export const addToCart = requirement('I can add a product to my shopping cart', Cart, shopper)
+
+export const cannotAddOutOfStock = requirement('I cannot add an out-of-stock product', Cart, shopper)

@@ -65,7 +65,7 @@ describe('dispatch', () => {
     const root = mkdtempSync(join(tmpdir(), 'krudo-dispatch-'))
     writeFileSync(join(root, 'package.json'), '{ "name": "tmp" }\n')
     const record =
-      'require(\'node:fs\').appendFileSync(process.env.KRUDO_EVIDENCE + \'/a.jsonl\', \'{"claim":"a","boundary":"api","vacuous":false,"status":"passed","cwd":""}\\n\')'
+      'require(\'node:fs\').appendFileSync(process.env.KRUDO_EVIDENCE + \'/a.jsonl\', \'{"id":"test.a","boundary":"api","vacuous":false,"status":"passed"}\\n\')'
     expect(await run(['run', '--root', root, '--', 'node', '-e', record, '--', '--help'], root)).toBe(0)
     expect(stdout).toContain('(1 records)')
   })

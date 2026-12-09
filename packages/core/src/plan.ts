@@ -1,12 +1,18 @@
 import { Data, Effect, Exit, Layer } from 'effect'
-import { type Feature, type Registration, registrationName } from './feature.js'
+import {
+  type Feature,
+  type Registration,
+  type Requirement,
+  registrationName,
+  requirementPath
+} from './hierarchy.js'
 
 /**
- * Provides every given of a feature. A given may yield any given declared before it.
- * The types are erased because a feature does not carry what its givens need.
+ * Provides every given of a requirement. A given may yield any given declared before it.
+ * The types are erased because a requirement does not carry what its givens need.
  */
-export const givensLayer = (feature: Feature): Layer.Layer<any, any, any> =>
-  feature.givens.reduce(
+export const givensLayer = (req: Requirement): Layer.Layer<any, any, any> =>
+  req.givens.reduce(
     (provided, g) => Layer.provideMerge(Layer.effect(g, g.effect), provided),
     // Layer.empty is Layer<never>, which no cast reaches directly because of the contravariant output.
     Layer.empty as unknown as Layer.Layer<any, any, any>
@@ -35,9 +41,9 @@ export const vacuous = (registration: Registration): Registration => ({
 /** Runs a registration with `act` doing nothing, and fails with `VacuousPass` if it still passes. */
 export const runVacuityCheck = (
   registration: Registration,
-  feature: Feature
+  req: Requirement
 ): Effect.Effect<void, VacuousPass, any> => {
-  const name = registrationName(feature, registration)
+  const name = registrationName(req, registration)
   return run(vacuous(registration)).pipe(
     Effect.exit,
     Effect.flatMap((exit) =>
@@ -48,7 +54,7 @@ export const runVacuityCheck = (
   )
 }
 
-/** What a runner needs to know to register a feature's tests. */
+/** What a runner needs to know to register a feature's requirements as tests. */
 export interface RegisterOptions {
   /** Layers that provide the executor handles the registrations yield. */
   readonly executors: Layer.Layer<any, any, any>
@@ -56,63 +62,82 @@ export interface RegisterOptions {
   readonly vacuity?: boolean | undefined
 }
 
-/** One test a feature produces, ready for a runner to schedule. */
+/** One test a requirement produces, ready for a runner to schedule. */
 export interface Test {
   readonly name: string
-  /** The claim under test. */
+  /**
+   * The stable dot-path identity of this requirement, e.g.
+   * `"shopping-cart.i-can-add-a-product"`. Used as the evidence key.
+   */
+  readonly id: string
+  /** The requirement's plain-text name. */
   readonly claim: string
+  /** The feature's plain-text name. */
+  readonly feature: string
+  /** The domain's plain-text name, if any. */
+  readonly domain: string | undefined
+  /** The system's plain-text name, if any. */
+  readonly system: string | undefined
   /** The executor's key: the boundary the claim is proven at. */
   readonly boundary: string
   /** True for the check that a registration is not vacuous. */
   readonly vacuous: boolean
-  /** The test body, with the feature's givens and the executors already provided. */
+  /** The test body, with the requirement's givens and the executors already provided. */
   readonly effect: Effect.Effect<void, any, any>
 }
 
 /** What a runner records for one test, so `krudo done` can join claims with results. */
 export interface Evidence {
-  readonly claim: string
+  /**
+   * Stable dot-path identity, e.g. `"shopping-cart.i-can-add-a-product"`.
+   * Replaces the former `claim` + `cwd` pair.
+   */
+  readonly id: string
   readonly boundary: string
   readonly vacuous: boolean
   readonly status: 'passed' | 'failed'
-  /** The directory the test ran in, which tells packages apart. */
-  readonly cwd: string
 }
 
 /** The evidence for a test's outcome. Runners record one per test when `KRUDO_EVIDENCE` names a directory. */
-export const evidence = (test: Test, status: Evidence['status'], cwd: string): Evidence => ({
-  claim: test.claim,
+export const evidence = (test: Test, status: Evidence['status']): Evidence => ({
+  id: test.id,
   boundary: test.boundary,
   vacuous: test.vacuous,
-  status,
-  cwd
+  status
 })
 
 /**
- * Every test a feature produces: one per registration, each followed by its
+ * Every test a requirement produces: one per registration, each followed by its
  * vacuity check unless `vacuity` is false. Runners map these onto their own
  * test function.
  */
-export const plan = (feature: Feature, options: RegisterOptions): ReadonlyArray<Test> => {
-  const env = Layer.provideMerge(givensLayer(feature), options.executors)
+export const plan = (req: Requirement, options: RegisterOptions): ReadonlyArray<Test> => {
+  const env = Layer.provideMerge(givensLayer(req), options.executors)
+  const id = requirementPath(req)
   const tests: Array<Test> = []
-  for (const registration of feature.registrations) {
-    const name = registrationName(feature, registration)
+  for (const registration of req.registrations) {
+    const name = registrationName(req, registration)
     const boundary = registration.tag.key
+    const base: Omit<Test, 'name' | 'vacuous' | 'effect'> = {
+      id,
+      claim: req.name,
+      feature: req.parent.name,
+      domain: req.parent.parent?.name,
+      system: req.parent.parent?.parent?.name,
+      boundary
+    }
     tests.push({
+      ...base,
       name,
-      claim: feature.name,
-      boundary,
       vacuous: false,
       effect: run(registration).pipe(Effect.provide(env))
     })
     if (options.vacuity !== false) {
       tests.push({
+        ...base,
         name: `${name} (not vacuous)`,
-        claim: feature.name,
-        boundary,
         vacuous: true,
-        effect: runVacuityCheck(registration, feature).pipe(Effect.provide(env))
+        effect: runVacuityCheck(registration, req).pipe(Effect.provide(env))
       })
     }
   }

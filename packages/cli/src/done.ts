@@ -34,12 +34,6 @@ export interface Verdict {
 
 const where = (claim: Claim): string => (claim.dir === '' ? claim.package : claim.dir)
 
-/** The claim a record belongs to. The same claim in two packages is told apart by directory. */
-const ownerOf = (record: Evidence, claims: ReadonlyArray<Claim>): Claim | undefined => {
-  const named = claims.filter((claim) => claim.name === record.claim)
-  return named.find((claim) => claim.dir === record.cwd) ?? (named.length === 1 ? named[0] : undefined)
-}
-
 const registration = (records: ReadonlyArray<Evidence>): Registration => {
   // With retries, the last attempt is the one that counts.
   const last = (vacuous: boolean): Evidence | undefined => records.filter((r) => r.vacuous === vacuous).at(-1)
@@ -50,12 +44,16 @@ const registration = (records: ReadonlyArray<Evidence>): Registration => {
 
 /** Joins the claims with the evidence of a run. */
 export const judge = (claims: ReadonlyArray<Claim>, evidence: EvidenceFile | undefined): Verdict => {
+  // Index claims by their dot-path id for O(1) lookup.
+  const byId = new Map<string, Claim>()
+  for (const claim of claims) byId.set(claim.id, claim)
+
   const owned = new Map<Claim, Array<Evidence>>()
   const stale = new Set<string>()
   for (const record of evidence?.records ?? []) {
-    const owner = ownerOf(record, claims)
+    const owner = byId.get(record.id)
     if (owner === undefined) {
-      stale.add(`${record.claim} (${record.cwd || '.'})`)
+      stale.add(record.id)
       continue
     }
     owned.set(owner, [...(owned.get(owner) ?? []), record])
@@ -68,21 +66,21 @@ export const judge = (claims: ReadonlyArray<Claim>, evidence: EvidenceFile | und
       byBoundary.set(record.boundary, [...(byBoundary.get(record.boundary) ?? []), record])
     }
     const registrations = [...byBoundary.values()].map(registration)
-    const known = evidence?.known[knownKey(claim.dir, claim.name)] ?? []
+    const known = evidence?.known[knownKey(claim.id)] ?? []
     const notRun = known.filter((boundary) => !byBoundary.has(boundary))
     if (registrations.length === 0) {
       reasons.push(
-        `${claim.name} (${where(claim)}) was never run: no executor is registered for it, or its tests were not run`
+        `${claim.id} (${where(claim)}) was never run: no executor is registered for it, or its tests were not run`
       )
     }
     // A pass must not overstate what was verified: an executor that did not run is named, not skipped.
     if (notRun.length > 0) {
-      reasons.push(`${claim.name} (${where(claim)}) was not run at ${notRun.join(', ')} in this run`)
+      reasons.push(`${claim.id} (${where(claim)}) was not run at ${notRun.join(', ')} in this run`)
     }
     for (const { boundary, status } of registrations) {
-      if (status === 'failed') reasons.push(`${claim.name} (${where(claim)}) fails at ${boundary}`)
+      if (status === 'failed') reasons.push(`${claim.id} (${where(claim)}) fails at ${boundary}`)
       if (status === 'vacuous') {
-        reasons.push(`${claim.name} (${where(claim)}) still passes at ${boundary} when act does nothing`)
+        reasons.push(`${claim.id} (${where(claim)}) still passes at ${boundary} when act does nothing`)
       }
     }
     return { claim, registrations, notRun }
@@ -96,7 +94,9 @@ export const format = (verdict: Verdict): string => {
     verdict.evidenceAt === undefined ? 'no evidence yet: run "krudo run" first' : `evidence from ${verdict.evidenceAt}`
   ]
   for (const { claim, registrations, notRun } of verdict.claims) {
-    lines.push('', `${claim.dir === '' ? '.' : claim.dir}  ${claim.name}`)
+    lines.push('', `${claim.feature}  ${claim.name}`)
+    if (claim.domain !== undefined) lines[lines.length - 2] = `${claim.domain} › ${lines[lines.length - 2]}`
+    if (claim.system !== undefined) lines[lines.length - 2] = `${claim.system} › ${lines[lines.length - 2]}`
     const results = [
       ...registrations.map((r) => `${r.boundary} ${r.status === 'passed' ? 'ok' : r.status.toUpperCase()}`),
       ...notRun.map((boundary) => `${boundary} not run`)
@@ -158,13 +158,13 @@ Example:
   $ krudo done
   evidence from 2026-12-08T21:00:00.000Z
 
-  examples/cart  I can add a product to my shopping cart
+  Shopping cart  I can add a product to my shopping cart
       domain ok, api ok, browser ok
-  examples/cart  I must be signed in to add a product
+  Shopping cart  I must be signed in to add a product
       api ok, browser VACUOUS
 
   not done:
-    I must be signed in to add a product (examples/cart) still passes at browser when act does nothing`,
+    shopping-cart.i-must-be-signed-in-to-add-a-product (examples/cart) still passes at browser when act does nothing`,
   main: async (args, cwd) => {
     const parsed = parse(args)
     if (parsed.positionals.length > 1) throw new UsageError({ message: 'done takes at most one package' })

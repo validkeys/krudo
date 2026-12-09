@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { join } from 'node:path'
 import type { Evidence } from '@krudo/core'
 import { Data, Effect } from 'effect'
 
@@ -11,10 +11,14 @@ export class EvidenceError extends Data.TaggedError('EvidenceError')<{
 export interface EvidenceFile {
   /** When the run was gathered. */
   readonly at: string
-  /** The root each record's `cwd` is relative to. */
+  /** The workspace root. */
   readonly root: string
   readonly records: ReadonlyArray<Evidence>
-  /** The executors each claim has been proven at, keyed by `knownKey`. */
+  /**
+   * The executors each requirement has ever been proven at, keyed by the
+   * requirement's dot-path id. Used by `krudo done` to detect executors that
+   * ran before but were absent from the latest run.
+   */
   readonly known: Readonly<Record<string, ReadonlyArray<string>>>
 }
 
@@ -22,16 +26,15 @@ export const evidenceDir = (root: string): string => join(root, 'krudo', 'eviden
 
 export const latestFile = (root: string): string => join(evidenceDir(root), 'latest.json')
 
-/** The key a claim's known executors are stored under, in the evidence of a workspace. */
-export const knownKey = (dir: string, claim: string): string => `${dir}::${claim}`
+/** The key a requirement's known executors are stored under: its dot-path id. */
+export const knownKey = (id: string): string => id
 
 const isEvidence = (value: unknown): value is Evidence =>
   typeof value === 'object' &&
   value !== null &&
-  typeof (value as Evidence).claim === 'string' &&
+  typeof (value as Evidence).id === 'string' &&
   typeof (value as Evidence).boundary === 'string' &&
-  typeof (value as Evidence).status === 'string' &&
-  typeof (value as Evidence).cwd === 'string'
+  typeof (value as Evidence).status === 'string'
 
 /** The latest run's evidence, or undefined when there is none or it cannot be read. */
 export const readLatest = (root: string): EvidenceFile | undefined => {
@@ -65,24 +68,17 @@ export const openRun = (root: string, id: string): Effect.Effect<string, Evidenc
     return dir
   })
 
-/** A working directory as evidence shows it: relative to the root, and empty for the root itself. */
-const shownCwd = (root: string, cwd: string): string => {
-  const rel = relative(root, resolve(cwd))
-  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? cwd : rel.split(sep).join('/')
-}
-
 export interface Collected {
   readonly evidence: EvidenceFile
   /** Lines a runner wrote that could not be read. */
   readonly unreadable: number
 }
 
-/** The executors each claim ran at in a set of records. */
+/** The executors each requirement ran at in a set of records, keyed by dot-path id. */
 const seenBy = (records: ReadonlyArray<Evidence>): Record<string, ReadonlyArray<string>> => {
   const seen: Record<string, Array<string>> = {}
   for (const record of records) {
-    const key = knownKey(record.cwd, record.claim)
-    const boundaries = (seen[key] ??= [])
+    const boundaries = (seen[record.id] ??= [])
     if (!boundaries.includes(record.boundary)) boundaries.push(record.boundary)
   }
   return seen
@@ -100,9 +96,11 @@ const mergeKnown = (
   return merged
 }
 
-/** Gathers what the runners recorded in a run's folder into the latest evidence, then removes the folder.
- * A clean run redefines what each claim is proven at. A failed one cannot shrink that, because its
- * tests may not all have run. */
+/**
+ * Gathers what the runners recorded in a run's folder into the latest evidence,
+ * then removes the folder. A clean run redefines what each requirement is proven
+ * at. A failed one cannot shrink that, because its tests may not all have run.
+ */
 export const collect = (root: string, dir: string, clean: boolean): Effect.Effect<Collected, EvidenceError> =>
   attempt(() => {
     const records: Array<Evidence> = []
@@ -114,7 +112,7 @@ export const collect = (root: string, dir: string, clean: boolean): Effect.Effec
         if (line.trim() === '') continue
         try {
           const parsed = JSON.parse(line) as unknown
-          if (isEvidence(parsed)) records.push({ ...parsed, cwd: shownCwd(root, parsed.cwd) })
+          if (isEvidence(parsed)) records.push(parsed)
           else unreadable++
         } catch {
           unreadable++
@@ -122,13 +120,13 @@ export const collect = (root: string, dir: string, clean: boolean): Effect.Effec
       }
     }
     const seen = seenBy(records)
-    const evidence: EvidenceFile = {
+    const evidenceFile: EvidenceFile = {
       at: new Date().toISOString(),
       root,
       records,
       known: clean ? seen : mergeKnown(previous, seen)
     }
-    writeFileSync(latestFile(root), JSON.stringify(evidence, null, 2) + '\n')
+    writeFileSync(latestFile(root), JSON.stringify(evidenceFile, null, 2) + '\n')
     rmSync(dir, { recursive: true, force: true })
-    return { evidence, unreadable }
+    return { evidence: evidenceFile, unreadable }
   })
