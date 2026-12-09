@@ -38,6 +38,7 @@ const claim = (name: string, feature: string, dir: string, patch: Partial<Claim>
   dir,
   givens: [],
   registrationCount: 1,
+  executors: [],
   meta: { outcome: 'fulfilled' },
   context: undefined,
   ...patch

@@ -559,7 +559,7 @@ export const addToCart = requirement('I can add', Cart)
   // D1: a feature with no test for a runner does not fail the run
   // ---------------------------------------------------------------------------
 
-  runnerFails(
+  runnerIt(
     'a feature with no test for a runner does not fail the run',
     () => {
       // Package: pricing feature has an Api executor; gallery feature has no executor at all.
@@ -604,7 +604,7 @@ export default defineConfig([{ runner: 'vitest', tags: [Api], executors: Layer.s
     LONG
   )
 
-  runnerFails(
+  runnerIt(
     'a package with an api feature and a browser feature runs green',
     () => {
       // Both the vitest (Api) and playwright (Web) runners are bound.

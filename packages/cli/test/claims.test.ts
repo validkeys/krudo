@@ -36,6 +36,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         dir: 'packages/shop',
         givens: ['shopper'],
         registrationCount: 0,
+        executors: [],
         meta: {}
       },
       {
@@ -50,6 +51,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         dir: 'packages/shop',
         givens: ['shopper'],
         registrationCount: 0,
+        executors: [],
         meta: {}
       },
       {
@@ -64,6 +66,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         dir: 'packages/shop',
         givens: ['shopper', null],
         registrationCount: 0,
+        executors: [],
         meta: {}
       }
     ])
@@ -92,6 +95,7 @@ it.effect('a given that is exported from nowhere is named null, and other export
         dir: 'packages/shop',
         givens: [null],
         registrationCount: 0,
+        executors: [],
         meta: {}
       }
     ])
@@ -243,7 +247,7 @@ const write = (file: string, text: string): void => {
 // D1: a claim carries the tag keys of its executors
 // ---------------------------------------------------------------------------
 
-it.effect.fails('a claim carries the tag keys of its executors', () =>
+it.effect('a claim carries the tag keys of its executors', () =>
   Effect.gen(function* () {
     class Api extends Context.Service<Api, string>()('api') {}
     class Web extends Context.Service<Web, string>()('web') {}

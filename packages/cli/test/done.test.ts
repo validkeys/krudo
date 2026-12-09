@@ -20,6 +20,7 @@ const claim = (name: string, dir = 'packages/shop'): Claim => ({
   dir,
   givens: [],
   registrationCount: 0,
+  executors: [],
   meta: {},
   context: undefined
 })

@@ -56,6 +56,12 @@ export interface Claim {
   readonly givens: ReadonlyArray<string | null>
   /** How many executors are piped onto the requirement where it is exported. */
   readonly registrationCount: number
+  /**
+   * The tag keys of the executors piped onto the requirement where it is exported,
+   * in order. Used by shim generation to skip features that have no executor for
+   * the runner being bound.
+   */
+  readonly executors: ReadonlyArray<string>
   /** Metadata attached to the requirement. */
   readonly meta: {
     readonly description?: string | undefined
@@ -264,6 +270,8 @@ const indexPackage = (
             dir: pkg.dir,
             givens: value.givens.map((g) => givenNames.get(g) ?? null),
             registrationCount: value.registrations.length,
+            // The tag key of each executor, in order, for use by shim generation.
+            executors: value.registrations.map((r) => r.tag.key as string),
             meta: value.meta,
             context: value.context
           })

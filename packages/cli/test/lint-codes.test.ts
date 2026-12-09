@@ -58,6 +58,7 @@ const claimRow = (
   dir: 'packages/shop',
   givens: [],
   registrationCount: 1,
+  executors: [],
   meta: { outcome, code },
   context: undefined
 })

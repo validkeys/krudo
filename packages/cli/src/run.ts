@@ -213,22 +213,41 @@ const generateShims = (
     // Export name of the first requirement in the group — used to get the feature via .parent.
     readonly firstExport: string
     readonly requirementExports: Array<string>
+    // Tag keys of the executors across all requirements in this group.
+    readonly executorKeys: ReadonlySet<string>
   }
   const byFeature = new Map<string, FeatureGroup>()
   for (const claim of claims) {
     const key = featureGroupKey(claim.dir, featureDotPath(claim.id))
     if (!byFeature.has(key)) {
-      byFeature.set(key, { firstExport: claim.export, requirementExports: [] })
+      byFeature.set(key, { firstExport: claim.export, requirementExports: [], executorKeys: new Set() })
     }
-    byFeature.get(key)!.requirementExports.push(claim.export)
+    const group = byFeature.get(key)!
+    group.requirementExports.push(claim.export)
+    // Accumulate the executor keys so we can skip groups that have none for a binding.
+    for (const key of claim.executors) (group.executorKeys as Set<string>).add(key)
   }
-
-  const requirementNames = claims.map((c) => c.export)
 
   const shims: Array<GeneratedShim> = []
 
   for (const binding of bindings) {
-    if (requirementNames.length === 0) continue
+    const bindingTagKeys = new Set(binding.tags.map((t) => t.key as string))
+
+    // A feature group is runnable under this binding when at least one of its
+    // requirements has an executor whose tag is among the binding's tags.
+    const runnableGroups = [...byFeature.entries()].filter(([, g]) =>
+      [...g.executorKeys].some((k) => bindingTagKeys.has(k))
+    )
+
+    if (runnableGroups.length === 0) continue
+
+    // The claims needed for the runnable groups.
+    const runnableClaims = claims.filter((c) => {
+      const groupKey = featureGroupKey(c.dir, featureDotPath(c.id))
+      return runnableGroups.some(([k]) => k === groupKey)
+    })
+
+    if (runnableClaims.length === 0) continue
 
     const configPath = relativeTo(shimDir, join(pkgPath, 'krudo.config.js'))
     const ext = binding.runner === 'vitest' ? '.test.ts' : '.browser.spec.ts'
@@ -239,20 +258,19 @@ const generateShims = (
 
     // One import line per distinct claim file; specifier is relative to the shim folder
     // with .ts replaced by .js, as the Node ESM convention requires.
-    const importLines = [...new Set(claims.map((c) => c.file))]
+    const importLines = [...new Set(runnableClaims.map((c) => c.file))]
       .map((file) => {
         const absFile = join(claimIndex.root, file)
         const spec = relativeTo(shimDir, absFile).replace(/\.ts$/, '.js')
-        const exports = claims.filter((c) => c.file === file).map((c) => c.export)
+        const exports = runnableClaims.filter((c) => c.file === file).map((c) => c.export)
         return `import { ${exports.join(', ')} } from '${spec}'`
       })
       .join('\n')
 
-    // Build one register() call per feature group, passing the feature from the first
-    // requirement's .parent — no lookup by name, no barrel dependency.
-    const registerCalls = [...byFeature.values()]
+    // Build one register() call per runnable feature group.
+    const registerCalls = runnableGroups
       .map(
-        (g) =>
+        ([, g]) =>
           `  if (binding) register(${g.firstExport}.parent, [${g.requirementExports.join(', ')}], { executors: binding.executors, tags: ${tagSet} })`
       )
       .join('\n')
