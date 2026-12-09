@@ -248,8 +248,7 @@ describe('krudo run and krudo codes through the real binary', () => {
     LONG
   )
 
-  // known failure: per-package config requires milestone 3
-  runnerFails(
+  runnerIt(
     "M4: a package without a config is not run on another package's config",
     () => {
       const w = workspaceAt(scratch())
@@ -268,8 +267,7 @@ describe('krudo run and krudo codes through the real binary', () => {
     LONG
   )
 
-  // known failure: per-package config requires milestone 3
-  runnerFails(
+  runnerIt(
     'M4: a package with its own config runs on that config',
     () => {
       const w = workspaceAt(scratch())
@@ -293,8 +291,7 @@ describe('krudo run and krudo codes through the real binary', () => {
     LONG
   )
 
-  // known failure: per-package config requires milestone 3
-  runnerFails(
+  runnerIt(
     'M4: a package with no claims is left as it was',
     () => {
       const w = workspaceAt(scratch())
@@ -367,8 +364,7 @@ export const canPay = requirement('I can pay', Checkout).pipe(
     LONG
   )
 
-  // known failure: config load failure requires milestone 3
-  runnerFails(
+  runnerIt(
     'M7: a config that cannot be loaded fails the run instead of running the test script',
     () => {
       const p = join(scratch(), 'pkg')
@@ -423,7 +419,8 @@ process.exit(result.status ?? 1)
     LONG
   )
 
-  // known failure: config in path with # requires milestone 3
+  // known failure: vitest 5.1.2 cannot load a test file from a path that contains '#'
+  // (it fails with "Cannot find module '/<file>'"), which is outside krudo's control.
   runnerFails(
     'L (file URL): a config in a path that contains "#" still drives the run',
     () => {

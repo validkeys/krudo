@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
 import type { RunnerBinding } from '@krudo/core'
-import { type Command, err, out, runEffect, splitAt, UsageError } from './command.js'
+import { type Command, CliError, err, messageOf, out, runEffect, splitAt, UsageError } from './command.js'
 import { collect, type EvidenceError, type EvidenceFile, latestFile, openRun } from './evidence.js'
 import { relativeTo, resolveWorkspace, type Workspace } from './workspace.js'
 import { index, type Index } from './claims.js'
@@ -40,11 +41,11 @@ const defaultPlan = (workspace: Workspace): Plan => {
 }
 
 /** The exit code of a command run with `KRUDO_EVIDENCE` pointing at one run's folder. */
-const exitCode = (plan: Plan, evidence: string): Promise<number> =>
+const exitCode = (plan: Plan, evidence: string, extra?: Record<string, string>): Promise<number> =>
   new Promise((resolve) => {
     const child = spawn(plan.command[0]!, plan.command.slice(1), {
       cwd: plan.cwd,
-      env: { ...process.env, KRUDO_EVIDENCE: evidence },
+      env: { ...process.env, KRUDO_EVIDENCE: evidence, ...extra },
       stdio: 'inherit'
     })
     child.once('error', (error) => {
@@ -58,27 +59,50 @@ const exitCode = (plan: Plan, evidence: string): Promise<number> =>
 // krudo.config.ts support
 // ---------------------------------------------------------------------------
 
-/** Loads a `krudo.config.ts` file from a package directory (compiled to JS in dist, or directly via tsx). */
-const loadConfig = async (pkgPath: string): Promise<ReadonlyArray<RunnerBinding> | undefined> => {
+/** Loaded bindings from a `krudo.config.ts`. */
+type ConfigResult = ReadonlyArray<RunnerBinding> | { readonly absent: true }
+
+/**
+ * Loads a `krudo.config.ts` from a package directory.
+ * Returns `{ absent: true }` when no config file is found.
+ * Throws a `CliError` when a config file exists but cannot be loaded, or its
+ * default export is not an array — so a broken config is never silently skipped.
+ */
+const loadConfig = async (pkgPath: string, root: string): Promise<ConfigResult> => {
   // Look for compiled JS first (dist/krudo.config.js), then raw TS (krudo.config.ts).
   const candidates = [
     join(pkgPath, 'dist', 'krudo.config.js'),
     join(pkgPath, 'krudo.config.js'),
     join(pkgPath, 'krudo.config.ts')
   ]
+
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
+      // Use pathToFileURL so that paths containing '#' or other URL-unsafe characters
+      // are encoded correctly, and the import() specifier is always a valid file URL.
+      const url = pathToFileURL(candidate).href
+      let mod: unknown
       try {
-        const mod = await import(new URL(`file://${candidate}`).href)
-        const cfg = (mod as { default?: unknown }).default
-        if (Array.isArray(cfg)) return cfg as ReadonlyArray<RunnerBinding>
-      } catch {
-        // Not loadable — try the next.
+        mod = await import(url)
+      } catch (e) {
+        const rel = relativeTo(root, candidate)
+        throw new CliError({ message: `could not load ${rel}: ${messageOf(e)}` })
       }
+      const cfg = (mod as { default?: unknown }).default
+      if (!Array.isArray(cfg)) {
+        const rel = relativeTo(root, candidate)
+        throw new CliError({ message: `could not load ${rel}: default export is not an array` })
+      }
+      return cfg as ReadonlyArray<RunnerBinding>
     }
   }
-  return undefined
+
+  return { absent: true }
 }
+
+/** Returns true when the result signals no config file was found. */
+const isAbsent = (result: ConfigResult): result is { readonly absent: true } =>
+  !Array.isArray(result) && 'absent' in result
 
 // ---------------------------------------------------------------------------
 // Shim generation
@@ -95,6 +119,9 @@ interface GeneratedShim {
  * Generates shim files for a package given its `krudo.config.ts` bindings
  * and an optional code/file filter. Returns the generated shim paths and
  * a cleanup function.
+ *
+ * The shim folder is created only when at least one shim is about to be
+ * written, so a package that gets no shim is left as it was.
  */
 const generateShims = (
   pkgPath: string,
@@ -104,7 +131,6 @@ const generateShims = (
 ): { shims: ReadonlyArray<GeneratedShim>; cleanup: () => void } => {
   // Place shims inside krudo/ so existing runner globs (krudo/**/*.test.ts, krudo/**/*.browser.spec.ts) pick them up.
   const shimDir = join(pkgPath, 'krudo', SHIM_DIR)
-  mkdirSync(shimDir, { recursive: true })
 
   // Determine which requirements to include.
   let claims = claimIndex.claims.filter((c) => c.dir === relativeTo(claimIndex.root, pkgPath) || c.dir === '')
@@ -172,6 +198,9 @@ import { ${allExports.join(', ')} } from '${indexPath}'
 const binding = config.find(b => b.tags.some(t => ${tagKeys.map((k) => `t.key === ${k}`).join(' || ')}))
 ${registerCalls}
 `
+    // Create the folder only when we are about to write a shim, so packages
+    // that produce no shim are not left with an empty krudo/.shims/ directory.
+    mkdirSync(shimDir, { recursive: true })
     writeFileSync(shimFile, content, 'utf8')
 
     // Write a runner-specific config that includes only the shim, so the project's existing
@@ -214,29 +243,39 @@ export interface RunResult {
   readonly unreadable: number
 }
 
-/** Runs the tests with evidence on, then gathers what the runners recorded. */
+/**
+ * Runs the tests with evidence on, then gathers what the runners recorded.
+ * When running the default plan (no explicit command), passes `KRUDO_DEFAULT_PLAN=1`
+ * so a nested call can detect and break the loop.
+ */
 export const execute = (
   workspace: Workspace,
   command: ReadonlyArray<string> | undefined,
   cwdOverride?: string
 ): Effect.Effect<RunResult, EvidenceError> =>
   Effect.gen(function* () {
-    const plan = command === undefined ? defaultPlan(workspace) : { command, cwd: cwdOverride ?? workspace.root }
+    const isDefault = command === undefined
+    const plan = isDefault ? defaultPlan(workspace) : { command, cwd: cwdOverride ?? workspace.root }
     const dir = yield* openRun(workspace.root, `run-${new Date().toISOString().replace(/[:.]/g, '-')}`)
     const where = plan.cwd === workspace.root ? '' : ` in ${relativeTo(workspace.root, plan.cwd)}`
     out(`krudo: running ${plan.command.join(' ')}${where}`)
-    const code = yield* Effect.promise(() => exitCode(plan, dir))
+    // Pass KRUDO_DEFAULT_PLAN=1 when using the default plan so a nested invocation
+    // can detect that it was started by the test script and break an infinite loop.
+    const extra = isDefault ? { KRUDO_DEFAULT_PLAN: '1' } : {}
+    const code = yield* Effect.promise(() => exitCode(plan, dir, extra))
     const { evidence, unreadable } = yield* collect(workspace.root, dir, code === 0)
     return { code, evidence, unreadable }
   })
 
 /**
- * Runs via `krudo.config.ts`: generates shims per runner, runs them sequentially,
- * collects evidence, and cleans up. Supports `--file` and `<code>` filters.
+ * Runs via `krudo.config.ts`: for each package, generates shims using that
+ * package's own config, runs the runners sequentially, collects evidence, and
+ * cleans up.  A package whose config is absent and has claims is skipped with
+ * a diagnostic.  A package with no claims and no config is silently skipped.
  */
 const executeWithConfig = (
   workspace: Workspace,
-  bindings: ReadonlyArray<RunnerBinding>,
+  configByPkg: ReadonlyMap<string, ConfigResult>,
   claimIndex: Index,
   filter: { code?: string; file?: string } | undefined,
   runnerFilter: 'vitest' | 'playwright' | undefined,
@@ -246,7 +285,19 @@ const executeWithConfig = (
     let overallCode = 0
 
     for (const pkg of workspace.packages) {
-      const { shims, cleanup } = generateShims(pkg.path, bindings, claimIndex, filter)
+      const config = configByPkg.get(pkg.path)
+      if (config === undefined || isAbsent(config)) {
+        // Check whether this package has any claims so we can decide whether to warn.
+        const hasClaim = claimIndex.claims.some((c) => c.dir === relativeTo(claimIndex.root, pkg.path) || c.dir === '')
+        if (isAbsent(config ?? { absent: true }) && hasClaim) {
+          // A package with claims but no config: tell the user, then move on.
+          err(`krudo: ${pkg.dir || pkg.name}: no krudo.config.ts, skipped`)
+        }
+        // A package with no claims and no config: nothing to do, nothing to say.
+        continue
+      }
+
+      const { shims, cleanup } = generateShims(pkg.path, config, claimIndex, filter)
       try {
         const toRun = runnerFilter ? shims.filter((s) => s.runner === runnerFilter) : shims
 
@@ -384,14 +435,28 @@ Example:
       return finishRun(fileResult, isJson, workspace.root)
     }
 
-    // Try krudo.config.ts.
-    let bindings: ReadonlyArray<RunnerBinding> | undefined
+    // Load a config for every package in scope before making any decision.
+    // A broken config (exists but cannot load) throws a CliError here, which the
+    // dispatcher turns into an exit-1 message — the test script is never invoked.
+    const configByPkg = new Map<string, ConfigResult>()
     for (const pkg of workspace.packages) {
-      bindings = await loadConfig(pkg.path)
-      if (bindings) break
+      configByPkg.set(pkg.path, await loadConfig(pkg.path, workspace.root))
     }
 
-    if (bindings) {
+    const anyConfig = [...configByPkg.values()].some((c) => !isAbsent(c))
+
+    // Guard against the infinite loop: when this invocation was started by the
+    // test script of `krudo run` itself (KRUDO_DEFAULT_PLAN=1), and no package
+    // in scope has a config, we would call ourselves again forever.  A nested call
+    // that does have a config, or one that was given an explicit `-- <command>`,
+    // is intentional and is allowed through.
+    if (process.env.KRUDO_DEFAULT_PLAN === '1' && !anyConfig) {
+      throw new CliError({
+        message: 'krudo run was started by the test script of krudo run, and no krudo.config.ts was found'
+      })
+    }
+
+    if (anyConfig) {
       // Build a claim index so shim generation knows which exports to include.
       const claimIndex = await runEffect(index(workspace))
       const filter: { code?: string; file?: string } | undefined = codeFilter ? { code: codeFilter } : undefined
@@ -401,7 +466,7 @@ Example:
       )
       const code = await executeWithConfig(
         workspace,
-        bindings,
+        configByPkg,
         claimIndex,
         filter,
         runnerFlag as 'vitest' | 'playwright' | undefined,
@@ -412,7 +477,7 @@ Example:
       return finishRun(result, isJson, workspace.root)
     }
 
-    // Fall back to the default plan.
+    // Fall back to the default plan — no package in scope has a config.
     if (codeFilter) {
       err('krudo: a code filter requires krudo.config.ts — add one to the package, or use -- <command>')
       return 2
