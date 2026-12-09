@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { Context, Effect } from 'effect'
 import {
@@ -170,6 +171,24 @@ export type Loader = (file: string) => Promise<unknown>
 
 const load: Loader = (file) => import(pathToFileURL(file).href)
 
+/**
+ * Returns true when the file at `absPath` contains a declaration of `exportName`.
+ * A declaration is an `export const <name> = ` statement. A re-export, such as
+ * `export { <name> } from '...'`, is not a declaration.
+ * Returns false when the file cannot be read.
+ */
+const declaresExport = (absPath: string, exportName: string): boolean => {
+  let src: string
+  try {
+    src = readFileSync(absPath, 'utf8')
+  } catch {
+    return false
+  }
+  // Simple regex: looks for `export const <name>` or `export function <name>` etc.
+  // This is intentionally loose — the same approach claimFiles uses to detect constructors.
+  return new RegExp(`\\bexport\\s+const\\s+${exportName}\\b`).test(src)
+}
+
 /** Returns true when value is a Feature node exported from @krudo/core. */
 export const isFeature = (value: unknown): value is Feature =>
   typeof value === 'object' && value !== null && FeatureTypeId in value
@@ -242,8 +261,16 @@ const indexPackage = (
     const errors: Array<LoadError> = []
     const systems: Array<SystemExport> = []
     const domains: Array<DomainExport> = []
-    // A node exported under a second name is indexed once, not twice: it is the same object.
-    const seen = new Set<Requirement | Feature | System | Domain>()
+
+    // For each node, collect all (file, exportName) pairs it appears in, in sorted-path order.
+    // The declaring file is the first (sorted) that has `export const <exportName> = `.
+    // This is what the index uses: a re-exporting file does not shadow the declaring file.
+    type Candidate = { readonly absFile: string; readonly relFile: string; readonly exportName: string }
+    const reqCandidates = new Map<Requirement, Array<Candidate>>()
+    const featCandidates = new Map<Feature, Array<Candidate>>()
+    const sysCandidates = new Map<System, Array<Candidate>>()
+    const domCandidates = new Map<Domain, Array<Candidate>>()
+
     for (const entry of loaded) {
       const file = relativeTo(root, entry.file)
       if ('error' in entry) {
@@ -251,74 +278,101 @@ const indexPackage = (
         continue
       }
       for (const [exportName, value] of entry.exports) {
+        const c: Candidate = { absFile: entry.file, relFile: file, exportName }
         if (isRequirement(value)) {
-          if (seen.has(value)) continue
-          seen.add(value)
-          claims.push({
-            id: requirementPath(value),
-            code: value.meta.code,
-            // The parent feature's code, so run.ts can filter by feature code without
-            // loading the feature index separately.
-            featureCode: value.parent.meta.code,
-            name: value.name,
-            feature: value.parent.name,
-            domain: value.parent.parent?.name,
-            system: value.parent.parent?.parent?.name,
-            export: exportName,
-            file,
-            package: pkg.name,
-            dir: pkg.dir,
-            givens: value.givens.map((g) => givenNames.get(g) ?? null),
-            registrationCount: value.registrations.length,
-            // The tag key of each executor, in order, for use by shim generation.
-            executors: value.registrations.map((r) => r.tag.key as string),
-            meta: value.meta,
-            context: value.context
-          })
+          if (!reqCandidates.has(value)) reqCandidates.set(value, [])
+          reqCandidates.get(value)!.push(c)
         } else if (isFeature(value)) {
-          if (seen.has(value)) continue
-          seen.add(value)
-          features.push({
-            id: featurePath(value),
-            code: value.meta.code,
-            namespace: value.meta.namespace,
-            name: value.name,
-            domain: value.parent?.name,
-            system: value.parent?.parent?.name,
-            export: exportName,
-            file,
-            package: pkg.name,
-            dir: pkg.dir,
-            context: value.context
-          })
+          if (!featCandidates.has(value)) featCandidates.set(value, [])
+          featCandidates.get(value)!.push(c)
         } else if (isSystem(value)) {
-          if (seen.has(value)) continue
-          seen.add(value)
-          systems.push({
-            id: value.slug,
-            name: value.name,
-            export: exportName,
-            file,
-            package: pkg.name,
-            dir: pkg.dir,
-            context: value.context
-          })
+          if (!sysCandidates.has(value)) sysCandidates.set(value, [])
+          sysCandidates.get(value)!.push(c)
         } else if (isDomain(value)) {
-          if (seen.has(value)) continue
-          seen.add(value)
-          domains.push({
-            id: domainPath(value),
-            name: value.name,
-            system: value.parent?.name,
-            export: exportName,
-            file,
-            package: pkg.name,
-            dir: pkg.dir,
-            context: value.context
-          })
+          if (!domCandidates.has(value)) domCandidates.set(value, [])
+          domCandidates.get(value)!.push(c)
         }
       }
     }
+
+    // Given a list of candidates for a node, return the first that declares the node
+    // (has `export const <name> = ...`), or the first overall when none declares it.
+    const bestFile = (candidates: ReadonlyArray<Candidate>): Candidate => {
+      for (const c of candidates) {
+        if (declaresExport(c.absFile, c.exportName)) return c
+      }
+      return candidates[0]!
+    }
+
+    for (const [value, candidates] of reqCandidates) {
+      const { relFile: file, exportName } = bestFile(candidates)
+      claims.push({
+        id: requirementPath(value),
+        code: value.meta.code,
+        // The parent feature's code, so run.ts can filter by feature code without
+        // loading the feature index separately.
+        featureCode: value.parent.meta.code,
+        name: value.name,
+        feature: value.parent.name,
+        domain: value.parent.parent?.name,
+        system: value.parent.parent?.parent?.name,
+        export: exportName,
+        file,
+        package: pkg.name,
+        dir: pkg.dir,
+        givens: value.givens.map((g) => givenNames.get(g) ?? null),
+        registrationCount: value.registrations.length,
+        // The tag key of each executor, in order, for use by shim generation.
+        executors: value.registrations.map((r) => r.tag.key as string),
+        meta: value.meta,
+        context: value.context
+      })
+    }
+
+    for (const [value, candidates] of featCandidates) {
+      const { relFile: file, exportName } = bestFile(candidates)
+      features.push({
+        id: featurePath(value),
+        code: value.meta.code,
+        namespace: value.meta.namespace,
+        name: value.name,
+        domain: value.parent?.name,
+        system: value.parent?.parent?.name,
+        export: exportName,
+        file,
+        package: pkg.name,
+        dir: pkg.dir,
+        context: value.context
+      })
+    }
+
+    for (const [value, candidates] of sysCandidates) {
+      const { relFile: file, exportName } = bestFile(candidates)
+      systems.push({
+        id: value.slug,
+        name: value.name,
+        export: exportName,
+        file,
+        package: pkg.name,
+        dir: pkg.dir,
+        context: value.context
+      })
+    }
+
+    for (const [value, candidates] of domCandidates) {
+      const { relFile: file, exportName } = bestFile(candidates)
+      domains.push({
+        id: domainPath(value),
+        name: value.name,
+        system: value.parent?.name,
+        export: exportName,
+        file,
+        package: pkg.name,
+        dir: pkg.dir,
+        context: value.context
+      })
+    }
+
     return { claims, features, errors, systems, domains }
   })
 

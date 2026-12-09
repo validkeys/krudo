@@ -302,8 +302,12 @@ export const assignCodes = (
 
     const assigned: Array<AssignResult> = []
     const skipped: Array<SkipResult> = []
-    // A node reached a second time (e.g. via a barrel re-export) is not processed again.
+    // A node reached a second time (e.g. via a barrel re-export) is not processed again,
+    // unless the first file only re-exported it and did not declare it.
     const handled = new Set<Feature | Requirement>()
+    // A node whose first file(s) all re-export it; the last-seen first-file is tracked to
+    // report a skip naming that file when no declaring file is found.
+    const firstSeen = new Map<Feature | Requirement, string>()
 
     for (const entry of loaded) {
       const relFile = relativeTo(root, entry.file)
@@ -325,7 +329,7 @@ export const assignCodes = (
         if (isFeature(value)) {
           if (value.meta.code) continue
           if (handled.has(value)) continue
-          handled.add(value)
+          if (!firstSeen.has(value)) firstSeen.set(value, relFile)
           kind = 'F'
           name = value.name
           nodeMeta = value.meta
@@ -334,7 +338,7 @@ export const assignCodes = (
         } else if (isRequirement(value)) {
           if (value.meta.code) continue
           if (handled.has(value)) continue
-          handled.add(value)
+          if (!firstSeen.has(value)) firstSeen.set(value, relFile)
           kind = 'R'
           name = value.name
           nodeMeta = value.meta
@@ -348,6 +352,7 @@ export const assignCodes = (
 
         const code = deriveCode(kind, name, nodeMeta, parentMeta)
         if (!code) {
+          handled.add(value)
           skipped.push({
             file: relFile,
             exportName,
@@ -361,22 +366,31 @@ export const assignCodes = (
         try {
           source = readFileSync(entry.file, 'utf8')
         } catch (e) {
+          handled.add(value)
           skipped.push({ file: relFile, exportName, reason: `could not read file: ${e}` })
           continue
         }
 
         const result = insertCode(entry.file, source, exportName, code)
         if ('reason' in result) {
-          skipped.push({
-            file: relFile,
-            exportName,
-            reason: `could not insert code — ${result.reason}. Add code: '${code}' to the meta manually`
-          })
+          // When the reason is that the file has no `export const <name>`, the file is
+          // only re-exporting the node. Do not mark it as handled so that a later file
+          // (which declares the node) can still assign the code.
+          const isReExport = result.reason.includes(`no 'export const ${exportName}'`)
+          if (!isReExport) {
+            handled.add(value)
+            skipped.push({
+              file: firstSeen.get(value) ?? relFile,
+              exportName,
+              reason: `could not insert code — ${result.reason}. Add code: '${code}' to the meta manually`
+            })
+          }
           continue
         }
 
         // No change means the code is already in the source.
         if (result.text === source) {
+          handled.add(value)
           skipped.push({
             file: relFile,
             exportName,
@@ -385,6 +399,7 @@ export const assignCodes = (
           continue
         }
 
+        handled.add(value)
         try {
           writeFileSync(entry.file, result.text, 'utf8')
         } catch (e) {
@@ -393,6 +408,27 @@ export const assignCodes = (
         }
 
         assigned.push({ file: relFile, exportName, code })
+      }
+    }
+
+    // Report a skip for any node that was seen but never assigned a code because all its
+    // files only re-exported it and none declared it.
+    for (const [value, file] of firstSeen) {
+      if (handled.has(value)) continue
+      // The node appears in the index but no file declared it. Report using the first file.
+      const name = isFeature(value) ? value.name : value.name
+      const kind = isFeature(value) ? 'F' : 'R'
+      const exportName =
+        [...loaded].flatMap((e) => ('exports' in e ? e.exports : [])).find(([, v]) => v === value)?.[0] ?? '(unknown)'
+      const nodeMeta = isFeature(value) ? value.meta : value.meta
+      const parentMeta = isFeature(value) ? ancestorMeta(value) : undefined
+      const code = deriveCode(kind as 'F' | 'R', name, nodeMeta, parentMeta)
+      if (code) {
+        skipped.push({
+          file,
+          exportName,
+          reason: `could not insert code — no 'export const ${exportName}' found. Add code: '${code}' to the meta manually`
+        })
       }
     }
 

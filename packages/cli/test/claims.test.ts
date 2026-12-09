@@ -268,19 +268,21 @@ it.effect('a claim carries the tag keys of its executors', () =>
 // D9: a claim's file is the file that declares it, not one that re-exports it
 // ---------------------------------------------------------------------------
 
-it.effect.fails("a claim's file is the file that declares it, not one that re-exports it", () =>
+it.effect("a claim's file is the file that declares it, not one that re-exports it", () =>
   Effect.gen(function* () {
     // Build a temporary package: krudo/main.ts declares canDo; krudo/aaa.ts re-exports it.
     const pkg = join(scratch(), 'pkg')
     write(join(pkg, 'package.json'), '{ "name": "pkg" }\n')
     const main = join(pkg, 'krudo', 'main.ts')
     const aaa = join(pkg, 'krudo', 'aaa.ts')
-    write(main, "import { requirement } from '@krudo/core'\n") // importsNodeConstructor
-    write(aaa, "import { requirement } from '@krudo/core'\n")
+    // main.ts declares canDo with `export const canDo = ...`
+    write(main, "import { requirement } from '@krudo/core'\nexport const canDo = requirement('I can do', F)\n")
+    // aaa.ts re-exports canDo — has no `export const canDo = ...`
+    write(aaa, "import { requirement } from '@krudo/core'\nexport { canDo } from './main.js'\n")
     const F = feature('F')
     const canDo = requirement('I can do', F)
     const Again = requirement('I can again', F)
-    // aaa.ts re-exports canDo from main; main.ts declares it; aaa.ts declares Again.
+    // The loader simulates: main declares canDo, aaa re-exports it and declares Again.
     const loader = (file: string): Promise<unknown> =>
       Promise.resolve(file === main ? { canDo } : file === aaa ? { canDo, Again } : {})
     const w = yield* resolveWorkspace({ start: pkg, root: pkg })

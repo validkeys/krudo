@@ -442,7 +442,7 @@ describe('insertCode: AST-based source rewriting', () => {
 // ---------------------------------------------------------------------------
 
 describe('D9: krudo codes assigns into the declaring file, not a re-exporting one', () => {
-  it.effect.fails('a node is coded in the file that declares it, not in one that re-exports it', () =>
+  it.effect('a node is coded in the file that declares it, not in one that re-exports it', () =>
     Effect.gen(function* () {
       const dir = scratch()
       // krudo/main.ts declares canDo; krudo/aaa.ts re-exports it and also declares Again.
