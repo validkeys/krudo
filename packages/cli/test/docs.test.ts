@@ -9,10 +9,7 @@ const repo = join(import.meta.dirname, '../../..')
 const cart = join(repo, 'examples/cart')
 const read = (file: string): string => readFileSync(join(repo, file), 'utf8')
 const withPnpm = spawnSync('pnpm', ['--version'], { encoding: 'utf8' }).status === 0
-const browserIt =
-  withPnpm && existsSync(join(cart, 'node_modules/@playwright/test')) && !existsSync(join(cart, 'krudo/.shims'))
-    ? it
-    : it.skip
+const browserIt = withPnpm && existsSync(join(cart, 'node_modules/@playwright/test')) ? it : it.skip
 
 describe('the docs against what the code does', () => {
   it('every command has a row in the table of the CLI README', () => {
