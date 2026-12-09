@@ -538,10 +538,10 @@ Options:
   --file=<path>             Filter to the requirements declared in this file (needs krudo.config.ts; not together with a <code>)
   --runner vitest|playwright  Restrict to one runner (requires krudo.config.ts)
   <code>                    A claim or feature code to run, e.g. CART-R.add-to-cart (requires krudo.config.ts)
-  package                   A package name or a path, to run that package only
+  package                   A package name, or a path relative to the current directory
   -- <command>              The test command to run (bypasses config and shim generation)
 
-Exit codes: the test command's, 1 when no evidence was recorded or another krudo run is active in the package, or 2 when no claim matches the filter or a selection nothing can run.
+Exit codes: 0 when the tests passed and evidence was recorded, 1 when a test failed, no evidence was recorded, or another krudo run is active in the package, 2 for a usage error or a selection nothing can run.
 
 Example:
   $ krudo run

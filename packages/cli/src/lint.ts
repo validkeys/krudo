@@ -294,8 +294,10 @@ Rules:
 Context is recommended for every system, domain and feature, with context() or
 contextFromFile(). A requirement may carry it too, but is not asked for it.
 
-krudo reads feature files only. An executor piped onto a requirement in a test
-file is not seen, so such a requirement is reported as having no executor.
+krudo reads claim files only: every *.feature.ts file, and every other .ts file
+that imports system, domain, feature, or requirement from @krudo/core. An
+executor piped onto a requirement in a test file is not seen, so such a
+requirement is reported as having no executor.
 
 Usage:
   krudo lint [--root <dir>] [--json] [package]
@@ -303,16 +305,16 @@ Usage:
 Options:
   --root <dir>   The workspace root. Default: found upward from the current directory
   --json         Print JSON instead of text: the results, then the counts
-  package        A package name or a path, to lint that package only
+  package        A package name, or a path relative to the current directory
 
 Scope: from inside a package, that package; anywhere else, every package.
 Exit codes: 0 when there is no error, whatever the warnings; 1 when there is
-one, or a feature file could not be loaded; 2 for a usage error.
+one, or a claim file could not be loaded; 2 for a usage error.
 
 Example:
   $ krudo lint
     WARN  shopping-cart.i-can-add-a-product-to-my-shopping-cart
-          examples/cart/features/cart.feature.ts
+          examples/cart/krudo/CART-R.add-to-cart.ts
           outcome not set — is this fulfilled or constrained?
 
   1 warning, 0 errors`,

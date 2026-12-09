@@ -455,6 +455,7 @@ The namespace is resolved from:
   1. meta.namespace on the node itself
   2. The namespace prefix of the node's own code
   3. meta.namespace on the parent feature, domain or system
+  4. The namespace prefix of the code of the parent feature, domain or system
 
 Add a namespace to unlock automatic code assignment:
   export const Cart = feature('Shopping cart', { namespace: 'CART' })
@@ -465,7 +466,7 @@ Usage:
 Options:
   --root <dir>   The workspace root. Default: found upward from the current directory
   --json         Print JSON instead of text
-  package        A package name or a path, to assign that package only
+  package        A package name, or a path relative to the current directory
 
 Exit codes: 0, or 1 when any codes could not be assigned.`,
   main: async (args, cwd) => {

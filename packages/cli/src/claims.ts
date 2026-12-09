@@ -449,8 +449,10 @@ export const claims: Command = {
   help: `krudo claims: list the claims a workspace makes
 
 A claim is a requirement. Its name is a sentence a business person would say,
-grouped under a feature, optionally under a domain and system. krudo finds the
-*.feature.ts files and imports them; they are data until registered, so nothing runs.
+grouped under a feature, optionally under a domain and system. krudo reads
+claim files: every *.feature.ts file, and every other .ts file that imports
+system, domain, feature, or requirement from @krudo/core. They are data until
+registered, so nothing runs.
 
 Usage:
   krudo claims [--root <dir>] [--json] [package]
@@ -458,10 +460,10 @@ Usage:
 Options:
   --root <dir>   The workspace root. Default: found upward from the current directory
   --json         Print JSON instead of text
-  package        A package name or a path, to list that package only
+  package        A package name, or a path relative to the current directory
 
 Scope: from inside a package, that package; anywhere else, every package.
-Exit codes: 0, or 1 when a feature file could not be loaded.
+Exit codes: 0, or 1 when a claim file could not be loaded.
 
 Example:
   $ krudo claims --json
@@ -475,7 +477,7 @@ Example:
         "domain": null,
         "system": null,
         "export": "addToCart",
-        "file": "examples/cart/features/cart.feature.ts",
+        "file": "examples/cart/krudo/CART-R.add-to-cart.ts",
         "package": "@krudo/example-cart",
         "dir": "examples/cart",
         "givens": ["shopper", "cart"],

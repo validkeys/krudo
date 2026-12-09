@@ -68,7 +68,7 @@ It expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to point elsew
 The `krudo` command runs against this repo like it would against any other:
 
 ```sh
-pnpm krudo claims                 # the claims, read from the feature files
+pnpm krudo claims                 # the claims, read from the claim files
 pnpm krudo lint examples/cart     # check the claims for completeness
 pnpm krudo run examples/cart      # the example's tests, with evidence on
 pnpm krudo done examples/cart     # are the example's claims done?

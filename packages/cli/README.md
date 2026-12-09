@@ -55,7 +55,9 @@ those files import but runs nothing.
 
 ## krudo run
 
-`krudo run` requires a `krudo.config.ts` in each package it runs. The config maps executors to runners:
+`krudo run` requires a config in each package it runs. krudo looks for it in this order:
+`dist/krudo.config.js`, then `krudo.config.js`, then `krudo.config.ts`. The first found
+wins. The config maps executors to runners:
 
 ```ts
 export default defineConfig([
@@ -84,8 +86,9 @@ interrupted run (`Ctrl-C`) cleans them up too. A package runs one `krudo run` at
 exits with 1 and names the package. The lock is `.krudo/run.lock` in the package. When "another krudo
 run is active" appears and no `krudo run` is running, delete the lock file.
 
-Exit codes: the test command's exit code, 1 when no evidence was recorded or another `krudo run` is
-active in the package, or 2 when no claim matches the filter.
+Exit codes: 0 when the tests passed and evidence was recorded, 1 when a test failed, no evidence was
+recorded, or another `krudo run` is active in the package, 2 for a usage error or a selection nothing
+can run.
 
 ## What done means
 

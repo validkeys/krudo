@@ -150,7 +150,7 @@ Usage:
 Options:
   --root <dir>   The workspace root. Default: found upward from the current directory
   --json         Print JSON instead of text
-  package        A package name or a path, to judge that package only
+  package        A package name, or a path relative to the current directory
 
 Scope: from inside a package, that package; anywhere else, every package.
 Exit codes: 0 when done, 1 when not, 2 for a usage error.
