@@ -69,6 +69,18 @@ describe('dispatch', () => {
     expect(await run(['run', '--root', root, '--', 'node', '-e', record, '--', '--help'], root)).toBe(0)
     expect(stdout).toContain('(1 records)')
   })
+
+  it.fails("krudo help <command> shows that command's help, and refuses an unknown one", async () => {
+    // O3: `krudo help run` currently prints the main help instead of run's help.
+    const helpRun = await run(['help', 'run'], workspace)
+    expect(helpRun).toBe(0)
+    expect(stdout).toContain('krudo run:')
+    expect(stderr).toBe('')
+
+    const helpNope = await run(['help', 'nope'], workspace)
+    expect(helpNope).toBe(2)
+    expect(stderr).toContain('unknown command "nope"')
+  })
 })
 
 describe('the real binary', () => {

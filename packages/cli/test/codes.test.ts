@@ -436,3 +436,55 @@ describe('insertCode: AST-based source rewriting', () => {
     })
   )
 })
+
+// ---------------------------------------------------------------------------
+// D9: a node is coded in the file that declares it, not in one that re-exports it
+// ---------------------------------------------------------------------------
+
+describe('D9: krudo codes assigns into the declaring file, not a re-exporting one', () => {
+  it.effect.fails('a node is coded in the file that declares it, not in one that re-exports it', () =>
+    Effect.gen(function* () {
+      const dir = scratch()
+      // krudo/main.ts declares canDo; krudo/aaa.ts re-exports it and also declares Again.
+      // aaa.ts sorts before main.ts, so without D9's fix it would be attempted first and skipped.
+      const mainFile = write(
+        join(dir, 'krudo', 'main.ts'),
+        [
+          "import { feature, requirement } from '@krudo/core'",
+          '',
+          "export const F = feature('F', { namespace: 'SHOP' })",
+          '',
+          "export const canDo = requirement('I can do', F)",
+          ''
+        ].join('\n')
+      )
+      const aaaFile = write(
+        join(dir, 'krudo', 'aaa.ts'),
+        [
+          "import { feature, requirement } from '@krudo/core'",
+          "export { canDo } from './main.js'",
+          '',
+          "export const Again = requirement('I can again', feature('G', { namespace: 'SHOP' }))",
+          ''
+        ].join('\n')
+      )
+      const F = feature('F', { namespace: 'SHOP' })
+      const canDo = requirement('I can do', F)
+      const G = feature('G', { namespace: 'SHOP' })
+      const Again = requirement('I can again', G)
+      const loader = (file: string): Promise<unknown> =>
+        Promise.resolve(
+          basename(file) === 'main.ts' ? { F, canDo } : basename(file) === 'aaa.ts' ? { canDo, Again } : {}
+        )
+      const report = yield* assignCodes(dir, [aaaFile, mainFile], loader)
+      // canDo must be assigned in main.ts, not skipped because aaa.ts re-exports it.
+      const canDoResult = report.assigned.find((a) => a.exportName === 'canDo')
+      expect(canDoResult?.file, 'canDo must be assigned').toBeTruthy()
+      expect(canDoResult?.file, 'canDo must be in main.ts').toContain('main.ts')
+      expect(
+        report.skipped.filter((s) => s.exportName === 'canDo'),
+        'canDo must not be skipped'
+      ).toEqual([])
+    })
+  )
+})

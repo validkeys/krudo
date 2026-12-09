@@ -28,6 +28,9 @@ const LONG = 120_000
 
 const onPath = (command: string): boolean => spawnSync(command, ['--version'], { encoding: 'utf8' }).status === 0
 const runnerIt = onPath('pnpm') && existsSync(join(runners, '@krudo/vitest')) ? it : it.skip
+// runnerFails marks tests as known failures while the bug is present; same gating as runnerIt.
+const canRun = onPath('pnpm') && existsSync(join(runners, '@krudo/vitest'))
+const runnerFails = canRun ? it.fails : it.skip
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('VITEST')))
 
@@ -551,4 +554,504 @@ export const addToCart = requirement('I can add', Cart)
     expect(stderr).toContain("Unknown option '--nope'")
     expect(stderr).toContain('krudo run')
   })
+
+  // ---------------------------------------------------------------------------
+  // D1: a feature with no test for a runner does not fail the run
+  // ---------------------------------------------------------------------------
+
+  runnerFails(
+    'a feature with no test for a runner does not fail the run',
+    () => {
+      // Package: pricing feature has an Api executor; gallery feature has no executor at all.
+      // The config binds vitest to Api. Gallery should produce no register() call, not an empty one.
+      const p = join(scratch(), 'pkg')
+      write(
+        join(p, 'package.json'),
+        JSON.stringify({ name: basename(p), type: 'module', packageManager: PACKAGE_MANAGER }) + '\n'
+      )
+      symlinkSync(runners, join(p, 'node_modules'), 'dir')
+      write(
+        join(p, 'krudo', 'pricing.ts'),
+        `import { Context, Effect } from 'effect'
+import { executor, feature, meta, requirement } from '@krudo/core'
+export class Api extends Context.Service<Api, { readonly base: number }>()('api') {}
+export const Pricing = feature('Pricing', { namespace: 'SHOP', code: 'SHOP-F.pricing' })
+export const canSeePrice = requirement('I can see the price', Pricing).pipe(
+  meta({ code: 'SHOP-R.i-can-see-the-price', outcome: 'fulfilled' }),
+  executor(Api, { act: Effect.map(Api, (h) => h.base + 1), observe: (n) => Effect.sync(() => { if (n !== 2) throw new Error('expected 2') }) })
+)
+`
+      )
+      write(
+        join(p, 'krudo', 'gallery.ts'),
+        `import { feature, requirement } from '@krudo/core'
+export const Gallery = feature('Gallery', { namespace: 'SHOP', code: 'SHOP-F.gallery' })
+export const canSeeImage = requirement('I can see the image', Gallery)
+`
+      )
+      write(
+        join(p, 'krudo.config.ts'),
+        `import { Layer } from 'effect'
+import { defineConfig } from '@krudo/core'
+import { Api } from './krudo/pricing.js'
+export default defineConfig([{ runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) }])
+`
+      )
+      const result = krudo(['run', '--root', p], p)
+      expect(result.status, shown(result)).toBe(0)
+      expect(passed(p), shown(result)).toEqual(['pricing.i-can-see-the-price', 'pricing.i-can-see-the-price'])
+    },
+    LONG
+  )
+
+  runnerFails(
+    'a package with an api feature and a browser feature runs green',
+    () => {
+      // Both the vitest (Api) and playwright (Web) runners are bound.
+      // canSeeImage has a Web executor — it should run only under playwright.
+      const p = join(scratch(), 'pkg')
+      write(
+        join(p, 'package.json'),
+        JSON.stringify({ name: basename(p), type: 'module', packageManager: PACKAGE_MANAGER }) + '\n'
+      )
+      symlinkSync(runners, join(p, 'node_modules'), 'dir')
+      write(
+        join(p, 'krudo', 'pricing.ts'),
+        `import { Context, Effect } from 'effect'
+import { executor, feature, meta, requirement } from '@krudo/core'
+export class Api extends Context.Service<Api, { readonly base: number }>()('api') {}
+export const Pricing = feature('Pricing', { namespace: 'SHOP', code: 'SHOP-F.pricing' })
+export const canSeePrice = requirement('I can see the price', Pricing).pipe(
+  meta({ code: 'SHOP-R.i-can-see-the-price', outcome: 'fulfilled' }),
+  executor(Api, { act: Effect.map(Api, (h) => h.base + 1), observe: (n) => Effect.sync(() => { if (n !== 2) throw new Error('expected 2') }) })
+)
+`
+      )
+      write(
+        join(p, 'krudo', 'gallery.ts'),
+        `import { Context, Effect } from 'effect'
+import { executor, feature, meta, requirement } from '@krudo/core'
+export class Web extends Context.Service<Web, { readonly base: number }>()('web') {}
+export const Gallery = feature('Gallery', { namespace: 'SHOP', code: 'SHOP-F.gallery' })
+export const canSeeImage = requirement('I can see the image', Gallery).pipe(
+  meta({ code: 'SHOP-R.i-can-see-the-image', outcome: 'fulfilled' }),
+  executor(Web, { act: Effect.map(Web, (h) => h.base + 1), observe: (n) => Effect.sync(() => { if (n !== 2) throw new Error('expected 2') }) })
+)
+`
+      )
+      write(
+        join(p, 'krudo.config.ts'),
+        `import { Layer } from 'effect'
+import { defineConfig } from '@krudo/core'
+import { Api } from './krudo/pricing.js'
+import { Web } from './krudo/gallery.js'
+export default defineConfig([
+  { runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) },
+  { runner: 'playwright', tags: [Web], executors: Layer.succeed(Web, { base: 1 }) }
+])
+`
+      )
+      const result = krudo(['run', '--root', p], p)
+      expect(result.status, shown(result)).toBe(0)
+      expect(records(p), shown(result)).toHaveLength(4)
+    },
+    LONG
+  )
+
+  // ---------------------------------------------------------------------------
+  // D2: shims give each requirement a name of its own
+  // ---------------------------------------------------------------------------
+
+  runnerFails(
+    'two claim files that use one export name both run',
+    () => {
+      // Both krudo/add.ts and krudo/remove.ts export their requirement as `claim`.
+      // The shim must give each a unique import name so there is no redeclaration.
+      const p = join(scratch(), 'pkg')
+      write(
+        join(p, 'package.json'),
+        JSON.stringify({ name: basename(p), type: 'module', packageManager: PACKAGE_MANAGER }) + '\n'
+      )
+      symlinkSync(runners, join(p, 'node_modules'), 'dir')
+      write(
+        join(p, 'krudo', 'api.ts'),
+        `import { Context } from 'effect'
+export class Api extends Context.Service<Api, { readonly base: number }>()('api') {}
+`
+      )
+      write(
+        join(p, 'krudo', 'add.ts'),
+        `import { Context, Effect } from 'effect'
+import { executor, feature, meta, requirement } from '@krudo/core'
+import { Api } from './api.js'
+export const Add = feature('Add', { namespace: 'SHOP', code: 'SHOP-F.add' })
+export const claim = requirement('I can add', Add).pipe(
+  meta({ code: 'SHOP-R.i-can-add', outcome: 'fulfilled' }),
+  executor(Api, { act: Effect.map(Api, (h) => h.base + 1), observe: (n) => Effect.sync(() => { if (n !== 2) throw new Error('expected 2') }) })
+)
+`
+      )
+      write(
+        join(p, 'krudo', 'remove.ts'),
+        `import { Context, Effect } from 'effect'
+import { executor, feature, meta, requirement } from '@krudo/core'
+import { Api } from './api.js'
+export const Remove = feature('Remove', { namespace: 'SHOP', code: 'SHOP-F.remove' })
+export const claim = requirement('I can remove', Remove).pipe(
+  meta({ code: 'SHOP-R.i-can-remove', outcome: 'fulfilled' }),
+  executor(Api, { act: Effect.map(Api, (h) => h.base + 1), observe: (n) => Effect.sync(() => { if (n !== 2) throw new Error('expected 2') }) })
+)
+`
+      )
+      write(
+        join(p, 'krudo.config.ts'),
+        `import { Layer } from 'effect'
+import { defineConfig } from '@krudo/core'
+import { Api } from './krudo/api.js'
+export default defineConfig([{ runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) }])
+`
+      )
+      const result = krudo(['run', '--root', p], p)
+      expect(result.status, shown(result)).toBe(0)
+      const ids = records(p)
+        .map((r) => r.id)
+        .sort()
+      expect(ids, shown(result)).toEqual([
+        'add.i-can-add',
+        'add.i-can-add',
+        'remove.i-can-remove',
+        'remove.i-can-remove'
+      ])
+    },
+    LONG
+  )
+
+  // Three separate runnerFails calls so each counts as one test invocation.
+  for (const reservedName of ['config', 'register', 'binding'] as const) {
+    runnerFails(
+      `a requirement named as one of the shim's own words still runs (${reservedName})`,
+      () => {
+        const p = join(scratch(), 'pkg')
+        write(
+          join(p, 'package.json'),
+          JSON.stringify({ name: basename(p), type: 'module', packageManager: PACKAGE_MANAGER }) + '\n'
+        )
+        symlinkSync(runners, join(p, 'node_modules'), 'dir')
+        write(
+          join(p, 'krudo', 'claims.ts'),
+          `import { Context, Effect } from 'effect'
+import { executor, feature, meta, requirement } from '@krudo/core'
+export class Api extends Context.Service<Api, { readonly base: number }>()('api') {}
+export const F = feature('F', { namespace: 'SHOP', code: 'SHOP-F.f' })
+export const ${reservedName} = requirement('I can run', F).pipe(
+  meta({ code: 'SHOP-R.i-can-run', outcome: 'fulfilled' }),
+  executor(Api, { act: Effect.map(Api, (h) => h.base + 1), observe: (n) => Effect.sync(() => { if (n !== 2) throw new Error('expected 2') }) })
+)
+`
+        )
+        write(
+          join(p, 'krudo.config.ts'),
+          `import { Layer } from 'effect'
+import { defineConfig } from '@krudo/core'
+import { Api } from './krudo/claims.js'
+export default defineConfig([{ runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) }])
+`
+        )
+        const result = krudo(['run', '--root', p], p)
+        expect(result.status, shown(result)).toBe(0)
+        expect(records(p), shown(result)).toHaveLength(2)
+      },
+      LONG
+    )
+  }
+
+  // ---------------------------------------------------------------------------
+  // D3: a run that runs nothing refuses with exit 2 and leaves the evidence alone
+  // ---------------------------------------------------------------------------
+
+  runnerFails(
+    'a runner no selected claim is bound to leaves the evidence alone',
+    () => {
+      const p = pkg(join(scratch(), 'pkg'), { config: true })
+      // Write evidence from a previous run so we can confirm it is not replaced.
+      write(
+        join(p, 'krudo', 'evidence', 'latest.json'),
+        JSON.stringify({
+          at: '',
+          root: p,
+          records: [{ id: 'search.i-can-search', boundary: 'api', vacuous: false, status: 'passed' }],
+          known: {}
+        })
+      )
+      // The config binds vitest only; asking for playwright should exit 2 and leave evidence untouched.
+      const result = krudo(['run', '--root', p, '--runner', 'playwright'], p)
+      expect(result.status, shown(result)).toBe(2)
+      expect(result.stderr, shown(result)).toContain('nothing to run under playwright')
+      expect(
+        records(p).map((r) => r.id),
+        shown(result)
+      ).toEqual(['search.i-can-search'])
+    },
+    LONG
+  )
+
+  runnerFails(
+    'a file filter on a package without a config leaves the evidence alone',
+    () => {
+      const w = workspaceAt(scratch())
+      const x = pkg(join(w, 'packages', 'x'), { config: true })
+      // Package y has a claim but no config.
+      const yDir = join(w, 'packages', 'y')
+      write(
+        join(yDir, 'package.json'),
+        JSON.stringify({ name: 'y', type: 'module', packageManager: PACKAGE_MANAGER }) + '\n'
+      )
+      symlinkSync(runners, join(yDir, 'node_modules'), 'dir')
+      write(
+        join(yDir, 'krudo', 'claims.feature.ts'),
+        `import { feature, requirement } from '@krudo/core'
+export const F = feature('F')
+export const canDo = requirement('I can do', F)
+`
+      )
+      // Write evidence from a previous run in the workspace root.
+      write(
+        join(w, 'krudo', 'evidence', 'latest.json'),
+        JSON.stringify({
+          at: '',
+          root: w,
+          records: [{ id: 'search.i-can-search', boundary: 'api', vacuous: false, status: 'passed' }],
+          known: {}
+        })
+      )
+      const result = krudo(['run', '--root', w, '--file', join('packages', 'y', 'krudo', 'claims.feature.ts')], w)
+      expect(result.status, shown(result)).toBe(2)
+      expect(result.stderr, shown(result)).toContain('nothing to run')
+      expect(
+        records(w).map((r) => r.id),
+        shown(result)
+      ).toEqual(['search.i-can-search'])
+      void x // used above
+    },
+    LONG
+  )
+
+  runnerFails(
+    'a package the filter leaves out is not reported as skipped',
+    () => {
+      const w = workspaceAt(scratch())
+      const x = pkg(join(w, 'packages', 'x'), { config: true })
+      // Package y has a claim and no config.
+      const yDir = join(w, 'packages', 'y')
+      write(
+        join(yDir, 'package.json'),
+        JSON.stringify({ name: 'y', type: 'module', packageManager: PACKAGE_MANAGER }) + '\n'
+      )
+      symlinkSync(runners, join(yDir, 'node_modules'), 'dir')
+      write(
+        join(yDir, 'krudo', 'claims.feature.ts'),
+        `import { feature, requirement } from '@krudo/core'
+export const F = feature('F')
+export const canDo = requirement('I can do', F)
+`
+      )
+      // Run with a file filter that only touches x.
+      const result = krudo(['run', '--root', w, '--file', join('packages', 'x', 'krudo', CLAIMS)], w)
+      expect(result.status, shown(result)).toBe(0)
+      expect(result.stderr, shown(result)).not.toContain('no krudo.config.ts, skipped')
+      expect(passed(w), shown(result)).toEqual(SEARCH)
+      void x // ensure x is set up
+    },
+    LONG
+  )
+
+  // ---------------------------------------------------------------------------
+  // D4: a claims file that cannot be loaded fails the run before anything runs
+  // ---------------------------------------------------------------------------
+
+  runnerFails(
+    'a claims file that cannot be loaded fails the run before anything runs',
+    () => {
+      const p = pkg(join(scratch(), 'pkg'), { config: true })
+      // Write a broken claims file that imports from @krudo/core so it is picked up.
+      write(
+        join(p, 'krudo', 'broken.ts'),
+        `import { requirement } from '@krudo/core'
+THIS IS NOT VALID SYNTAX !!!
+`
+      )
+      // Write the evidence of a previous run so we can confirm it is not touched.
+      write(
+        join(p, 'krudo', 'evidence', 'latest.json'),
+        JSON.stringify({
+          at: '',
+          root: p,
+          records: [{ id: 'search.i-can-search', boundary: 'api', vacuous: false, status: 'passed' }],
+          known: {}
+        })
+      )
+      const result = krudo(['run', '--root', p], p)
+      expect(result.status, shown(result)).toBe(1)
+      expect(result.stderr, shown(result)).toContain('could not load krudo/broken.ts')
+      expect(result.stdout, shown(result)).not.toContain('krudo: running')
+      expect(
+        records(p).map((r) => r.id),
+        shown(result)
+      ).toEqual(['search.i-can-search'])
+      expect(existsSync(join(p, '.krudo')), shown(result)).toBe(false)
+    },
+    LONG
+  )
+
+  // ---------------------------------------------------------------------------
+  // D5: dist/krudo.config.js is accepted and the shim imports it
+  // ---------------------------------------------------------------------------
+
+  runnerFails(
+    'a package with only dist/krudo.config.js runs like a clean package',
+    () => {
+      const p = join(scratch(), 'pkg')
+      write(
+        join(p, 'package.json'),
+        JSON.stringify({ name: basename(p), type: 'module', packageManager: PACKAGE_MANAGER }) + '\n'
+      )
+      symlinkSync(runners, join(p, 'node_modules'), 'dir')
+      write(join(p, 'krudo', CLAIMS), claimSource({}))
+      write(
+        join(p, 'dist', 'krudo.config.js'),
+        `import { Layer } from 'effect'
+import { defineConfig } from '@krudo/core'
+import { Handle } from '../krudo/claims.feature.js'
+export default defineConfig([{ runner: 'vitest', tags: [Handle], executors: Layer.succeed(Handle, { base: 1 }) }])
+`
+      )
+      // No krudo.config.ts or krudo.config.js at the root — only dist/krudo.config.js.
+      const result = krudo(['run', '--root', p], p)
+      expect(result.status, shown(result)).toBe(0)
+      expect(passed(p), shown(result)).toEqual(SEARCH)
+    },
+    LONG
+  )
+
+  // ---------------------------------------------------------------------------
+  // D6: an interrupted run leaves no run folder behind
+  // ---------------------------------------------------------------------------
+
+  runnerFails(
+    'an interrupted run leaves no run folder behind',
+    async () => {
+      const p = pkg(join(scratch(), 'pkg'), { config: true, slow: true })
+      const shims = join(p, '.krudo')
+      const evidenceDir = join(p, 'krudo', 'evidence')
+      const child = spawn(process.execPath, [bin, 'run', '--root', p], {
+        cwd: p,
+        env,
+        detached: true,
+        stdio: 'ignore'
+      })
+      // Wait for the lock file: by this point openRun has already created the evidence folder.
+      await until(() => existsSync(join(shims, 'run.lock')))
+      // Send SIGINT to the krudo process only, not the whole process group.
+      child.kill('SIGINT')
+      await new Promise((resolve) => child.once('exit', resolve))
+      // No .krudo folder and no run-* folder in evidence.
+      expect(existsSync(shims), 'shims left').toBe(false)
+      const runFolders = existsSync(evidenceDir) ? readdirSync(evidenceDir).filter((e) => e.startsWith('run-')) : []
+      expect(runFolders, 'run folders left').toEqual([])
+    },
+    LONG
+  )
+
+  // ---------------------------------------------------------------------------
+  // D7: the lock message names the lock file
+  // ---------------------------------------------------------------------------
+
+  runnerFails(
+    'a lock held by a process that is not krudo is refused, and the message names the lock',
+    async () => {
+      const p = pkg(join(scratch(), 'pkg'), { config: true })
+      // Start a live process whose number we write into the lock.
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+        stdio: 'ignore'
+      })
+      const exited = new Promise((resolve) => child.once('exit', resolve))
+      try {
+        // Ensure the process is alive before writing the lock.
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        write(join(p, '.krudo', 'run.lock'), String(child.pid!))
+        const result = krudo(['run', '--root', p], p)
+        expect(result.status, shown(result)).toBe(1)
+        expect(result.stderr, shown(result)).toContain('another krudo run is active')
+        expect(result.stderr, shown(result)).toContain('.krudo/run.lock')
+      } finally {
+        child.kill()
+        await exited
+      }
+    },
+    LONG
+  )
+
+  // ---------------------------------------------------------------------------
+  // D8: a code typed without its namespace is answered with the code it meant
+  // ---------------------------------------------------------------------------
+
+  runnerFails(
+    'a code typed without its namespace is answered with the code it meant',
+    () => {
+      const p = pkg(join(scratch(), 'pkg'), { config: true })
+      // Write the evidence of a last run so we can confirm it is not touched.
+      write(
+        join(p, 'krudo', 'evidence', 'latest.json'),
+        JSON.stringify({
+          at: '',
+          root: p,
+          records: [{ id: 'search.i-can-search', boundary: 'api', vacuous: false, status: 'passed' }],
+          known: {}
+        })
+      )
+      // 'i-can-search' has no namespace prefix, so it is classified as a package, not a code.
+      const result = krudo(['run', '--root', p, 'i-can-search'], p)
+      expect(result.status, shown(result)).toBe(2)
+      expect(result.stderr, shown(result)).toContain("did you mean 'SHOP-R.i-can-search'")
+      expect(
+        records(p).map((r) => r.id),
+        shown(result)
+      ).toEqual(['search.i-can-search'])
+    },
+    LONG
+  )
+
+  // ---------------------------------------------------------------------------
+  // O1: with --json, stdout is the evidence and nothing else
+  // ---------------------------------------------------------------------------
+
+  runnerFails(
+    'with --json, stdout is the evidence and nothing else',
+    () => {
+      const p = pkg(join(scratch(), 'pkg'), { config: true })
+      const result = krudo(['run', '--root', p, '--json'], p)
+      expect(result.status, shown(result)).toBe(0)
+      let parsed: { records: ReadonlyArray<unknown> } | undefined
+      expect(() => {
+        parsed = JSON.parse(result.stdout) as { records: ReadonlyArray<unknown> }
+      }, 'stdout must be valid JSON').not.toThrow()
+      expect(parsed?.records, shown(result)).toHaveLength(2)
+      expect(result.stdout, shown(result)).not.toContain('krudo: running')
+      expect(result.stderr, shown(result)).toContain('krudo: running')
+    },
+    LONG
+  )
+
+  runnerFails(
+    'with --json, the output of a command after -- goes to stderr',
+    () => {
+      const p = pkg(join(scratch(), 'pkg'), { config: true })
+      const result = krudo(['run', '--root', p, '--json', '--', 'node', '-e', "console.log('from the command')"], p)
+      expect(result.status, shown(result)).toBe(0)
+      // stdout must be one JSON document and nothing more.
+      expect(() => JSON.parse(result.stdout), 'stdout must be valid JSON').not.toThrow()
+      expect(result.stderr, shown(result)).toContain('from the command')
+    },
+    LONG
+  )
 })
