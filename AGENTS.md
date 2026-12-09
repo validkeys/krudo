@@ -4,6 +4,14 @@ Agent and contributor guidelines for the krudo monorepo.
 
 ---
 
+## Communication Style
+
+- Write concisely in plain English. Avoid jargon, filler phrases, and unnecessary explanation.
+- After completing work, give a clear bullet point list of what was delivered in terms of business value — not a list of files changed or commands run.
+- If there are follow-up items, open decisions, or open questions after completing work, ask the user: "There are some open questions — should I interview you one at a time to work through them?" If the user agrees, use the `interview-me` skill to conduct the interview.
+
+---
+
 ## Project Overview
 
 **krudo** is a testing library for the agentic era, written in [Effect](https://effect.website). A **requirement** names a business claim and declares its **givens**, under a **feature**, and optionally a **domain** and a **system**. **Executors** are piped onto it; each says how to drive the requirement through one boundary (`act`) and how to check the result (`observe`).
