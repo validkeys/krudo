@@ -94,9 +94,10 @@ export const format = (verdict: Verdict): string => {
     verdict.evidenceAt === undefined ? 'no evidence yet: run "krudo run" first' : `evidence from ${verdict.evidenceAt}`
   ]
   for (const { claim, registrations, notRun } of verdict.claims) {
-    lines.push('', `${claim.feature}  ${claim.name}`)
-    if (claim.domain !== undefined) lines[lines.length - 2] = `${claim.domain} › ${lines[lines.length - 2]}`
-    if (claim.system !== undefined) lines[lines.length - 2] = `${claim.system} › ${lines[lines.length - 2]}`
+    // Build the claim line: "System › Domain  Feature  Claim"
+    const prefix = [claim.system, claim.domain].filter((s): s is string => s !== undefined).join(' › ')
+    const claimLine = `${prefix ? prefix + '  ' : ''}${claim.feature}  ${claim.name}`
+    lines.push('', claimLine)
     const results = [
       ...registrations.map((r) => `${r.boundary} ${r.status === 'passed' ? 'ok' : r.status.toUpperCase()}`),
       ...notRun.map((boundary) => `${boundary} not run`)

@@ -153,10 +153,8 @@ it.effect('JSON flattens each claim next to its registrations', () =>
   })
 )
 
-it.effect.fails('text names the system and the domain on the line of the claim', () =>
+it.effect('text names the system and the domain on the line of the claim', () =>
   Effect.sync(() => {
-    // O5: format puts "system › domain" on lines[lines.length - 2], which is the blank line
-    // above the claim, instead of on the claim's own line.
     const a: ReturnType<typeof claim> = {
       ...claim('a'),
       domain: 'Wing',
