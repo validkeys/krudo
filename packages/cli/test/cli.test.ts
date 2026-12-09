@@ -70,8 +70,7 @@ describe('dispatch', () => {
     expect(stdout).toContain('(1 records)')
   })
 
-  it.fails("krudo help <command> shows that command's help, and refuses an unknown one", async () => {
-    // O3: `krudo help run` currently prints the main help instead of run's help.
+  it("krudo help <command> shows that command's help, and refuses an unknown one", async () => {
     const helpRun = await run(['help', 'run'], workspace)
     expect(helpRun).toBe(0)
     expect(stdout).toContain('krudo run:')

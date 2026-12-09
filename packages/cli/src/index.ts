@@ -27,8 +27,23 @@ Exit codes: 0 when all is well, 1 when something needs attention, 2 for a usage 
 /** The CLI's entry: routes to a command and resolves to the process exit code. */
 export const main = async (argv: ReadonlyArray<string>, cwd: string = process.cwd()): Promise<number> => {
   const [name, ...rest] = argv
-  if (name === undefined || name === 'help' || name === '--help' || name === '-h') {
+  if (name === undefined || name === '--help' || name === '-h') {
     out(mainHelp)
+    return 0
+  }
+  if (name === 'help') {
+    // `krudo help` with no argument: main help.
+    if (rest.length === 0) {
+      out(mainHelp)
+      return 0
+    }
+    // `krudo help <command>`: show that command's help.
+    const target = commands.find((c) => c.name === rest[0])
+    if (target === undefined) {
+      err(`krudo: unknown command "${rest[0]}"\n\n${mainHelp}`)
+      return 2
+    }
+    out(target.help)
     return 0
   }
   const command = commands.find((c) => c.name === name)
