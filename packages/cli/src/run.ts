@@ -613,6 +613,14 @@ Example:
       // Build a claim index so shim generation knows which exports to include.
       const claimIndex = await runEffect(index(workspace))
 
+      // A claims file that cannot be loaded is an error: the run would silently
+      // skip those claims. Report each one as "krudo claims" does, then exit 1
+      // before writing anything — no evidence folder, no shims, latest.json as it was.
+      if (claimIndex.errors.length > 0) {
+        for (const error of claimIndex.errors) err(`krudo: could not load ${error.file}: ${error.message}`)
+        return 1
+      }
+
       // Resolve the filter before anything is written, so a filter that matches
       // nothing creates no evidence and no shims. A code matches a claim whose
       // code, featureCode, or id equals it. A file matches a claim whose file

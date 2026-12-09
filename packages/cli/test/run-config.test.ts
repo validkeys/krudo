@@ -869,7 +869,7 @@ export const canDo = requirement('I can do', F)
   // D4: a claims file that cannot be loaded fails the run before anything runs
   // ---------------------------------------------------------------------------
 
-  runnerFails(
+  runnerIt(
     'a claims file that cannot be loaded fails the run before anything runs',
     () => {
       const p = pkg(join(scratch(), 'pkg'), { config: true })
