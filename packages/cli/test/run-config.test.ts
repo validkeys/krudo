@@ -662,7 +662,7 @@ export default defineConfig([
   // D2: shims give each requirement a name of its own
   // ---------------------------------------------------------------------------
 
-  runnerFails(
+  runnerIt(
     'two claim files that use one export name both run',
     () => {
       // Both krudo/add.ts and krudo/remove.ts export their requirement as `claim`.
@@ -726,9 +726,9 @@ export default defineConfig([{ runner: 'vitest', tags: [Api], executors: Layer.s
     LONG
   )
 
-  // Three separate runnerFails calls so each counts as one test invocation.
+  // Three separate runnerIt calls so each tests one reserved name independently.
   for (const reservedName of ['config', 'register', 'binding'] as const) {
-    runnerFails(
+    runnerIt(
       `a requirement named as one of the shim's own words still runs (${reservedName})`,
       () => {
         const p = join(scratch(), 'pkg')

@@ -210,20 +210,30 @@ const generateShims = (
   // This ensures two packages with the same feature name each run under their own group,
   // and a claim whose feature is not exported from the barrel still gets a group.
   type FeatureGroup = {
-    // Export name of the first requirement in the group — used to get the feature via .parent.
-    readonly firstExport: string
-    readonly requirementExports: Array<string>
+    // Alias of the first requirement in the group — used to get the feature via .parent.
+    readonly firstAlias: string
+    readonly requirementAliases: Array<string>
     // Tag keys of the executors across all requirements in this group.
     readonly executorKeys: ReadonlySet<string>
   }
+
+  // Assign each claim a unique import alias that cannot collide with another claim's
+  // export name or with the names the shim declares itself (`config`, `register`, `binding`).
+  // The alias is shared between bindings: the index is stable across the full claim list.
+  const aliasOf = new Map<string, string>()
+  for (let i = 0; i < claims.length; i++) {
+    aliasOf.set(claims[i]!.file + '\0' + claims[i]!.export, `_r${i}`)
+  }
+  const alias = (c: (typeof claims)[number]): string => aliasOf.get(c.file + '\0' + c.export)!
+
   const byFeature = new Map<string, FeatureGroup>()
   for (const claim of claims) {
     const key = featureGroupKey(claim.dir, featureDotPath(claim.id))
     if (!byFeature.has(key)) {
-      byFeature.set(key, { firstExport: claim.export, requirementExports: [], executorKeys: new Set() })
+      byFeature.set(key, { firstAlias: alias(claim), requirementAliases: [], executorKeys: new Set() })
     }
     const group = byFeature.get(key)!
-    group.requirementExports.push(claim.export)
+    group.requirementAliases.push(alias(claim))
     // Accumulate the executor keys so we can skip groups that have none for a binding.
     for (const key of claim.executors) (group.executorKeys as Set<string>).add(key)
   }
@@ -256,14 +266,14 @@ const generateShims = (
     const tagKeys = binding.tags.map((t) => JSON.stringify(t.key))
     const tagSet = `new Set([${tagKeys.join(', ')}])`
 
-    // One import line per distinct claim file; specifier is relative to the shim folder
-    // with .ts replaced by .js, as the Node ESM convention requires.
+    // One import line per distinct claim file; each export is renamed to its unique alias
+    // so two files that export the same name do not cause a redeclaration in the shim.
     const importLines = [...new Set(runnableClaims.map((c) => c.file))]
       .map((file) => {
         const absFile = join(claimIndex.root, file)
         const spec = relativeTo(shimDir, absFile).replace(/\.ts$/, '.js')
-        const exports = runnableClaims.filter((c) => c.file === file).map((c) => c.export)
-        return `import { ${exports.join(', ')} } from '${spec}'`
+        const specifiers = runnableClaims.filter((c) => c.file === file).map((c) => `${c.export} as ${alias(c)}`)
+        return `import { ${specifiers.join(', ')} } from '${spec}'`
       })
       .join('\n')
 
@@ -271,7 +281,7 @@ const generateShims = (
     const registerCalls = runnableGroups
       .map(
         ([, g]) =>
-          `  if (binding) register(${g.firstExport}.parent, [${g.requirementExports.join(', ')}], { executors: binding.executors, tags: ${tagSet} })`
+          `  if (binding) register(${g.firstAlias}.parent, [${g.requirementAliases.join(', ')}], { executors: binding.executors, tags: ${tagSet} })`
       )
       .join('\n')
 
