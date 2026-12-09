@@ -223,6 +223,30 @@ describe('krudo run and krudo codes through the real binary', () => {
   )
 
   runnerIt(
+    '--file given together with a code is a usage error',
+    () => {
+      const p = pkg(join(scratch(), 'pkg'), { config: true })
+      write(
+        join(p, 'krudo', 'evidence', 'latest.json'),
+        JSON.stringify({
+          at: '',
+          root: p,
+          records: [{ id: 'search.i-can-search', boundary: 'api', vacuous: false, status: 'passed' }],
+          known: {}
+        })
+      )
+      const result = krudo(['run', '--root', p, 'SHOP-R.i-can-search', '--file', `krudo/${CLAIMS}`], p)
+      expect(result.status, shown(result)).toBe(2)
+      expect(result.stderr, shown(result)).toContain('krudo: give --file or a code, not both')
+      expect(
+        records(p).map((record) => record.id),
+        shown(result)
+      ).toEqual(['search.i-can-search'])
+    },
+    LONG
+  )
+
+  runnerIt(
     'M3: an interrupted run leaves no shims behind',
     async () => {
       const p = pkg(join(scratch(), 'pkg'), { config: true, slow: true })

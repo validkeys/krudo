@@ -67,7 +67,7 @@ export default defineConfig([
 Filters narrow which claims run:
 
 - A code (`CART-R.add-to-cart`) runs the requirements of that claim or feature.
-- `--file=<path>` runs the requirements declared in that file.
+- `--file=<path>` runs the requirements declared in that file. It is not given together with a code.
 - `--runner vitest|playwright` restricts to one runner.
 
 A filter that matches nothing prints `krudo: no claim matches '<filter>'` and exits 2 without touching

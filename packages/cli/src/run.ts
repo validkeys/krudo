@@ -469,7 +469,7 @@ Usage:
 Options:
   --root <dir>              The workspace root. Default: found upward from the current directory
   --json                    Print the evidence as JSON instead of a summary
-  --file=<path>             Filter to the requirements declared in this file (needs krudo.config.ts)
+  --file=<path>             Filter to the requirements declared in this file (needs krudo.config.ts; not together with a <code>)
   --runner vitest|playwright  Restrict to one runner (requires krudo.config.ts)
   <code>                    A claim or feature code to run, e.g. CART-R.add-to-cart (requires krudo.config.ts)
   package                   A package name or a path, to run that package only
@@ -527,6 +527,10 @@ Example:
         pkgTarget = pos
       }
     }
+    // Each filter is checked on its own from here on, so the two together are refused first.
+    if (fileFlag !== undefined && codeFilter !== undefined) {
+      throw new UsageError({ message: 'give --file or a code, not both' })
+    }
 
     const workspace = await runEffect(resolveWorkspace({ start: cwd, root, target: pkgTarget }))
 
@@ -569,8 +573,7 @@ Example:
       const claimIndex = await runEffect(index(workspace))
 
       // Resolve the filter before anything is written, so a filter that matches
-      // nothing creates no evidence and no shims. When --file and a <code>
-      // positional are both given, --file wins. A code matches a claim whose
+      // nothing creates no evidence and no shims. A code matches a claim whose
       // code, featureCode, or id equals it. A file matches a claim whose file
       // equals the path resolved against the working directory and made relative
       // to the root, or ends with the path as given.
