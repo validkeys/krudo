@@ -18,7 +18,7 @@ krudo/
 │   ├── core/        # @krudo/core — system, domain, feature, requirement, given, executor, plan
 │   ├── vitest/      # @krudo/vitest — registers requirements as vitest tests
 │   ├── playwright/  # @krudo/playwright — registers requirements as Playwright tests
-│   └── cli/         # @krudo/cli — krudo claims, krudo lint, krudo run, krudo done
+│   └── cli/         # @krudo/cli — krudo claims, krudo codes, krudo lint, krudo run, krudo done
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
 └── scripts/         # Dev tooling
@@ -46,8 +46,8 @@ krudo/
 
 - `packages/core` has no runner dependencies. It reads the filesystem in one place only, `contextFromFile`, to load a node's context file. It is the only source of `system`, `domain`, `feature`, `requirement`, `given`, `executor`, and `plan` types.
 - `packages/vitest` and `packages/playwright` depend on `@krudo/core` only. Runner-specific wiring stays in these packages.
-- `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `lint`, `run`, `done`).
-- The `examples/cart` application must not depend on any krudo package directly — it consumes krudo through the testing layer under `examples/cart/testing/` and `examples/cart/features/`.
+- `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `codes`, `lint`, `run`, `done`).
+- The `examples/cart` application must not depend on any krudo package directly — it consumes krudo through the testing layer under `examples/cart/krudo/`.
 
 ---
 
@@ -59,12 +59,12 @@ krudo/
 - **Minimal changes:** The smallest change that solves the problem, touching only what the request needs.
 - **Commits:** Conventional commits — `feat:`, `fix:`, `test:`, `refactor:`, `chore:`, `docs:`.
 - **Layout (CONTRIBUTING.md):**
-  - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `context.ts`, `plan.ts`, `slug.ts`; `index.ts` is the public surface.
+  - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `context.ts`, `plan.ts`, `slug.ts`, `config.ts`; `index.ts` is the public surface.
   - `packages/vitest`, `packages/playwright` — one `register` each.
   - `packages/cli/src` — one file per command; results to stdout, diagnostics to stderr.
   - `examples/cart/src` — application code (no krudo dependency).
-  - `examples/cart/testing` — executors, factories, layer graphs.
-  - `examples/cart/features` — claims and registrations.
+  - `examples/cart/krudo` — claims (one file per requirement), executors, `env.ts`, and `index.ts`.
+  - `examples/cart/krudo.config.ts` — binds executors to runners.
 
 ---
 
@@ -91,7 +91,8 @@ Postgres is expected on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to override.
 The `krudo` CLI can be run against this repo:
 
 ```bash
-pnpm krudo claims                # list all claims, read from the feature files
+pnpm krudo claims                # list all claims, read from the claim files
+pnpm krudo codes examples/cart   # assign codes to requirements and features
 pnpm krudo lint examples/cart     # check the claims for completeness
 pnpm krudo run examples/cart     # run the example's tests
 pnpm krudo done examples/cart    # check which claims are satisfied
