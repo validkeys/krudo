@@ -8,7 +8,7 @@ import { register } from '@krudo/playwright'
 register(addToCart.pipe(executor(Web, { act, observe })), { executors: webLayer })
 ```
 
-It takes the same options as [`@krudo/vitest`](../vitest/README.md): `executors`, and `vacuity` on by default.
+It takes the same options as [`@krudo/vitest`](../vitest/README.md): `executors`, and `vacuity` on by default. It records evidence the same way too, when `KRUDO_EVIDENCE` names a directory.
 
 Playwright's fixtures are provided as services, so an executor's layer can yield them:
 

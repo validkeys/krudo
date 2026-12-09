@@ -20,6 +20,7 @@
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test"
   },
   "devDependencies": {
+    "@krudo/cli": "workspace:*",
     "oxlint": "^1.94.0",
     "prettier": "^3.1.1"
   }

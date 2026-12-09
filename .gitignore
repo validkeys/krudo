@@ -10,6 +10,7 @@ coverage/
 test-results/
 playwright-report/
 .playwright-mcp/
+krudo/evidence/
 
 # Environment variables
 .env

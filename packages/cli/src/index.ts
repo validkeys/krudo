@@ -1,0 +1,57 @@
+import { type Command, CliError, err, messageOf, out, splitAt, UsageError } from './command.js'
+import { claims } from './claims.js'
+import { done } from './done.js'
+import { run } from './run.js'
+
+/** Every command, in the order the main help lists them. */
+export const commands: ReadonlyArray<Command> = [claims, run, done]
+
+const mainHelp = `krudo: the claims a codebase makes, and whether they hold
+
+Usage:
+  krudo <command> [options]
+
+Commands:
+${commands.map((command) => `  ${command.name.padEnd(9)}${command.summary}`).join('\n')}
+
+Options, for every command:
+  --root <dir>   The workspace root. Default: found upward from the current directory
+  --json         Print JSON instead of text
+  -h, --help     Show what a command does
+
+Scope: from inside a package, that package; anywhere else, every package.
+Exit codes: 0 when all is well, 1 when something needs attention, 2 for a usage error.`
+
+/** The CLI's entry: routes to a command and resolves to the process exit code. */
+export const main = async (argv: ReadonlyArray<string>, cwd: string = process.cwd()): Promise<number> => {
+  const [name, ...rest] = argv
+  if (name === undefined || name === 'help' || name === '--help' || name === '-h') {
+    out(mainHelp)
+    return 0
+  }
+  const command = commands.find((c) => c.name === name)
+  if (command === undefined) {
+    err(`krudo: unknown command "${name}"\n\n${mainHelp}`)
+    return 2
+  }
+  // Help after a "--" belongs to the command being run, not to krudo.
+  const [own] = splitAt(rest)
+  if (own.includes('--help') || own.includes('-h')) {
+    out(command.help)
+    return 0
+  }
+  try {
+    return await command.main(rest, cwd)
+  } catch (error) {
+    if (error instanceof UsageError) {
+      err(`krudo: ${error.message}\n\n${command.help}`)
+      return 2
+    }
+    if (error instanceof CliError) {
+      err(`krudo: ${error.message}`)
+      return 1
+    }
+    err(`krudo: ${messageOf(error)}`)
+    return 1
+  }
+}

@@ -24,6 +24,16 @@ The example expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to po
 | `features/cart.test.ts`         | The `domain` and `api` registrations, under vitest                                |
 | `features/cart.browser.spec.ts` | The `browser` registrations, under Playwright                                     |
 
+## With the krudo command
+
+From the root of this repository, the `krudo` command reads the claims, runs their tests with evidence on, and says whether they hold:
+
+```sh
+pnpm krudo claims                 # the three claims, from features/cart.feature.ts
+pnpm krudo run examples/cart      # vitest and Playwright, with every result recorded
+pnpm krudo done examples/cart     # each claim, at each executor
+```
+
 ## What it proves
 
 - Givens and handles are services, so nothing in the pipe needs a type annotation.

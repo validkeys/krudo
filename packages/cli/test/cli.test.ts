@@ -1,0 +1,95 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { commands, main } from '../src/index.js'
+
+const here = import.meta.dirname
+const workspace = join(here, 'fixtures/workspace')
+const cart = join(here, '../../../examples/cart')
+
+let stdout: string
+let stderr: string
+
+const capture = () => {
+  vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+    stdout += String(text)
+    return true
+  })
+  vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+    stderr += String(text)
+    return true
+  })
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+  stdout = ''
+  stderr = ''
+  capture()
+  return main(args, cwd)
+}
+
+describe('dispatch', () => {
+  it('lists the commands for --help', async () => {
+    expect(await run(['--help'], workspace)).toBe(0)
+    for (const command of commands) expect(stdout).toContain(command.name)
+    expect(stderr).toBe('')
+  })
+
+  it("shows a command's own help", async () => {
+    expect(await run(['claims', '--help'], workspace)).toBe(0)
+    expect(stdout).toContain('krudo claims')
+  })
+
+  it('refuses an unknown command with exit 2', async () => {
+    expect(await run(['nope'], workspace)).toBe(2)
+    expect(stderr).toContain('unknown command "nope"')
+  })
+
+  it("refuses an unknown option with exit 2 and the command's help", async () => {
+    expect(await run(['claims', '--nope'], workspace)).toBe(2)
+    expect(stderr).toContain("Unknown option '--nope'")
+    expect(stderr).toContain('krudo claims')
+  })
+
+  it('keeps diagnostics on stderr and results on stdout', async () => {
+    expect(await run(['claims'], workspace)).toBe(1)
+    expect(stdout).not.toContain('could not load')
+    expect(stderr).toContain('could not load packages/shop/features/broken.feature.ts')
+  })
+
+  it('help after a "--" belongs to the command being run, not to krudo', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'krudo-dispatch-'))
+    writeFileSync(join(root, 'package.json'), '{ "name": "tmp" }\n')
+    const record =
+      'require(\'node:fs\').appendFileSync(process.env.KRUDO_EVIDENCE + \'/a.jsonl\', \'{"claim":"a","boundary":"api","vacuous":false,"status":"passed","cwd":""}\\n\')'
+    expect(await run(['run', '--root', root, '--', 'node', '-e', record, '--', '--help'], root)).toBe(0)
+    expect(stdout).toContain('(1 records)')
+  })
+})
+
+describe('the real binary', () => {
+  const krudo = (args: ReadonlyArray<string>) =>
+    spawnSync('node', [join(here, '../bin/krudo.mjs'), ...args], { encoding: 'utf8' })
+
+  it('lists the claims of the example through the TypeScript loader', () => {
+    const result = krudo(['claims', '--json', '--root', cart])
+    expect(result.status).toBe(0)
+    const indexed = JSON.parse(result.stdout) as { claims: ReadonlyArray<{ name: string; givens: unknown[] }> }
+    expect(indexed.claims.map((c) => c.name)).toEqual([
+      'I can add a product to my shopping cart',
+      'I cannot add an out-of-stock product',
+      'I must be signed in to add a product'
+    ])
+    expect(indexed.claims[0]?.givens).toEqual(['shopper', 'cart'])
+  })
+
+  it('is not done without evidence', () => {
+    const result = krudo(['done', '--root', cart])
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('no evidence yet')
+  })
+})

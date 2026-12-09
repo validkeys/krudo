@@ -1,6 +1,9 @@
 import { Context, Effect, Pipeable } from 'effect'
 import type { Given } from './given.js'
 
+export const FeatureTypeId: unique symbol = Symbol.for('krudo/core/Feature') as FeatureTypeId
+export type FeatureTypeId = typeof FeatureTypeId
+
 /** How one executor drives a feature, and how it checks the result. */
 export interface Spec<A, E, R, E2, R2> {
   readonly act: Effect.Effect<A, E, R>
@@ -19,12 +22,14 @@ export interface Registration {
 
 /** A business claim plus its givens. Executors are piped onto it. */
 export interface Feature extends Pipeable.Pipeable {
+  readonly [FeatureTypeId]: FeatureTypeId
   readonly name: string
   readonly givens: ReadonlyArray<Given.Any>
   readonly registrations: ReadonlyArray<Registration>
 }
 
 const make = (name: string, givens: ReadonlyArray<Given.Any>, registrations: ReadonlyArray<Registration>): Feature => ({
+  [FeatureTypeId]: FeatureTypeId,
   name,
   givens,
   registrations,

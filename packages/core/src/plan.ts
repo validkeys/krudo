@@ -59,9 +59,34 @@ export interface RegisterOptions {
 /** One test a feature produces, ready for a runner to schedule. */
 export interface Test {
   readonly name: string
+  /** The claim under test. */
+  readonly claim: string
+  /** The executor's key: the boundary the claim is proven at. */
+  readonly boundary: string
+  /** True for the check that a registration is not vacuous. */
+  readonly vacuous: boolean
   /** The test body, with the feature's givens and the executors already provided. */
   readonly effect: Effect.Effect<void, any, any>
 }
+
+/** What a runner records for one test, so `krudo done` can join claims with results. */
+export interface Evidence {
+  readonly claim: string
+  readonly boundary: string
+  readonly vacuous: boolean
+  readonly status: 'passed' | 'failed'
+  /** The directory the test ran in, which tells packages apart. */
+  readonly cwd: string
+}
+
+/** The evidence for a test's outcome. Runners record one per test when `KRUDO_EVIDENCE` names a directory. */
+export const evidence = (test: Test, status: Evidence['status'], cwd: string): Evidence => ({
+  claim: test.claim,
+  boundary: test.boundary,
+  vacuous: test.vacuous,
+  status,
+  cwd
+})
 
 /**
  * Every test a feature produces: one per registration, each followed by its
@@ -73,10 +98,20 @@ export const plan = (feature: Feature, options: RegisterOptions): ReadonlyArray<
   const tests: Array<Test> = []
   for (const registration of feature.registrations) {
     const name = registrationName(feature, registration)
-    tests.push({ name, effect: run(registration).pipe(Effect.provide(env)) })
+    const boundary = registration.tag.key
+    tests.push({
+      name,
+      claim: feature.name,
+      boundary,
+      vacuous: false,
+      effect: run(registration).pipe(Effect.provide(env))
+    })
     if (options.vacuity !== false) {
       tests.push({
         name: `${name} (not vacuous)`,
+        claim: feature.name,
+        boundary,
+        vacuous: true,
         effect: runVacuityCheck(registration, feature).pipe(Effect.provide(env))
       })
     }

@@ -42,6 +42,7 @@ Status: prototype. The API is being proven against a real example before anythin
 | [`packages/core`](packages/core/README.md)             | `given`, `feature`, `executor`, and `plan`, which runners turn into tests. No runner, no filesystem       |
 | [`packages/vitest`](packages/vitest/README.md)         | `register`: turns a feature's executors into `it.effect` tests                                            |
 | [`packages/playwright`](packages/playwright/README.md) | `register`: turns them into Playwright tests, with the browser fixtures as services                       |
+| [`packages/cli`](packages/cli/README.md)               | `krudo claims`, `krudo run` and `krudo done`: the claims a workspace makes, and whether they hold         |
 | [`examples/cart`](examples/cart/README.md)             | A shopping cart with a database, cookie sessions, a UI, and three executors: in process, HTTP and browser |
 
 ## Develop
@@ -61,6 +62,14 @@ pnpm --filter @krudo/example-cart exec playwright install chromium
 ```
 
 It expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to point elsewhere.
+
+The `krudo` command runs against this repo like it would against any other:
+
+```sh
+pnpm krudo claims                 # the claims, read from the feature files
+pnpm krudo run examples/cart      # the example's tests, with evidence on
+pnpm krudo done examples/cart     # are the example's claims done?
+```
 
 ## Contributing
 

@@ -1,6 +1,6 @@
 import { Context, Effect, Layer } from 'effect'
 import { expect, it } from '@effect/vitest'
-import { executor, feature, given, givensLayer, plan, registrationName, run } from '../src/index.js'
+import { executor, evidence, feature, given, givensLayer, plan, registrationName, run } from '../src/index.js'
 
 interface DoublerService {
   readonly double: (n: number) => number
@@ -77,8 +77,23 @@ it.effect('plan yields each registration as a test, followed by its vacuity chec
     const [test, vacuity] = plan(doubling, { executors: DoublerLive })
     expect(test?.name).toBe('doubles › doubler')
     expect(vacuity?.name).toBe('doubles › doubler (not vacuous)')
+    expect(test).toMatchObject({ claim: 'doubles', boundary: 'doubler', vacuous: false })
+    expect(vacuity).toMatchObject({ claim: 'doubles', boundary: 'doubler', vacuous: true })
     yield* test!.effect
     yield* vacuity!.effect
+  })
+)
+
+it.effect('evidence names the claim, the boundary and the outcome of a test', () =>
+  Effect.sync(() => {
+    const [test] = plan(doubling, { executors: DoublerLive })
+    expect(evidence(test!, 'passed', '/repo/packages/shop')).toEqual({
+      claim: 'doubles',
+      boundary: 'doubler',
+      vacuous: false,
+      status: 'passed',
+      cwd: '/repo/packages/shop'
+    })
   })
 )
 
