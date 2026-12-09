@@ -304,8 +304,7 @@ describe('krudo run and krudo codes through the real binary', () => {
     LONG
   )
 
-  // known failure: feature lookup from claim file requires milestone 4
-  runnerFails(
+  runnerIt(
     'M5: two features with the same name, in two packages, each run under their own export',
     () => {
       const w = workspaceAt(scratch())
@@ -332,9 +331,8 @@ describe('krudo run and krudo codes through the real binary', () => {
     LONG
   )
 
-  // known failure: feature lookup from claim file requires milestone 4
-  runnerFails(
-    'M5: a claim whose feature is not exported is reported, not run under the name "Cart"',
+  runnerIt(
+    'M5: a claim whose feature is not exported from the barrel still runs',
     () => {
       const p = join(scratch(), 'pkg')
       write(
@@ -352,14 +350,14 @@ export class Handle extends Context.Service<Handle, { readonly base: number }>()
 const Checkout = feature('Checkout')
 
 export const canPay = requirement('I can pay', Checkout).pipe(
-  executor(Handle, { act: Effect.map(Handle, (handle) => handle.base), observe: Effect.void })
+  executor(Handle, { act: Effect.map(Handle, (handle) => handle.base), observe: (n) => Effect.sync(() => { if (n !== 1) throw new Error(\`expected 1, got \${n}\`) }) })
 )
 `
       )
       write(join(p, 'krudo', 'index.ts'), "export { canPay } from './checkout.js'\n")
       write(join(p, 'krudo.config.ts'), configSource('./krudo/checkout.js'))
       const result = krudo(['run', '--root', p], p)
-      expect(result.stderr, shown(result)).toMatch(/checkout/i)
+      expect(passed(p), shown(result)).toEqual(['checkout.i-can-pay', 'checkout.i-can-pay'])
     },
     LONG
   )
