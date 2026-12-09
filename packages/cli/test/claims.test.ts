@@ -1,7 +1,7 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { expect, it } from '@effect/vitest'
-import { Effect } from 'effect'
-import { feature, given, requirement } from '@krudo/core'
+import { Context, Effect } from 'effect'
+import { domain, executor, feature, given, requirement, system } from '@krudo/core'
 import { format, index } from '../src/claims.js'
 import { resolveWorkspace } from '../src/workspace.js'
 
@@ -25,6 +25,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         package: 'shop',
         dir: 'packages/shop',
         givens: ['shopper'],
+        registrationCount: 0,
         meta: {}
       },
       {
@@ -38,6 +39,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         package: 'shop',
         dir: 'packages/shop',
         givens: ['shopper'],
+        registrationCount: 0,
         meta: {}
       },
       {
@@ -51,6 +53,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         package: 'shop',
         dir: 'packages/shop',
         givens: ['shopper', null],
+        registrationCount: 0,
         meta: {}
       }
     ])
@@ -78,10 +81,75 @@ it.effect('a given that is exported from nowhere is named null, and other export
         package: 'shop',
         dir: 'packages/shop',
         givens: [null],
+        registrationCount: 0,
         meta: {}
       }
     ])
     expect(indexed.errors).toEqual([])
+  })
+)
+
+it.effect('exported features are indexed by dot-path, whether or not they have requirements', () =>
+  Effect.gen(function* () {
+    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const indexed = yield* index(w)
+    expect(indexed.features).toEqual([
+      {
+        id: 'shopping-cart',
+        name: 'Shopping cart',
+        domain: undefined,
+        system: undefined,
+        export: 'Cart',
+        file: `${inDir}cart.feature.ts`,
+        package: 'shop',
+        dir: 'packages/shop'
+      },
+      {
+        id: 'stock',
+        name: 'Stock',
+        domain: undefined,
+        system: undefined,
+        export: 'Stock',
+        file: `${inDir}stock.feature.ts`,
+        package: 'shop',
+        dir: 'packages/shop'
+      }
+    ])
+  })
+)
+
+it.effect('a claim counts the executors piped onto it, and a feature path includes its domain and system', () =>
+  Effect.gen(function* () {
+    class Api extends Context.Service<Api, string>()('api') {}
+    const checkout = domain('Checkout', system('Shop'))
+    const F = feature('Payment', checkout)
+    const driven = requirement('I can pay', F).pipe(executor(Api, { act: Api, observe: Effect.void }))
+    const bare = requirement('I cannot pay with an expired card', F)
+    const loader = (): Promise<unknown> => Promise.resolve({ Payment: F, driven, bare })
+    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const indexed = yield* index(w, loader)
+    expect(indexed.claims.map((claim) => [claim.id, claim.registrationCount])).toEqual([
+      ['shop.checkout.payment.i-can-pay', 1],
+      ['shop.checkout.payment.i-cannot-pay-with-an-expired-card', 0]
+    ])
+    expect(indexed.features).toEqual([
+      expect.objectContaining({ id: 'shop.checkout.payment', domain: 'Checkout', system: 'Shop', export: 'Payment' })
+    ])
+  })
+)
+
+it.effect('a requirement exported under a second name, or from a second file, is one claim', () =>
+  Effect.gen(function* () {
+    const F = feature('a feature')
+    const once = requirement('a claim exported twice', F)
+    const byFile: Record<string, Record<string, unknown>> = {
+      'cart.feature.ts': { once, again: once },
+      'stock.feature.ts': { once }
+    }
+    const loader = (file: string): Promise<unknown> => Promise.resolve(byFile[basename(file)] ?? {})
+    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const indexed = yield* index(w, loader)
+    expect(indexed.claims.map((claim) => [claim.export, claim.file])).toEqual([['once', `${inDir}cart.feature.ts`]])
   })
 )
 

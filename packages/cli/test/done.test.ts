@@ -16,6 +16,7 @@ const claim = (name: string, dir = 'packages/shop'): Claim => ({
   package: dir.split('/').at(-1)!,
   dir,
   givens: [],
+  registrationCount: 0,
   meta: {}
 })
 

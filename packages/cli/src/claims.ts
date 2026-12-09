@@ -40,12 +40,34 @@ export interface Claim {
   readonly dir: string
   /** The givens by the names they are exported under; null for one exported from nowhere. */
   readonly givens: ReadonlyArray<string | null>
+  /** How many executors are piped onto the requirement where it is exported. */
+  readonly registrationCount: number
   /** Metadata attached to the requirement. */
   readonly meta: {
     readonly description?: string | undefined
     readonly tickets?: ReadonlyArray<string> | undefined
     readonly outcome?: 'fulfilled' | 'constrained' | undefined
   }
+}
+
+/** A feature exported from a feature file, whether or not it has requirements. */
+export interface FeatureExport {
+  /** The stable dot-path identity, e.g. `"shopping-cart"`: what its requirements' ids start with. */
+  readonly id: string
+  /** The feature's plain-text name. */
+  readonly name: string
+  /** The parent domain's plain-text name, if any. */
+  readonly domain: string | undefined
+  /** The parent system's plain-text name, if any. */
+  readonly system: string | undefined
+  /** The name the feature is exported under. */
+  readonly export: string
+  /** The feature file, relative to the workspace root. */
+  readonly file: string
+  /** The package's name. */
+  readonly package: string
+  /** The package's directory, relative to the workspace root. */
+  readonly dir: string
 }
 
 /** A feature file that could not be loaded. */
@@ -59,6 +81,8 @@ export interface LoadError {
 export interface Index {
   readonly root: string
   readonly claims: ReadonlyArray<Claim>
+  /** The features exported from feature files. A claim's parent feature is among them only if it is exported. */
+  readonly features: ReadonlyArray<FeatureExport>
   /** Feature files that could not be loaded. Their claims are missing from `claims`. */
   readonly errors: ReadonlyArray<LoadError>
 }
@@ -75,6 +99,10 @@ const isRequirement = (value: unknown): value is Requirement =>
   typeof value === 'object' && value !== null && RequirementTypeId in value
 
 const isGiven = (value: unknown): value is Given.Any => Context.isKey(value) && 'effect' in value
+
+// The same segments a requirement's id is built from, so a feature and its claims can be matched.
+const featurePath = (feature: Feature): string =>
+  [feature.parent?.parent?.slug, feature.parent?.slug, feature.slug].filter((s) => s !== undefined).join('.')
 
 type Loaded =
   | { readonly file: string; readonly exports: ReadonlyArray<readonly [string, unknown]> }
@@ -96,6 +124,7 @@ const loadAll = (files: ReadonlyArray<string>, loader: Loader): Effect.Effect<Re
 
 interface PackageIndex {
   readonly claims: ReadonlyArray<Claim>
+  readonly features: ReadonlyArray<FeatureExport>
   readonly errors: ReadonlyArray<LoadError>
 }
 
@@ -117,7 +146,10 @@ const indexPackage = (
       }
     }
     const claims: Array<Claim> = []
+    const features: Array<FeatureExport> = []
     const errors: Array<LoadError> = []
+    // A requirement exported under a second name is one claim, not two: it is the same object.
+    const seen = new Set<Requirement | Feature>()
     for (const entry of loaded) {
       const file = relativeTo(root, entry.file)
       if ('error' in entry) {
@@ -126,6 +158,8 @@ const indexPackage = (
       }
       for (const [exportName, value] of entry.exports) {
         if (isRequirement(value)) {
+          if (seen.has(value)) continue
+          seen.add(value)
           claims.push({
             id: requirementPath(value),
             name: value.name,
@@ -137,12 +171,26 @@ const indexPackage = (
             package: pkg.name,
             dir: pkg.dir,
             givens: value.givens.map((g) => givenNames.get(g) ?? null),
+            registrationCount: value.registrations.length,
             meta: value.meta
+          })
+        } else if (isFeature(value)) {
+          if (seen.has(value)) continue
+          seen.add(value)
+          features.push({
+            id: featurePath(value),
+            name: value.name,
+            domain: value.parent?.name,
+            system: value.parent?.parent?.name,
+            export: exportName,
+            file,
+            package: pkg.name,
+            dir: pkg.dir
           })
         }
       }
     }
-    return { claims, errors }
+    return { claims, features, errors }
   })
 
 /** Indexes the claims of a workspace by loading its feature files. Nothing is run. */
@@ -152,6 +200,7 @@ export const index = (workspace: Workspace, loader: Loader = load): Effect.Effec
     return {
       root: workspace.root,
       claims: parts.flatMap((part) => part.claims),
+      features: parts.flatMap((part) => part.features),
       errors: parts.flatMap((part) => part.errors)
     }
   })

@@ -1,0 +1,407 @@
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
+import { expect, it } from '@effect/vitest'
+import { Effect } from 'effect'
+import { slug } from '@krudo/core'
+import { afterEach, describe, vi } from 'vitest'
+import { type Claim, type FeatureExport, index, type Index } from '../src/claims.js'
+import { main } from '../src/index.js'
+import { assess, format, type Report } from '../src/lint.js'
+import { resolveWorkspace } from '../src/workspace.js'
+
+const fixtures = join(import.meta.dirname, 'fixtures')
+const workspace = join(fixtures, 'workspace')
+
+const claim = (name: string, feature: string, dir: string, patch: Partial<Claim> = {}): Claim => ({
+  id: [
+    [patch.system, patch.domain, feature]
+      .filter((s): s is string => s !== undefined)
+      .map(slug)
+      .join('.'),
+    slug(name)
+  ].join('.'),
+  name,
+  feature,
+  domain: undefined,
+  system: undefined,
+  export: name,
+  file: `${dir}/features/${slug(feature)}.feature.ts`,
+  package: dir.split('/').at(-1)!,
+  dir,
+  givens: [],
+  registrationCount: 1,
+  meta: { outcome: 'fulfilled' },
+  ...patch
+})
+
+const featureExport = (
+  name: string,
+  dir: string,
+  file = `${dir}/features/${slug(name)}.feature.ts`
+): FeatureExport => ({
+  id: slug(name),
+  name,
+  domain: undefined,
+  system: undefined,
+  export: name,
+  file,
+  package: dir.split('/').at(-1)!,
+  dir
+})
+
+/** A workspace with nothing to report: both outcomes covered, every claim with an executor. */
+const complete: Index = {
+  root: '/repo',
+  claims: [
+    claim('I can add a product', 'Cart', 'packages/shop'),
+    claim('I cannot add an out-of-stock product', 'Cart', 'packages/shop', { meta: { outcome: 'constrained' } })
+  ],
+  // Exported from another file than its claims, which must not make it look empty.
+  features: [featureExport('Cart', 'packages/shop', 'packages/shop/features/index.feature.ts')],
+  errors: []
+}
+
+const rules = (report: Report): ReadonlyArray<string> => report.results.map((result) => result.rule)
+
+describe('the rules', () => {
+  it.effect('nothing is reported when every feature covers both outcomes and every claim has an executor', () =>
+    Effect.sync(() => {
+      expect(assess(complete)).toEqual({ results: [], warnings: 0, errors: 0 })
+    })
+  )
+
+  it.effect('a requirement without an outcome is warned about where it is declared, and its feature for neither', () =>
+    Effect.sync(() => {
+      const report = assess({
+        ...complete,
+        claims: [claim('I can add a product', 'Cart', 'packages/shop', { meta: {} })]
+      })
+      expect(report.results).toEqual([
+        {
+          rule: 'missing-outcome',
+          severity: 'warn',
+          id: 'cart.i-can-add-a-product',
+          file: 'packages/shop/features/cart.feature.ts',
+          message: 'outcome not set — is this fulfilled or constrained?'
+        },
+        expect.objectContaining({ rule: 'no-constrained', id: 'cart' }),
+        expect.objectContaining({ rule: 'no-fulfilled', id: 'cart' })
+      ])
+      expect(report).toMatchObject({ warnings: 3, errors: 0 })
+    })
+  )
+
+  it.effect('a feature is told which paths it does not cover: constrained, fulfilled or both', () =>
+    Effect.sync(() => {
+      const none = { meta: {} }
+      const constrained = { meta: { outcome: 'constrained' as const } }
+      const two = (first: Partial<Claim>, second: Partial<Claim>) => [
+        claim('I can add a product', 'Cart', 'packages/shop', first),
+        claim('I can remove a product', 'Cart', 'packages/shop', second)
+      ]
+      const covers = (claims: ReadonlyArray<Claim>) =>
+        rules(assess({ ...complete, claims })).filter((rule) => rule !== 'missing-outcome')
+      expect(covers(two({}, constrained))).toEqual([])
+      expect(covers(two({}, none))).toEqual(['no-constrained'])
+      expect(covers(two(none, none))).toEqual(['no-constrained', 'no-fulfilled'])
+      expect(covers(two(constrained, constrained))).toEqual(['no-fulfilled'])
+      expect(assess({ ...complete, claims: two(none, none) }).results[2]).toMatchObject({
+        rule: 'no-constrained',
+        severity: 'warn',
+        id: 'cart',
+        file: 'packages/shop/features/cart.feature.ts'
+      })
+    })
+  )
+
+  it.effect('features of the same name in two packages, or under two domains, are judged apart', () =>
+    Effect.sync(() => {
+      const report = assess({
+        ...complete,
+        claims: [
+          ...complete.claims,
+          claim('I can add a gift card', 'Cart', 'packages/api'),
+          claim('I can change my password', 'Settings', 'packages/shop', { domain: 'Account' }),
+          claim('I can change the theme', 'Settings', 'packages/shop', {
+            domain: 'Admin',
+            meta: { outcome: 'constrained' }
+          })
+        ],
+        features: []
+      })
+      expect(report.results.map((result) => [result.rule, result.id, result.file])).toEqual([
+        ['no-constrained', 'cart', 'packages/api/features/cart.feature.ts'],
+        ['no-constrained', 'account.settings', 'packages/shop/features/settings.feature.ts'],
+        ['no-fulfilled', 'admin.settings', 'packages/shop/features/settings.feature.ts']
+      ])
+    })
+  )
+
+  it.effect('an exported feature with no claims is empty, wherever its claims would have been declared', () =>
+    Effect.sync(() => {
+      const report = assess({
+        ...complete,
+        features: [...complete.features, featureExport('Wishlist', 'packages/shop')]
+      })
+      expect(report.results).toEqual([
+        {
+          rule: 'empty-feature',
+          severity: 'warn',
+          id: 'wishlist',
+          file: 'packages/shop/features/wishlist.feature.ts',
+          message: 'no requirements — add one, or remove the feature'
+        }
+      ])
+    })
+  )
+
+  it.effect('a claim no executor is piped onto is warned about', () =>
+    Effect.sync(() => {
+      const bare = claim('I can add a product', 'Cart', 'packages/shop', { registrationCount: 0 })
+      const { results } = assess({ ...complete, claims: [bare, complete.claims[1]!] })
+      expect(results).toEqual([
+        {
+          rule: 'no-executor',
+          severity: 'warn',
+          id: 'cart.i-can-add-a-product',
+          file: 'packages/shop/features/cart.feature.ts',
+          message: 'no executor piped onto it in this file — never run as declared'
+        }
+      ])
+    })
+  )
+
+  it.effect('two requirements with one id are an error that names where each is declared', () =>
+    Effect.sync(() => {
+      const report = assess({
+        ...complete,
+        claims: [
+          ...complete.claims,
+          claim('I can add a product', 'Cart', 'packages/api'),
+          claim('I cannot add a gift card', 'Cart', 'packages/api', { meta: { outcome: 'constrained' } })
+        ]
+      })
+      expect(report.results).toEqual([
+        {
+          rule: 'duplicate-id',
+          severity: 'error',
+          id: 'cart.i-can-add-a-product',
+          file: 'packages/shop/features/cart.feature.ts',
+          message: 'also declared in packages/api/features/cart.feature.ts'
+        }
+      ])
+      expect(report).toMatchObject({ warnings: 0, errors: 1 })
+    })
+  )
+
+  it.effect('results come rule by rule, in the order the help lists them', () =>
+    Effect.sync(() => {
+      const report = assess({
+        ...complete,
+        claims: [
+          claim('I can add a product', 'Cart', 'packages/shop', { registrationCount: 0, meta: {} }),
+          claim('I can add a product', 'Cart', 'packages/api')
+        ],
+        features: [featureExport('Cart', 'packages/shop'), featureExport('Wishlist', 'packages/shop')]
+      })
+      expect(rules(report)).toEqual([
+        'missing-outcome',
+        'no-constrained',
+        'no-fulfilled',
+        'no-constrained',
+        'empty-feature',
+        'no-executor',
+        'duplicate-id'
+      ])
+      expect(report).toMatchObject({ warnings: 6, errors: 1 })
+    })
+  )
+
+  it.effect('the shop fixture is warned about every rule it breaks, none of which is an error', () =>
+    Effect.gen(function* () {
+      const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+      const report = assess(yield* index(w))
+      expect(rules(report)).toEqual([
+        'missing-outcome',
+        'missing-outcome',
+        'missing-outcome',
+        'no-constrained',
+        'no-fulfilled',
+        'no-constrained',
+        'no-fulfilled',
+        'no-executor',
+        'no-executor',
+        'no-executor'
+      ])
+      expect(report).toMatchObject({ warnings: 10, errors: 0 })
+    })
+  )
+})
+
+describe('output', () => {
+  it.effect('text is a block per result, then the counts', () =>
+    Effect.sync(() => {
+      const at = 'packages/shop/features/cart.feature.ts'
+      const report: Report = {
+        results: [
+          {
+            rule: 'missing-outcome',
+            severity: 'warn',
+            id: 'cart.i-can-add-a-product',
+            file: at,
+            message: 'outcome not set — is this fulfilled or constrained?'
+          },
+          {
+            rule: 'duplicate-id',
+            severity: 'error',
+            id: 'cart.i-can-add-a-product',
+            file: at,
+            message: 'also declared in packages/api/features/cart.feature.ts'
+          }
+        ],
+        warnings: 1,
+        errors: 1
+      }
+      expect(format(report)).toBe(
+        [
+          '  WARN  cart.i-can-add-a-product',
+          `        ${at}`,
+          '        outcome not set — is this fulfilled or constrained?',
+          '',
+          '  ERROR cart.i-can-add-a-product',
+          `        ${at}`,
+          '        also declared in packages/api/features/cart.feature.ts',
+          '',
+          '1 warning, 1 error'
+        ].join('\n')
+      )
+      expect(format({ results: [], warnings: 0, errors: 0 })).toBe('0 warnings, 0 errors')
+    })
+  )
+
+  it.effect('JSON is the results, then the counts', () =>
+    Effect.sync(() => {
+      const parsed = JSON.parse(JSON.stringify(assess(complete))) as Report
+      expect(Object.keys(parsed)).toEqual(['results', 'warnings', 'errors'])
+      const bare = assess({
+        ...complete,
+        claims: [claim('I can add a product', 'Cart', 'packages/shop', { meta: {} })]
+      })
+      expect(Object.keys((JSON.parse(JSON.stringify(bare)) as Report).results[0] ?? {})).toEqual([
+        'rule',
+        'severity',
+        'id',
+        'file',
+        'message'
+      ])
+    })
+  )
+})
+
+describe('the command', () => {
+  let stdout: string
+  let stderr: string
+
+  const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+    stdout = ''
+    stderr = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+      stdout += String(text)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+      stderr += String(text)
+      return true
+    })
+    return main(args, cwd)
+  }
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('exits 0 with only warnings, which go to stdout', async () => {
+    expect(await run(['lint', '--root', join(fixtures, 'single')], workspace)).toBe(0)
+    expect(stdout).toBe(
+      [
+        '  WARN  i-can-sign-in',
+        '        features/sign-in.feature.ts',
+        '        no requirements — add one, or remove the feature',
+        '',
+        '1 warning, 0 errors',
+        ''
+      ].join('\n')
+    )
+    expect(stderr).toBe('')
+  })
+
+  it('exits 1 on an error, which goes to stdout', async () => {
+    expect(await run(['lint', '--root', join(fixtures, 'duplicates')], workspace)).toBe(1)
+    expect(stdout).toContain('  ERROR cart.i-can-add-a-product')
+    expect(stdout).toContain('        also declared in features/checkout.feature.ts')
+    expect(stdout).toContain('1 warning, 1 error')
+    expect(stderr).toBe('')
+  })
+
+  it('exits 1 when a feature file could not be loaded, and says so on stderr', async () => {
+    expect(await run(['lint', 'shop'], workspace)).toBe(1)
+    expect(stdout).toContain('10 warnings, 0 errors')
+    expect(stdout).not.toContain('could not load')
+    expect(stderr).toContain('could not load packages/shop/features/broken.feature.ts')
+  })
+
+  it('prints the report as JSON with --json', async () => {
+    expect(await run(['lint', '--json', '--root', join(fixtures, 'duplicates')], workspace)).toBe(1)
+    expect(JSON.parse(stdout)).toEqual({
+      results: [
+        {
+          rule: 'empty-feature',
+          severity: 'warn',
+          id: 'wishlist',
+          file: 'features/cart.feature.ts',
+          message: 'no requirements — add one, or remove the feature'
+        },
+        {
+          rule: 'duplicate-id',
+          severity: 'error',
+          id: 'cart.i-can-add-a-product',
+          file: 'features/cart.feature.ts',
+          message: 'also declared in features/checkout.feature.ts'
+        }
+      ],
+      warnings: 1,
+      errors: 1
+    })
+    expect(stderr).toBe('')
+  })
+
+  it('takes at most one package', async () => {
+    expect(await run(['lint', 'a', 'b'], workspace)).toBe(2)
+    expect(stderr).toContain('lint takes at most one package')
+  })
+})
+
+describe('the real binary', () => {
+  it('lints the example through the TypeScript loader', () => {
+    const result = spawnSync(
+      'node',
+      [join(fixtures, '../../bin/krudo.mjs'), 'lint', '--root', join(import.meta.dirname, '../../../examples/cart')],
+      { encoding: 'utf8' }
+    )
+    // The example pipes its executors in its test files, which krudo does not read: hence no-executor.
+    expect(result.status).toBe(0)
+    expect(result.stderr).toBe('')
+    expect(result.stdout.match(/^  (?:WARN|ERROR) +\S+$/gm)).toEqual([
+      '  WARN  shopping-cart.i-can-add-a-product-to-my-shopping-cart',
+      '  WARN  shopping-cart.i-cannot-add-an-out-of-stock-product',
+      '  WARN  shopping-cart.i-must-be-signed-in-to-add-a-product',
+      '  WARN  shopping-cart',
+      '  WARN  shopping-cart',
+      '  WARN  shopping-cart.i-can-add-a-product-to-my-shopping-cart',
+      '  WARN  shopping-cart.i-cannot-add-an-out-of-stock-product',
+      '  WARN  shopping-cart.i-must-be-signed-in-to-add-a-product'
+    ])
+    expect(result.stdout).toContain(
+      '        features/cart.feature.ts\n        no constrained requirements — unhappy paths not covered'
+    )
+    expect(result.stdout).toContain('8 warnings, 0 errors')
+  })
+})
