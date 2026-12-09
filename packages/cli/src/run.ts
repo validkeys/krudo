@@ -44,12 +44,15 @@ const defaultPlan = (workspace: Workspace): Plan => {
 const exitCode = (
   plan: Plan,
   evidence: string,
-  extra?: Record<string, string>
+  extra?: Record<string, string>,
+  /** When true, redirect child stdout to stderr so the parent's stdout stays clean for JSON. */
+  jsonMode = false
 ): { promise: Promise<number>; child: ReturnType<typeof spawn> } => {
+  const childStdout = jsonMode ? process.stderr : 'inherit'
   const child = spawn(plan.command[0]!, plan.command.slice(1), {
     cwd: plan.cwd,
     env: { ...process.env, KRUDO_EVIDENCE: evidence, ...extra },
-    stdio: 'inherit'
+    stdio: ['inherit', childStdout, 'inherit']
   })
   const promise = new Promise<number>((resolve) => {
     child.once('error', (error) => {
@@ -359,18 +362,21 @@ export interface RunResult {
 export const execute = (
   workspace: Workspace,
   command: ReadonlyArray<string> | undefined,
-  cwdOverride?: string
+  cwdOverride?: string,
+  jsonMode = false
 ): Effect.Effect<RunResult, EvidenceError> =>
   Effect.gen(function* () {
     const isDefault = command === undefined
     const plan = isDefault ? defaultPlan(workspace) : { command, cwd: cwdOverride ?? workspace.root }
     const dir = yield* openRun(workspace.root, `run-${new Date().toISOString().replace(/[:.]/g, '-')}`)
     const where = plan.cwd === workspace.root ? '' : ` in ${relativeTo(workspace.root, plan.cwd)}`
-    out(`krudo: running ${plan.command.join(' ')}${where}`)
+    // With --json, announcements go to stderr so stdout stays a clean JSON document.
+    const announce = jsonMode ? err : out
+    announce(`krudo: running ${plan.command.join(' ')}${where}`)
     // Pass KRUDO_DEFAULT_PLAN=1 when using the default plan so a nested invocation
     // can detect that it was started by the test script and break an infinite loop.
     const extra = isDefault ? { KRUDO_DEFAULT_PLAN: '1' } : {}
-    const { promise } = exitCode(plan, dir, extra)
+    const { promise } = exitCode(plan, dir, extra, jsonMode)
     const code = yield* Effect.promise(() => promise)
     const { evidence, unreadable } = yield* collect(workspace.root, dir, code === 0)
     return { code, evidence, unreadable }
@@ -390,10 +396,13 @@ const executeWithConfig = (
   claimIndex: Index,
   filter: { code?: string; file?: string } | undefined,
   runnerFilter: 'vitest' | 'playwright' | undefined,
-  evidence: string
+  evidence: string,
+  jsonMode = false
 ): Promise<number> =>
   (async () => {
     let overallCode = 0
+    // With --json, all non-JSON output goes to stderr.
+    const announce = jsonMode ? err : out
 
     for (const pkg of workspace.packages) {
       const config = configByPkg.get(pkg.path)
@@ -474,9 +483,9 @@ const executeWithConfig = (
               ? ['npx', 'vitest', 'run', '--config', cfgFile]
               : ['npx', 'playwright', 'test', '--config', cfgFile]
 
-          out(`krudo: running ${shim.runner} (${relativeTo(workspace.root, shim.path)})`)
+          announce(`krudo: running ${shim.runner} (${relativeTo(workspace.root, shim.path)})`)
 
-          const { promise: childPromise, child } = exitCode({ command, cwd: pkg.path }, evidence)
+          const { promise: childPromise, child } = exitCode({ command, cwd: pkg.path }, evidence, undefined, jsonMode)
           // Keep a reference so the signal handlers installed above can stop
           // the child that is currently running, whichever one it is.
           activeChild = child
@@ -525,7 +534,7 @@ Usage:
 
 Options:
   --root <dir>              The workspace root. Default: found upward from the current directory
-  --json                    Print the evidence as JSON instead of a summary
+  --json                    Print the evidence as JSON instead of a summary (all other output goes to stderr)
   --file=<path>             Filter to the requirements declared in this file (needs krudo.config.ts; not together with a <code>)
   --runner vitest|playwright  Restrict to one runner (requires krudo.config.ts)
   <code>                    A claim or feature code to run, e.g. CART-R.add-to-cart (requires krudo.config.ts)
@@ -619,7 +628,7 @@ Example:
 
     // If a passthrough command is given, bypass config entirely.
     if (command.length > 0) {
-      const result = await runEffect(execute(workspace, command))
+      const result = await runEffect(execute(workspace, command, undefined, isJson))
       return finishRun(result, isJson, workspace.root)
     }
     // Load a config for every package in scope before making any decision.
@@ -761,7 +770,8 @@ Example:
           claimIndex,
           filter,
           runnerFlag as 'vitest' | 'playwright' | undefined,
-          evidenceDir_
+          evidenceDir_,
+          isJson
         )
       } catch (error) {
         // Refused at a lock on a package reached after the look above, this run leaves no
@@ -780,7 +790,7 @@ Example:
       err('krudo: a code filter requires krudo.config.ts — add one to the package, or use -- <command>')
       return 2
     }
-    const result = await runEffect(execute(workspace, undefined))
+    const result = await runEffect(execute(workspace, undefined, undefined, isJson))
     return finishRun(result, isJson, workspace.root)
   }
 }

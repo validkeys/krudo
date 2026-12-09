@@ -28,9 +28,6 @@ const LONG = 120_000
 
 const onPath = (command: string): boolean => spawnSync(command, ['--version'], { encoding: 'utf8' }).status === 0
 const runnerIt = onPath('pnpm') && existsSync(join(runners, '@krudo/vitest')) ? it : it.skip
-// runnerFails marks tests as known failures while the bug is present; same gating as runnerIt.
-const canRun = onPath('pnpm') && existsSync(join(runners, '@krudo/vitest'))
-const runnerFails = canRun ? it.fails : it.skip
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('VITEST')))
 
@@ -1030,7 +1027,7 @@ export default defineConfig([{ runner: 'vitest', tags: [Handle], executors: Laye
   // O1: with --json, stdout is the evidence and nothing else
   // ---------------------------------------------------------------------------
 
-  runnerFails(
+  runnerIt(
     'with --json, stdout is the evidence and nothing else',
     () => {
       const p = pkg(join(scratch(), 'pkg'), { config: true })
@@ -1047,11 +1044,18 @@ export default defineConfig([{ runner: 'vitest', tags: [Handle], executors: Laye
     LONG
   )
 
-  runnerFails(
+  runnerIt(
     'with --json, the output of a command after -- goes to stderr',
     () => {
       const p = pkg(join(scratch(), 'pkg'), { config: true })
-      const result = krudo(['run', '--root', p, '--json', '--', 'node', '-e', "console.log('from the command')"], p)
+      // The command both records evidence and prints to stdout (which should go to stderr with --json).
+      const script = `
+const fs = require('node:fs');
+const ev = process.env.KRUDO_EVIDENCE;
+fs.writeFileSync(ev + '/a.jsonl', '{"id":"search.i-can-search","boundary":"api","vacuous":false,"status":"passed"}\\n');
+console.log('from the command');
+`
+      const result = krudo(['run', '--root', p, '--json', '--', 'node', '-e', script], p)
       expect(result.status, shown(result)).toBe(0)
       // stdout must be one JSON document and nothing more.
       expect(() => JSON.parse(result.stdout), 'stdout must be valid JSON').not.toThrow()
