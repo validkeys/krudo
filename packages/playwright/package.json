@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Registers krudo features as Playwright tests.",
+  "description": "Registers a feature's requirements as Playwright tests.",
   "license": "MIT",
   "repository": {
     "type": "git",

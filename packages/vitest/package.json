@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Registers krudo features as vitest tests.",
+  "description": "Registers a feature's requirements as vitest tests.",
   "license": "MIT",
   "repository": {
     "type": "git",

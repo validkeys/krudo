@@ -1,6 +1,6 @@
 # @krudo/example-cart
 
-A shopping cart used to prove the krudo API: three features, three executors, a real database and a real browser.
+A shopping cart used to prove the krudo API: three requirements, three executors, a real database and a real browser.
 
 ## Setup
 
@@ -26,10 +26,11 @@ The example expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to po
 
 ## With the krudo command
 
-From the root of this repository, the `krudo` command reads the claims, runs their tests with evidence on, and says whether they hold:
+From the root of this repository, the `krudo` command reads the claims, checks them for completeness, runs their tests with evidence on, and says whether they hold:
 
 ```sh
 pnpm krudo claims                 # the three claims, from features/cart.feature.ts
+pnpm krudo lint examples/cart     # the claims, checked for completeness
 pnpm krudo run examples/cart      # vitest and Playwright, with every result recorded
 pnpm krudo done examples/cart     # each claim, at each executor
 ```
@@ -37,7 +38,7 @@ pnpm krudo done examples/cart     # each claim, at each executor
 ## What it proves
 
 - Givens and handles are services, so nothing in the pipe needs a type annotation.
-- One feature runs through three executors, and each brings its own assertions: a typed result in process, a status code and JSON over HTTP, and what the page shows in the browser.
+- One requirement runs through three executors, and each brings its own assertions: a typed result in process, a status code and JSON over HTTP, and what the page shows in the browser.
 - Two runners. The `domain` and `api` executors run under vitest; the `browser` executor runs under Playwright, from its own spec file.
 - A given can build on an earlier one (`outOfStock` yields `cart`).
 - Actors are real. `as(user)` mints a session; `anonymous` has none. The API answers 401, the pages redirect to `/login`.

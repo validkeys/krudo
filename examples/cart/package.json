@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "A shopping cart used to prove the krudo API: three features, three executors, a real database and a real browser.",
+  "description": "A shopping cart used to prove the krudo API: three requirements, three executors, a real database and a real browser.",
   "license": "MIT",
   "scripts": {
     "db:setup": "node scripts/db-setup.mjs",

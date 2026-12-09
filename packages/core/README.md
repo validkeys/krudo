@@ -1,10 +1,10 @@
 # @krudo/core
 
-The krudo kernel: features, givens and executors, plus what a runner needs to turn them into tests. No runner, no filesystem.
+The krudo kernel: the `system` › `domain` › `feature` › `requirement` hierarchy, givens and executors, plus what a runner needs to turn them into tests. No runner, no filesystem.
 
 ```ts
 import { Effect } from 'effect'
-import { executor, feature, given } from '@krudo/core'
+import { executor, feature, given, requirement } from '@krudo/core'
 
 export const cart = given(
   Effect.gen(function* () {
@@ -14,7 +14,9 @@ export const cart = given(
   })
 )
 
-export const addToCart = feature('I can add a product to my shopping cart', cart).pipe(
+export const Cart = feature('Shopping cart')
+
+export const addToCart = requirement('I can add a product to my shopping cart', Cart, cart).pipe(
   executor(App, {
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
@@ -29,10 +31,10 @@ export const addToCart = feature('I can add a product to my shopping cart', cart
 
 ## API
 
-- `given(effect)` declares a feature's setup. The Effect's success type is the data, yielded as a service inside `act` and `observe`. Anything the setup must undo is an `Effect.acquireRelease` inside it.
-- `feature(name, ...givens)` names a business claim and declares its givens.
-- `executor(tag, { act, observe })` is a pipeable operator that registers an executor on a feature. `observe` receives whatever `act` returned. `act` or `observe` must yield `tag`: registering a spec that drives another handle is a type error.
-- `plan(feature, { executors, vacuity? })` is for runner authors. It returns every test a feature produces: one per registration, each followed by a vacuity check unless `vacuity` is false. Each test knows its claim, its boundary and whether it is the vacuity check.
+- `given(effect)` declares a requirement's setup. The Effect's success type is the data, yielded as a service inside `act` and `observe`. Anything the setup must undo is an `Effect.acquireRelease` inside it.
+- `system(name)`, `domain(name, system?)`, `feature(name, domain?)` and `requirement(name, feature, ...givens)` place a business claim: the requirement names it and declares its givens, under a feature, and optionally a domain and a system.
+- `executor(tag, { act, observe })` is a pipeable operator that registers an executor on a requirement. `observe` receives whatever `act` returned. `act` or `observe` must yield `tag`: registering a spec that drives another handle is a type error.
+- `plan(requirement, { executors, vacuity? })` is for runner authors. It returns every test a requirement produces: one per registration, each followed by a vacuity check unless `vacuity` is false. Each test knows its claim, its boundary and whether it is the vacuity check.
 
 Registering the tests is the runners' job: [`@krudo/vitest`](../vitest/README.md) and [`@krudo/playwright`](../playwright/README.md). Reading the claims back, and judging whether they hold, is the [`krudo` command's](../cli/README.md).
 

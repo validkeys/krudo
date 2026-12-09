@@ -2,7 +2,7 @@
   "name": "krudo",
   "private": true,
   "type": "module",
-  "description": "A testing library written in Effect. A feature names a business claim and declares its givens; executors are piped onto it, each saying how to drive the feature through one boundary and how to check the result.",
+  "description": "A testing library written in Effect. A requirement names a business claim and declares its givens; executors are piped onto it, each saying how to drive the requirement through one boundary and how to check the result.",
   "license": "MIT",
   "repository": {
     "type": "git",

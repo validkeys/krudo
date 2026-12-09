@@ -1,9 +1,11 @@
 # krudo
 
-A testing library for the agentic era, written in Effect. A **feature** names a business claim and declares its **givens**. **Executors** are piped onto it; each says how to drive the feature through one boundary (`act`) and how to check the result (`observe`).
+A testing library for the agentic era, written in Effect. A **requirement** names a business claim and declares its **givens**, under a **feature**, and optionally a **domain** and a **system**. **Executors** are piped onto it; each says how to drive the requirement through one boundary (`act`) and how to check the result (`observe`).
 
 ```ts
-export const addToCart = feature('I can add a product to my shopping cart', shopper, cart)
+export const Cart = feature('Shopping cart')
+
+export const addToCart = requirement('I can add a product to my shopping cart', Cart, shopper, cart)
 
 addToCart.pipe(
   executor(App, {
@@ -23,11 +25,11 @@ addToCart.pipe(
 )
 ```
 
-The same feature runs again in a real browser, from a Playwright spec file, with its own `act` and `observe`.
+The same requirement runs again in a real browser, from a Playwright spec file, with its own `act` and `observe`.
 
 Three rules:
 
-- The feature owns its name and its givens. It never names an executor or a runner.
+- The requirement owns its name and its givens. It never names an executor or a runner.
 - An executor owns `act` and `observe`. It never defines data.
 - Givens and executor handles are services. `act` and `observe` `yield*` what they need.
 
@@ -37,13 +39,13 @@ Status: prototype. The API is being proven against a real example before anythin
 
 ## Layout
 
-| Package                                                | What it holds                                                                                             |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| [`packages/core`](packages/core/README.md)             | `given`, `feature`, `executor`, and `plan`, which runners turn into tests. No runner, no filesystem       |
-| [`packages/vitest`](packages/vitest/README.md)         | `register`: turns a feature's executors into `it.effect` tests                                            |
-| [`packages/playwright`](packages/playwright/README.md) | `register`: turns them into Playwright tests, with the browser fixtures as services                       |
-| [`packages/cli`](packages/cli/README.md)               | `krudo claims`, `krudo run` and `krudo done`: the claims a workspace makes, and whether they hold         |
-| [`examples/cart`](examples/cart/README.md)             | A shopping cart with a database, cookie sessions, a UI, and three executors: in process, HTTP and browser |
+| Package                                                | What it holds                                                                                                                                         |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`packages/core`](packages/core/README.md)             | The hierarchy (`system`, `domain`, `feature`, `requirement`), `given`, `executor` and `plan`, which runners turn into tests. No runner, no filesystem |
+| [`packages/vitest`](packages/vitest/README.md)         | `register`: turns a feature's requirements into `it.effect` tests                                                                                     |
+| [`packages/playwright`](packages/playwright/README.md) | `register`: turns them into Playwright tests, with the browser fixtures as services                                                                   |
+| [`packages/cli`](packages/cli/README.md)               | `krudo claims`, `krudo lint`, `krudo run` and `krudo done`: the claims a workspace makes, and whether they hold                                       |
+| [`examples/cart`](examples/cart/README.md)             | A shopping cart with a database, cookie sessions, a UI, and three executors: in process, HTTP and browser                                             |
 
 ## Develop
 
@@ -67,6 +69,7 @@ The `krudo` command runs against this repo like it would against any other:
 
 ```sh
 pnpm krudo claims                 # the claims, read from the feature files
+pnpm krudo lint examples/cart     # check the claims for completeness
 pnpm krudo run examples/cart      # the example's tests, with evidence on
 pnpm krudo done examples/cart     # are the example's claims done?
 ```

@@ -14,15 +14,22 @@ It is a devDependency of the repo it serves, because it loads that repo's own fe
 | Command  | What it does                                                         |
 | -------- | -------------------------------------------------------------------- |
 | `claims` | Lists every claim: the feature, its givens and its file              |
+| `lint`   | Checks the claims for completeness: outcomes, executors, duplicates  |
 | `run`    | Runs the tests with evidence on, into `krudo/evidence/latest.json`   |
 | `done`   | Joins the claims with that evidence: is the work finished, per claim |
 
 ```text
 $ pnpm krudo done
-evidence from 2026-12-08T21:51:58.930Z
+evidence from 2026-12-09T02:04:26.509Z
 
-examples/cart  I can add a product to my shopping cart
+Shopping cart  I can add a product to my shopping cart
     domain ok, api ok, browser ok
+
+Shopping cart  I cannot add an out-of-stock product
+    domain ok, api ok, browser ok
+
+Shopping cart  I must be signed in to add a product
+    api ok, browser ok
 
 done: every claim passes wherever it is registered, and none is vacuous
 ```
@@ -37,7 +44,7 @@ done: every claim passes wherever it is registered, and none is vacuous
 
 ## What a claim is
 
-A claim is a feature. Its name is a sentence a business person would say, and its givens say the situation. krudo finds the `*.feature.ts` files and imports them. They are data until registered, so listing claims runs nothing.
+A claim is a requirement. Its name is a sentence a business person would say, grouped under a feature, optionally under a domain and system, and its givens say the situation. krudo finds the `*.feature.ts` files and imports them. They are data until registered, so listing claims runs nothing.
 
 ## What done means
 

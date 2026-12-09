@@ -6,7 +6,7 @@ Agent and contributor guidelines for the krudo monorepo.
 
 ## Project Overview
 
-**krudo** is a testing library for the agentic era, written in [Effect](https://effect.website). A **feature** names a business claim and declares its **givens**. **Executors** are piped onto it; each says how to drive the feature through one boundary (`act`) and how to check the result (`observe`).
+**krudo** is a testing library for the agentic era, written in [Effect](https://effect.website). A **requirement** names a business claim and declares its **givens**, under a **feature**, and optionally a **domain** and a **system**. **Executors** are piped onto it; each says how to drive the requirement through one boundary (`act`) and how to check the result (`observe`).
 
 ---
 
@@ -15,10 +15,10 @@ Agent and contributor guidelines for the krudo monorepo.
 ```text
 krudo/
 ├── packages/
-│   ├── core/        # @krudo/core — given, feature, executor, plan primitives
-│   ├── vitest/      # @krudo/vitest — registers features as vitest tests
-│   ├── playwright/  # @krudo/playwright — registers features as Playwright tests
-│   └── cli/         # @krudo/cli — krudo claims, krudo run, krudo done
+│   ├── core/        # @krudo/core — system, domain, feature, requirement, given, executor, plan
+│   ├── vitest/      # @krudo/vitest — registers requirements as vitest tests
+│   ├── playwright/  # @krudo/playwright — registers requirements as Playwright tests
+│   └── cli/         # @krudo/cli — krudo claims, krudo lint, krudo run, krudo done
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
 └── scripts/         # Dev tooling
@@ -44,22 +44,22 @@ krudo/
 
 ## Package Boundaries
 
-- `packages/core` has no runner or filesystem dependencies. It is the only source of `feature`, `given`, `executor`, and `plan` types.
+- `packages/core` has no runner or filesystem dependencies. It is the only source of `system`, `domain`, `feature`, `requirement`, `given`, `executor`, and `plan` types.
 - `packages/vitest` and `packages/playwright` depend on `@krudo/core` only. Runner-specific wiring stays in these packages.
-- `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `run`, `done`).
+- `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `lint`, `run`, `done`).
 - The `examples/cart` application must not depend on any krudo package directly — it consumes krudo through the testing layer under `examples/cart/testing/` and `examples/cart/features/`.
 
 ---
 
 ## Key Conventions (Quick Reference)
 
-- **Imports:** Use `@krudo/core` for all kernel types (`feature`, `given`, `executor`, `plan`). Never import from sibling package internals.
+- **Imports:** Use `@krudo/core` for all kernel types (`system`, `domain`, `feature`, `requirement`, `given`, `executor`, `plan`). Never import from sibling package internals.
 - **Relative imports** must end in `.js` (Node ESM requirement).
 - **JSDoc** on every export. Inline comments explain _why_, not _what_.
 - **Minimal changes:** The smallest change that solves the problem, touching only what the request needs.
 - **Commits:** Conventional commits — `feat:`, `fix:`, `test:`, `refactor:`, `chore:`, `docs:`.
 - **Layout (CONTRIBUTING.md):**
-  - `packages/core/src` — kernel: `given.ts`, `feature.ts`, `plan.ts`; `index.ts` is the public surface.
+  - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `plan.ts`, `slug.ts`; `index.ts` is the public surface.
   - `packages/vitest`, `packages/playwright` — one `register` each.
   - `packages/cli/src` — one file per command; results to stdout, diagnostics to stderr.
   - `examples/cart/src` — application code (no krudo dependency).
@@ -91,7 +91,8 @@ Postgres is expected on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to override.
 The `krudo` CLI can be run against this repo:
 
 ```bash
-pnpm krudo claims                # list all feature claims
+pnpm krudo claims                # list all claims, read from the feature files
+pnpm krudo lint examples/cart     # check the claims for completeness
 pnpm krudo run examples/cart     # run the example's tests
 pnpm krudo done examples/cart    # check which claims are satisfied
 ```
