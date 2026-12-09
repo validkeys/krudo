@@ -589,14 +589,39 @@ Example:
       throw new UsageError({ message: 'give --file or a code, not both' })
     }
 
-    const workspace = await runEffect(resolveWorkspace({ start: cwd, root, target: pkgTarget }))
+    // Resolve the workspace, catching the case where a positional that looks like
+    // a package slug is actually a claim code without its namespace (D8).
+    let workspace: Workspace
+    try {
+      workspace = await runEffect(resolveWorkspace({ start: cwd, root, target: pkgTarget }))
+    } catch (e) {
+      // When a positional was classified as a package but no such package exists, check
+      // whether claim codes end with `.<positional>`. If so, suggest the full code.
+      if (pkgTarget !== undefined && e instanceof Error && e.message.includes('is not a package')) {
+        try {
+          const ws = await runEffect(resolveWorkspace({ start: cwd, root }))
+          const allClaims = await runEffect(index(ws))
+          const slug = pkgTarget
+          const matches = allClaims.claims
+            .map((c) => [c.code, c.id].flatMap((s) => (s && s.endsWith(`.${slug}`) ? [s] : [])))
+            .flat()
+            .filter((v, i, a) => a.indexOf(v) === i)
+          if (matches.length > 0) {
+            err(`krudo: no claim matches '${slug}'; did you mean '${matches.join("' or '")}'?`)
+            return 2
+          }
+        } catch {
+          // Fall through: re-throw the original error.
+        }
+      }
+      throw e
+    }
 
     // If a passthrough command is given, bypass config entirely.
     if (command.length > 0) {
       const result = await runEffect(execute(workspace, command))
       return finishRun(result, isJson, workspace.root)
     }
-
     // Load a config for every package in scope before making any decision.
     // A broken config (exists but cannot load) throws a CliError here, which the
     // dispatcher turns into an exit-1 message — the test script is never invoked.

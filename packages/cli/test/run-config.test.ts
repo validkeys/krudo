@@ -995,28 +995,33 @@ export default defineConfig([{ runner: 'vitest', tags: [Handle], executors: Laye
   // D8: a code typed without its namespace is answered with the code it meant
   // ---------------------------------------------------------------------------
 
-  runnerFails(
+  runnerIt(
     'a code typed without its namespace is answered with the code it meant',
     () => {
-      const p = pkg(join(scratch(), 'pkg'), { config: true })
+      // Use a workspace so that the package is at packages/shop, not at the root.
+      // This ensures 'i-can-search' resolves to a path that is not inside any package.
+      const w = workspaceAt(scratch())
+      const shopDir = pkg(join(w, 'packages', 'shop'), { config: true })
       // Write the evidence of a last run so we can confirm it is not touched.
       write(
-        join(p, 'krudo', 'evidence', 'latest.json'),
+        join(w, 'krudo', 'evidence', 'latest.json'),
         JSON.stringify({
           at: '',
-          root: p,
+          root: w,
           records: [{ id: 'search.i-can-search', boundary: 'api', vacuous: false, status: 'passed' }],
           known: {}
         })
       )
       // 'i-can-search' has no namespace prefix, so it is classified as a package, not a code.
-      const result = krudo(['run', '--root', p, 'i-can-search'], p)
+      // From the workspace root it resolves to w/i-can-search which is not inside packages/shop.
+      const result = krudo(['run', '--root', w, 'i-can-search'], w)
       expect(result.status, shown(result)).toBe(2)
       expect(result.stderr, shown(result)).toContain("did you mean 'SHOP-R.i-can-search'")
       expect(
-        records(p).map((r) => r.id),
+        records(w).map((r) => r.id),
         shown(result)
       ).toEqual(['search.i-can-search'])
+      void shopDir
     },
     LONG
   )
