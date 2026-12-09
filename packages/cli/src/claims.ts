@@ -31,6 +31,11 @@ export interface Claim {
    * Present only when `meta.code` is set on the requirement.
    */
   readonly code?: string | undefined
+  /**
+   * The frozen global code of the parent feature, e.g. `"CART-F.shopping-cart"`.
+   * Present only when `meta.code` is set on the parent feature.
+   */
+  readonly featureCode?: string | undefined
   /** The requirement's plain-text name. */
   readonly name: string
   /** The parent feature's plain-text name. */
@@ -241,6 +246,9 @@ const indexPackage = (
           claims.push({
             id: requirementPath(value),
             code: value.meta.code,
+            // The parent feature's code, so run.ts can filter by feature code without
+            // loading the feature index separately.
+            featureCode: value.parent.meta.code,
             name: value.name,
             feature: value.parent.name,
             domain: value.parent.parent?.name,

@@ -75,6 +75,8 @@ interface PackageOptions extends ClaimSpec {
 
 const codeOf = (claim: string): string => `SHOP-R.${slug(claim)}`
 
+const featureCode = (name: string): string => `SHOP-F.${slug(name)}`
+
 const claimSource = (spec: ClaimSpec, extra = false, slow = false): string => {
   const s = {
     tag: spec.tag ?? 'api',
@@ -102,7 +104,7 @@ import { executor, feature, meta, requirement } from '@krudo/core'
 
 export class Handle extends Context.Service<Handle, { readonly base: number }>()('${s.tag}') {}
 
-export const ${s.featureExport} = feature('${s.feature}', { namespace: 'SHOP' })
+export const ${s.featureExport} = feature('${s.feature}', { namespace: 'SHOP', code: '${featureCode(s.feature)}' })
 
 ${one(s.claimExport, s.claim)}
 ${extra ? `${one('canFilter', 'I can filter')}\n` : ''}`
@@ -164,19 +166,17 @@ const shown = (result: SpawnSyncReturns<string>): string =>
   ['exit ' + result.status, result.stdout, result.stderr].join('\n')
 
 describe('krudo run and krudo codes through the real binary', () => {
-  // known failure: --file filter requires milestone 5
-  runnerFails(
+  runnerIt(
     'M1: --file runs the requirements a file declares',
     () => {
-      const p = pkg(join(scratch(), 'pkg'))
+      const p = pkg(join(scratch(), 'pkg'), { config: true })
       const result = krudo(['run', '--root', p, '--file', `krudo/${CLAIMS}`], p)
       expect(passed(p), shown(result)).toEqual(SEARCH)
     },
     LONG
   )
 
-  // known failure: --file filter requires milestone 5
-  runnerFails(
+  runnerIt(
     'M1: --file runs in the package that owns the file, not in the first package of the workspace',
     () => {
       const w = workspaceAt(scratch())
@@ -185,15 +185,14 @@ describe('krudo run and krudo codes through the real binary', () => {
       const decoy = join(w, 'packages', order[0]!)
       const owner = join(w, 'packages', order[1]!)
       write(join(decoy, 'package.json'), '{ "name": "decoy", "type": "module" }\n')
-      pkg(owner)
+      pkg(owner, { config: true })
       const result = krudo(['run', '--root', w, '--file', join('packages', order[1]!, 'krudo', CLAIMS)], w)
       expect(passed(w), shown(result)).toEqual(SEARCH)
     },
     LONG
   )
 
-  // known failure: feature code filter requires milestone 5
-  runnerFails(
+  runnerIt(
     'M2: a feature code runs the requirements of that feature',
     () => {
       const p = pkg(join(scratch(), 'pkg'), { config: true })
@@ -203,8 +202,7 @@ describe('krudo run and krudo codes through the real binary', () => {
     LONG
   )
 
-  // known failure: unmatched filter requires milestone 5
-  runnerFails(
+  runnerIt(
     'M2: a code that matches nothing leaves the evidence of the last run alone',
     () => {
       const p = pkg(join(scratch(), 'pkg'), { config: true })
@@ -227,12 +225,11 @@ describe('krudo run and krudo codes through the real binary', () => {
     LONG
   )
 
-  // known failure: signal handling and shim cleanup requires milestone 5
-  runnerFails(
+  runnerIt(
     'M3: an interrupted run leaves no shims behind',
     async () => {
       const p = pkg(join(scratch(), 'pkg'), { config: true, slow: true })
-      const shims = join(p, 'krudo', '.shims')
+      const shims = join(p, '.krudo')
       const child = spawn(process.execPath, [bin, 'run', '--root', p], {
         cwd: p,
         env,

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
@@ -41,19 +41,25 @@ const defaultPlan = (workspace: Workspace): Plan => {
 }
 
 /** The exit code of a command run with `KRUDO_EVIDENCE` pointing at one run's folder. */
-const exitCode = (plan: Plan, evidence: string, extra?: Record<string, string>): Promise<number> =>
-  new Promise((resolve) => {
-    const child = spawn(plan.command[0]!, plan.command.slice(1), {
-      cwd: plan.cwd,
-      env: { ...process.env, KRUDO_EVIDENCE: evidence, ...extra },
-      stdio: 'inherit'
-    })
+const exitCode = (
+  plan: Plan,
+  evidence: string,
+  extra?: Record<string, string>
+): { promise: Promise<number>; child: ReturnType<typeof spawn> } => {
+  const child = spawn(plan.command[0]!, plan.command.slice(1), {
+    cwd: plan.cwd,
+    env: { ...process.env, KRUDO_EVIDENCE: evidence, ...extra },
+    stdio: 'inherit'
+  })
+  const promise = new Promise<number>((resolve) => {
     child.once('error', (error) => {
       err(`krudo: could not run ${plan.command.join(' ')}: ${error.message}`)
       resolve(1)
     })
     child.once('close', (code) => resolve(code ?? 1))
   })
+  return { promise, child }
+}
 
 // ---------------------------------------------------------------------------
 // krudo.config.ts support
@@ -108,11 +114,15 @@ const isAbsent = (result: ConfigResult): result is { readonly absent: true } =>
 // Shim generation
 // ---------------------------------------------------------------------------
 
-const SHIM_DIR = '.shims'
+// The shim folder sits inside the package, in a dot-folder so runner globs
+// (which typically expand **/*.test.ts) don't pick up its shims alongside the
+// real test files.
+const SHIM_FOLDER = '.krudo'
 
 interface GeneratedShim {
   readonly path: string
   readonly runner: 'vitest' | 'playwright'
+  readonly shimDir: string
 }
 
 // The leading dot-path segments that identify a claim's feature, matching lint.ts.
@@ -136,18 +146,24 @@ const generateShims = (
   claimIndex: Index,
   filter: { code?: string; file?: string } | undefined
 ): { shims: ReadonlyArray<GeneratedShim>; cleanup: () => void } => {
-  // Place shims inside krudo/ so existing runner globs (krudo/**/*.test.ts, krudo/**/*.browser.spec.ts) pick them up.
-  const shimDir = join(pkgPath, 'krudo', SHIM_DIR)
+  // Place shims in <package>/.krudo/ so they are hidden from runner globs
+  // and isolated from the package's real source files.
+  const shimDir = join(pkgPath, SHIM_FOLDER)
 
   // Determine which requirements to include.
   let claims = claimIndex.claims.filter((c) => c.dir === relativeTo(claimIndex.root, pkgPath) || c.dir === '')
 
   if (filter?.code) {
-    claims = claims.filter((c) => c.code === filter.code || c.id === filter.code)
+    claims = claims.filter((c) => c.code === filter.code || c.featureCode === filter.code || c.id === filter.code)
   } else if (filter?.file) {
-    const absFile = resolve(pkgPath, filter.file)
+    // A file filter matches a claim whose file equals the path as given, resolved
+    // against the root, or ends with the path as given. The second half is what
+    // makes a path given relative to its package match, such as
+    // krudo/CART-R.add-to-cart.ts.
+    const fileFilter = filter.file
+    const absFile = resolve(claimIndex.root, fileFilter)
     const relFile = relativeTo(claimIndex.root, absFile)
-    claims = claims.filter((c) => c.file === relFile || c.file === filter.file)
+    claims = claims.filter((c) => c.file === relFile || c.file.endsWith(fileFilter))
   }
 
   // Group claims by their feature: package directory and feature dot-path, as lint.ts does.
@@ -210,7 +226,7 @@ const binding = config.find(b => b.tags.some(t => ${tagKeys.map((k) => `t.key ==
 ${registerCalls}
 `
     // Create the folder only when we are about to write a shim, so packages
-    // that produce no shim are not left with an empty krudo/.shims/ directory.
+    // that produce no shim are not left with an empty .krudo/ directory.
     mkdirSync(shimDir, { recursive: true })
     writeFileSync(shimFile, content, 'utf8')
 
@@ -232,7 +248,7 @@ ${registerCalls}
       )
     }
 
-    shims.push({ path: shimFile, runner: binding.runner })
+    shims.push({ path: shimFile, runner: binding.runner, shimDir })
   }
 
   const cleanup = (): void => {
@@ -273,7 +289,8 @@ export const execute = (
     // Pass KRUDO_DEFAULT_PLAN=1 when using the default plan so a nested invocation
     // can detect that it was started by the test script and break an infinite loop.
     const extra = isDefault ? { KRUDO_DEFAULT_PLAN: '1' } : {}
-    const code = yield* Effect.promise(() => exitCode(plan, dir, extra))
+    const { promise } = exitCode(plan, dir, extra)
+    const code = yield* Effect.promise(() => promise)
     const { evidence, unreadable } = yield* collect(workspace.root, dir, code === 0)
     return { code, evidence, unreadable }
   })
@@ -308,14 +325,41 @@ const executeWithConfig = (
         continue
       }
 
+      // Delete any stale shim folder left from a previous interrupted run before
+      // writing new ones, so we never execute shims from a past invocation.
+      const shimDir = join(pkg.path, SHIM_FOLDER)
+      rmSync(shimDir, { recursive: true, force: true })
+
+      // Register signal handlers BEFORE generateShims writes any files.
+      // The test fires SIGINT the moment vitest.config.ts appears; if the
+      // handlers were installed after generateShims returned, the signal
+      // could land in that gap and leave the folder behind.
+      // Knowing shimDir ahead of time lets us clean up without needing the
+      // closure that generateShims returns.
+      let activeChild: ReturnType<typeof spawn> | undefined
+      const cleanupShimDir = (): void => {
+        rmSync(shimDir, { recursive: true, force: true })
+      }
+      const onSigint = (): void => {
+        activeChild?.kill('SIGTERM')
+        cleanupShimDir()
+        process.exit(130)
+      }
+      const onSigterm = (): void => {
+        activeChild?.kill('SIGTERM')
+        cleanupShimDir()
+        process.exit(143)
+      }
+      process.on('SIGINT', onSigint)
+      process.on('SIGTERM', onSigterm)
+
       const { shims, cleanup } = generateShims(pkg.path, config, claimIndex, filter)
       try {
         const toRun = runnerFilter ? shims.filter((s) => s.runner === runnerFilter) : shims
 
         for (const shim of toRun) {
           const isVitest = shim.runner === 'vitest'
-          const shimDir = dirname(shim.path)
-          const cfgFile = isVitest ? join(shimDir, 'vitest.config.ts') : join(shimDir, 'playwright.config.ts')
+          const cfgFile = isVitest ? join(shim.shimDir, 'vitest.config.ts') : join(shim.shimDir, 'playwright.config.ts')
           const command = usesPnpm(workspace.root)
             ? isVitest
               ? ['pnpm', 'vitest', 'run', '--config', cfgFile]
@@ -325,10 +369,22 @@ const executeWithConfig = (
               : ['npx', 'playwright', 'test', '--config', cfgFile]
 
           out(`krudo: running ${shim.runner} (${relativeTo(workspace.root, shim.path)})`)
-          const code = await exitCode({ command, cwd: pkg.path }, evidence)
+
+          const { promise: childPromise, child } = exitCode({ command, cwd: pkg.path }, evidence)
+          // Keep a reference so the signal handlers installed above can stop
+          // the child that is currently running, whichever one it is.
+          activeChild = child
+
+          const code = await childPromise
+          activeChild = undefined
+
           if (code !== 0) overallCode = code
         }
       } finally {
+        // Remove the handlers now that this package's run is complete (normal
+        // or via an exception), so they do not fire for subsequent packages.
+        process.off('SIGINT', onSigint)
+        process.off('SIGTERM', onSigterm)
         cleanup()
       }
     }
@@ -356,24 +412,24 @@ each runner sequentially, and cleans the shims up afterwards.
 
 Usage:
   krudo run [--root <dir>] [--json] [package] [<code>] [-- <command>]
-  krudo run [--root <dir>] [--json] [--file <file>] [--runner vitest|playwright] [package]
+  krudo run [--root <dir>] [--json] [--file=<path>] [--runner vitest|playwright] [package]
 
 Options:
   --root <dir>              The workspace root. Default: found upward from the current directory
   --json                    Print the evidence as JSON instead of a summary
-  --file <file>             Run only the requirements in this file (interim, no config needed)
+  --file=<path>             Filter to the requirements declared in this file (needs krudo.config.ts)
   --runner vitest|playwright  Restrict to one runner (requires krudo.config.ts)
-  <code>                    A claim code to run, e.g. CART-R.add-to-cart (requires krudo.config.ts)
+  <code>                    A claim or feature code to run, e.g. CART-R.add-to-cart (requires krudo.config.ts)
   package                   A package name or a path, to run that package only
   -- <command>              The test command to run (bypasses config and shim generation)
 
-Exit codes: the test command's, or 1 when no evidence was recorded.
+Exit codes: the test command's, 1 when no evidence was recorded, or 2 when no claim matches the filter.
 
 Example:
   $ krudo run
   $ krudo run CART-R.add-to-cart
   $ krudo run CART-F.shopping-cart --runner vitest
-  $ krudo run --file krudo/CART-R001.add-to-cart.ts
+  $ krudo run --file krudo/CART-R.add-to-cart.ts
   $ krudo run examples/cart -- pnpm --filter cart test`,
   main: async (args, cwd) => {
     const [own, command] = splitAt(args)
@@ -428,24 +484,6 @@ Example:
       return finishRun(result, isJson, workspace.root)
     }
 
-    // If --file is given, run against that file directly with the detected runner.
-    if (fileFlag !== undefined) {
-      const absFile = resolve(cwd, fileFlag)
-      const isPlaywright = absFile.includes('.spec.') || fileFlag.includes('.spec.')
-      const runner = (runnerFlag as 'vitest' | 'playwright' | undefined) ?? (isPlaywright ? 'playwright' : 'vitest')
-      // Run from the package directory using `pnpm exec` so the local binary is found.
-      const pkgPath = workspace.packages[0]?.path ?? workspace.root
-      const runCmd = usesPnpm(workspace.root)
-        ? runner === 'vitest'
-          ? ['pnpm', 'exec', 'vitest', 'run', absFile]
-          : ['pnpm', 'exec', 'playwright', 'test', absFile]
-        : runner === 'vitest'
-          ? ['npx', 'vitest', 'run', absFile]
-          : ['npx', 'playwright', 'test', absFile]
-      const fileResult = await runEffect(execute(workspace, runCmd, pkgPath))
-      return finishRun(fileResult, isJson, workspace.root)
-    }
-
     // Load a config for every package in scope before making any decision.
     // A broken config (exists but cannot load) throws a CliError here, which the
     // dispatcher turns into an exit-1 message — the test script is never invoked.
@@ -467,10 +505,43 @@ Example:
       })
     }
 
+    // --file requires a config; check before entering the anyConfig block so the
+    // error is consistent whether or not other packages happen to have a config.
+    if (fileFlag !== undefined && !anyConfig) {
+      err('krudo: --file needs a krudo.config.ts in the package')
+      return 2
+    }
+
     if (anyConfig) {
       // Build a claim index so shim generation knows which exports to include.
       const claimIndex = await runEffect(index(workspace))
-      const filter: { code?: string; file?: string } | undefined = codeFilter ? { code: codeFilter } : undefined
+
+      // Resolve the filter before anything is written, so a filter that matches
+      // nothing creates no evidence and no shims. When --file and a <code>
+      // positional are both given, --file wins. A code matches a claim whose
+      // code, featureCode, or id equals it. A file matches a claim whose file
+      // equals the path resolved against the working directory and made relative
+      // to the root, or ends with the path as given.
+      let filter: { code?: string; file?: string } | undefined
+      if (fileFlag !== undefined) {
+        const absFile = resolve(cwd, fileFlag)
+        const relFile = relativeTo(workspace.root, absFile)
+        const matched = claimIndex.claims.some((c) => c.file === relFile || c.file.endsWith(fileFlag))
+        if (!matched) {
+          err(`krudo: no claim matches '${fileFlag}'`)
+          return 2
+        }
+        filter = { file: fileFlag }
+      } else if (codeFilter !== undefined) {
+        const matched = claimIndex.claims.some(
+          (c) => c.code === codeFilter || c.featureCode === codeFilter || c.id === codeFilter
+        )
+        if (!matched) {
+          err(`krudo: no claim matches '${codeFilter}'`)
+          return 2
+        }
+        filter = { code: codeFilter }
+      }
 
       const evidenceDir_ = await runEffect(
         openRun(workspace.root, `run-${new Date().toISOString().replace(/[:.]/g, '-')}`)

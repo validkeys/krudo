@@ -60,8 +60,7 @@ describe('the docs against what the code does', () => {
     expect(section).toContain('krudo/index.ts')
   })
 
-  // known failure: docs tests pass once milestone 5 and 7 update the run help
-  it.fails('the --file example in the help of run names a file of the example', () => {
+  it('the --file example in the help of run names a file of the example', () => {
     const examples = [...run.help.matchAll(/--file (\S+)/g)].map((match) => match[1]!)
     expect(examples.length).toBeGreaterThan(0)
     for (const example of examples) expect(existsSync(join(cart, example)), example).toBe(true)
