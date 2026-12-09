@@ -10,6 +10,20 @@ export interface Meta {
    * Only meaningful on `requirement`.
    */
   readonly outcome?: 'fulfilled' | 'constrained' | undefined
+  /**
+   * Frozen, stable identifier for this node. Format: `<NAMESPACE>-<F|R>.<slug>`.
+   * Assigned once and never changed, even if the name is later edited.
+   *
+   * @example
+   * 'CART-F.shopping-cart'   // feature
+   * 'CART-R.add-to-cart'     // requirement
+   */
+  readonly code?: string | undefined
+  /**
+   * The namespace prefix used when deriving a code for this node, e.g. `'CART'`.
+   * Inherited by child nodes that share the same prefix. Ignored once `code` is set.
+   */
+  readonly namespace?: string | undefined
 }
 
 /**

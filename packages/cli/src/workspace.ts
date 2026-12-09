@@ -157,7 +157,7 @@ export const resolveWorkspace = (options: ResolveOptions = {}): Effect.Effect<Wo
     return { root, packages }
   })
 
-/** Every `*.feature.ts` file under a directory, by absolute path. */
+/** Every `*.feature.ts` file and every `krudo/index.ts` file under a directory, by absolute path. */
 export const featureFiles = (dir: string): Effect.Effect<ReadonlyArray<string>, WorkspaceError> =>
   attempt(() => {
     const found: Array<string> = []
@@ -166,8 +166,13 @@ export const featureFiles = (dir: string): Effect.Effect<ReadonlyArray<string>, 
         const path = join(current, entry.name)
         if (entry.isDirectory()) {
           if (!skipped.has(entry.name) && !entry.name.startsWith('.')) visit(path)
-        } else if (entry.isFile() && entry.name.endsWith('.feature.ts')) {
-          found.push(path)
+        } else if (entry.isFile()) {
+          if (entry.name.endsWith('.feature.ts')) {
+            found.push(path)
+          } else if (entry.name === 'index.ts' && basename(current) === 'krudo') {
+            // Per-requirement file layout: a krudo/ folder with an index.ts is the export surface.
+            found.push(path)
+          }
         }
       }
     }

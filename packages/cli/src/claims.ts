@@ -26,6 +26,11 @@ import {
 export interface Claim {
   /** The stable dot-path identity, e.g. `"shopping-cart.i-can-add-a-product"`. */
   readonly id: string
+  /**
+   * The frozen global code, e.g. `"CART-R.add-to-cart"`.
+   * Present only when `meta.code` is set on the requirement.
+   */
+  readonly code?: string | undefined
   /** The requirement's plain-text name. */
   readonly name: string
   /** The parent feature's plain-text name. */
@@ -51,6 +56,8 @@ export interface Claim {
     readonly description?: string | undefined
     readonly tickets?: ReadonlyArray<string> | undefined
     readonly outcome?: 'fulfilled' | 'constrained' | undefined
+    readonly code?: string | undefined
+    readonly namespace?: string | undefined
   }
   /** The business context attached to the requirement, if any. */
   readonly context: string | undefined
@@ -60,6 +67,11 @@ export interface Claim {
 export interface FeatureExport {
   /** The stable dot-path identity, e.g. `"shopping-cart"`: what its requirements' ids start with. */
   readonly id: string
+  /**
+   * The frozen global code, e.g. `"CART-F.shopping-cart"`.
+   * Present only when `meta.code` is set on the feature.
+   */
+  readonly code?: string | undefined
   /** The feature's plain-text name. */
   readonly name: string
   /** The parent domain's plain-text name, if any. */
@@ -226,6 +238,7 @@ const indexPackage = (
           seen.add(value)
           claims.push({
             id: requirementPath(value),
+            code: value.meta.code,
             name: value.name,
             feature: value.parent.name,
             domain: value.parent.parent?.name,
@@ -244,6 +257,7 @@ const indexPackage = (
           seen.add(value)
           features.push({
             id: featurePath(value),
+            code: value.meta.code,
             name: value.name,
             domain: value.parent?.name,
             system: value.parent?.parent?.name,

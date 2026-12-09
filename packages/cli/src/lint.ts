@@ -1,5 +1,7 @@
+import { basename } from 'node:path'
 import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
 import { type Claim, index, type Index } from './claims.js'
+import { parseCode } from './codes.js'
 import { resolveWorkspace } from './workspace.js'
 
 /** A structural completeness rule, as it is named in output. */
@@ -11,6 +13,8 @@ export type Rule =
   | 'no-context'
   | 'no-executor'
   | 'duplicate-id'
+  | 'duplicate-code'
+  | 'filename-code-mismatch'
 
 /** A warning is advice; an error fails the lint. */
 export type Severity = 'warn' | 'error'
@@ -41,7 +45,9 @@ const severityOf: Record<Rule, Severity> = {
   'empty-feature': 'warn',
   'no-context': 'warn',
   'no-executor': 'warn',
-  'duplicate-id': 'error'
+  'duplicate-id': 'error',
+  'duplicate-code': 'error',
+  'filename-code-mismatch': 'warn'
 }
 
 // A feature's dot-path is its claims' id without the requirement's slug; slugs contain no dots.
@@ -128,6 +134,53 @@ export const assess = (indexed: Index): Report => {
     add('duplicate-id', first.id, first.file, `also declared in ${others.map((claim) => claim.file).join(', ')}`)
   }
 
+  // duplicate-code: two requirements share the same frozen code.
+  const allCoded: Array<{ code: string; id: string; file: string }> = []
+  for (const claim of indexed.claims) {
+    if (claim.code) allCoded.push({ code: claim.code, id: claim.id, file: claim.file })
+  }
+  for (const feature of indexed.features) {
+    if (feature.code) allCoded.push({ code: feature.code, id: feature.id, file: feature.file })
+  }
+  for (const nodes of groupBy(allCoded, (n) => n.code).values()) {
+    const [first, ...others] = nodes
+    if (first === undefined || others.length === 0) continue
+    add(
+      'duplicate-code',
+      first.code,
+      first.file,
+      `code '${first.code}' is used by more than one node: ${[first.id, ...others.map((n) => n.id)].join(', ')}`
+    )
+  }
+
+  // filename-code-mismatch: code in source does not match the file's name.
+  // Only checked when the file is not an index (index files are export surfaces, not declaration files).
+  const checkFilename = (code: string, file: string, id: string): void => {
+    const base = basename(file)
+    // Skip index files — they aggregate re-exports and are not the canonical declaration file.
+    if (base === 'index.ts' || base === 'index.js') return
+    const parsed = parseCode(code)
+    if (!parsed) return
+    const expectedFeature = `${code}.feature.ts`
+    const expectedReq = `${code}.ts`
+    const matches = parsed.kind === 'F' ? base === expectedFeature : base === expectedReq
+    if (!matches) {
+      const expected = parsed.kind === 'F' ? expectedFeature : expectedReq
+      add(
+        'filename-code-mismatch',
+        id,
+        file,
+        `file is '${base}' but code '${code}' expects '${expected}' — run 'krudo codes' to rename`
+      )
+    }
+  }
+  for (const claim of indexed.claims) {
+    if (claim.code) checkFilename(claim.code, claim.file, claim.id)
+  }
+  for (const feature of indexed.features) {
+    if (feature.code) checkFilename(feature.code, feature.file, feature.id)
+  }
+
   const errors = results.filter((result) => result.severity === 'error').length
   return { results, warnings: results.length - errors, errors }
 }
@@ -154,13 +207,15 @@ Reads the feature files, as "krudo claims" does, and reports what is missing.
 Nothing is run. A warning is advice; an error fails the lint.
 
 Rules:
-  missing-outcome  warn   a requirement has no outcome: fulfilled or constrained
-  no-constrained    warn   a feature has requirements, but none is constrained
-  no-fulfilled      warn   a feature has requirements, but none is fulfilled
-  empty-feature     warn   a feature has no requirements
-  no-context        warn   a system, domain or feature has no context: its business background
-  no-executor       warn   a requirement is exported with no executor piped onto it
-  duplicate-id      error  two requirements share one dot-path id
+  missing-outcome         warn   a requirement has no outcome: fulfilled or constrained
+  no-constrained          warn   a feature has requirements, but none is constrained
+  no-fulfilled            warn   a feature has requirements, but none is fulfilled
+  empty-feature           warn   a feature has no requirements
+  no-context              warn   a system, domain or feature has no context: its business background
+  no-executor             warn   a requirement is exported with no executor piped onto it
+  duplicate-id            error  two requirements share one dot-path id
+  duplicate-code          error  two nodes share the same frozen claim code
+  filename-code-mismatch  warn   the file's name does not match the code in source
 
 Context is recommended for every system, domain and feature, with context() or
 contextFromFile(). A requirement may carry it too, but is not asked for it.
