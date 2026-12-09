@@ -769,7 +769,7 @@ export default defineConfig([{ runner: 'vitest', tags: [Api], executors: Layer.s
   // D3: a run that runs nothing refuses with exit 2 and leaves the evidence alone
   // ---------------------------------------------------------------------------
 
-  runnerFails(
+  runnerIt(
     'a runner no selected claim is bound to leaves the evidence alone',
     () => {
       const p = pkg(join(scratch(), 'pkg'), { config: true })
@@ -795,7 +795,7 @@ export default defineConfig([{ runner: 'vitest', tags: [Api], executors: Layer.s
     LONG
   )
 
-  runnerFails(
+  runnerIt(
     'a file filter on a package without a config leaves the evidence alone',
     () => {
       const w = workspaceAt(scratch())
@@ -836,7 +836,7 @@ export const canDo = requirement('I can do', F)
     LONG
   )
 
-  runnerFails(
+  runnerIt(
     'a package the filter leaves out is not reported as skipped',
     () => {
       const w = workspaceAt(scratch())

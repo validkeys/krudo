@@ -385,10 +385,20 @@ const executeWithConfig = (
     for (const pkg of workspace.packages) {
       const config = configByPkg.get(pkg.path)
       if (config === undefined || isAbsent(config)) {
-        // Check whether this package has any claims so we can decide whether to warn.
-        const hasClaim = claimIndex.claims.some((c) => c.dir === relativeTo(claimIndex.root, pkg.path) || c.dir === '')
-        if (isAbsent(config ?? { absent: true }) && hasClaim) {
-          // A package with claims but no config: tell the user, then move on.
+        // With a filter, only report packages that the filter actually selected claims from.
+        // Without a filter, report any package that has claims and no config.
+        const pkgClaims = claimIndex.claims.filter(
+          (c) => c.dir === relativeTo(claimIndex.root, pkg.path) || c.dir === ''
+        )
+        const isSelected = filter
+          ? pkgClaims.some((c) => {
+              if (filter.code) return c.code === filter.code || c.featureCode === filter.code || c.id === filter.code
+              if (filter.file) return c.file.endsWith(filter.file)
+              return false
+            })
+          : pkgClaims.length > 0
+        if (isAbsent(config ?? { absent: true }) && isSelected) {
+          // A package with selected claims but no config: tell the user, then move on.
           err(`krudo: ${pkg.dir || pkg.name}: no krudo.config.ts, skipped`)
         }
         // A package with no claims and no config: nothing to do, nothing to say.
@@ -488,7 +498,10 @@ it is vacuous. krudo gathers that into krudo/evidence/latest.json, which
 "krudo done" reads.
 
 When a 'krudo.config.ts' is present, krudo generates runner shim files, runs
-each runner sequentially, and cleans the shims up afterwards.
+each runner sequentially, and cleans the shims up afterwards. A run with a
+filter or with --runner replaces the evidence of the last run; "krudo done" then
+reports the claims that did not run as never run. Run without a filter before
+asking "krudo done".
 
 Usage:
   krudo run [--root <dir>] [--json] [package] [<code>] [-- <command>]
@@ -503,7 +516,7 @@ Options:
   package                   A package name or a path, to run that package only
   -- <command>              The test command to run (bypasses config and shim generation)
 
-Exit codes: the test command's, 1 when no evidence was recorded or another krudo run is active in the package, or 2 when no claim matches the filter.
+Exit codes: the test command's, 1 when no evidence was recorded or another krudo run is active in the package, or 2 when no claim matches the filter or a selection nothing can run.
 
 Example:
   $ krudo run
@@ -624,6 +637,61 @@ Example:
           return 2
         }
         filter = { code: codeFilter }
+      }
+
+      // Work out whether any selected claim can run before writing anything.
+      // A claim can run when its package has a config and the config has at least one binding
+      // whose runner will run (the runnerFilter, or any runner when no filter is given) and
+      // whose tags include one of the claim's executor tags.
+      const selectedClaims = (() => {
+        if (filter?.code) {
+          const f = filter.code
+          return claimIndex.claims.filter((c) => c.code === f || c.featureCode === f || c.id === f)
+        }
+        if (filter?.file) {
+          const ff = filter.file
+          const absFile = resolve(cwd, ff)
+          const relFile = relativeTo(workspace.root, absFile)
+          return claimIndex.claims.filter((c) => c.file === relFile || c.file.endsWith(ff))
+        }
+        return claimIndex.claims
+      })()
+
+      // A claim's package is determined the same way generateShims does it: by its dir.
+      const claimHasConfig = (c: (typeof claimIndex.claims)[number]): boolean => {
+        const pkgForClaim = workspace.packages.find((p) => relativeTo(workspace.root, p.path) === c.dir || c.dir === '')
+        if (!pkgForClaim) return false
+        const cfg = configByPkg.get(pkgForClaim.path)
+        return cfg !== undefined && !isAbsent(cfg)
+      }
+
+      const anyHasConfig = selectedClaims.some(claimHasConfig)
+      if (!anyHasConfig) {
+        // The D3 "nothing to run" message: no selected claim is in a configured package.
+        err('krudo: nothing to run: no selected claim is in a package with a krudo.config.ts')
+        return 2
+      }
+
+      // Check whether any selected claim in a configured package is bound to a runner that will run.
+      const isRunnable = (c: (typeof claimIndex.claims)[number]): boolean => {
+        const pkgForClaim = workspace.packages.find((p) => relativeTo(workspace.root, p.path) === c.dir || c.dir === '')
+        if (!pkgForClaim) return false
+        const cfg = configByPkg.get(pkgForClaim.path)
+        if (!cfg || isAbsent(cfg)) return false
+        return (cfg as ReadonlyArray<import('@krudo/core').RunnerBinding>).some(
+          (b) =>
+            (runnerFlag === undefined || b.runner === runnerFlag) &&
+            b.tags.some((t) => c.executors.includes(t.key as string))
+        )
+      }
+      const anyRunnable = selectedClaims.some(isRunnable)
+      if (!anyRunnable) {
+        if (runnerFlag !== undefined) {
+          err(`krudo: nothing to run under ${runnerFlag}: no executor of the selected claims is bound to it`)
+        } else {
+          err('krudo: nothing to run: no executor of the selected claims is bound to a runner')
+        }
+        return 2
       }
 
       // Nothing is written yet, so a package whose lock belongs to a live run is refused

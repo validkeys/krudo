@@ -73,6 +73,12 @@ Filters narrow which claims run:
 A filter that matches nothing prints `krudo: no claim matches '<filter>'` and exits 2 without touching
 `krudo/evidence/`.
 
+A run with a filter, or with `--runner`, replaces the evidence of the last run. Claims that did not run
+are reported by `krudo done` as never run. Run without a filter before asking `krudo done`.
+
+A selection nothing can run (for example `--runner playwright` on a package with only a vitest binding)
+exits 2 and leaves the evidence alone.
+
 Runner shims are written to `.krudo/` inside the package directory and deleted after the run. An
 interrupted run (`Ctrl-C`) cleans them up too. A package runs one `krudo run` at a time: a second one
 exits with 1 and names the package.

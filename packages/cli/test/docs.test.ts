@@ -102,9 +102,8 @@ describe('the help texts say what krudo does (Doc1 to Doc4, O2, O4)', () => {
     expect(codes.help).toMatch(/^\s+4\./m)
   })
 
-  it.fails('the help of run says that a filtered run replaces the evidence', () => {
-    // Doc3: nothing says that --runner or --file replaces the evidence.
-    // The fix adds language about the evidence being replaced. Test checks for "replaces".
+  it('the help of run says that a filtered run replaces the evidence', () => {
+    // Doc3: the fix added language about the evidence being replaced.
     expect(run.help).toContain('replaces')
   })
 
