@@ -15,6 +15,9 @@ export type Rule =
   | 'duplicate-id'
   | 'duplicate-code'
   | 'filename-code-mismatch'
+  | 'malformed-code'
+  | 'code-kind-mismatch'
+  | 'code-namespace-mismatch'
 
 /** A warning is advice; an error fails the lint. */
 export type Severity = 'warn' | 'error'
@@ -47,7 +50,10 @@ const severityOf: Record<Rule, Severity> = {
   'no-executor': 'warn',
   'duplicate-id': 'error',
   'duplicate-code': 'error',
-  'filename-code-mismatch': 'warn'
+  'filename-code-mismatch': 'warn',
+  'malformed-code': 'error',
+  'code-kind-mismatch': 'error',
+  'code-namespace-mismatch': 'warn'
 }
 
 // A feature's dot-path is its claims' id without the requirement's slug; slugs contain no dots.
@@ -154,11 +160,23 @@ export const assess = (indexed: Index): Report => {
   }
 
   // filename-code-mismatch: code in source does not match the file's name.
-  // Only checked when the file is not an index (index files are export surfaces, not declaration files).
+  // Only fires when the node is the sole coded node in its file, so a shared feature file
+  // that holds several requirements is not asked to be renamed — only files dedicated to
+  // one coded node need to follow the naming convention.
+  const codedPerFile = new Map<string, number>()
+  for (const claim of indexed.claims) {
+    if (claim.code) codedPerFile.set(claim.file, (codedPerFile.get(claim.file) ?? 0) + 1)
+  }
+  for (const feature of indexed.features) {
+    if (feature.code) codedPerFile.set(feature.file, (codedPerFile.get(feature.file) ?? 0) + 1)
+  }
+
   const checkFilename = (code: string, file: string, id: string): void => {
     const base = basename(file)
     // Skip index files — they aggregate re-exports and are not the canonical declaration file.
     if (base === 'index.ts' || base === 'index.js') return
+    // Skip when the file has more than one coded node: it is a shared file, not a per-code file.
+    if ((codedPerFile.get(file) ?? 0) > 1) return
     const parsed = parseCode(code)
     if (!parsed) return
     const expectedFeature = `${code}.feature.ts`
@@ -170,7 +188,7 @@ export const assess = (indexed: Index): Report => {
         'filename-code-mismatch',
         id,
         file,
-        `file is '${base}' but code '${code}' expects '${expected}' — run 'krudo codes' to rename`
+        `file is '${base}' but code '${code}' expects '${expected}' — rename it in your editor, which updates the imports`
       )
     }
   }
@@ -179,6 +197,56 @@ export const assess = (indexed: Index): Report => {
   }
   for (const feature of indexed.features) {
     if (feature.code) checkFilename(feature.code, feature.file, feature.id)
+  }
+
+  // malformed-code: the code does not match <NAMESPACE>-<F|R>.<slug>.
+  // code-kind-mismatch: a requirement with an F code, or a feature with an R code.
+  // code-namespace-mismatch: a requirement whose namespace differs from its feature's.
+  // Build a map from feature dot-path to its code, keyed by package dir + feature id,
+  // so requirements can look up their parent feature's namespace.
+  const featureCodeByKey = new Map<string, string>()
+  for (const feature of indexed.features) {
+    if (feature.code) featureCodeByKey.set(featureKey(feature.dir, feature.id), feature.code)
+  }
+
+  const checkCodeShape = (code: string, id: string, file: string, kind: 'F' | 'R', dir: string): void => {
+    const parsed = parseCode(code)
+    if (!parsed) {
+      add('malformed-code', id, file, `code '${code}' is not <NAMESPACE>-<F|R>.<slug>`)
+      return
+    }
+    if (parsed.kind !== kind) {
+      add(
+        'code-kind-mismatch',
+        id,
+        file,
+        `code '${code}' has kind '${parsed.kind}' but the node is a ${kind === 'F' ? 'feature' : 'requirement'}`
+      )
+      return
+    }
+    // For requirements, check that the namespace matches the parent feature's namespace when the feature has a code.
+    if (kind === 'R') {
+      const featureDotPath = id.slice(0, id.lastIndexOf('.'))
+      const featureCode = featureCodeByKey.get(featureKey(dir, featureDotPath))
+      if (featureCode !== undefined) {
+        const featureParsed = parseCode(featureCode)
+        if (featureParsed !== undefined && featureParsed.namespace !== parsed.namespace) {
+          add(
+            'code-namespace-mismatch',
+            id,
+            file,
+            `code '${code}' has namespace '${parsed.namespace}' but its feature's code '${featureCode}' has namespace '${featureParsed.namespace}'`
+          )
+        }
+      }
+    }
+  }
+
+  for (const claim of indexed.claims) {
+    if (claim.code) checkCodeShape(claim.code, claim.id, claim.file, 'R', claim.dir)
+  }
+  for (const feature of indexed.features) {
+    if (feature.code) checkCodeShape(feature.code, feature.id, feature.file, 'F', feature.dir)
   }
 
   const errors = results.filter((result) => result.severity === 'error').length
@@ -215,7 +283,10 @@ Rules:
   no-executor             warn   a requirement is exported with no executor piped onto it
   duplicate-id            error  two requirements share one dot-path id
   duplicate-code          error  two nodes share the same frozen claim code
-  filename-code-mismatch  warn   the file's name does not match the code in source
+  filename-code-mismatch  warn   the file's name does not match the code in source (single-node files only)
+  malformed-code          error  the code is not <NAMESPACE>-<F|R>.<slug>
+  code-kind-mismatch      error  a requirement with an F code, or a feature with an R code
+  code-namespace-mismatch warn   a requirement whose namespace differs from its feature's
 
 Context is recommended for every system, domain and feature, with context() or
 contextFromFile(). A requirement may carry it too, but is not asked for it.

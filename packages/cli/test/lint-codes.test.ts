@@ -105,8 +105,7 @@ describe('M6: the filename rule in the two layouts', () => {
     })
   )
 
-  // known failure: filename rule scoping is fixed in milestone 6
-  it.effect.fails('requirements that share their feature file are not asked to rename it', () =>
+  it.effect('requirements that share their feature file are not asked to rename it', () =>
     Effect.sync(() => {
       const shared = 'packages/shop/features/cart.feature.ts'
       const report = assess({
@@ -140,24 +139,21 @@ describe('M6: the filename rule in the two layouts', () => {
 describe('L (lint): the shape of a code', () => {
   const reportFor = (claim: Claim): Report => assess({ ...clean, claims: [claim, clean.claims[1]!] })
 
-  // known failure: code shape rules are added in milestone 6
-  it.effect.fails('a code that is not <NAMESPACE>-<F|R>.<slug> is reported', () =>
+  it.effect('a code that is not <NAMESPACE>-<F|R>.<slug> is reported', () =>
     Effect.sync(() => {
       const report = reportFor(claimRow('I can add', 'add-to-cart', `${own}add-to-cart.ts`))
       expect(report.results.map((result) => result.message)).toContainEqual(expect.stringContaining('add-to-cart'))
     })
   )
 
-  // known failure: code shape rules are added in milestone 6
-  it.effect.fails('a requirement that carries a feature code is reported', () =>
+  it.effect('a requirement that carries a feature code is reported', () =>
     Effect.sync(() => {
       const report = reportFor(claimRow('I can add', 'CART-F.i-can-add', `${own}CART-F.i-can-add.feature.ts`))
       expect(report.results.map((result) => result.message)).toContainEqual(expect.stringContaining('CART-F.i-can-add'))
     })
   )
 
-  // known failure: code shape rules are added in milestone 6
-  it.effect.fails("a requirement whose namespace differs from its feature's is reported", () =>
+  it.effect("a requirement whose namespace differs from its feature's is reported", () =>
     Effect.sync(() => {
       const report = reportFor(claimRow('I can add', 'SHOP-R.i-can-add', `${own}SHOP-R.i-can-add.ts`))
       expect(report.results.map((result) => result.message)).toContainEqual(expect.stringContaining('SHOP-R.i-can-add'))
