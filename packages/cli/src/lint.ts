@@ -4,7 +4,13 @@ import { resolveWorkspace } from './workspace.js'
 
 /** A structural completeness rule, as it is named in output. */
 export type Rule =
-  'missing-outcome' | 'no-constrained' | 'no-fulfilled' | 'empty-feature' | 'no-executor' | 'duplicate-id'
+  | 'missing-outcome'
+  | 'no-constrained'
+  | 'no-fulfilled'
+  | 'empty-feature'
+  | 'no-context'
+  | 'no-executor'
+  | 'duplicate-id'
 
 /** A warning is advice; an error fails the lint. */
 export type Severity = 'warn' | 'error'
@@ -33,6 +39,7 @@ const severityOf: Record<Rule, Severity> = {
   'no-constrained': 'warn',
   'no-fulfilled': 'warn',
   'empty-feature': 'warn',
+  'no-context': 'warn',
   'no-executor': 'warn',
   'duplicate-id': 'error'
 }
@@ -84,6 +91,31 @@ export const assess = (indexed: Index): Report => {
     add('empty-feature', feature.id, feature.file, 'no requirements — add one, or remove the feature')
   }
 
+  // A system, domain or feature may be exported from several files: it has context if any of them gives it one.
+  // A requirement may carry context too, but only the levels above it are asked for it.
+  const missingContext = (
+    nodes: ReadonlyArray<{
+      readonly id: string
+      readonly file: string
+      readonly dir: string
+      readonly context: string | undefined
+    }>
+  ): void => {
+    for (const exports of groupBy(nodes, (node) => featureKey(node.dir, node.id)).values()) {
+      if (exports.some((node) => node.context !== undefined)) continue
+      const first = exports[0]!
+      add(
+        'no-context',
+        first.id,
+        first.file,
+        'no context — describe the business background with context() or contextFromFile()'
+      )
+    }
+  }
+  missingContext(indexed.systems)
+  missingContext(indexed.domains)
+  missingContext(indexed.features)
+
   for (const claim of indexed.claims) {
     if (claim.registrationCount === 0) {
       add('no-executor', claim.id, claim.file, 'no executor piped onto it in this file — never run as declared')
@@ -115,7 +147,7 @@ export const format = (report: Report): string => {
 /** `krudo lint`: what is incomplete about the claims. */
 export const lint: Command = {
   name: 'lint',
-  summary: 'Check the claims for completeness: outcomes, executors, duplicates',
+  summary: 'Check the claims for completeness: outcomes, context, executors, duplicates',
   help: `krudo lint: check the claims for completeness
 
 Reads the feature files, as "krudo claims" does, and reports what is missing.
@@ -126,8 +158,12 @@ Rules:
   no-constrained    warn   a feature has requirements, but none is constrained
   no-fulfilled      warn   a feature has requirements, but none is fulfilled
   empty-feature     warn   a feature has no requirements
+  no-context        warn   a system, domain or feature has no context: its business background
   no-executor       warn   a requirement is exported with no executor piped onto it
   duplicate-id      error  two requirements share one dot-path id
+
+Context is recommended for every system, domain and feature, with context() or
+contextFromFile(). A requirement may carry it too, but is not asked for it.
 
 krudo reads feature files only. An executor piped onto a requirement in a test
 file is not seen, so such a requirement is reported as having no executor.

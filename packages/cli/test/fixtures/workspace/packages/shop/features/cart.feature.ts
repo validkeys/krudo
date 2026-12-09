@@ -1,9 +1,9 @@
 import { Effect } from 'effect'
-import { feature, given, requirement } from '@krudo/core'
+import { contextFromFile, feature, given, requirement } from '@krudo/core'
 
 export const shopper = given(Effect.succeed({ user: 'Sam' }))
 
-export const Cart = feature('Shopping cart')
+export const Cart = feature('Shopping cart').pipe(contextFromFile('./context/cart.md'))
 
 export const addToCart = requirement('I can add a product to my shopping cart', Cart, shopper)
 

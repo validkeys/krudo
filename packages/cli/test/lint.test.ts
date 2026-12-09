@@ -4,13 +4,21 @@ import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { slug } from '@krudo/core'
 import { afterEach, describe, vi } from 'vitest'
-import { type Claim, type FeatureExport, index, type Index } from '../src/claims.js'
+import {
+  type Claim,
+  type DomainExport,
+  type FeatureExport,
+  index,
+  type Index,
+  type SystemExport
+} from '../src/claims.js'
 import { main } from '../src/index.js'
 import { assess, format, type Report } from '../src/lint.js'
 import { resolveWorkspace } from '../src/workspace.js'
 
 const fixtures = join(import.meta.dirname, 'fixtures')
 const workspace = join(fixtures, 'workspace')
+const noContext = 'no context — describe the business background with context() or contextFromFile()'
 
 const claim = (name: string, feature: string, dir: string, patch: Partial<Claim> = {}): Claim => ({
   id: [
@@ -31,6 +39,7 @@ const claim = (name: string, feature: string, dir: string, patch: Partial<Claim>
   givens: [],
   registrationCount: 1,
   meta: { outcome: 'fulfilled' },
+  context: undefined,
   ...patch
 })
 
@@ -46,10 +55,38 @@ const featureExport = (
   export: name,
   file,
   package: dir.split('/').at(-1)!,
-  dir
+  dir,
+  context: 'What this feature is for.'
 })
 
-/** A workspace with nothing to report: both outcomes covered, every claim with an executor. */
+/** A node whose helper gives it context, with none. */
+const withoutContext = <T extends { readonly context: string | undefined }>(node: T): T => ({
+  ...node,
+  context: undefined
+})
+
+const systemExport = (name: string, dir: string): SystemExport => ({
+  id: slug(name),
+  name,
+  export: name,
+  file: `${dir}/features/${slug(name)}.feature.ts`,
+  package: dir.split('/').at(-1)!,
+  dir,
+  context: undefined
+})
+
+const domainExport = (name: string, dir: string, system: string): DomainExport => ({
+  id: `${slug(system)}.${slug(name)}`,
+  name,
+  system,
+  export: name,
+  file: `${dir}/features/${slug(name)}.feature.ts`,
+  package: dir.split('/').at(-1)!,
+  dir,
+  context: undefined
+})
+
+/** A workspace with nothing to report: both outcomes covered, every claim with an executor, its feature with context. */
 const complete: Index = {
   root: '/repo',
   claims: [
@@ -58,7 +95,9 @@ const complete: Index = {
   ],
   // Exported from another file than its claims, which must not make it look empty.
   features: [featureExport('Cart', 'packages/shop', 'packages/shop/features/index.feature.ts')],
-  errors: []
+  errors: [],
+  systems: [],
+  domains: []
 }
 
 const rules = (report: Report): ReadonlyArray<string> => report.results.map((result) => result.rule)
@@ -155,6 +194,60 @@ describe('the rules', () => {
     })
   )
 
+  it.effect(
+    'a system, domain or feature with no context is warned about, once per path; a requirement is not asked',
+    () =>
+      Effect.sync(() => {
+        const report = assess({
+          ...complete,
+          systems: [systemExport('Shop', 'packages/shop')],
+          domains: [domainExport('Checkout', 'packages/shop', 'Shop')],
+          // Exported from two files, the feature is one to report, where it is first declared.
+          features: [
+            withoutContext(featureExport('Cart', 'packages/shop')),
+            withoutContext(featureExport('Cart', 'packages/shop', 'packages/shop/features/again.feature.ts'))
+          ]
+        })
+        expect(report.results).toEqual([
+          {
+            rule: 'no-context',
+            severity: 'warn',
+            id: 'shop',
+            file: 'packages/shop/features/shop.feature.ts',
+            message: noContext
+          },
+          {
+            rule: 'no-context',
+            severity: 'warn',
+            id: 'shop.checkout',
+            file: 'packages/shop/features/checkout.feature.ts',
+            message: noContext
+          },
+          {
+            rule: 'no-context',
+            severity: 'warn',
+            id: 'cart',
+            file: 'packages/shop/features/cart.feature.ts',
+            message: noContext
+          }
+        ])
+        expect(report).toMatchObject({ warnings: 3, errors: 0 })
+      })
+  )
+
+  it.effect('a feature exported from several files has context if any of them gives it one', () =>
+    Effect.sync(() => {
+      const report = assess({
+        ...complete,
+        features: [
+          withoutContext(featureExport('Cart', 'packages/shop')),
+          featureExport('Cart', 'packages/shop', 'packages/shop/features/again.feature.ts')
+        ]
+      })
+      expect(report.results).toEqual([])
+    })
+  )
+
   it.effect('a claim no executor is piped onto is warned about', () =>
     Effect.sync(() => {
       const bare = claim('I can add a product', 'Cart', 'packages/shop', { registrationCount: 0 })
@@ -202,7 +295,7 @@ describe('the rules', () => {
           claim('I can add a product', 'Cart', 'packages/shop', { registrationCount: 0, meta: {} }),
           claim('I can add a product', 'Cart', 'packages/api')
         ],
-        features: [featureExport('Cart', 'packages/shop'), featureExport('Wishlist', 'packages/shop')]
+        features: [featureExport('Cart', 'packages/shop'), withoutContext(featureExport('Wishlist', 'packages/shop'))]
       })
       expect(rules(report)).toEqual([
         'missing-outcome',
@@ -210,10 +303,11 @@ describe('the rules', () => {
         'no-fulfilled',
         'no-constrained',
         'empty-feature',
+        'no-context',
         'no-executor',
         'duplicate-id'
       ])
-      expect(report).toMatchObject({ warnings: 6, errors: 1 })
+      expect(report).toMatchObject({ warnings: 7, errors: 1 })
     })
   )
 
@@ -326,7 +420,11 @@ describe('the command', () => {
         '        features/sign-in.feature.ts',
         '        no requirements — add one, or remove the feature',
         '',
-        '1 warning, 0 errors',
+        '  WARN  i-can-sign-in',
+        '        features/sign-in.feature.ts',
+        `        ${noContext}`,
+        '',
+        '2 warnings, 0 errors',
         ''
       ].join('\n')
     )
@@ -337,7 +435,7 @@ describe('the command', () => {
     expect(await run(['lint', '--root', join(fixtures, 'duplicates')], workspace)).toBe(1)
     expect(stdout).toContain('  ERROR cart.i-can-add-a-product')
     expect(stdout).toContain('        also declared in features/checkout.feature.ts')
-    expect(stdout).toContain('1 warning, 1 error')
+    expect(stdout).toContain('3 warnings, 1 error')
     expect(stderr).toBe('')
   })
 
@@ -360,6 +458,20 @@ describe('the command', () => {
           message: 'no requirements — add one, or remove the feature'
         },
         {
+          rule: 'no-context',
+          severity: 'warn',
+          id: 'cart',
+          file: 'features/cart.feature.ts',
+          message: noContext
+        },
+        {
+          rule: 'no-context',
+          severity: 'warn',
+          id: 'wishlist',
+          file: 'features/cart.feature.ts',
+          message: noContext
+        },
+        {
           rule: 'duplicate-id',
           severity: 'error',
           id: 'cart.i-can-add-a-product',
@@ -367,7 +479,7 @@ describe('the command', () => {
           message: 'also declared in features/checkout.feature.ts'
         }
       ],
-      warnings: 1,
+      warnings: 3,
       errors: 1
     })
     expect(stderr).toBe('')

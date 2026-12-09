@@ -20,7 +20,8 @@ const claim = (name: string, dir = 'packages/shop'): Claim => ({
   dir,
   givens: [],
   registrationCount: 0,
-  meta: {}
+  meta: {},
+  context: undefined
 })
 
 const record = (id: string, boundary: string, status: Evidence['status'], vacuous = false): Evidence => ({

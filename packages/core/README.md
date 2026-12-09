@@ -1,6 +1,6 @@
 # @krudo/core
 
-The krudo kernel: the `system` › `domain` › `feature` › `requirement` hierarchy, givens and executors, plus what a runner needs to turn them into tests. No runner, no filesystem.
+The krudo kernel: the `system` › `domain` › `feature` › `requirement` hierarchy, givens and executors, plus what a runner needs to turn them into tests. No runner. The filesystem is read only to load a context file.
 
 ```ts
 import { Effect } from 'effect'
@@ -33,6 +33,7 @@ export const addToCart = requirement('I can add a product to my shopping cart', 
 
 - `given(effect)` declares a requirement's setup. The Effect's success type is the data, yielded as a service inside `act` and `observe`. Anything the setup must undo is an `Effect.acquireRelease` inside it.
 - `system(name)`, `domain(name, system?)`, `feature(name, domain?)` and `requirement(name, feature, ...givens)` place a business claim: the requirement names it and declares its givens, under a feature, and optionally a domain and a system.
+- `context(text)` and `contextFromFile(file)` are pipeable operators for any of those levels: the business background a reader, human or agent, needs in order to understand the node. A file is read when it is named, relative to the file that names it, and the node carries its text. [`krudo lint`](../cli/README.md) recommends context on every system, domain and feature.
 - `executor(tag, { act, observe })` is a pipeable operator that registers an executor on a requirement. `observe` receives whatever `act` returned. `act` or `observe` must yield `tag`: registering a spec that drives another handle is a type error.
 - `plan(requirement, { executors, vacuity? })` is for runner authors. It returns every test a requirement produces: one per registration, each followed by a vacuity check unless `vacuity` is false. Each test knows its claim, its boundary and whether it is the vacuity check.
 

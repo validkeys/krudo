@@ -49,20 +49,23 @@ export interface System extends Pipeable.Pipeable {
   readonly name: string
   readonly slug: string
   readonly meta: Meta
+  /** The business background a reader needs to understand this node. See `context` and `contextFromFile`. */
+  readonly context: string | undefined
 }
 
-const makeSystem = (name: string, meta: Meta): System => ({
+const makeSystem = (name: string, meta: Meta, context: string | undefined): System => ({
   [SystemTypeId]: SystemTypeId,
   name,
   slug: slug(name),
   meta,
+  context,
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   }
 })
 
 /** Declares a top-level system boundary. */
-export const system = (name: string): System => makeSystem(name, {})
+export const system = (name: string): System => makeSystem(name, {}, undefined)
 
 // ---------------------------------------------------------------------------
 // Domain
@@ -75,21 +78,24 @@ export interface Domain extends Pipeable.Pipeable {
   readonly slug: string
   readonly parent: System | undefined
   readonly meta: Meta
+  /** The business background a reader needs to understand this node. See `context` and `contextFromFile`. */
+  readonly context: string | undefined
 }
 
-const makeDomain = (name: string, parent: System | undefined, meta: Meta): Domain => ({
+const makeDomain = (name: string, parent: System | undefined, meta: Meta, context: string | undefined): Domain => ({
   [DomainTypeId]: DomainTypeId,
   name,
   slug: slug(name),
   parent,
   meta,
+  context,
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   }
 })
 
 /** Declares a business subdomain. Optionally anchored to a system. */
-export const domain = (name: string, parent?: System): Domain => makeDomain(name, parent, {})
+export const domain = (name: string, parent?: System): Domain => makeDomain(name, parent, {}, undefined)
 
 // ---------------------------------------------------------------------------
 // Feature
@@ -102,21 +108,24 @@ export interface Feature extends Pipeable.Pipeable {
   readonly slug: string
   readonly parent: Domain | undefined
   readonly meta: Meta
+  /** The business background a reader needs to understand this node. See `context` and `contextFromFile`. */
+  readonly context: string | undefined
 }
 
-const makeFeature = (name: string, parent: Domain | undefined, meta: Meta): Feature => ({
+const makeFeature = (name: string, parent: Domain | undefined, meta: Meta, context: string | undefined): Feature => ({
   [FeatureTypeId]: FeatureTypeId,
   name,
   slug: slug(name),
   parent,
   meta,
+  context,
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   }
 })
 
 /** Declares a business capability. Optionally anchored to a domain. */
-export const feature = (name: string, parent?: Domain): Feature => makeFeature(name, parent, {})
+export const feature = (name: string, parent?: Domain): Feature => makeFeature(name, parent, {}, undefined)
 
 // ---------------------------------------------------------------------------
 // Requirement
@@ -131,6 +140,8 @@ export interface Requirement extends Pipeable.Pipeable {
   readonly givens: ReadonlyArray<Given.Any>
   readonly registrations: ReadonlyArray<Registration>
   readonly meta: Meta
+  /** The business background a reader needs to understand this node. See `context` and `contextFromFile`. */
+  readonly context: string | undefined
 }
 
 const makeRequirement = (
@@ -138,7 +149,8 @@ const makeRequirement = (
   parent: Feature,
   givens: ReadonlyArray<Given.Any>,
   registrations: ReadonlyArray<Registration>,
-  meta: Meta
+  meta: Meta,
+  context: string | undefined
 ): Requirement => ({
   [RequirementTypeId]: RequirementTypeId,
   name,
@@ -147,6 +159,7 @@ const makeRequirement = (
   givens,
   registrations,
   meta,
+  context,
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   }
@@ -154,7 +167,7 @@ const makeRequirement = (
 
 /** Declares a specific, testable claim under a feature. */
 export const requirement = (name: string, parent: Feature, ...givens: ReadonlyArray<Given.Any>): Requirement =>
-  makeRequirement(name, parent, givens, [], {})
+  makeRequirement(name, parent, givens, [], {}, undefined)
 
 // ---------------------------------------------------------------------------
 // Dot-path
@@ -202,7 +215,7 @@ export const executor =
     spec: Spec<A, E, R, E2, R2> & UsesHandle<Id, R, R2>
   ): ((req: Requirement) => Requirement) =>
   (req) =>
-    makeRequirement(req.name, req.parent, req.givens, [...req.registrations, { tag, spec }], req.meta)
+    makeRequirement(req.name, req.parent, req.givens, [...req.registrations, { tag, spec }], req.meta, req.context)
 
 /** The test name for one registration on a requirement. */
 export const registrationName = (req: Requirement, registration: Registration): string =>

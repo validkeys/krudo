@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The krudo kernel: the system › domain › feature › requirement hierarchy, givens and executors, plus what a runner needs to turn them into tests. No runner, no filesystem.",
+  "description": "The krudo kernel: the system › domain › feature › requirement hierarchy, givens and executors, plus what a runner needs to turn them into tests. No runner. The filesystem is read only to load a node's context file.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -42,6 +42,7 @@
   },
   "devDependencies": {
     "@effect/vitest": "^4.2.1",
+    "@types/node": "^26.0.0",
     "effect": "4.2.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

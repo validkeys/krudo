@@ -1,12 +1,18 @@
 import { basename, join } from 'node:path'
 import { expect, it } from '@effect/vitest'
 import { Context, Effect } from 'effect'
-import { domain, executor, feature, given, requirement, system } from '@krudo/core'
+import { context, domain, executor, feature, given, requirement, system } from '@krudo/core'
 import { format, index } from '../src/claims.js'
 import { resolveWorkspace } from '../src/workspace.js'
 
 const workspace = join(import.meta.dirname, 'fixtures/workspace')
 const inDir = 'packages/shop/features/'
+// What `Cart` reads with contextFromFile, relative to its own feature file.
+const cartContext = [
+  '# Shopping cart',
+  '',
+  'A signed-in shopper adds products to their cart. A product that is out of stock cannot be added.'
+].join('\n')
 
 it.effect('every exported requirement is a claim, with its givens by export name', () =>
   Effect.gen(function* () {
@@ -102,7 +108,8 @@ it.effect('exported features are indexed by dot-path, whether or not they have r
         export: 'Cart',
         file: `${inDir}cart.feature.ts`,
         package: 'shop',
-        dir: 'packages/shop'
+        dir: 'packages/shop',
+        context: cartContext
       },
       {
         id: 'stock',
@@ -112,9 +119,46 @@ it.effect('exported features are indexed by dot-path, whether or not they have r
         export: 'Stock',
         file: `${inDir}stock.feature.ts`,
         package: 'shop',
-        dir: 'packages/shop'
+        dir: 'packages/shop',
+        context: 'Whether a product can be bought.'
       }
     ])
+    expect(indexed.systems).toEqual([])
+    expect(indexed.domains).toEqual([])
+  })
+)
+
+it.effect('exported systems and domains are indexed with their context, and a claim carries its own', () =>
+  Effect.gen(function* () {
+    const shop = system('Shop').pipe(context('The shop.'))
+    const checkout = domain('Checkout', shop).pipe(context('What the customer pays.'))
+    const payment = feature('Payment', checkout).pipe(context('Cards only.'))
+    const pays = requirement('I can pay', payment).pipe(context('With a card that has not expired.'))
+    const bare = requirement('I cannot pay with an expired card', payment)
+    const loader = (file: string): Promise<unknown> =>
+      Promise.resolve(
+        basename(file) === 'cart.feature.ts' ? { Shop: shop, again: shop, Checkout: checkout, payment, pays, bare } : {}
+      )
+    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const indexed = yield* index(w, loader)
+    const at = { file: `${inDir}cart.feature.ts`, package: 'shop', dir: 'packages/shop' }
+    // Exported under a second name, the system is still one entry, named by its first export.
+    expect(indexed.systems).toEqual([{ id: 'shop', name: 'Shop', export: 'Shop', ...at, context: 'The shop.' }])
+    expect(indexed.domains).toEqual([
+      {
+        id: 'shop.checkout',
+        name: 'Checkout',
+        system: 'Shop',
+        export: 'Checkout',
+        ...at,
+        context: 'What the customer pays.'
+      }
+    ])
+    expect(indexed.claims.map((claim) => [claim.id, claim.context])).toEqual([
+      ['shop.checkout.payment.i-can-pay', 'With a card that has not expired.'],
+      ['shop.checkout.payment.i-cannot-pay-with-an-expired-card', undefined]
+    ])
+    expect(indexed.features.map((feature) => feature.context)).toEqual(['Cards only.'])
   })
 )
 

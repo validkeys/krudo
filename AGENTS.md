@@ -44,7 +44,7 @@ krudo/
 
 ## Package Boundaries
 
-- `packages/core` has no runner or filesystem dependencies. It is the only source of `system`, `domain`, `feature`, `requirement`, `given`, `executor`, and `plan` types.
+- `packages/core` has no runner dependencies. It reads the filesystem in one place only, `contextFromFile`, to load a node's context file. It is the only source of `system`, `domain`, `feature`, `requirement`, `given`, `executor`, and `plan` types.
 - `packages/vitest` and `packages/playwright` depend on `@krudo/core` only. Runner-specific wiring stays in these packages.
 - `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `lint`, `run`, `done`).
 - The `examples/cart` application must not depend on any krudo package directly — it consumes krudo through the testing layer under `examples/cart/testing/` and `examples/cart/features/`.
@@ -59,7 +59,7 @@ krudo/
 - **Minimal changes:** The smallest change that solves the problem, touching only what the request needs.
 - **Commits:** Conventional commits — `feat:`, `fix:`, `test:`, `refactor:`, `chore:`, `docs:`.
 - **Layout (CONTRIBUTING.md):**
-  - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `plan.ts`, `slug.ts`; `index.ts` is the public surface.
+  - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `context.ts`, `plan.ts`, `slug.ts`; `index.ts` is the public surface.
   - `packages/vitest`, `packages/playwright` — one `register` each.
   - `packages/cli/src` — one file per command; results to stdout, diagnostics to stderr.
   - `examples/cart/src` — application code (no krudo dependency).

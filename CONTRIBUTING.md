@@ -15,7 +15,7 @@ see [its setup](examples/cart/README.md#setup).
 
 | Path                                     | What belongs there                                                                                                                                   |
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core/src`                      | The kernel. `hierarchy.ts`, `given.ts`, `meta.ts`, `plan.ts` and `slug.ts`; `index.ts` re-exports them and is the public surface                     |
+| `packages/core/src`                      | The kernel. `hierarchy.ts`, `given.ts`, `meta.ts`, `context.ts`, `plan.ts` and `slug.ts`; `index.ts` re-exports them and is the public surface       |
 | `packages/vitest`, `packages/playwright` | One `register` each. Runner-specific wiring stays here; what the tests are belongs in core's `plan`                                                  |
 | `packages/cli/src`                       | One file per command: `claims`, `lint`, `run`, `done`. They share `workspace`, `evidence` and `command`. Results go to stdout, diagnostics to stderr |
 | `examples/cart/src`                      | The example application. It must not depend on krudo                                                                                                 |

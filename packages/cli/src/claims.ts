@@ -1,10 +1,14 @@
 import { pathToFileURL } from 'node:url'
 import { Context, Effect } from 'effect'
 import {
+  DomainTypeId,
   FeatureTypeId,
   RequirementTypeId,
+  SystemTypeId,
+  type Domain,
   type Feature,
   type Requirement,
+  type System,
   type Given,
   requirementPath
 } from '@krudo/core'
@@ -48,6 +52,8 @@ export interface Claim {
     readonly tickets?: ReadonlyArray<string> | undefined
     readonly outcome?: 'fulfilled' | 'constrained' | undefined
   }
+  /** The business context attached to the requirement, if any. */
+  readonly context: string | undefined
 }
 
 /** A feature exported from a feature file, whether or not it has requirements. */
@@ -68,6 +74,46 @@ export interface FeatureExport {
   readonly package: string
   /** The package's directory, relative to the workspace root. */
   readonly dir: string
+  /** The business context attached to the feature, if any. */
+  readonly context: string | undefined
+}
+
+/** A system exported from a feature file, whether or not it has claims. */
+export interface SystemExport {
+  /** The stable dot-path identity, e.g. `"shop"`: what its requirements' ids start with. */
+  readonly id: string
+  /** The system's plain-text name. */
+  readonly name: string
+  /** The name the system is exported under. */
+  readonly export: string
+  /** The feature file, relative to the workspace root. */
+  readonly file: string
+  /** The package's name. */
+  readonly package: string
+  /** The package's directory, relative to the workspace root. */
+  readonly dir: string
+  /** The business context attached to the system, if any. */
+  readonly context: string | undefined
+}
+
+/** A domain exported from a feature file, whether or not it has claims. */
+export interface DomainExport {
+  /** The stable dot-path identity, e.g. `"shop.checkout"`: what its requirements' ids start with. */
+  readonly id: string
+  /** The domain's plain-text name. */
+  readonly name: string
+  /** The parent system's plain-text name, if any. */
+  readonly system: string | undefined
+  /** The name the domain is exported under. */
+  readonly export: string
+  /** The feature file, relative to the workspace root. */
+  readonly file: string
+  /** The package's name. */
+  readonly package: string
+  /** The package's directory, relative to the workspace root. */
+  readonly dir: string
+  /** The business context attached to the domain, if any. */
+  readonly context: string | undefined
 }
 
 /** A feature file that could not be loaded. */
@@ -85,6 +131,10 @@ export interface Index {
   readonly features: ReadonlyArray<FeatureExport>
   /** Feature files that could not be loaded. Their claims are missing from `claims`. */
   readonly errors: ReadonlyArray<LoadError>
+  /** The systems exported from feature files. A system declared elsewhere is not seen. */
+  readonly systems: ReadonlyArray<SystemExport>
+  /** The domains exported from feature files. A domain declared elsewhere is not seen. */
+  readonly domains: ReadonlyArray<DomainExport>
 }
 
 /** Loads a module from a file. The CLI goes through its TypeScript loader; tests may swap another in. */
@@ -98,11 +148,21 @@ const isFeature = (value: unknown): value is Feature =>
 const isRequirement = (value: unknown): value is Requirement =>
   typeof value === 'object' && value !== null && RequirementTypeId in value
 
+const isSystem = (value: unknown): value is System =>
+  typeof value === 'object' && value !== null && SystemTypeId in value
+
+const isDomain = (value: unknown): value is Domain =>
+  typeof value === 'object' && value !== null && DomainTypeId in value
+
 const isGiven = (value: unknown): value is Given.Any => Context.isKey(value) && 'effect' in value
 
 // The same segments a requirement's id is built from, so a feature and its claims can be matched.
 const featurePath = (feature: Feature): string =>
   [feature.parent?.parent?.slug, feature.parent?.slug, feature.slug].filter((s) => s !== undefined).join('.')
+
+// The leading segments of that id, so a domain's features and claims can be matched.
+const domainPath = (domain: Domain): string =>
+  [domain.parent?.slug, domain.slug].filter((s) => s !== undefined).join('.')
 
 type Loaded =
   | { readonly file: string; readonly exports: ReadonlyArray<readonly [string, unknown]> }
@@ -126,6 +186,8 @@ interface PackageIndex {
   readonly claims: ReadonlyArray<Claim>
   readonly features: ReadonlyArray<FeatureExport>
   readonly errors: ReadonlyArray<LoadError>
+  readonly systems: ReadonlyArray<SystemExport>
+  readonly domains: ReadonlyArray<DomainExport>
 }
 
 const indexPackage = (
@@ -148,8 +210,10 @@ const indexPackage = (
     const claims: Array<Claim> = []
     const features: Array<FeatureExport> = []
     const errors: Array<LoadError> = []
-    // A requirement exported under a second name is one claim, not two: it is the same object.
-    const seen = new Set<Requirement | Feature>()
+    const systems: Array<SystemExport> = []
+    const domains: Array<DomainExport> = []
+    // A node exported under a second name is indexed once, not twice: it is the same object.
+    const seen = new Set<Requirement | Feature | System | Domain>()
     for (const entry of loaded) {
       const file = relativeTo(root, entry.file)
       if ('error' in entry) {
@@ -172,7 +236,8 @@ const indexPackage = (
             dir: pkg.dir,
             givens: value.givens.map((g) => givenNames.get(g) ?? null),
             registrationCount: value.registrations.length,
-            meta: value.meta
+            meta: value.meta,
+            context: value.context
           })
         } else if (isFeature(value)) {
           if (seen.has(value)) continue
@@ -185,12 +250,38 @@ const indexPackage = (
             export: exportName,
             file,
             package: pkg.name,
-            dir: pkg.dir
+            dir: pkg.dir,
+            context: value.context
+          })
+        } else if (isSystem(value)) {
+          if (seen.has(value)) continue
+          seen.add(value)
+          systems.push({
+            id: value.slug,
+            name: value.name,
+            export: exportName,
+            file,
+            package: pkg.name,
+            dir: pkg.dir,
+            context: value.context
+          })
+        } else if (isDomain(value)) {
+          if (seen.has(value)) continue
+          seen.add(value)
+          domains.push({
+            id: domainPath(value),
+            name: value.name,
+            system: value.parent?.name,
+            export: exportName,
+            file,
+            package: pkg.name,
+            dir: pkg.dir,
+            context: value.context
           })
         }
       }
     }
-    return { claims, features, errors }
+    return { claims, features, errors, systems, domains }
   })
 
 /** Indexes the claims of a workspace by loading its feature files. Nothing is run. */
@@ -201,7 +292,9 @@ export const index = (workspace: Workspace, loader: Loader = load): Effect.Effec
       root: workspace.root,
       claims: parts.flatMap((part) => part.claims),
       features: parts.flatMap((part) => part.features),
-      errors: parts.flatMap((part) => part.errors)
+      errors: parts.flatMap((part) => part.errors),
+      systems: parts.flatMap((part) => part.systems),
+      domains: parts.flatMap((part) => part.domains)
     }
   })
 
@@ -294,7 +387,8 @@ Example:
         "package": "@krudo/example-cart",
         "dir": "examples/cart",
         "givens": ["shopper", "cart"],
-        "meta": {}
+        "meta": {},
+        "context": "A signed-in shopper adds a product to their cart."
       }
     ],
     "errors": []
