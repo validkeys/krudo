@@ -65,8 +65,9 @@ const exitCode = (
 // krudo.config.ts support
 // ---------------------------------------------------------------------------
 
-/** Loaded bindings from a `krudo.config.ts`. */
-type ConfigResult = ReadonlyArray<RunnerBinding> | { readonly absent: true }
+/** Loaded bindings from a `krudo.config.ts`, together with the file that was loaded. */
+type ConfigResult =
+  { readonly bindings: ReadonlyArray<RunnerBinding>; readonly file: string } | { readonly absent: true }
 
 /**
  * Loads a `krudo.config.ts` from a package directory.
@@ -75,7 +76,7 @@ type ConfigResult = ReadonlyArray<RunnerBinding> | { readonly absent: true }
  * default export is not an array — so a broken config is never silently skipped.
  */
 const loadConfig = async (pkgPath: string, root: string): Promise<ConfigResult> => {
-  // Look for compiled JS first (dist/krudo.config.js), then raw TS (krudo.config.ts).
+  // Look for compiled JS first (dist/krudo.config.js), then plain JS, then TypeScript.
   const candidates = [
     join(pkgPath, 'dist', 'krudo.config.js'),
     join(pkgPath, 'krudo.config.js'),
@@ -99,7 +100,7 @@ const loadConfig = async (pkgPath: string, root: string): Promise<ConfigResult> 
         const rel = relativeTo(root, candidate)
         throw new CliError({ message: `could not load ${rel}: default export is not an array` })
       }
-      return cfg as ReadonlyArray<RunnerBinding>
+      return { bindings: cfg as ReadonlyArray<RunnerBinding>, file: candidate }
     }
   }
 
@@ -108,7 +109,7 @@ const loadConfig = async (pkgPath: string, root: string): Promise<ConfigResult> 
 
 /** Returns true when the result signals no config file was found. */
 const isAbsent = (result: ConfigResult): result is { readonly absent: true } =>
-  !Array.isArray(result) && 'absent' in result
+  !('bindings' in result) && 'absent' in result
 
 // ---------------------------------------------------------------------------
 // Shim generation
@@ -183,6 +184,8 @@ const featureGroupKey = (dir: string, dotPath: string): string => JSON.stringify
 const generateShims = (
   pkgPath: string,
   bindings: ReadonlyArray<RunnerBinding>,
+  /** The absolute path to the config file that was loaded. */
+  configFile: string,
   claimIndex: Index,
   filter: { code?: string; file?: string } | undefined
 ): { shims: ReadonlyArray<GeneratedShim>; cleanup: () => void } => {
@@ -259,7 +262,12 @@ const generateShims = (
 
     if (runnableClaims.length === 0) continue
 
-    const configPath = relativeTo(shimDir, join(pkgPath, 'krudo.config.js'))
+    // For krudo.config.ts, the shim imports the .js extension (which the runner resolves
+    // to the TypeScript file via its own loader). For .js files the shim imports the actual
+    // file, since there is no TypeScript source for the runner to find.
+    const configPath = configFile.endsWith('.ts')
+      ? relativeTo(shimDir, join(pkgPath, 'krudo.config.js'))
+      : relativeTo(shimDir, configFile)
     const ext = binding.runner === 'vitest' ? '.test.ts' : '.browser.spec.ts'
     const shimFile = join(shimDir, `krudo-${binding.runner}${ext}`)
 
@@ -443,7 +451,7 @@ const executeWithConfig = (
       mkdirSync(shimDir, { recursive: true })
       writeFileSync(join(shimDir, LOCK_FILE), String(process.pid), 'utf8')
 
-      const { shims, cleanup } = generateShims(pkg.path, config, claimIndex, filter)
+      const { shims, cleanup } = generateShims(pkg.path, config.bindings, config.file, claimIndex, filter)
       try {
         const toRun = runnerFilter ? shims.filter((s) => s.runner === runnerFilter) : shims
 
@@ -686,7 +694,7 @@ Example:
         if (!pkgForClaim) return false
         const cfg = configByPkg.get(pkgForClaim.path)
         if (!cfg || isAbsent(cfg)) return false
-        return (cfg as ReadonlyArray<import('@krudo/core').RunnerBinding>).some(
+        return cfg.bindings.some(
           (b) =>
             (runnerFlag === undefined || b.runner === runnerFlag) &&
             b.tags.some((t) => c.executors.includes(t.key as string))

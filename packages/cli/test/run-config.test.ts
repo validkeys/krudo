@@ -907,7 +907,7 @@ THIS IS NOT VALID SYNTAX !!!
   // D5: dist/krudo.config.js is accepted and the shim imports it
   // ---------------------------------------------------------------------------
 
-  runnerFails(
+  runnerIt(
     'a package with only dist/krudo.config.js runs like a clean package',
     () => {
       const p = join(scratch(), 'pkg')
