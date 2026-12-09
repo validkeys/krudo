@@ -457,7 +457,7 @@ export const addToCart = requirement('I can add', Cart)
       const result = krudo(['claims', '--json', '--root', p], p)
       expect(JSON.parse(result.stdout), shown(result)).toMatchObject({
         claims: [],
-        errors: [{ file: 'krudo/index.ts' }]
+        errors: [{ file: 'krudo/claims.ts' }]
       })
     },
     LONG

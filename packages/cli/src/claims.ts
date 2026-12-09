@@ -14,7 +14,7 @@ import {
 } from '@krudo/core'
 import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
 import {
-  featureFiles,
+  claimFiles,
   relativeTo,
   resolveWorkspace,
   type Workspace,
@@ -210,7 +210,7 @@ const indexPackage = (
   loader: Loader
 ): Effect.Effect<PackageIndex, WorkspaceError> =>
   Effect.gen(function* () {
-    const files = yield* featureFiles(pkg.path)
+    const files = yield* claimFiles(pkg.path)
     const loaded = yield* loadAll(files, loader)
     // A given is named by the export it is found under, in any feature file of its package.
     const givenNames = new Map<Given.Any, string>()

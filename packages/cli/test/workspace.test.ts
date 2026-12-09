@@ -1,9 +1,10 @@
-import { mkdtempSync, realpathSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { afterEach, describe } from 'vitest'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
-import { featureFiles, relativeTo, resolveWorkspace } from '../src/workspace.js'
+import { claimFiles, relativeTo, resolveWorkspace } from '../src/workspace.js'
 
 const fixtures = join(import.meta.dirname, 'fixtures')
 const workspace = join(fixtures, 'workspace')
@@ -77,7 +78,7 @@ it.effect('an explicit root with no package.json is refused', () =>
 
 it.effect('feature files are found under a package, but not under fixtures', () =>
   Effect.gen(function* () {
-    const files = yield* featureFiles(shop)
+    const files = yield* claimFiles(shop)
     expect(files.map((f) => relativeTo(workspace, f))).toEqual([
       'packages/shop/features/broken.feature.ts',
       'packages/shop/features/cart.feature.ts',
@@ -85,3 +86,53 @@ it.effect('feature files are found under a package, but not under fixtures', () 
     ])
   })
 )
+
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const scratch = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-ws-')))
+  dirs.push(dir)
+  return dir
+}
+
+const write = (file: string, text: string): void => {
+  mkdirSync(join(file, '..'), { recursive: true })
+  writeFileSync(file, text)
+}
+
+describe('claimFiles: inclusion and exclusion rules', () => {
+  it.effect('a .ts file that imports requirement from @krudo/core is included', () =>
+    Effect.gen(function* () {
+      const pkg = scratch()
+      write(join(pkg, 'package.json'), '{ "name": "pkg" }\n')
+      write(join(pkg, 'src', 'claims', 'checkout.ts'), "import { requirement } from '@krudo/core'\n")
+      const files = yield* claimFiles(pkg)
+      expect(files.map((f) => relativeTo(pkg, f))).toEqual(['src/claims/checkout.ts'])
+    })
+  )
+
+  it.effect('a .ts file that imports only slug from @krudo/core is not included', () =>
+    Effect.gen(function* () {
+      const pkg = scratch()
+      write(join(pkg, 'package.json'), '{ "name": "pkg" }\n')
+      write(join(pkg, 'scripts', 'report.ts'), "import { slug } from '@krudo/core'\n")
+      const files = yield* claimFiles(pkg)
+      expect(files).toEqual([])
+    })
+  )
+
+  it.effect('*.test.ts and *.spec.ts files are not included even if they import from @krudo/core', () =>
+    Effect.gen(function* () {
+      const pkg = scratch()
+      write(join(pkg, 'package.json'), '{ "name": "pkg" }\n')
+      // Both files import a node constructor, but are test files and must be excluded.
+      write(join(pkg, 'krudo', 'a.test.ts'), "import { requirement } from '@krudo/core'\n")
+      write(join(pkg, 'krudo', 'b.spec.ts'), "import { feature } from '@krudo/core'\n")
+      const files = yield* claimFiles(pkg)
+      expect(files).toEqual([])
+    })
+  )
+})

@@ -15,7 +15,7 @@ import { Effect } from 'effect'
 import { type Feature, type Requirement, slug as makeSlug } from '@krudo/core'
 import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
 import { isFeature, isRequirement, type Loader } from './claims.js'
-import { featureFiles, relativeTo, resolveWorkspace, type WorkspaceError } from './workspace.js'
+import { claimFiles, relativeTo, resolveWorkspace, type WorkspaceError } from './workspace.js'
 
 // ---------------------------------------------------------------------------
 // Code derivation helpers
@@ -439,7 +439,7 @@ Exit codes: 0, or 1 when any codes could not be assigned.`,
       resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
     )
 
-    const filesByPkg = await Promise.all(workspace.packages.map((pkg) => runEffect(featureFiles(pkg.path))))
+    const filesByPkg = await Promise.all(workspace.packages.map((pkg) => runEffect(claimFiles(pkg.path))))
     const files = filesByPkg.flat()
 
     const report = await runEffect(assignCodes(workspace.root, files))

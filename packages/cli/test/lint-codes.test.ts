@@ -83,7 +83,8 @@ const perFile = (requirementFile: string) =>
     const pkg = join(scratch(), 'pkg')
     write(join(pkg, 'package.json'), '{ "name": "pkg" }\n')
     write(join(pkg, 'krudo', 'SHOP-F.search.feature.ts'), '')
-    write(join(pkg, 'krudo', requirementFile), '')
+    // The requirement file must import `requirement` so claimFiles includes it.
+    write(join(pkg, 'krudo', requirementFile), "import { requirement } from '@krudo/core'\n")
     write(join(pkg, 'krudo', 'index.ts'), '')
     const Search = feature('Search', { code: 'SHOP-F.search', namespace: 'SHOP' })
     const canSearch = requirement('I can search', Search).pipe(
@@ -126,8 +127,7 @@ describe('M6: the filename rule in the two layouts', () => {
     })
   )
 
-  // known failure: per-file flagging requires milestone 2 (claimFiles) and milestone 6 (filename rule)
-  it.effect.fails('a requirement file that is not named after its code is flagged, at that file', () =>
+  it.effect('a requirement file that is not named after its code is flagged, at that file', () =>
     Effect.gen(function* () {
       const report = yield* perFile('misnamed.ts')
       expect(report.results.filter((r) => r.rule === 'filename-code-mismatch').map((r) => [r.id, r.file])).toEqual([

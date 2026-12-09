@@ -17,7 +17,7 @@ import { Context, Effect } from 'effect'
 import { domain, executor, feature, meta, requirement } from '@krudo/core'
 import { type Loader, index } from '../src/claims.js'
 import { assignCodes, deriveCode, insertCode, parseCode } from '../src/codes.js'
-import { featureFiles, resolveWorkspace } from '../src/workspace.js'
+import { claimFiles, resolveWorkspace } from '../src/workspace.js'
 
 const dirs: Array<string> = []
 afterEach(() => {
@@ -168,12 +168,12 @@ describe('H2: krudo codes must not break what imports a file it renames', () => 
 })
 
 describe('H3: krudo codes has to see a requirement that lives in its own file', () => {
-  // known failure: H3 is fixed in milestone 2
-  it.effect.fails('a requirement in its own file under krudo/ is a claim', () =>
+  it.effect('a requirement in its own file under krudo/ is a claim', () =>
     Effect.gen(function* () {
       const pkg = join(scratch(), 'pkg')
       write(join(pkg, 'package.json'), '{ "name": "pkg" }\n')
-      const own = write(join(pkg, 'krudo', 'CART-R.add-to-cart.ts'), '')
+      // The file must import `requirement` so claimFiles includes it.
+      const own = write(join(pkg, 'krudo', 'CART-R.add-to-cart.ts'), "import { requirement } from '@krudo/core'\n")
       const Cart = feature('Shopping cart')
       const loader: Loader = (file) =>
         Promise.resolve(file === own ? { addToCart: requirement('I can add', Cart) } : {})
@@ -182,8 +182,7 @@ describe('H3: krudo codes has to see a requirement that lives in its own file', 
     })
   )
 
-  // known failure: H3 is fixed in milestone 2
-  it.effect.fails('given the files krudo codes scans, a requirement in its own file gets its code', () =>
+  it.effect('given the files krudo codes scans, a requirement in its own file gets its code', () =>
     Effect.gen(function* () {
       const pkg = join(scratch(), 'pkg')
       const krudo = join(pkg, 'krudo')
@@ -198,11 +197,11 @@ describe('H3: krudo codes has to see a requirement that lives in its own file', 
       )
       const Cart = feature('Shopping cart', { code: 'CART-F.shopping-cart', namespace: 'CART' })
       const modules = { Cart, addToCart: requirement('I can add a product', Cart) }
-      const files = yield* featureFiles(pkg)
+      const files = yield* claimFiles(pkg)
       const report = yield* assignCodes(
         pkg,
         files,
-        serving({ 'CART-F.shopping-cart.feature.ts': { Cart }, 'CART-R.add-to-cart.ts': modules, 'index.ts': modules })
+        serving({ 'CART-F.shopping-cart.feature.ts': { Cart }, 'CART-R.add-to-cart.ts': modules })
       )
       expect(report.assigned.map((node) => [node.exportName, node.code])).toEqual([
         ['addToCart', 'CART-R.i-can-add-a-product']
