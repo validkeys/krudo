@@ -31,9 +31,6 @@ const runnerIt = onPath('pnpm') && existsSync(join(runners, '@krudo/vitest')) ? 
 
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('VITEST')))
 
-// known failure: runner integration tests pass once milestones 1–5 fix the underlying commands
-const runnerFails = onPath('pnpm') && existsSync(join(runners, '@krudo/vitest')) ? it.fails : it.skip
-
 const dirs: Array<string> = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -410,18 +407,6 @@ process.exit(result.status ?? 1)
       const result = krudo(['codes', '--root', p], p)
       expect(result.status, shown(result)).toBe(0)
       expect(result.stdout, shown(result)).toContain('1 assigned, 0 skipped')
-    },
-    LONG
-  )
-
-  // known failure: vitest 5.1.2 cannot load a test file from a path that contains '#'
-  // (it fails with "Cannot find module '/<file>'"), which is outside krudo's control.
-  runnerFails(
-    'L (file URL): a config in a path that contains "#" still drives the run',
-    () => {
-      const p = pkg(join(scratch(), 'a#b', 'pkg'), { config: true })
-      const result = krudo(['run', '--root', p], p)
-      expect(passed(p), shown(result)).toEqual(SEARCH)
     },
     LONG
   )
