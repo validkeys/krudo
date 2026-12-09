@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
-import { type Claim, index, type Index } from './claims.js'
+import { type Claim, type FeatureExport, index, type Index } from './claims.js'
 import { parseCode } from './codes.js'
 import { resolveWorkspace } from './workspace.js'
 
@@ -61,6 +61,11 @@ const featurePath = (claim: Claim): string => claim.id.slice(0, claim.id.lastInd
 
 // Two packages can each have a feature of the same name, so a feature is told apart by its package too.
 const featureKey = (dir: string, path: string): string => JSON.stringify([dir, path])
+
+// A feature's namespace is its own when it has one, otherwise that of its code: the order
+// "krudo codes" resolves it in. A feature with neither has none, so nothing is compared with it.
+const featureNamespace = (feature: FeatureExport): string | undefined =>
+  feature.namespace || (feature.code ? parseCode(feature.code)?.namespace : undefined)
 
 /** The items by their key, in first-seen order. */
 const groupBy = <A>(items: ReadonlyArray<A>, key: (item: A) => string): Map<string, Array<A>> => {
@@ -202,11 +207,12 @@ export const assess = (indexed: Index): Report => {
   // malformed-code: the code does not match <NAMESPACE>-<F|R>.<slug>.
   // code-kind-mismatch: a requirement with an F code, or a feature with an R code.
   // code-namespace-mismatch: a requirement whose namespace differs from its feature's.
-  // Build a map from feature dot-path to its code, keyed by package dir + feature id,
-  // so requirements can look up their parent feature's namespace.
-  const featureCodeByKey = new Map<string, string>()
+  // Each feature's namespace, keyed by package dir + feature id, so a requirement can
+  // look up its parent feature's.
+  const featureNamespaceByKey = new Map<string, string>()
   for (const feature of indexed.features) {
-    if (feature.code) featureCodeByKey.set(featureKey(feature.dir, feature.id), feature.code)
+    const namespace = featureNamespace(feature)
+    if (namespace !== undefined) featureNamespaceByKey.set(featureKey(feature.dir, feature.id), namespace)
   }
 
   const checkCodeShape = (code: string, id: string, file: string, kind: 'F' | 'R', dir: string): void => {
@@ -224,20 +230,17 @@ export const assess = (indexed: Index): Report => {
       )
       return
     }
-    // For requirements, check that the namespace matches the parent feature's namespace when the feature has a code.
+    // For requirements, check that the namespace matches the parent feature's when the feature has one.
     if (kind === 'R') {
       const featureDotPath = id.slice(0, id.lastIndexOf('.'))
-      const featureCode = featureCodeByKey.get(featureKey(dir, featureDotPath))
-      if (featureCode !== undefined) {
-        const featureParsed = parseCode(featureCode)
-        if (featureParsed !== undefined && featureParsed.namespace !== parsed.namespace) {
-          add(
-            'code-namespace-mismatch',
-            id,
-            file,
-            `code '${code}' has namespace '${parsed.namespace}' but its feature's code '${featureCode}' has namespace '${featureParsed.namespace}'`
-          )
-        }
+      const parentNamespace = featureNamespaceByKey.get(featureKey(dir, featureDotPath))
+      if (parentNamespace !== undefined && parentNamespace !== parsed.namespace) {
+        add(
+          'code-namespace-mismatch',
+          id,
+          file,
+          `code '${code}' has namespace '${parsed.namespace}' but its feature has namespace '${parentNamespace}'`
+        )
       }
     }
   }

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { expect, it } from '@effect/vitest'
 import { afterEach, describe } from 'vitest'
 import { Context, Effect } from 'effect'
-import { executor, feature, meta, requirement, slug } from '@krudo/core'
+import { executor, feature, type Meta, meta, requirement, slug } from '@krudo/core'
 import { type Claim, type FeatureExport, index, type Index, type Loader } from '../src/claims.js'
 import { assess, type Report } from '../src/lint.js'
 import { resolveWorkspace } from '../src/workspace.js'
@@ -78,7 +78,11 @@ const rules = (report: Report): ReadonlyArray<string> => report.results.map((res
 
 class Api extends Context.Service<Api, { readonly base: number }>()('api') {}
 
-const perFile = (requirementFile: string) =>
+const perFile = (
+  requirementFile: string,
+  featureMeta: Pick<Meta, 'code' | 'namespace'> = { code: 'SHOP-F.search', namespace: 'SHOP' },
+  code = 'SHOP-R.i-can-search'
+) =>
   Effect.gen(function* () {
     const pkg = join(scratch(), 'pkg')
     write(join(pkg, 'package.json'), '{ "name": "pkg" }\n')
@@ -86,9 +90,9 @@ const perFile = (requirementFile: string) =>
     // The requirement file must import `requirement` so claimFiles includes it.
     write(join(pkg, 'krudo', requirementFile), "import { requirement } from '@krudo/core'\n")
     write(join(pkg, 'krudo', 'index.ts'), '')
-    const Search = feature('Search', { code: 'SHOP-F.search', namespace: 'SHOP' })
+    const Search = feature('Search', featureMeta)
     const canSearch = requirement('I can search', Search).pipe(
-      meta({ code: 'SHOP-R.i-can-search', outcome: 'fulfilled' }),
+      meta({ code, outcome: 'fulfilled' }),
       executor(Api, { act: Effect.map(Api, (api) => api.base), observe: Effect.void })
     )
     const modules = { Search, canSearch }
@@ -153,10 +157,32 @@ describe('L (lint): the shape of a code', () => {
     })
   )
 
-  it.effect("a requirement whose namespace differs from its feature's is reported", () =>
+  // A feature that says its namespace and has no code for it to be read from.
+  const underNamespaceOnly = (claim: Claim): Report =>
+    assess({
+      ...clean,
+      claims: [claim, clean.claims[1]!],
+      features: [{ ...featureRow(`${own}shopping-cart.feature.ts`), code: undefined, namespace: 'CART' }]
+    })
+
+  it.effect("a requirement whose namespace differs from its feature's namespace is reported", () =>
     Effect.sync(() => {
-      const report = reportFor(claimRow('I can add', 'SHOP-R.i-can-add', `${own}SHOP-R.i-can-add.ts`))
-      expect(report.results.map((result) => result.message)).toContainEqual(expect.stringContaining('SHOP-R.i-can-add'))
+      const report = underNamespaceOnly(claimRow('I can add', 'SHOP-R.i-can-add', `${own}SHOP-R.i-can-add.ts`))
+      expect(rules(report)).toContain('code-namespace-mismatch')
+    })
+  )
+
+  it.effect("a requirement that matches its feature's namespace is not reported", () =>
+    Effect.sync(() => {
+      const report = underNamespaceOnly(claimRow('I can add', 'CART-R.i-can-add', `${own}CART-R.i-can-add.ts`))
+      expect(rules(report)).not.toContain('code-namespace-mismatch')
+    })
+  )
+
+  it.effect('a feature that has a namespace and no code is compared with, through the index', () =>
+    Effect.gen(function* () {
+      const report = yield* perFile('CART-R.i-can-search.ts', { namespace: 'SHOP' }, 'CART-R.i-can-search')
+      expect(rules(report)).toContain('code-namespace-mismatch')
     })
   )
 })

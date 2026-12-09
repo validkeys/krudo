@@ -77,6 +77,11 @@ export interface FeatureExport {
    * Present only when `meta.code` is set on the feature.
    */
   readonly code?: string | undefined
+  /**
+   * The namespace, e.g. `"CART"`.
+   * Present only when `meta.namespace` is set on the feature.
+   */
+  readonly namespace?: string | undefined
   /** The feature's plain-text name. */
   readonly name: string
   /** The parent domain's plain-text name, if any. */
@@ -268,6 +273,7 @@ const indexPackage = (
           features.push({
             id: featurePath(value),
             code: value.meta.code,
+            namespace: value.meta.namespace,
             name: value.name,
             domain: value.parent?.name,
             system: value.parent?.parent?.name,
