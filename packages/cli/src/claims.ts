@@ -154,10 +154,12 @@ export type Loader = (file: string) => Promise<unknown>
 
 const load: Loader = (file) => import(pathToFileURL(file).href)
 
-const isFeature = (value: unknown): value is Feature =>
+/** Returns true when value is a Feature node exported from @krudo/core. */
+export const isFeature = (value: unknown): value is Feature =>
   typeof value === 'object' && value !== null && FeatureTypeId in value
 
-const isRequirement = (value: unknown): value is Requirement =>
+/** Returns true when value is a Requirement node exported from @krudo/core. */
+export const isRequirement = (value: unknown): value is Requirement =>
   typeof value === 'object' && value !== null && RequirementTypeId in value
 
 const isSystem = (value: unknown): value is System =>

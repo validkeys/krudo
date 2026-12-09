@@ -406,8 +406,7 @@ process.exit(result.status ?? 1)
     180_000
   )
 
-  // known failure: file URL with # requires milestone 1
-  it.fails(
+  it(
     'L (file URL): krudo codes works in a path that contains "#"',
     () => {
       const p = join(scratch(), 'a#b', 'pkg')

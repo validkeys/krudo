@@ -16,7 +16,7 @@ import { afterEach, describe } from 'vitest'
 import { Context, Effect } from 'effect'
 import { domain, executor, feature, meta, requirement } from '@krudo/core'
 import { type Loader, index } from '../src/claims.js'
-import { assignCodes, deriveCode, parseCode } from '../src/codes.js'
+import { assignCodes, deriveCode, insertCode, parseCode } from '../src/codes.js'
 import { featureFiles, resolveWorkspace } from '../src/workspace.js'
 
 const dirs: Array<string> = []
@@ -92,8 +92,7 @@ describe('deriveCode', () => {
 })
 
 describe('H1: krudo codes must not replace an existing file when it renames', () => {
-  // known failure: H1 is fixed in milestone 1
-  it.effect.fails('two nodes that derive one code both keep their source', () =>
+  it.effect('two nodes that derive one code both keep their source', () =>
     Effect.gen(function* () {
       const dir = scratch()
       const declaration =
@@ -111,8 +110,7 @@ describe('H1: krudo codes must not replace an existing file when it renames', ()
 })
 
 describe('H2: krudo codes must not break what imports a file it renames', () => {
-  // known failure: H2 is fixed in milestone 1
-  it.effect.fails('the files that import a renamed feature file still resolve their import', () =>
+  it.effect('the files that import a renamed feature file still resolve their import', () =>
     Effect.gen(function* () {
       const krudo = join(scratch(), 'pkg', 'krudo')
       const declaration = write(
@@ -134,8 +132,7 @@ describe('H2: krudo codes must not break what imports a file it renames', () => 
     })
   )
 
-  // known failure: H2 is fixed in milestone 1
-  it.effect.fails('a file with a feature and several requirements keeps a name its importers can find', () =>
+  it.effect('a file with a feature and several requirements keeps a name its importers can find', () =>
     Effect.gen(function* () {
       const dir = join(scratch(), 'features')
       const declaration = write(
@@ -215,8 +212,7 @@ describe('H3: krudo codes has to see a requirement that lives in its own file', 
     })
   )
 
-  // known failure: H3 is fixed in milestone 1
-  it.effect.fails('a node reached again through krudo/index.ts is not reported a second time', () =>
+  it.effect('a node reached again through krudo/index.ts is not reported a second time', () =>
     Effect.gen(function* () {
       const krudo = join(scratch(), 'pkg', 'krudo')
       const declaration = write(
@@ -237,8 +233,7 @@ describe('H3: krudo codes has to see a requirement that lives in its own file', 
 })
 
 describe('H4: krudo codes must put the code in a meta call, not in an executor', () => {
-  // known failure: H4 is fixed in milestone 1
-  it.effect.fails('a requirement with a piped executor and no meta gets a meta call with its code', () =>
+  it.effect('a requirement with a piped executor and no meta gets a meta call with its code', () =>
     Effect.gen(function* () {
       const dir = scratch()
       const file = write(
@@ -273,8 +268,7 @@ describe('H4: krudo codes must put the code in a meta call, not in an executor',
 })
 
 describe('L (namespace): a namespace set on a parent node is inherited', () => {
-  // known failure: namespace inheritance is fixed in milestone 1
-  it.effect.fails('a feature under a domain with a namespace derives its code from it', () =>
+  it.effect('a feature under a domain with a namespace derives its code from it', () =>
     Effect.gen(function* () {
       const dir = scratch()
       const file = write(
@@ -284,6 +278,162 @@ describe('L (namespace): a namespace set on a parent node is inherited', () => {
       const Cart = feature('Shopping cart', domain('Shop').pipe(meta({ namespace: 'SHOP' })))
       const report = yield* assignCodes(dir, [file], serving({ 'cart.feature.ts': { Cart } }))
       expect(report.assigned.map((node) => node.code)).toEqual(['SHOP-F.shopping-cart'])
+    })
+  )
+})
+
+describe('insertCode: AST-based source rewriting', () => {
+  it.effect('the code joins a meta call that is already there, whether it comes first or last in the pipe', () =>
+    Effect.sync(() => {
+      // meta first
+      const srcFirst = [
+        "import { feature, meta, requirement } from '@krudo/core'",
+        "export const canPay = requirement('I can pay', Checkout).pipe(",
+        "  meta({ outcome: 'fulfilled' }),",
+        '  executor(Api, {})',
+        ')'
+      ].join('\n')
+      const resFirst = insertCode('t.ts', srcFirst, 'canPay', 'SHOP-R.i-can-pay')
+      expect('text' in resFirst).toBe(true)
+      expect('text' in resFirst && resFirst.text).toContain("code: 'SHOP-R.i-can-pay'")
+      expect('text' in resFirst && resFirst.text).toContain("outcome: 'fulfilled'")
+
+      // meta last
+      const srcLast = [
+        "import { feature, meta, requirement } from '@krudo/core'",
+        "export const canPay = requirement('I can pay', Checkout).pipe(",
+        '  executor(Api, {}),',
+        "  meta({ outcome: 'fulfilled' })",
+        ')'
+      ].join('\n')
+      const resLast = insertCode('t.ts', srcLast, 'canPay', 'SHOP-R.i-can-pay')
+      expect('text' in resLast).toBe(true)
+      expect('text' in resLast && resLast.text).toContain("code: 'SHOP-R.i-can-pay'")
+      expect('text' in resLast && resLast.text).toContain("outcome: 'fulfilled'")
+    })
+  )
+
+  it.effect(
+    'a piped requirement without meta gets a meta call as its first pipe argument, and meta is added to the import',
+    () =>
+      Effect.sync(() => {
+        const src = [
+          "import { feature, requirement, executor } from '@krudo/core'",
+          "export const canPay = requirement('I can pay', Checkout).pipe(",
+          '  executor(Api, {})',
+          ')'
+        ].join('\n')
+        const res = insertCode('t.ts', src, 'canPay', 'SHOP-R.i-can-pay')
+        expect('text' in res).toBe(true)
+        if (!('text' in res)) return
+        // meta must be the first pipe argument
+        expect(res.text).toMatch(/\.pipe\(\s*meta\(\{ code: 'SHOP-R\.i-can-pay' \}\),/)
+        // meta must be added to the import
+        expect(res.text).toMatch(/import \{[^}]*meta[^}]*\} from '@krudo\/core'/)
+        // executor must still be there
+        expect(res.text).toContain('executor(Api, {})')
+      })
+  )
+
+  it.effect('a bare feature with an inline object gets the code in that object', () =>
+    Effect.sync(() => {
+      const src = [
+        "import { feature } from '@krudo/core'",
+        "export const Cart = feature('Shopping cart', { namespace: 'CART' })"
+      ].join('\n')
+      const res = insertCode('t.ts', src, 'Cart', 'CART-F.shopping-cart')
+      expect('text' in res).toBe(true)
+      expect('text' in res && res.text).toContain("code: 'CART-F.shopping-cart'")
+      expect('text' in res && res.text).toContain("namespace: 'CART'")
+    })
+  )
+
+  it.effect('a bare requirement gets a .pipe(meta({ code })) appended', () =>
+    Effect.sync(() => {
+      const src = [
+        "import { requirement } from '@krudo/core'",
+        "export const addToCart = requirement('I can add', Cart)"
+      ].join('\n')
+      const res = insertCode('t.ts', src, 'addToCart', 'CART-R.i-can-add')
+      expect('text' in res).toBe(true)
+      if (!('text' in res)) return
+      expect(res.text).toMatch(/requirement\('I can add', Cart\)\.pipe\(meta\(\{ code: 'CART-R\.i-can-add' \}\)\)/)
+      // meta must be inserted into the import
+      expect(res.text).toMatch(/import \{[^}]*meta[^}]*\} from '@krudo\/core'/)
+    })
+  )
+
+  it.effect('a declaration spread over several lines keeps its shape', () =>
+    Effect.sync(() => {
+      const src = [
+        "import { feature, requirement } from '@krudo/core'",
+        '',
+        "export const addToCart = requirement('I can add a product', Cart).pipe(",
+        '  executor(Api, {',
+        '    act: Effect.void,',
+        '    observe: () => Effect.void',
+        '  })',
+        ')'
+      ].join('\n')
+      const res = insertCode('t.ts', src, 'addToCart', 'CART-R.i-can-add-a-product')
+      expect('text' in res).toBe(true)
+      if (!('text' in res)) return
+      // The inserted meta call should precede the executor, keeping the newline structure.
+      expect(res.text).toMatch(/\.pipe\(\s*meta\(\{ code: 'CART-R\.i-can-add-a-product' \}\),\n/)
+      // The executor still occupies its own lines.
+      expect(res.text).toContain('    act: Effect.void,')
+    })
+  )
+
+  it.effect(
+    'nothing is written when the file does not parse, has no export const for that name, or does not import meta from @krudo/core',
+    () =>
+      Effect.gen(function* () {
+        const dir = scratch()
+        const Cart = feature('Shopping cart', { namespace: 'CART' })
+
+        // Does not parse
+        const badSrc = "export const Cart = feature('Shopping cart', { namespace: 'CART' } <SYNTAX ERROR>"
+        expect('reason' in insertCode('t.ts', badSrc, 'Cart', 'CART-F.shopping-cart')).toBe(true)
+
+        // No export const for that name
+        const noExportSrc = "import { feature } from '@krudo/core'\nconst Cart = feature('x', {})"
+        expect('reason' in insertCode('t.ts', noExportSrc, 'Cart', 'CART-F.shopping-cart')).toBe(true)
+
+        // No import from @krudo/core
+        const noImportSrc = "export const addToCart = requirement('I can add', Cart)"
+        expect('reason' in insertCode('t.ts', noImportSrc, 'addToCart', 'CART-R.i-can-add')).toBe(true)
+
+        // Through assignCodes: a file that cannot be inserted into is skipped, not written
+        const file = write(
+          join(dir, 'cart.feature.ts'),
+          "import { feature } from '@krudo/core'\nconst Cart = feature('x', {})\n"
+        )
+        const report = yield* assignCodes(dir, [file], serving({ 'cart.feature.ts': { Cart } }))
+        expect(report.assigned).toEqual([])
+        expect(report.skipped.length).toBeGreaterThan(0)
+        // The file is unchanged.
+        expect(readFileSync(file, 'utf8')).not.toContain('code:')
+      })
+  )
+
+  it.effect('a second run assigns nothing', () =>
+    Effect.gen(function* () {
+      const dir = scratch()
+      const file = write(
+        join(dir, 'cart.feature.ts'),
+        "import { feature } from '@krudo/core'\n\nexport const Cart = feature('Shopping cart', { namespace: 'CART' })\n"
+      )
+      const Cart = feature('Shopping cart', { namespace: 'CART' })
+      const loader = serving({ 'cart.feature.ts': { Cart } })
+      const first = yield* assignCodes(dir, [file], loader)
+      expect(first.assigned.length).toBe(1)
+
+      // Reload the in-memory node with the code that was just written to disk,
+      // so the second run sees meta.code and skips it.
+      const CartWithCode = feature('Shopping cart', { namespace: 'CART', code: first.assigned[0]!.code })
+      const second = yield* assignCodes(dir, [file], serving({ 'cart.feature.ts': { CartWithCode } }))
+      expect(second.assigned).toEqual([])
     })
   )
 })
