@@ -7,7 +7,7 @@ import { Effect } from 'effect'
 import type { RunnerBinding } from '@krudo/core'
 import { type Command, CliError, err, messageOf, out, runEffect, splitAt, UsageError } from './command.js'
 import { collect, type EvidenceError, type EvidenceFile, latestFile, openRun } from './evidence.js'
-import { relativeTo, resolveWorkspace, type Workspace } from './workspace.js'
+import { relativeTo, resolveWorkspace, type Workspace, type WorkspacePackage } from './workspace.js'
 import { index, type Index } from './claims.js'
 import { parseCode } from './codes.js'
 
@@ -118,6 +118,46 @@ const isAbsent = (result: ConfigResult): result is { readonly absent: true } =>
 // (which typically expand **/*.test.ts) don't pick up its shims alongside the
 // real test files.
 const SHIM_FOLDER = '.krudo'
+
+// Two runs on one package would share that folder: the second deletes the shims of the
+// first, and the first fails. So the folder carries a lock that names the run owning it.
+const LOCK_FILE = 'run.lock'
+
+/**
+ * True when the lock file belongs to a live run other than this one.
+ * A lock with no process number in it is not live.
+ */
+const isLiveLock = (lock: string): boolean => {
+  let text: string
+  try {
+    text = readFileSync(lock, 'utf8').trim()
+  } catch {
+    // No lock, or none that can be read.
+    return false
+  }
+  if (!/^\d+$/.test(text)) return false
+  const pid = Number(text)
+  // 0 is not a process: a signal sent to it reaches a whole process group.
+  if (pid === 0 || pid === process.pid) return false
+  try {
+    process.kill(pid, 0)
+  } catch (error) {
+    // ESRCH means no such process. Any other outcome, EPERM included, means it is alive.
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH'
+  }
+  return true
+}
+
+/**
+ * Refuses a package while another run holds its lock. The `CliError` makes the
+ * dispatcher print the message and exit with 1. The package is named as the
+ * message that skips a package without a config names it.
+ */
+const refuseIfLocked = (pkg: WorkspacePackage): void => {
+  if (isLiveLock(join(pkg.path, SHIM_FOLDER, LOCK_FILE))) {
+    throw new CliError({ message: `another krudo run is active in ${pkg.dir || pkg.name}` })
+  }
+}
 
 interface GeneratedShim {
   readonly path: string
@@ -300,6 +340,8 @@ export const execute = (
  * package's own config, runs the runners sequentially, collects evidence, and
  * cleans up.  A package whose config is absent and has claims is skipped with
  * a diagnostic.  A package with no claims and no config is silently skipped.
+ * From before its first shim to its cleanup, each package carries a lock naming
+ * this run, so that a second run on it is refused instead of deleting its shims.
  */
 const executeWithConfig = (
   workspace: Workspace,
@@ -324,6 +366,11 @@ const executeWithConfig = (
         // A package with no claims and no config: nothing to do, nothing to say.
         continue
       }
+
+      // main looked before anything ran. Looked at again here, and before the stale folder
+      // is deleted: a run may have started since, while an earlier package ran, and its
+      // folder is what the deletion would take.
+      refuseIfLocked(pkg)
 
       // Delete any stale shim folder left from a previous interrupted run before
       // writing new ones, so we never execute shims from a past invocation.
@@ -352,6 +399,11 @@ const executeWithConfig = (
       }
       process.on('SIGINT', onSigint)
       process.on('SIGTERM', onSigterm)
+
+      // Take the lock before any shim exists, so that a run starting from here on finds it.
+      // The handlers above and the cleanup below remove it with the folder.
+      mkdirSync(shimDir, { recursive: true })
+      writeFileSync(join(shimDir, LOCK_FILE), String(process.pid), 'utf8')
 
       const { shims, cleanup } = generateShims(pkg.path, config, claimIndex, filter)
       try {
@@ -423,7 +475,7 @@ Options:
   package                   A package name or a path, to run that package only
   -- <command>              The test command to run (bypasses config and shim generation)
 
-Exit codes: the test command's, 1 when no evidence was recorded, or 2 when no claim matches the filter.
+Exit codes: the test command's, 1 when no evidence was recorded or another krudo run is active in the package, or 2 when no claim matches the filter.
 
 Example:
   $ krudo run
@@ -543,17 +595,33 @@ Example:
         filter = { code: codeFilter }
       }
 
+      // Nothing is written yet, so a package whose lock belongs to a live run is refused
+      // here: no evidence folder, no shims. The first such package in scope is the one named.
+      for (const pkg of workspace.packages) {
+        const config = configByPkg.get(pkg.path)
+        if (config !== undefined && !isAbsent(config)) refuseIfLocked(pkg)
+      }
+
       const evidenceDir_ = await runEffect(
         openRun(workspace.root, `run-${new Date().toISOString().replace(/[:.]/g, '-')}`)
       )
-      const code = await executeWithConfig(
-        workspace,
-        configByPkg,
-        claimIndex,
-        filter,
-        runnerFlag as 'vitest' | 'playwright' | undefined,
-        evidenceDir_
-      )
+      let code: number
+      try {
+        code = await executeWithConfig(
+          workspace,
+          configByPkg,
+          claimIndex,
+          filter,
+          runnerFlag as 'vitest' | 'playwright' | undefined,
+          evidenceDir_
+        )
+      } catch (error) {
+        // Refused at a lock on a package reached after the look above, this run leaves no
+        // evidence folder behind, as one refused before it started.
+        if (!(error instanceof CliError)) throw error
+        rmSync(evidenceDir_, { recursive: true, force: true })
+        throw error
+      }
       const { evidence, unreadable } = await runEffect(collect(workspace.root, evidenceDir_, code === 0))
       const result: RunResult = { code, evidence, unreadable }
       return finishRun(result, isJson, workspace.root)

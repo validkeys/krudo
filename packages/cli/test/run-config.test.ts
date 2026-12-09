@@ -243,6 +243,50 @@ describe('krudo run and krudo codes through the real binary', () => {
   )
 
   runnerIt(
+    'a second krudo run on the same package is refused',
+    async () => {
+      const p = pkg(join(scratch(), 'pkg'), { config: true, slow: true })
+      const shims = join(p, '.krudo')
+      const evidence = join(p, 'krudo', 'evidence')
+      const child = spawn(process.execPath, [bin, 'run', '--root', p], {
+        cwd: p,
+        env,
+        detached: true,
+        stdio: 'ignore'
+      })
+      const exited = new Promise((resolve) => child.once('exit', resolve))
+      try {
+        await until(() => existsSync(join(shims, 'run.lock')))
+        const runs = readdirSync(evidence).length
+        const again = krudo(['run', '--root', p], p)
+        expect(again.status, shown(again)).toBe(1)
+        expect(again.stderr, shown(again)).toContain('krudo: another krudo run is active in pkg')
+        // The refused run wrote nothing: the only run folder is still the first run's.
+        expect(readdirSync(evidence), shown(again)).toHaveLength(runs)
+      } finally {
+        // Interrupted whatever the assertions found, so that no run outlives the test.
+        process.kill(-child.pid!, 'SIGINT')
+        await exited
+      }
+      expect(existsSync(shims)).toBe(false)
+    },
+    LONG
+  )
+
+  runnerIt(
+    'a lock left by a run that is no longer alive is ignored',
+    () => {
+      const p = pkg(join(scratch(), 'pkg'), { config: true })
+      // What such a lock holds: a process that has exited since.
+      const gone = spawnSync(process.execPath, ['-e', ''])
+      write(join(p, '.krudo', 'run.lock'), String(gone.pid))
+      const result = krudo(['run', '--root', p], p)
+      expect(passed(p), shown(result)).toEqual(SEARCH)
+    },
+    LONG
+  )
+
+  runnerIt(
     "M4: a package without a config is not run on another package's config",
     () => {
       const w = workspaceAt(scratch())

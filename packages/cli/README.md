@@ -74,10 +74,11 @@ A filter that matches nothing prints `krudo: no claim matches '<filter>'` and ex
 `krudo/evidence/`.
 
 Runner shims are written to `.krudo/` inside the package directory and deleted after the run. An
-interrupted run (`Ctrl-C`) cleans them up too.
+interrupted run (`Ctrl-C`) cleans them up too. A package runs one `krudo run` at a time: a second one
+exits with 1 and names the package.
 
-Exit codes: the test command's exit code, 1 when no evidence was recorded, or 2 when no claim matches
-the filter.
+Exit codes: the test command's exit code, 1 when no evidence was recorded or another `krudo run` is
+active in the package, or 2 when no claim matches the filter.
 
 ## What done means
 
