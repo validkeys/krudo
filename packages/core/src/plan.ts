@@ -1,11 +1,5 @@
 import { Data, Effect, Exit, Layer } from 'effect'
-import {
-  type Feature,
-  type Registration,
-  type Requirement,
-  registrationName,
-  requirementPath
-} from './hierarchy.js'
+import { type Registration, type Requirement, registrationName, requirementPath } from './hierarchy.js'
 
 /**
  * Provides every given of a requirement. A given may yield any given declared before it.

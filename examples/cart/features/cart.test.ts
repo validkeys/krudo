@@ -5,14 +5,7 @@ import { register } from '@krudo/vitest'
 import { Api } from '../testing/executors/api.js'
 import { App } from '../testing/executors/app.js'
 import { apiEnv } from '../testing/env.js'
-import {
-  Cart,
-  addToCart,
-  cannotAddOutOfStock,
-  cart,
-  mustBeSignedIn,
-  outOfStock
-} from './cart.feature.js'
+import { Cart, addToCart, cannotAddOutOfStock, cart, mustBeSignedIn, outOfStock } from './cart.feature.js'
 
 register(
   Cart,

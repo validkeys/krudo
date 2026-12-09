@@ -22,10 +22,7 @@ const record = (test: Test, status: Evidence['status']): Effect.Effect<void> =>
   evidenceDir === undefined
     ? Effect.void
     : Effect.try(() =>
-        appendFileSync(
-          join(evidenceDir, `${process.pid}.jsonl`),
-          JSON.stringify(evidence(test, status)) + '\n'
-        )
+        appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(test, status)) + '\n')
       ).pipe(Effect.ignore)
 
 /**
@@ -60,7 +57,9 @@ export const register = (
   }
 
   if (systemName !== undefined && domainName !== undefined) {
-    describe(systemName, () => { describe(domainName, registerAll) })
+    describe(systemName, () => {
+      describe(domainName, registerAll)
+    })
   } else if (domainName !== undefined) {
     describe(domainName, registerAll)
   } else {

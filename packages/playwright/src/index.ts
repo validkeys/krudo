@@ -38,10 +38,7 @@ const evidenceDir = process.env.KRUDO_EVIDENCE
 const record = (t: Test, status: Evidence['status']): void => {
   if (evidenceDir === undefined) return
   try {
-    appendFileSync(
-      join(evidenceDir, `${process.pid}.jsonl`),
-      JSON.stringify(evidence(t, status)) + '\n'
-    )
+    appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(t, status)) + '\n')
   } catch {
     // Ignored: a test must not fail because evidence could not be written.
   }

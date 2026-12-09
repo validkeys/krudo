@@ -20,7 +20,7 @@ export const RequirementTypeId: unique symbol = Symbol.for('krudo/core/Requireme
 export type RequirementTypeId = typeof RequirementTypeId
 
 // ---------------------------------------------------------------------------
-// Spec and Registration (unchanged from original feature.ts)
+// Spec and Registration
 // ---------------------------------------------------------------------------
 
 /** How one executor drives a requirement, and how it checks the result. */
@@ -56,7 +56,9 @@ const makeSystem = (name: string, meta: Meta): System => ({
   name,
   slug: slug(name),
   meta,
-  pipe() { return Pipeable.pipeArguments(this, arguments) }
+  pipe() {
+    return Pipeable.pipeArguments(this, arguments)
+  }
 })
 
 /** Declares a top-level system boundary. */
@@ -81,7 +83,9 @@ const makeDomain = (name: string, parent: System | undefined, meta: Meta): Domai
   slug: slug(name),
   parent,
   meta,
-  pipe() { return Pipeable.pipeArguments(this, arguments) }
+  pipe() {
+    return Pipeable.pipeArguments(this, arguments)
+  }
 })
 
 /** Declares a business subdomain. Optionally anchored to a system. */
@@ -106,7 +110,9 @@ const makeFeature = (name: string, parent: Domain | undefined, meta: Meta): Feat
   slug: slug(name),
   parent,
   meta,
-  pipe() { return Pipeable.pipeArguments(this, arguments) }
+  pipe() {
+    return Pipeable.pipeArguments(this, arguments)
+  }
 })
 
 /** Declares a business capability. Optionally anchored to a domain. */
@@ -141,7 +147,9 @@ const makeRequirement = (
   givens,
   registrations,
   meta,
-  pipe() { return Pipeable.pipeArguments(this, arguments) }
+  pipe() {
+    return Pipeable.pipeArguments(this, arguments)
+  }
 })
 
 /** Declares a specific, testable claim under a feature. */

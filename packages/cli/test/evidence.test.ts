@@ -14,7 +14,10 @@ it.effect('a run folder is gathered into the latest evidence, then removed', () 
   Effect.gen(function* () {
     const root = tempRoot()
     const dir = yield* openRun(root, 'run-1')
-    writeFileSync(join(dir, '1.jsonl'), [line('shopping-cart.a', 'domain'), 'not json', '', line('shopping-cart.a', 'api')].join('\n'))
+    writeFileSync(
+      join(dir, '1.jsonl'),
+      [line('shopping-cart.a', 'domain'), 'not json', '', line('shopping-cart.a', 'api')].join('\n')
+    )
     writeFileSync(join(dir, '2.jsonl'), line('catalog.b', 'api') + '\n')
     writeFileSync(join(dir, 'ignored.txt'), 'a runner would not write this')
 

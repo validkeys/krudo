@@ -6,7 +6,10 @@ import { format, judge, toJson, type Verdict } from '../src/done.js'
 import { type EvidenceFile, knownKey } from '../src/evidence.js'
 
 const claim = (name: string, dir = 'packages/shop'): Claim => ({
-  id: `${dir.replace('packages/', '')}.${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`,
+  id: `${dir.replace('packages/', '')}.${name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')}`,
   name,
   feature: 'Test feature',
   domain: undefined,
@@ -20,15 +23,12 @@ const claim = (name: string, dir = 'packages/shop'): Claim => ({
   meta: {}
 })
 
-const record = (
-  id: string,
-  boundary: string,
-  status: Evidence['status'],
-  vacuous = false
-): Evidence => ({ id, boundary, vacuous, status })
-
-const claimId = (name: string, dir = 'packages/shop') =>
-  `${dir.replace('packages/', '')}.${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`
+const record = (id: string, boundary: string, status: Evidence['status'], vacuous = false): Evidence => ({
+  id,
+  boundary,
+  vacuous,
+  status
+})
 
 const run = (records: ReadonlyArray<Evidence>, at = '2026-12-08T21:00:00.000Z'): EvidenceFile => ({
   at,
@@ -132,9 +132,7 @@ it.effect('with retries, the last attempt is the one that counts', () =>
 it.effect('text shows each claim with its executors, then why it is not done', () =>
   Effect.sync(() => {
     const a = claim('a')
-    const text = format(
-      judge([a], run([record(a.id, 'api', 'passed'), record(a.id, 'browser', 'failed', true)]))
-    )
+    const text = format(judge([a], run([record(a.id, 'api', 'passed'), record(a.id, 'browser', 'failed', true)])))
     expect(text).toContain('evidence from 2026-12-08T21:00:00.000Z')
     expect(text).toContain('api ok, browser VACUOUS')
     expect(text).toContain('not done:')

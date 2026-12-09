@@ -32,9 +32,7 @@ it.effect('the command runs with KRUDO_EVIDENCE set, and what it records is gath
     const root = tempRoot()
     const result = yield* execute(yield* resolveWorkspace({ start: root }), writer('passed'))
     expect(result).toMatchObject({ code: 0, unreadable: 0 })
-    expect(result.evidence.records).toEqual([
-      { id: 'test.a', boundary: 'api', vacuous: false, status: 'passed' }
-    ])
+    expect(result.evidence.records).toEqual([{ id: 'test.a', boundary: 'api', vacuous: false, status: 'passed' }])
     expect(result.evidence.known).toEqual({ 'test.a': ['api'] })
   })
 )

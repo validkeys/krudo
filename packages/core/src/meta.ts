@@ -1,5 +1,3 @@
-import { Pipeable } from 'effect'
-
 /** Metadata that can be attached to any level of the hierarchy. */
 export interface Meta {
   /** Plain-text description of this level's purpose or constraints. */
@@ -30,8 +28,9 @@ export const meta =
     meta: {
       ...node.meta,
       ...patch,
-      tickets: [...(node.meta.tickets ?? []), ...(patch.tickets ?? [])].length > 0
-        ? [...(node.meta.tickets ?? []), ...(patch.tickets ?? [])]
-        : undefined
+      tickets:
+        [...(node.meta.tickets ?? []), ...(patch.tickets ?? [])].length > 0
+          ? [...(node.meta.tickets ?? []), ...(patch.tickets ?? [])]
+          : undefined
     }
   })

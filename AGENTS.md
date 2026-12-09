@@ -55,7 +55,7 @@ krudo/
 
 - **Imports:** Use `@krudo/core` for all kernel types (`feature`, `given`, `executor`, `plan`). Never import from sibling package internals.
 - **Relative imports** must end in `.js` (Node ESM requirement).
-- **JSDoc** on every export. Inline comments explain *why*, not *what*.
+- **JSDoc** on every export. Inline comments explain _why_, not _what_.
 - **Minimal changes:** The smallest change that solves the problem, touching only what the request needs.
 - **Commits:** Conventional commits — `feat:`, `fix:`, `test:`, `refactor:`, `chore:`, `docs:`.
 - **Layout (CONTRIBUTING.md):**

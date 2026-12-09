@@ -4,14 +4,7 @@ import { executor } from '@krudo/core'
 import { register } from '@krudo/playwright'
 import { Web, type WebHandle } from '../testing/executors/web.js'
 import { webEnv } from '../testing/env.js'
-import {
-  Cart,
-  addToCart,
-  cannotAddOutOfStock,
-  cart,
-  mustBeSignedIn,
-  outOfStock
-} from './cart.feature.js'
+import { Cart, addToCart, cannotAddOutOfStock, cart, mustBeSignedIn, outOfStock } from './cart.feature.js'
 
 type Role = Parameters<PageType['getByRole']>[0]
 
