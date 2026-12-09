@@ -430,24 +430,27 @@ const executeWithConfig = (
       // Knowing shimDir ahead of time lets us clean up without needing the
       // closure that generateShims returns.
       let activeChild: ReturnType<typeof spawn> | undefined
-      const cleanupShimDir = (): void => {
+      const cleanupRun = (): void => {
+        // Remove the shims folder and the evidence run folder so an interrupted run
+        // leaves no trace behind, the same as a run that was refused at the start.
         rmSync(shimDir, { recursive: true, force: true })
+        rmSync(evidence, { recursive: true, force: true })
       }
       const onSigint = (): void => {
         activeChild?.kill('SIGTERM')
-        cleanupShimDir()
+        cleanupRun()
         process.exit(130)
       }
       const onSigterm = (): void => {
         activeChild?.kill('SIGTERM')
-        cleanupShimDir()
+        cleanupRun()
         process.exit(143)
       }
       process.on('SIGINT', onSigint)
       process.on('SIGTERM', onSigterm)
 
       // Take the lock before any shim exists, so that a run starting from here on finds it.
-      // The handlers above and the cleanup below remove it with the folder.
+      // The handlers above and the cleanup below remove the lock with the shims folder.
       mkdirSync(shimDir, { recursive: true })
       writeFileSync(join(shimDir, LOCK_FILE), String(process.pid), 'utf8')
 

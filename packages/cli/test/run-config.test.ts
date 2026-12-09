@@ -937,7 +937,7 @@ export default defineConfig([{ runner: 'vitest', tags: [Handle], executors: Laye
   // D6: an interrupted run leaves no run folder behind
   // ---------------------------------------------------------------------------
 
-  runnerFails(
+  runnerIt(
     'an interrupted run leaves no run folder behind',
     async () => {
       const p = pkg(join(scratch(), 'pkg'), { config: true, slow: true })
