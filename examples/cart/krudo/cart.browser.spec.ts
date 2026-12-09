@@ -2,9 +2,9 @@ import { expect, type Page as PageType } from '@playwright/test'
 import { Effect } from 'effect'
 import { executor } from '@krudo/core'
 import { register } from '@krudo/playwright'
-import { Web, type WebHandle } from '../testing/executors/web.js'
-import { webEnv } from '../testing/env.js'
-import { Cart, addToCart, cannotAddOutOfStock, cart, mustBeSignedIn, outOfStock } from './cart.feature.js'
+import { Web, type WebHandle } from './executors/web.js'
+import { webEnv } from './env.js'
+import { Cart, addToCart, cannotAddOutOfStock, cart, mustBeSignedIn, outOfStock } from './index.js'
 
 type Role = Parameters<PageType['getByRole']>[0]
 

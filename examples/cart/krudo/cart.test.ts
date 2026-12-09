@@ -2,10 +2,10 @@ import { Effect } from 'effect'
 import { expect } from 'vitest'
 import { executor } from '@krudo/core'
 import { register } from '@krudo/vitest'
-import { Api } from '../testing/executors/api.js'
-import { App } from '../testing/executors/app.js'
-import { apiEnv } from '../testing/env.js'
-import { Cart, addToCart, cannotAddOutOfStock, cart, mustBeSignedIn, outOfStock } from './cart.feature.js'
+import { Api } from './executors/api.js'
+import { App } from './executors/app.js'
+import { apiEnv } from './env.js'
+import { Cart, addToCart, cannotAddOutOfStock, cart, mustBeSignedIn, outOfStock } from './index.js'
 
 register(
   Cart,

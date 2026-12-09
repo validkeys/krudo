@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
-  testDir: './features',
+  testDir: './krudo',
   testMatch: '**/*.browser.spec.ts',
   fullyParallel: false,
   workers: 1,

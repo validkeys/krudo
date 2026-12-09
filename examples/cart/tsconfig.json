@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["src", "testing", "features"]
+  "include": ["src", "krudo"]
 }
