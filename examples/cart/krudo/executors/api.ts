@@ -2,6 +2,11 @@ import { Context, Effect, Layer } from 'effect'
 import { Db } from '../../src/db.js'
 import { Sessions, type User } from '../../src/domain.js'
 import { Server, SESSION_COOKIE } from '../../src/http.js'
+import { type ValueAssert, valueAssert } from './app.js'
+
+// ---------------------------------------------------------------------------
+// Api executor
+// ---------------------------------------------------------------------------
 
 /** What the cart API answers: a status, and the body parsed on demand. */
 export interface ApiResponse {
@@ -19,6 +24,7 @@ export interface ApiClient {
 export interface ApiHandle {
   readonly as: (user: User) => ApiClient
   readonly anonymous: ApiClient
+  readonly assert: ValueAssert
 }
 
 /** The `api` executor: the cart over HTTP. */
@@ -59,7 +65,8 @@ export const ApiLive = Layer.effect(
       anonymous: {
         addItem: (productId, quantity) => call(null, 'POST', '/cart/items', { productId, quantity }),
         getCart: call(null, 'GET', '/cart')
-      }
+      },
+      assert: valueAssert
     }
   })
 )
