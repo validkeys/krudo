@@ -101,6 +101,7 @@ The `krudo` CLI can be run against this repo:
 ```bash
 pnpm krudo claims                # list all claims, read from the claim files
 pnpm krudo codes examples/cart   # assign codes to requirements and features
+pnpm krudo scaffold examples/cart # generate the krudo folder structure
 pnpm krudo lint examples/cart     # check the claims for completeness
 pnpm krudo run examples/cart     # run the example's tests
 pnpm krudo done examples/cart    # check which claims are satisfied

@@ -54,7 +54,7 @@ const scaffoldEntries = (pkgPath: string): ReadonlyArray<ScaffoldEntry> => [
   { abs: join(pkgPath, 'krudo', 'executors', '.gitkeep'), content: GITKEEP },
   { abs: join(pkgPath, 'krudo', 'env.ts'), content: ENV_STUB },
   { abs: join(pkgPath, 'krudo', 'index.ts'), content: INDEX_STUB },
-  { abs: join(pkgPath, 'krudo.config.ts'), content: CONFIG_STUB },
+  { abs: join(pkgPath, 'krudo.config.ts'), content: CONFIG_STUB }
 ]
 
 /**
@@ -89,7 +89,8 @@ Usage:
 Options:
   --root <dir>   The workspace root. Default: found upward from the current directory
   --json         Print JSON instead of text
-  package        A package name, or a path relative to the current directory
+  package        A package name, or a path relative to the current directory.
+                 Omit to scaffold the package at or above the current directory
 
 Scope: runs in a single package only; exits 2 when the target resolves to multiple packages.
 Exit codes: 0 on success (creates or skips), 2 for a usage error.
@@ -112,12 +113,12 @@ Example:
     if (parsed.positionals.length > 1) throw new UsageError({ message: 'scaffold takes at most one package' })
 
     const workspace = await runEffect(
-      resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] }),
+      resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
     )
 
     if (workspace.packages.length > 1) {
       throw new UsageError({
-        message: 'scaffold requires a single package — run from inside a package or pass a package name',
+        message: 'scaffold requires a single package — run from inside a package or pass a package name'
       })
     }
 
@@ -129,7 +130,7 @@ Example:
     const entries = scaffoldEntries(pkg.path)
     const results = entries.map((entry) => ({
       path: relativeTo(pkg.path, entry.abs),
-      action: writeEntry(entry),
+      action: writeEntry(entry)
     }))
 
     if (parsed.json) {
@@ -140,6 +141,5 @@ Example:
       }
     }
     return 0
-  },
+  }
 }
-

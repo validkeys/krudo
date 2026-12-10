@@ -11,13 +11,14 @@ It is a devDependency of the repo it serves, because it loads that repo's own fe
 
 ## Commands
 
-| Command  | What it does                                                                 |
-| -------- | ---------------------------------------------------------------------------- |
-| `claims` | Lists every claim: the feature, its givens and its file                      |
-| `codes`  | Assigns frozen codes to requirements and features that have none             |
-| `lint`   | Checks the claims for completeness: outcomes, context, executors, duplicates |
-| `run`    | Runs the tests with evidence on, into `krudo/evidence/latest.json`           |
-| `done`   | Joins the claims with that evidence: is the work finished, per claim         |
+| Command    | What it does                                                                 |
+| ---------- | ---------------------------------------------------------------------------- |
+| `claims`   | Lists every claim: the feature, its givens and its file                      |
+| `codes`    | Assigns frozen codes to requirements and features that have none             |
+| `scaffold` | Generates the krudo folder structure for a fresh package                     |
+| `lint`     | Checks the claims for completeness: outcomes, context, executors, duplicates |
+| `run`      | Runs the tests with evidence on, into `krudo/evidence/latest.json`           |
+| `done`     | Joins the claims with that evidence: is the work finished, per claim         |
 
 ```text
 $ pnpm krudo done
