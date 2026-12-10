@@ -227,3 +227,20 @@ export const claimFiles = (dir: string): Effect.Effect<ReadonlyArray<string>, Wo
 
 /** A path relative to the root, with forward slashes, as shown in output. */
 export const relativeTo = (root: string, path: string): string => toPosix(relative(root, path))
+
+/**
+ * True when a claim belongs to a workspace package.
+ *
+ * A claim belongs to a package when its `dir` field equals the package's
+ * directory relative to the workspace root, or when `dir` is `''` (which
+ * identifies claims in a single-package / root workspace).
+ *
+ * Takes primitive strings only so that callers in `run.ts` need not import
+ * the `Claim` type, keeping this module free of circular dependencies.
+ *
+ * @param claimDir - The claim's `.dir` field (posix-relative to workspace root; `''` for root packages).
+ * @param pkg - The workspace package to test against.
+ * @param workspaceRoot - The absolute path of the workspace root.
+ */
+export const claimBelongsToPackage = (claimDir: string, pkg: WorkspacePackage, workspaceRoot: string): boolean =>
+  claimDir === relativeTo(workspaceRoot, pkg.path) || claimDir === ''

@@ -1,10 +1,10 @@
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { afterEach, describe } from 'vitest'
+import { afterEach, describe, expect as vitestExpect, it as vitestIt } from 'vitest'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
-import { claimFiles, relativeTo, resolveWorkspace } from '../src/workspace.js'
+import { claimBelongsToPackage, claimFiles, relativeTo, resolveWorkspace } from '../src/workspace.js'
 
 const fixtures = join(import.meta.dirname, 'fixtures')
 const workspace = join(fixtures, 'workspace')
@@ -102,6 +102,22 @@ const write = (file: string, text: string): void => {
   mkdirSync(join(file, '..'), { recursive: true })
   writeFileSync(file, text)
 }
+
+describe('claimBelongsToPackage', () => {
+  const pkg = { name: 'cart', path: '/root/packages/cart', dir: 'packages/cart' }
+
+  vitestIt('matches when claimDir equals the package dir relative to workspace root', () => {
+    vitestExpect(claimBelongsToPackage('packages/cart', pkg, '/root')).toBe(true)
+  })
+
+  vitestIt('matches when claimDir is empty (root / single-package workspace)', () => {
+    vitestExpect(claimBelongsToPackage('', pkg, '/root')).toBe(true)
+  })
+
+  vitestIt('does not match a different package dir', () => {
+    vitestExpect(claimBelongsToPackage('packages/other', pkg, '/root')).toBe(false)
+  })
+})
 
 describe('claimFiles: inclusion and exclusion rules', () => {
   it.effect('a .ts file that imports requirement from @krudo/core is included', () =>

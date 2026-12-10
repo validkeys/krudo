@@ -7,7 +7,13 @@ import { Effect } from 'effect'
 import type { RunnerBinding } from '@krudo/core'
 import { type Command, CliError, err, messageOf, out, runEffect, splitAt, UsageError } from './command.js'
 import { collect, type EvidenceError, type EvidenceFile, latestFile, openRun } from './evidence.js'
-import { relativeTo, resolveWorkspace, type Workspace, type WorkspacePackage } from './workspace.js'
+import {
+  claimBelongsToPackage,
+  relativeTo,
+  resolveWorkspace,
+  type Workspace,
+  type WorkspacePackage
+} from './workspace.js'
 import { index, type Index } from './claims.js'
 import { parseCode } from './codes.js'
 
@@ -190,7 +196,7 @@ const featureGroupKey = (dir: string, dotPath: string): string => JSON.stringify
  * written, so a package that gets no shim is left as it was.
  */
 const generateShims = (
-  pkgPath: string,
+  pkg: WorkspacePackage,
   bindings: ReadonlyArray<RunnerBinding>,
   /** The absolute path to the config file that was loaded. */
   configFile: string,
@@ -199,10 +205,10 @@ const generateShims = (
 ): { shims: ReadonlyArray<GeneratedShim>; cleanup: () => void } => {
   // Place shims in <package>/.krudo/ so they are hidden from runner globs
   // and isolated from the package's real source files.
-  const shimDir = join(pkgPath, SHIM_FOLDER)
+  const shimDir = join(pkg.path, SHIM_FOLDER)
 
   // Determine which requirements to include.
-  let claims = claimIndex.claims.filter((c) => c.dir === relativeTo(claimIndex.root, pkgPath) || c.dir === '')
+  let claims = claimIndex.claims.filter((c) => claimBelongsToPackage(c.dir, pkg, claimIndex.root))
 
   if (filter?.code) {
     claims = claims.filter((c) => c.code === filter.code || c.featureCode === filter.code || c.id === filter.code)
@@ -274,7 +280,7 @@ const generateShims = (
     // to the TypeScript file via its own loader). For .js files the shim imports the actual
     // file, since there is no TypeScript source for the runner to find.
     const configPath = configFile.endsWith('.ts')
-      ? relativeTo(shimDir, join(pkgPath, 'krudo.config.js'))
+      ? relativeTo(shimDir, join(pkg.path, 'krudo.config.js'))
       : relativeTo(shimDir, configFile)
     const ext = binding.runner === 'vitest' ? '.test.ts' : '.browser.spec.ts'
     const shimFile = join(shimDir, `krudo-${binding.runner}${ext}`)
@@ -409,9 +415,7 @@ const executeWithConfig = (
       if (config === undefined || isAbsent(config)) {
         // With a filter, only report packages that the filter actually selected claims from.
         // Without a filter, report any package that has claims and no config.
-        const pkgClaims = claimIndex.claims.filter(
-          (c) => c.dir === relativeTo(claimIndex.root, pkg.path) || c.dir === ''
-        )
+        const pkgClaims = claimIndex.claims.filter((c) => claimBelongsToPackage(c.dir, pkg, claimIndex.root))
         const isSelected = filter
           ? pkgClaims.some((c) => {
               if (filter.code) return c.code === filter.code || c.featureCode === filter.code || c.id === filter.code
@@ -468,7 +472,7 @@ const executeWithConfig = (
       mkdirSync(shimDir, { recursive: true })
       writeFileSync(join(shimDir, LOCK_FILE), String(process.pid), 'utf8')
 
-      const { shims, cleanup } = generateShims(pkg.path, config.bindings, config.file, claimIndex, filter)
+      const { shims, cleanup } = generateShims(pkg, config.bindings, config.file, claimIndex, filter)
       try {
         const toRun = runnerFilter ? shims.filter((s) => s.runner === runnerFilter) : shims
 
@@ -717,7 +721,7 @@ Example:
 
       // A claim's package is determined the same way generateShims does it: by its dir.
       const claimHasConfig = (c: (typeof claimIndex.claims)[number]): boolean => {
-        const pkgForClaim = workspace.packages.find((p) => relativeTo(workspace.root, p.path) === c.dir || c.dir === '')
+        const pkgForClaim = workspace.packages.find((p) => claimBelongsToPackage(c.dir, p, workspace.root))
         if (!pkgForClaim) return false
         const cfg = configByPkg.get(pkgForClaim.path)
         return cfg !== undefined && !isAbsent(cfg)
@@ -732,7 +736,7 @@ Example:
 
       // Check whether any selected claim in a configured package is bound to a runner that will run.
       const isRunnable = (c: (typeof claimIndex.claims)[number]): boolean => {
-        const pkgForClaim = workspace.packages.find((p) => relativeTo(workspace.root, p.path) === c.dir || c.dir === '')
+        const pkgForClaim = workspace.packages.find((p) => claimBelongsToPackage(c.dir, p, workspace.root))
         if (!pkgForClaim) return false
         const cfg = configByPkg.get(pkgForClaim.path)
         if (!cfg || isAbsent(cfg)) return false
