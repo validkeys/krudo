@@ -14,7 +14,7 @@ import {
   type Workspace,
   type WorkspacePackage
 } from './workspace.js'
-import { index, type Index } from './claims.js'
+import { index, type Index, type RunnableClaim } from './claims.js'
 import { parseCode } from './codes.js'
 import { claimMatchesFilter, compileShims } from './shim.js'
 
@@ -558,12 +558,12 @@ Example:
       // A claim can run when its package has a config and the config has at least one binding
       // whose runner will run (the runnerFilter, or any runner when no filter is given) and
       // whose tags include one of the claim's executor tags.
-      const selectedClaims = filter
+      const selectedClaims: ReadonlyArray<RunnableClaim> = filter
         ? claimIndex.claims.filter((c) => claimMatchesFilter(c, filter, cwd))
         : claimIndex.claims
 
       // A claim's package is determined the same way generateShims does it: by its dir.
-      const claimHasConfig = (c: (typeof claimIndex.claims)[number]): boolean => {
+      const claimHasConfig = (c: RunnableClaim): boolean => {
         const pkgForClaim = workspace.packages.find((p) => claimBelongsToPackage(c.dir, p, workspace.root))
         if (!pkgForClaim) return false
         const cfg = configByPkg.get(pkgForClaim.path)
@@ -578,7 +578,7 @@ Example:
       }
 
       // Check whether any selected claim in a configured package is bound to a runner that will run.
-      const isRunnable = (c: (typeof claimIndex.claims)[number]): boolean => {
+      const isRunnable = (c: RunnableClaim): boolean => {
         const pkgForClaim = workspace.packages.find((p) => claimBelongsToPackage(c.dir, p, workspace.root))
         if (!pkgForClaim) return false
         const cfg = configByPkg.get(pkgForClaim.path)

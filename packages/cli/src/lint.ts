@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
-import { type Claim, type FeatureExport, index, type Index } from './claims.js'
+import { type AuditableClaim, type FeatureExport, index, type SystemExport, type DomainExport } from './claims.js'
 import { parseCode } from './codes.js'
 import { resolveWorkspace } from './workspace.js'
 
@@ -57,7 +57,7 @@ const severityOf: Record<Rule, Severity> = {
 }
 
 // A feature's dot-path is its claims' id without the requirement's slug; slugs contain no dots.
-const featurePath = (claim: Claim): string => claim.id.slice(0, claim.id.lastIndexOf('.'))
+const featurePath = (claim: AuditableClaim): string => claim.id.slice(0, claim.id.lastIndexOf('.'))
 
 // Two packages can each have a feature of the same name, so a feature is told apart by its package too.
 const featureKey = (dir: string, path: string): string => JSON.stringify([dir, path])
@@ -75,7 +75,12 @@ const groupBy = <A>(items: ReadonlyArray<A>, key: (item: A) => string): Map<stri
 }
 
 /** What is incomplete about the claims of a workspace. Nothing is run. */
-export const assess = (indexed: Index): Report => {
+export const assess = (indexed: {
+  readonly claims: ReadonlyArray<AuditableClaim>
+  readonly features: ReadonlyArray<FeatureExport>
+  readonly systems: ReadonlyArray<SystemExport>
+  readonly domains: ReadonlyArray<DomainExport>
+}): Report => {
   const results: Array<LintResult> = []
   const add = (rule: Rule, id: string, file: string, message: string): void => {
     results.push({ rule, severity: severityOf[rule], id, file, message })

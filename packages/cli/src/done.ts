@@ -1,6 +1,6 @@
 import type { Evidence } from '@krudo/core'
 import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
-import { index, type Claim, type LoadError } from './claims.js'
+import { index, type AuditableClaim, type LoadError } from './claims.js'
 import { type EvidenceFile, knownKey, readLatest } from './evidence.js'
 import { resolveWorkspace } from './workspace.js'
 
@@ -14,7 +14,7 @@ export interface Registration {
 }
 
 export interface ClaimVerdict {
-  readonly claim: Claim
+  readonly claim: AuditableClaim
   /** One per executor that ran the claim. Empty when none did. */
   readonly registrations: ReadonlyArray<Registration>
   /** Executors the claim has been proven at before, which did not run this time. */
@@ -32,7 +32,7 @@ export interface Verdict {
   readonly reasons: ReadonlyArray<string>
 }
 
-const where = (claim: Claim): string => (claim.dir === '' ? claim.package : claim.dir)
+const where = (claim: AuditableClaim): string => (claim.dir === '' ? claim.package : claim.dir)
 
 const registration = (records: ReadonlyArray<Evidence>): Registration => {
   // With retries, the last attempt is the one that counts.
@@ -43,12 +43,12 @@ const registration = (records: ReadonlyArray<Evidence>): Registration => {
 }
 
 /** Joins the claims with the evidence of a run. */
-export const judge = (claims: ReadonlyArray<Claim>, evidence: EvidenceFile | undefined): Verdict => {
+export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceFile | undefined): Verdict => {
   // Index claims by their dot-path id for O(1) lookup.
-  const byId = new Map<string, Claim>()
+  const byId = new Map<string, AuditableClaim>()
   for (const claim of claims) byId.set(claim.id, claim)
 
-  const owned = new Map<Claim, Array<Evidence>>()
+  const owned = new Map<AuditableClaim, Array<Evidence>>()
   const stale = new Set<string>()
   for (const record of evidence?.records ?? []) {
     const owner = byId.get(record.id)

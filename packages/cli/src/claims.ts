@@ -166,6 +166,35 @@ export interface Index {
   readonly domains: ReadonlyArray<DomainExport>
 }
 
+/**
+ * The fields run.ts needs to generate and filter shims.
+ * Claim satisfies this type.
+ */
+export type RunnableClaim = Pick<
+  Claim,
+  'id' | 'code' | 'featureCode' | 'dir' | 'file' | 'export' | 'executors' | 'package'
+>
+
+/**
+ * The fields lint.ts and done.ts need to audit the claim hierarchy.
+ * Claim satisfies this type.
+ */
+export type AuditableClaim = Pick<
+  Claim,
+  | 'id'
+  | 'file'
+  | 'dir'
+  | 'meta'
+  | 'context'
+  | 'system'
+  | 'domain'
+  | 'feature'
+  | 'name'
+  | 'package'
+  | 'code'
+  | 'registrationCount'
+>
+
 /** Loads a module from a file. The CLI goes through its TypeScript loader; tests may swap another in. */
 export type Loader = (file: string) => Promise<unknown>
 

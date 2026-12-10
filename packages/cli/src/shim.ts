@@ -1,7 +1,7 @@
 import { basename, join, relative, sep } from 'node:path'
 import { resolve } from 'node:path'
 import type { RunnerBinding } from '@krudo/core'
-import type { Index } from './claims.js'
+import type { Index, RunnableClaim } from './claims.js'
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -119,7 +119,7 @@ export const compileShims = (options: CompileShimsOptions): ReadonlyArray<ShimSo
   // A claim belongs to this package when its dir equals the package's dir
   // relative to the workspace root, or the package is the root (dir === '').
   const pkgDir = relativeTo(claimIndex.root, pkgPath)
-  let claims = claimIndex.claims.filter((c) => c.dir === pkgDir || c.dir === '')
+  let claims: Array<RunnableClaim> = claimIndex.claims.filter((c) => c.dir === pkgDir || c.dir === '')
 
   // ---------------------------------------------------------------------------
   // Apply the user filter
