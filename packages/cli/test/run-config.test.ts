@@ -112,7 +112,7 @@ const configSource = (from = `./krudo/${CLAIMS.replace(/\.ts$/, '.js')}`): strin
 import { defineConfig } from '@krudo/core'
 import { Handle } from '${from}'
 
-export default defineConfig([{ runner: 'vitest', tags: [Handle], executors: Layer.succeed(Handle, { base: 1 }) }])
+export default defineConfig({ runners: [{ runner: 'vitest', tags: [Handle], executors: Layer.succeed(Handle, { base: 1 }) }] })
 `
 
 const pkg = (path: string, options: PackageOptions = {}): string => {
@@ -591,7 +591,7 @@ export const canSeeImage = requirement('I can see the image', Gallery)
         `import { Layer } from 'effect'
 import { defineConfig } from '@krudo/core'
 import { Api } from './krudo/pricing.js'
-export default defineConfig([{ runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) }])
+export default defineConfig({ runners: [{ runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) }] })
 `
       )
       const result = krudo(['run', '--root', p], p)
@@ -642,10 +642,12 @@ export const canSeeImage = requirement('I can see the image', Gallery).pipe(
 import { defineConfig } from '@krudo/core'
 import { Api } from './krudo/pricing.js'
 import { Web } from './krudo/gallery.js'
-export default defineConfig([
-  { runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) },
-  { runner: 'playwright', tags: [Web], executors: Layer.succeed(Web, { base: 1 }) }
-])
+export default defineConfig({
+  runners: [
+    { runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) },
+    { runner: 'playwright', tags: [Web], executors: Layer.succeed(Web, { base: 1 }) }
+  ]
+})
 `
       )
       const result = krudo(['run', '--root', p], p)
@@ -705,7 +707,7 @@ export const claim = requirement('I can remove', Remove).pipe(
         `import { Layer } from 'effect'
 import { defineConfig } from '@krudo/core'
 import { Api } from './krudo/api.js'
-export default defineConfig([{ runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) }])
+export default defineConfig({ runners: [{ runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) }] })
 `
       )
       const result = krudo(['run', '--root', p], p)
@@ -751,7 +753,7 @@ export const ${reservedName} = requirement('I can run', F).pipe(
           `import { Layer } from 'effect'
 import { defineConfig } from '@krudo/core'
 import { Api } from './krudo/claims.js'
-export default defineConfig([{ runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) }])
+export default defineConfig({ runners: [{ runner: 'vitest', tags: [Api], executors: Layer.succeed(Api, { base: 1 }) }] })
 `
         )
         const result = krudo(['run', '--root', p], p)
@@ -919,7 +921,7 @@ THIS IS NOT VALID SYNTAX !!!
         `import { Layer } from 'effect'
 import { defineConfig } from '@krudo/core'
 import { Handle } from '../krudo/claims.feature.js'
-export default defineConfig([{ runner: 'vitest', tags: [Handle], executors: Layer.succeed(Handle, { base: 1 }) }])
+export default defineConfig({ runners: [{ runner: 'vitest', tags: [Handle], executors: Layer.succeed(Handle, { base: 1 }) }] })
 `
       )
       // No krudo.config.ts or krudo.config.js at the root — only dist/krudo.config.js.

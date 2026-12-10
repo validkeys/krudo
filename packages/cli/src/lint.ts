@@ -18,6 +18,7 @@ export type Rule =
   | 'malformed-code'
   | 'code-kind-mismatch'
   | 'code-namespace-mismatch'
+  | 'missing-application-declaration'
 
 /** A warning is advice; an error fails the lint. */
 export type Severity = 'warn' | 'error'
@@ -53,7 +54,8 @@ const severityOf: Record<Rule, Severity> = {
   'filename-code-mismatch': 'warn',
   'malformed-code': 'error',
   'code-kind-mismatch': 'error',
-  'code-namespace-mismatch': 'warn'
+  'code-namespace-mismatch': 'warn',
+  'missing-application-declaration': 'warn'
 }
 
 // A feature's dot-path is its claims' id without the requirement's slug; slugs contain no dots.
@@ -75,12 +77,22 @@ const groupBy = <A>(items: ReadonlyArray<A>, key: (item: A) => string): Map<stri
 }
 
 /** What is incomplete about the claims of a workspace. Nothing is run. */
-export const assess = (indexed: {
-  readonly claims: ReadonlyArray<AuditableClaim>
-  readonly features: ReadonlyArray<FeatureExport>
-  readonly systems: ReadonlyArray<SystemExport>
-  readonly domains: ReadonlyArray<DomainExport>
-}): Report => {
+export const assess = (
+  indexed: {
+    readonly claims: ReadonlyArray<AuditableClaim>
+    readonly features: ReadonlyArray<FeatureExport>
+    readonly systems: ReadonlyArray<SystemExport>
+    readonly domains: ReadonlyArray<DomainExport>
+  },
+  options?: {
+    /**
+     * The number of service bindings in the workspace's config. When non-zero,
+     * the `missing-application-declaration` rule fires for features that have
+     * executors but no declared applications.
+     */
+    readonly servicesCount?: number | undefined
+  }
+): Report => {
   const results: Array<LintResult> = []
   const add = (rule: Rule, id: string, file: string, message: string): void => {
     results.push({ rule, severity: severityOf[rule], id, file, message })
@@ -255,6 +267,27 @@ export const assess = (indexed: {
   }
   for (const feature of indexed.features) {
     if (feature.code) checkCodeShape(feature.code, feature.id, feature.file, 'F', feature.dir)
+  }
+
+  // missing-application-declaration: a feature has executors but no declared applications,
+  // while the workspace config declares services. Advisory only — severity is 'warn'.
+  const n = options?.servicesCount ?? 0
+  if (n > 0) {
+    // Build a set of feature paths that have at least one executor.
+    const featuresWithExecutors = new Set(
+      indexed.claims.filter((c) => c.registrationCount > 0).map((c) => featureKey(c.dir, featurePath(c)))
+    )
+    for (const feature of indexed.features) {
+      const key = featureKey(feature.dir, feature.id)
+      if (!featuresWithExecutors.has(key)) continue
+      if (feature.applications !== undefined && feature.applications.length > 0) continue
+      add(
+        'missing-application-declaration',
+        feature.id,
+        feature.file,
+        `Feature has no declared applications but config has ${n} service(s) — declare applications on the feature or an ancestor.`
+      )
+    }
   }
 
   const errors = results.filter((result) => result.severity === 'error').length

@@ -19,6 +19,49 @@ export type FeatureTypeId = typeof FeatureTypeId
 export const RequirementTypeId: unique symbol = Symbol.for('krudo/core/Requirement') as RequirementTypeId
 export type RequirementTypeId = typeof RequirementTypeId
 
+export const ApplicationTypeId: unique symbol = Symbol.for('krudo/core/Application') as ApplicationTypeId
+export type ApplicationTypeId = typeof ApplicationTypeId
+
+// ---------------------------------------------------------------------------
+// Application
+// ---------------------------------------------------------------------------
+
+/**
+ * A branded `Context.Key` that identifies a tag created by `application()`.
+ * The brand lets `collectApplications` recognise application tags without an
+ * instanceof check, surviving ESM module duplication in monorepos.
+ */
+export interface ApplicationKey<Id, A> extends Context.Key<Id, A> {
+  readonly [ApplicationTypeId]: ApplicationTypeId
+}
+
+/**
+ * Base class factory for a krudo application (database, HTTP server, container, etc.).
+ * Applications are started once before any runner fires, shared across features,
+ * and stopped cleanly after all runners exit.
+ *
+ * @example
+ * export class Postgres extends application('postgres')<{ readonly connectionString: string }>() {
+ *   static readonly Live = Layer.effect(Postgres, Effect.acquireRelease(...))
+ * }
+ */
+export const application =
+  (key: string) =>
+  // The generic parameter A is the shape of the service value.
+  <A = object>() => {
+    // Build a Context.Service base class. We use `any` casts here deliberately:
+    // the two-stage generic form Context.Service<Self, Shape>()("key") requires
+    // the concrete Self class, which is impossible to express before the class
+    // body exists. Callers get correct types via their own class declaration.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const Base = class extends (Context.Service<any, any>()(key) as any) {}
+    // Brand the static tag so collectApplications can recognise it at runtime.
+    Object.defineProperty(Base, ApplicationTypeId, { value: ApplicationTypeId, enumerable: false })
+    // Return typed as the result of Context.Service<any, A>()() so callers
+    // extending the class inherit the full static Key interface.
+    return Base as unknown as ReturnType<ReturnType<typeof Context.Service<any, A>>>
+  }
+
 // ---------------------------------------------------------------------------
 // Spec and Registration
 // ---------------------------------------------------------------------------
@@ -43,6 +86,15 @@ export interface Registration {
 // System
 // ---------------------------------------------------------------------------
 
+/** Options common to system, domain, and feature factories. */
+export interface HierarchyOptions {
+  /**
+   * Application tags to declare on this node. Services are started once per run and shared.
+   * Pass the class created by `application()` directly (e.g. `[Postgres, Redis]`).
+   */
+  readonly applications?: ReadonlyArray<Context.Key<any, any>> | undefined
+}
+
 /** A top-level product or service boundary. Optional; omitting it shortens the dot-path. */
 export interface System extends Pipeable.Pipeable {
   readonly [SystemTypeId]: SystemTypeId
@@ -51,21 +103,31 @@ export interface System extends Pipeable.Pipeable {
   readonly meta: Meta
   /** The business background a reader needs to understand this node. See `context` and `contextFromFile`. */
   readonly context: string | undefined
+  /** Application services declared on this node. */
+  readonly applications: ReadonlyArray<Context.Key<any, any>>
 }
 
-const makeSystem = (name: string, meta: Meta, context: string | undefined): System => ({
+const makeSystem = (
+  name: string,
+  meta: Meta,
+  context: string | undefined,
+  applications: ReadonlyArray<Context.Key<any, any>>
+): System => ({
   [SystemTypeId]: SystemTypeId,
   name,
   slug: slug(name),
   meta,
   context,
+  applications,
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   }
 })
 
 /** Declares a top-level system boundary. */
-export const system = (name: string): System => makeSystem(name, {}, undefined)
+export function system(name: string, options?: HierarchyOptions): System {
+  return makeSystem(name, {}, undefined, options?.applications ?? [])
+}
 
 // ---------------------------------------------------------------------------
 // Domain
@@ -80,22 +142,39 @@ export interface Domain extends Pipeable.Pipeable {
   readonly meta: Meta
   /** The business background a reader needs to understand this node. See `context` and `contextFromFile`. */
   readonly context: string | undefined
+  /** Application services declared on this node. */
+  readonly applications: ReadonlyArray<Context.Key<any, any>>
 }
 
-const makeDomain = (name: string, parent: System | undefined, meta: Meta, context: string | undefined): Domain => ({
+const makeDomain = (
+  name: string,
+  parent: System | undefined,
+  meta: Meta,
+  context: string | undefined,
+  applications: ReadonlyArray<Context.Key<any, any>>
+): Domain => ({
   [DomainTypeId]: DomainTypeId,
   name,
   slug: slug(name),
   parent,
   meta,
   context,
+  applications,
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   }
 })
 
 /** Declares a business subdomain. Optionally anchored to a system. */
-export const domain = (name: string, parent?: System): Domain => makeDomain(name, parent, {}, undefined)
+export function domain(name: string, options?: HierarchyOptions): Domain
+export function domain(name: string, parent: System, options?: HierarchyOptions): Domain
+export function domain(name: string, parentOrOptions?: System | HierarchyOptions, options?: HierarchyOptions): Domain {
+  if (parentOrOptions === undefined || SystemTypeId in parentOrOptions) {
+    const apps = options?.applications ?? []
+    return makeDomain(name, parentOrOptions as System | undefined, {}, undefined, apps)
+  }
+  return makeDomain(name, undefined, {}, undefined, (parentOrOptions as HierarchyOptions).applications ?? [])
+}
 
 // ---------------------------------------------------------------------------
 // Feature
@@ -110,28 +189,43 @@ export interface Feature extends Pipeable.Pipeable {
   readonly meta: Meta
   /** The business background a reader needs to understand this node. See `context` and `contextFromFile`. */
   readonly context: string | undefined
+  /** Application services declared on this node. */
+  readonly applications: ReadonlyArray<Context.Key<any, any>>
 }
 
-const makeFeature = (name: string, parent: Domain | undefined, meta: Meta, context: string | undefined): Feature => ({
+const makeFeature = (
+  name: string,
+  parent: Domain | undefined,
+  meta: Meta,
+  context: string | undefined,
+  applications: ReadonlyArray<Context.Key<any, any>>
+): Feature => ({
   [FeatureTypeId]: FeatureTypeId,
   name,
   slug: slug(name),
   parent,
   meta,
   context,
+  applications,
   pipe() {
     return Pipeable.pipeArguments(this, arguments)
   }
 })
 
 /** Declares a business capability. Optionally anchored to a domain. */
-export function feature(name: string, meta?: Meta): Feature
-export function feature(name: string, parent: Domain, meta?: Meta): Feature
-export function feature(name: string, parentOrMeta?: Domain | Meta, meta?: Meta): Feature {
+export function feature(name: string, meta?: Meta & HierarchyOptions): Feature
+export function feature(name: string, parent: Domain, meta?: Meta & HierarchyOptions): Feature
+export function feature(
+  name: string,
+  parentOrMeta?: Domain | (Meta & HierarchyOptions),
+  meta?: Meta & HierarchyOptions
+): Feature {
   if (parentOrMeta === undefined || DomainTypeId in parentOrMeta) {
-    return makeFeature(name, parentOrMeta as Domain | undefined, meta ?? {}, undefined)
+    const apps = meta?.applications ?? []
+    return makeFeature(name, parentOrMeta as Domain | undefined, meta ?? {}, undefined, apps)
   }
-  return makeFeature(name, undefined, parentOrMeta as Meta, undefined)
+  const apps = (parentOrMeta as HierarchyOptions).applications ?? []
+  return makeFeature(name, undefined, parentOrMeta as Meta, undefined, apps)
 }
 
 // ---------------------------------------------------------------------------
@@ -227,3 +321,33 @@ export const executor =
 /** The test name for one registration on a requirement. */
 export const registrationName = (req: Requirement, registration: Registration): string =>
   `${req.name} › ${registration.tag.key}`
+
+// ---------------------------------------------------------------------------
+// collectApplications — hierarchy walker
+// ---------------------------------------------------------------------------
+
+/**
+ * Walks an array of features (and their ancestors) and returns all unique
+ * application tags declared on them, deduplicated by `.key` string.
+ * Deduplication by string key survives ESM module duplication in monorepos.
+ */
+export const collectApplications = (features: ReadonlyArray<Feature>): ReadonlyArray<Context.Key<any, any>> => {
+  const seen = new Set<string>()
+  const result: Array<Context.Key<any, any>> = []
+  for (const feature of features) {
+    const nodes: Array<{ readonly applications?: ReadonlyArray<Context.Key<any, any>> }> = [
+      feature,
+      ...(feature.parent ? [feature.parent] : []),
+      ...(feature.parent?.parent ? [feature.parent.parent] : [])
+    ]
+    for (const node of nodes) {
+      for (const tag of node.applications ?? []) {
+        if (!seen.has(tag.key)) {
+          seen.add(tag.key)
+          result.push(tag)
+        }
+      }
+    }
+  }
+  return result
+}

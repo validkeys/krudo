@@ -7,6 +7,7 @@
   "license": "MIT",
   "scripts": {
     "db:setup": "node scripts/db-setup.mjs",
+    "dev": "tsx src/server.ts",
     "test": "krudo run",
     "test:browser": "krudo run --runner playwright",
     "typecheck": "tsc --noEmit"
@@ -23,6 +24,7 @@
     "@playwright/test": "1.65.2",
     "@types/node": "^26.0.0",
     "@types/pg": "^8",
+    "tsx": "^4.23.15",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

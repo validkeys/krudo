@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 import { context, feature, given } from '@krudo/core'
 import { createProduct, createUser } from './env.js'
+import { Postgres } from './applications.js'
 
 // ---------------------------------------------------------------------------
 // Givens shared across all cart requirements
@@ -28,6 +29,8 @@ export const cart = given(
 // ---------------------------------------------------------------------------
 
 /** Shopping cart feature. */
-export const Cart = feature('Shopping cart', { code: 'CART-F.shopping-cart', namespace: 'CART' }).pipe(
-  context('A shopper signs in and adds products to their cart. A product that is out of stock cannot be added.')
-)
+export const Cart = feature('Shopping cart', {
+  code: 'CART-F.shopping-cart',
+  namespace: 'CART',
+  applications: [Postgres as any]
+}).pipe(context('A shopper signs in and adds products to their cart. A product that is out of stock cannot be added.'))

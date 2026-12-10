@@ -22,13 +22,41 @@ The example expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to po
 | `krudo/CART-R.add-to-cart.ts`             | The requirement: I can add a product to my shopping cart                          |
 | `krudo/CART-R.cannot-add-out-of-stock.ts` | The requirement: I cannot add an out-of-stock product                             |
 | `krudo/CART-R.must-be-signed-in.ts`       | The requirement: I must be signed in to add a product                             |
+| `krudo/applications.ts`                   | The `Postgres` application: started once per run, provides `KRUDO_DATABASE_URL`   |
 | `krudo/executors/`                        | The three executors: `app` drives the domain, `api` the HTTP API, `web` the pages |
 | `krudo/env.ts`                            | Factories, and the layer graphs `apiEnv` and `webEnv`                             |
 | `krudo/index.ts`                          | Re-exports the feature, its givens and the requirements                           |
-| `krudo.config.ts`                         | Binds executors to runners: `vitest` for `app` and `api`, `playwright` for `web`  |
+| `krudo.config.ts`                         | Binds services and executors to runners                                           |
 
 The codes of the example (`CART-F`, `CART-R`) are shortened by hand and differ from what
 `krudo codes` derives from the feature name.
+
+## Dev server
+
+A standalone HTTP server for UAT and manual testing:
+
+```sh
+pnpm --filter @krudo/example-cart dev
+```
+
+This starts the full cart API on `http://127.0.0.1:3000` with a persistent `public` schema.
+It seeds Alice, Bob, Coffee, Tea and Unicorn Dust on first start.
+
+```sh
+# Sign in
+curl -c /tmp/jar -X POST http://localhost:3000/session \
+     -H 'content-type: application/json' -d '{"name":"Alice"}'
+
+# View cart (empty)
+curl -b /tmp/jar http://localhost:3000/cart
+
+# Browse products to find a product ID, then add it
+curl -b /tmp/jar -X POST http://localhost:3000/cart/items \
+     -H 'content-type: application/json' \
+     -d '{"productId":"<id>","quantity":1}'
+```
+
+Browse `http://localhost:3000/` for the HTML product listing and `http://localhost:3000/products/coffee` for the product page with an add-to-cart button.
 
 ## With the krudo command
 

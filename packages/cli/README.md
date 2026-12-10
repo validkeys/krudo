@@ -57,13 +57,29 @@ those files import but runs nothing.
 
 `krudo run` requires a config in each package it runs. krudo looks for it in this order:
 `dist/krudo.config.js`, then `krudo.config.js`, then `krudo.config.ts`. The first found
-wins. The config maps executors to runners:
+wins. The config maps executors to runners, and optionally declares services to start:
 
 ```ts
-export default defineConfig([
-  { runner: 'vitest', tags: [App, Api], executors: apiEnv },
-  { runner: 'playwright', tags: [Web], executors: webEnv }
-])
+export default defineConfig({
+  services: [
+    {
+      tag: Postgres,
+      layer: Postgres.Live,
+      env: { KRUDO_DATABASE_URL: (pg) => pg.connectionString }
+    }
+  ],
+  runners: [
+    { runner: 'vitest', tags: [App, Api], executors: apiEnv },
+    { runner: 'playwright', tags: [Web], executors: webEnv }
+  ]
+})
+```
+
+`services` is optional. When present, each service is started once before any runner fires,
+its `env` mappings are written to `process.env` so child runner processes inherit them, and
+it is stopped cleanly after all runners exit. A service with no `env` entries emits a startup
+warning because runners will not receive its output.
+
 ```
 
 Filters narrow which claims run:
@@ -97,3 +113,4 @@ A claim is done when it passes at every executor that ran it, and none of them i
 ## License
 
 MIT
+```

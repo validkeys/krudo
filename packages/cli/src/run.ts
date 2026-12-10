@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
-import type { RunnerBinding } from '@krudo/core'
+import type { KrudoConfig } from '@krudo/core'
 import { type Command, CliError, err, messageOf, out, runEffect, splitAt, UsageError } from './command.js'
 import { type EvidenceError, type EvidenceFile, latestFile, openRun, collect } from './evidence.js'
 import { relativeTo, resolveWorkspace, type Workspace } from './workspace.js'
@@ -75,8 +75,10 @@ const exitCode = (
 /**
  * Loads a `krudo.config.ts` from a package directory.
  * Returns `{ absent: true }` when no config file is found.
- * Throws a `CliError` when a config file exists but cannot be loaded, or its
- * default export is not an array — so a broken config is never silently skipped.
+ * Throws a `CliError` when a config file exists but cannot be loaded, its
+ * default export is the old array format (with a migration message), or the
+ * default export is not a valid `KrudoConfig` object — so a broken config is
+ * never silently skipped.
  */
 const loadConfig = async (pkgPath: string, root: string): Promise<ConfigResult> => {
   // Look for compiled JS first (dist/krudo.config.js), then plain JS, then TypeScript.
@@ -99,11 +101,30 @@ const loadConfig = async (pkgPath: string, root: string): Promise<ConfigResult> 
         throw new CliError({ message: `could not load ${rel}: ${messageOf(e)}` })
       }
       const cfg = (mod as { default?: unknown }).default
-      if (!Array.isArray(cfg)) {
-        const rel = relativeTo(root, candidate)
-        throw new CliError({ message: `could not load ${rel}: default export is not an array` })
+      const rel = relativeTo(root, candidate)
+
+      // Old array format: fail fast with migration message.
+      if (Array.isArray(cfg)) {
+        err(`krudo: ${rel}: krudo.config.ts uses the old array format.`)
+        err('Migrate to the new object format:')
+        err('  export default defineConfig({')
+        err('    runners: [ /* your existing bindings */ ],')
+        err('  })')
+        err('See https://github.com/validkeys/krudo/issues/5 for the migration guide.')
+        throw new CliError({ message: `${rel}: old array config format is no longer supported` })
       }
-      return { bindings: cfg as ReadonlyArray<RunnerBinding>, file: candidate }
+
+      if (typeof cfg !== 'object' || cfg === null || !('runners' in cfg)) {
+        throw new CliError({
+          message: `could not load ${rel}: default export must be a KrudoConfig object with a 'runners' field`
+        })
+      }
+      const config = cfg as KrudoConfig
+      return {
+        bindings: config.runners,
+        services: config.services ?? [],
+        file: candidate
+      }
     }
   }
 

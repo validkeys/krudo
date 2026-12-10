@@ -160,12 +160,12 @@ const send = (res: ServerResponse) => (reply: Reply) => {
   res.end(reply.body)
 }
 
-const listen = (handle: (req: IncomingMessage, res: ServerResponse) => void) =>
+const listen = (handle: (req: IncomingMessage, res: ServerResponse) => void, port = 0) =>
   Effect.acquireRelease(
     Effect.callback<ReturnType<typeof createServer>>((resume) => {
       const server = createServer(handle)
       server.once('listening', () => resume(Effect.succeed(server)))
-      server.listen(0, '127.0.0.1')
+      server.listen(port, '127.0.0.1')
     }),
     (server) =>
       Effect.callback<void>((resume) => {
@@ -188,26 +188,31 @@ export interface ServerService {
 /** The cart's HTTP surface, pages and API, on a random local port. */
 export class Server extends Context.Service<Server, ServerService>()('cart/server') {}
 
-export const ServerLive = Layer.unwrap(
-  Effect.gen(function* () {
-    const db = yield* Db
-    const deps: Deps = {
-      carts: yield* Carts,
-      products: yield* Products,
-      sessions: yield* Sessions,
-      users: yield* Users
-    }
-    const port = yield* listen((req, res) => {
-      void Effect.runPromise(
-        route(req, deps).pipe(
-          Effect.provideService(Db, db),
-          Effect.catchTag('CartError', (error) =>
-            Effect.succeed(json(statusFor[error.reason], { reason: error.reason, message: error.message }))
-          ),
-          Effect.map(send(res))
+/** Builds a Server layer bound to the given port (default: random port 0). */
+export const serverLiveOnPort = (port = 0): Layer.Layer<Server, never, Db | Carts | Products | Sessions | Users> =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const db = yield* Db
+      const deps: Deps = {
+        carts: yield* Carts,
+        products: yield* Products,
+        sessions: yield* Sessions,
+        users: yield* Users
+      }
+      const boundPort = yield* listen((req, res) => {
+        void Effect.runPromise(
+          route(req, deps).pipe(
+            Effect.provideService(Db, db),
+            Effect.catchTag('CartError', (error) =>
+              Effect.succeed(json(statusFor[error.reason], { reason: error.reason, message: error.message }))
+            ),
+            Effect.map(send(res))
+          )
         )
-      )
+      }, port)
+      return Layer.succeed(Server, { origin: `http://127.0.0.1:${boundPort}` })
     })
-    return Layer.succeed(Server, { origin: `http://127.0.0.1:${port}` })
-  })
-)
+  )
+
+/** The cart's HTTP surface on a random local port (used by per-test environments). */
+export const ServerLive = serverLiveOnPort()
