@@ -15,7 +15,11 @@ import { CliError, err, out, runEffect } from './command.js'
 
 /** Loaded bindings from a `krudo.config.ts`, together with the file that was loaded. */
 export type ConfigResult =
-  | { readonly bindings: ReadonlyArray<RunnerBinding>; readonly services: ReadonlyArray<ServiceBinding<any>>; readonly file: string }
+  | {
+      readonly bindings: ReadonlyArray<RunnerBinding>
+      readonly services: ReadonlyArray<ServiceBinding<any>>
+      readonly file: string
+    }
   | { readonly absent: true }
 
 // ---------------------------------------------------------------------------
@@ -170,7 +174,16 @@ const generateShims = (
  * this run, so that a second run on it is refused instead of deleting its shims.
  */
 export const runWithConfig = (options: RunnerOptions): Promise<number> => {
-  const { workspace, configByPkg, claimIndex, filter, runnerFilter, evidence, jsonMode = false, serviceBindings = [] } = options
+  const {
+    workspace,
+    configByPkg,
+    claimIndex,
+    filter,
+    runnerFilter,
+    evidence,
+    jsonMode = false,
+    serviceBindings = []
+  } = options
 
   return (async () => {
     let overallCode = 0
@@ -184,7 +197,9 @@ export const runWithConfig = (options: RunnerOptions): Promise<number> => {
 
     const warnNoEnv = (binding: ServiceBinding<any>): void => {
       if (Object.keys(binding.env ?? {}).length === 0) {
-        err(`krudo: service '${binding.tag.key}' started but has no env mappings — runners will not receive its output.`)
+        err(
+          `krudo: service '${binding.tag.key}' started but has no env mappings — runners will not receive its output.`
+        )
       }
     }
 
@@ -208,9 +223,7 @@ export const runWithConfig = (options: RunnerOptions): Promise<number> => {
         // Build the layer within the scope so finalisers run when scope closes.
         let ctx: Context.Context<any>
         try {
-          ctx = await Effect.runPromise(
-            Layer.buildWithScope(binding.layer, scope)
-          )
+          ctx = await Effect.runPromise(Layer.buildWithScope(binding.layer, scope))
         } catch (cause: unknown) {
           const msg = cause instanceof Error ? cause.message : String(cause)
           throw new CliError({ message: `service '${binding.tag.key}' failed to start: ${msg}` })
@@ -222,107 +235,109 @@ export const runWithConfig = (options: RunnerOptions): Promise<number> => {
 
     try {
       for (const pkg of workspace.packages) {
-      const config = configByPkg.get(pkg.path)
-      if (config === undefined || isAbsent(config)) {
-        // With a filter, only report packages that the filter actually selected claims from.
-        // Without a filter, report any package that has claims and no config.
-        const pkgClaims = claimIndex.claims.filter((c) => claimBelongsToPackage(c.dir, pkg, claimIndex.root))
-        const isSelected = filter ? pkgClaims.some((c) => claimMatchesFilter(c, filter)) : pkgClaims.length > 0
-        if (isAbsent(config ?? { absent: true }) && isSelected) {
-          // A package with selected claims but no config: tell the user, then move on.
-          err(`krudo: ${pkg.dir || pkg.name}: no krudo.config.ts, skipped`)
+        const config = configByPkg.get(pkg.path)
+        if (config === undefined || isAbsent(config)) {
+          // With a filter, only report packages that the filter actually selected claims from.
+          // Without a filter, report any package that has claims and no config.
+          const pkgClaims = claimIndex.claims.filter((c) => claimBelongsToPackage(c.dir, pkg, claimIndex.root))
+          const isSelected = filter ? pkgClaims.some((c) => claimMatchesFilter(c, filter)) : pkgClaims.length > 0
+          if (isAbsent(config ?? { absent: true }) && isSelected) {
+            // A package with selected claims but no config: tell the user, then move on.
+            err(`krudo: ${pkg.dir || pkg.name}: no krudo.config.ts, skipped`)
+          }
+          // A package with no claims and no config: nothing to do, nothing to say.
+          continue
         }
-        // A package with no claims and no config: nothing to do, nothing to say.
-        continue
-      }
 
-      // main looked before anything ran. Looked at again here, and before the stale folder
-      // is deleted: a run may have started since, while an earlier package ran, and its
-      // folder is what the deletion would take.
-      const lockPath = join(pkg.path, SHIM_FOLDER, LOCK_FILE)
-      if (isLiveLock(lockPath)) {
-        const relLock = relativeTo(workspace.root, lockPath)
-        throw new CliError({
-          message: `another krudo run is active in ${pkg.dir || pkg.name} (lock: ${relLock}; delete it when no krudo run is)`
-        })
-      }
+        // main looked before anything ran. Looked at again here, and before the stale folder
+        // is deleted: a run may have started since, while an earlier package ran, and its
+        // folder is what the deletion would take.
+        const lockPath = join(pkg.path, SHIM_FOLDER, LOCK_FILE)
+        if (isLiveLock(lockPath)) {
+          const relLock = relativeTo(workspace.root, lockPath)
+          throw new CliError({
+            message: `another krudo run is active in ${pkg.dir || pkg.name} (lock: ${relLock}; delete it when no krudo run is)`
+          })
+        }
 
-      // Delete any stale shim folder left from a previous interrupted run before
-      // writing new ones, so we never execute shims from a past invocation.
-      const shimDir = join(pkg.path, SHIM_FOLDER)
-      rmSync(shimDir, { recursive: true, force: true })
-
-      // Register signal handlers BEFORE generateShims writes any files.
-      // The test fires SIGINT the moment vitest.config.ts appears; if the
-      // handlers were installed after generateShims returned, the signal
-      // could land in that gap and leave the folder behind.
-      // Knowing shimDir ahead of time lets us clean up without needing the
-      // closure that generateShims returns.
-      let activeChild: ReturnType<typeof spawn> | undefined
-      const cleanupRun = (): void => {
-        // Remove the shims folder and the evidence run folder so an interrupted run
-        // leaves no trace behind, the same as a run that was refused at the start.
+        // Delete any stale shim folder left from a previous interrupted run before
+        // writing new ones, so we never execute shims from a past invocation.
+        const shimDir = join(pkg.path, SHIM_FOLDER)
         rmSync(shimDir, { recursive: true, force: true })
-        rmSync(evidence, { recursive: true, force: true })
-      }
-      const onSigint = (): void => {
-        activeChild?.kill('SIGTERM')
-        cleanupRun()
-        process.exit(130)
-      }
-      const onSigterm = (): void => {
-        activeChild?.kill('SIGTERM')
-        cleanupRun()
-        process.exit(143)
-      }
-      process.on('SIGINT', onSigint)
-      process.on('SIGTERM', onSigterm)
 
-      // Take the lock before any shim exists, so that a run starting from here on finds it.
-      // The handlers above and the cleanup below remove the lock with the shims folder.
-      mkdirSync(shimDir, { recursive: true })
-      writeFileSync(join(shimDir, LOCK_FILE), String(process.pid), 'utf8')
-
-      const { shims, cleanup } = generateShims(pkg, config.bindings, config.file, claimIndex, filter)
-      try {
-        const toRun = runnerFilter ? shims.filter((s) => s.runner === runnerFilter) : shims
-
-        for (const shim of toRun) {
-          const isVitest = shim.runner === 'vitest'
-          const cfgFile = isVitest ? join(shim.shimDir, 'vitest.config.ts') : join(shim.shimDir, 'playwright.config.ts')
-          const command = usesPnpm(workspace.root)
-            ? isVitest
-              ? ['pnpm', 'vitest', 'run', '--config', cfgFile]
-              : ['pnpm', 'playwright', 'test', '--config', cfgFile]
-            : isVitest
-              ? ['npx', 'vitest', 'run', '--config', cfgFile]
-              : ['npx', 'playwright', 'test', '--config', cfgFile]
-
-          announce(`krudo: running ${shim.runner} (${relativeTo(workspace.root, shim.path)})`)
-
-          const { promise: childPromise, child } = spawnWithEvidence(
-            { command, cwd: pkg.path },
-            evidence,
-            undefined,
-            jsonMode
-          )
-          // Keep a reference so the signal handlers installed above can stop
-          // the child that is currently running, whichever one it is.
-          activeChild = child
-
-          const code = await childPromise
-          activeChild = undefined
-
-          if (code !== 0) overallCode = code
+        // Register signal handlers BEFORE generateShims writes any files.
+        // The test fires SIGINT the moment vitest.config.ts appears; if the
+        // handlers were installed after generateShims returned, the signal
+        // could land in that gap and leave the folder behind.
+        // Knowing shimDir ahead of time lets us clean up without needing the
+        // closure that generateShims returns.
+        let activeChild: ReturnType<typeof spawn> | undefined
+        const cleanupRun = (): void => {
+          // Remove the shims folder and the evidence run folder so an interrupted run
+          // leaves no trace behind, the same as a run that was refused at the start.
+          rmSync(shimDir, { recursive: true, force: true })
+          rmSync(evidence, { recursive: true, force: true })
         }
-      } finally {
-        // Remove the handlers now that this package's run is complete (normal
-        // or via an exception), so they do not fire for subsequent packages.
-        process.off('SIGINT', onSigint)
-        process.off('SIGTERM', onSigterm)
-        cleanup()
+        const onSigint = (): void => {
+          activeChild?.kill('SIGTERM')
+          cleanupRun()
+          process.exit(130)
+        }
+        const onSigterm = (): void => {
+          activeChild?.kill('SIGTERM')
+          cleanupRun()
+          process.exit(143)
+        }
+        process.on('SIGINT', onSigint)
+        process.on('SIGTERM', onSigterm)
+
+        // Take the lock before any shim exists, so that a run starting from here on finds it.
+        // The handlers above and the cleanup below remove the lock with the shims folder.
+        mkdirSync(shimDir, { recursive: true })
+        writeFileSync(join(shimDir, LOCK_FILE), String(process.pid), 'utf8')
+
+        const { shims, cleanup } = generateShims(pkg, config.bindings, config.file, claimIndex, filter)
+        try {
+          const toRun = runnerFilter ? shims.filter((s) => s.runner === runnerFilter) : shims
+
+          for (const shim of toRun) {
+            const isVitest = shim.runner === 'vitest'
+            const cfgFile = isVitest
+              ? join(shim.shimDir, 'vitest.config.ts')
+              : join(shim.shimDir, 'playwright.config.ts')
+            const command = usesPnpm(workspace.root)
+              ? isVitest
+                ? ['pnpm', 'vitest', 'run', '--config', cfgFile]
+                : ['pnpm', 'playwright', 'test', '--config', cfgFile]
+              : isVitest
+                ? ['npx', 'vitest', 'run', '--config', cfgFile]
+                : ['npx', 'playwright', 'test', '--config', cfgFile]
+
+            announce(`krudo: running ${shim.runner} (${relativeTo(workspace.root, shim.path)})`)
+
+            const { promise: childPromise, child } = spawnWithEvidence(
+              { command, cwd: pkg.path },
+              evidence,
+              undefined,
+              jsonMode
+            )
+            // Keep a reference so the signal handlers installed above can stop
+            // the child that is currently running, whichever one it is.
+            activeChild = child
+
+            const code = await childPromise
+            activeChild = undefined
+
+            if (code !== 0) overallCode = code
+          }
+        } finally {
+          // Remove the handlers now that this package's run is complete (normal
+          // or via an exception), so they do not fire for subsequent packages.
+          process.off('SIGINT', onSigint)
+          process.off('SIGTERM', onSigterm)
+          cleanup()
+        }
       }
-    }
     } finally {
       // Close the service scope exactly once after all runners have exited.
       // This path runs whether runners completed normally, threw, or the process
@@ -449,8 +464,9 @@ export const orchestrate = async (options: OrchestrateOptions): Promise<Orchestr
   const evidenceDir = await runEffect(openRun(workspace.root, `run-${new Date().toISOString().replace(/[:.]/g, '-')}`))
 
   // Collect all service bindings from configs that carry them.
-  const allServices: ReadonlyArray<ServiceBinding<any>> = [...configByPkg.values()]
-    .flatMap((c) => ('services' in c ? c.services : []))
+  const allServices: ReadonlyArray<ServiceBinding<any>> = [...configByPkg.values()].flatMap((c) =>
+    'services' in c ? c.services : []
+  )
 
   let code: number
   try {

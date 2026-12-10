@@ -275,9 +275,7 @@ export const assess = (
   if (n > 0) {
     // Build a set of feature paths that have at least one executor.
     const featuresWithExecutors = new Set(
-      indexed.claims
-        .filter((c) => c.registrationCount > 0)
-        .map((c) => featureKey(c.dir, featurePath(c)))
+      indexed.claims.filter((c) => c.registrationCount > 0).map((c) => featureKey(c.dir, featurePath(c)))
     )
     for (const feature of indexed.features) {
       const key = featureKey(feature.dir, feature.id)

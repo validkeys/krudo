@@ -529,10 +529,7 @@ describe('missing-application-declaration rule', () => {
     Effect.sync(() => {
       const feature = featureWithExecutors('Search')
       const c = claimWithExecutors('Search')
-      const report = assess(
-        { claims: [c], features: [feature], systems: [], domains: [] },
-        { servicesCount: 1 }
-      )
+      const report = assess({ claims: [c], features: [feature], systems: [], domains: [] }, { servicesCount: 1 })
       const rule = report.results.find((r) => r.rule === 'missing-application-declaration')
       expect(rule).toBeDefined()
       expect(rule?.severity).toBe('warn')
@@ -544,10 +541,7 @@ describe('missing-application-declaration rule', () => {
     Effect.sync(() => {
       const feature = featureWithExecutors('Search', ['postgres'])
       const c = claimWithExecutors('Search')
-      const report = assess(
-        { claims: [c], features: [feature], systems: [], domains: [] },
-        { servicesCount: 1 }
-      )
+      const report = assess({ claims: [c], features: [feature], systems: [], domains: [] }, { servicesCount: 1 })
       const rule = report.results.find((r) => r.rule === 'missing-application-declaration')
       expect(rule).toBeUndefined()
     })
@@ -569,10 +563,7 @@ describe('missing-application-declaration rule', () => {
       const feature = featureWithExecutors('Search')
       // No executors — registrationCount is 0
       const c = { ...claim('I can search', 'Search', dir), registrationCount: 0, executors: [] }
-      const report = assess(
-        { claims: [c], features: [feature], systems: [], domains: [] },
-        { servicesCount: 1 }
-      )
+      const report = assess({ claims: [c], features: [feature], systems: [], domains: [] }, { servicesCount: 1 })
       const rule = report.results.find((r) => r.rule === 'missing-application-declaration')
       expect(rule).toBeUndefined()
     })

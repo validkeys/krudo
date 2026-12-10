@@ -19,8 +19,7 @@ export class Postgres extends application('postgres')<{ readonly connectionStrin
       Effect.sync(() => {
         // In development, Postgres is assumed to be running (see CONTRIBUTING.md).
         // This just captures the connection string from env or falls back to default.
-        const connectionString =
-          process.env.KRUDO_DATABASE_URL ?? 'postgres://127.0.0.1:5432/krudo_example'
+        const connectionString = process.env.KRUDO_DATABASE_URL ?? 'postgres://127.0.0.1:5432/krudo_example'
         return { connectionString }
       }),
       () => Effect.void // No teardown needed for an external Postgres instance.

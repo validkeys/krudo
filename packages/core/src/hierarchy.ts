@@ -45,7 +45,8 @@ export interface ApplicationKey<Id, A> extends Context.Key<Id, A> {
  *   static readonly Live = Layer.effect(Postgres, Effect.acquireRelease(...))
  * }
  */
-export const application = (key: string) =>
+export const application =
+  (key: string) =>
   // The generic parameter A is the shape of the service value.
   <A = object>() => {
     // Build a Context.Service base class. We use `any` casts here deliberately:
@@ -214,7 +215,11 @@ const makeFeature = (
 /** Declares a business capability. Optionally anchored to a domain. */
 export function feature(name: string, meta?: Meta & HierarchyOptions): Feature
 export function feature(name: string, parent: Domain, meta?: Meta & HierarchyOptions): Feature
-export function feature(name: string, parentOrMeta?: Domain | (Meta & HierarchyOptions), meta?: Meta & HierarchyOptions): Feature {
+export function feature(
+  name: string,
+  parentOrMeta?: Domain | (Meta & HierarchyOptions),
+  meta?: Meta & HierarchyOptions
+): Feature {
   if (parentOrMeta === undefined || DomainTypeId in parentOrMeta) {
     const apps = meta?.applications ?? []
     return makeFeature(name, parentOrMeta as Domain | undefined, meta ?? {}, undefined, apps)
@@ -326,9 +331,7 @@ export const registrationName = (req: Requirement, registration: Registration): 
  * application tags declared on them, deduplicated by `.key` string.
  * Deduplication by string key survives ESM module duplication in monorepos.
  */
-export const collectApplications = (
-  features: ReadonlyArray<Feature>
-): ReadonlyArray<Context.Key<any, any>> => {
+export const collectApplications = (features: ReadonlyArray<Feature>): ReadonlyArray<Context.Key<any, any>> => {
   const seen = new Set<string>()
   const result: Array<Context.Key<any, any>> = []
   for (const feature of features) {

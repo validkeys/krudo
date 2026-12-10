@@ -1,13 +1,6 @@
 import { Effect, Layer } from 'effect'
 import { expect, it } from '@effect/vitest'
-import {
-  application,
-  ApplicationTypeId,
-  collectApplications,
-  domain,
-  feature,
-  system
-} from '../src/index.js'
+import { application, ApplicationTypeId, collectApplications, domain, feature, system } from '../src/index.js'
 
 // ---------------------------------------------------------------------------
 // Fixtures

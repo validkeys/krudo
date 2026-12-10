@@ -33,6 +33,4 @@ export const Cart = feature('Shopping cart', {
   code: 'CART-F.shopping-cart',
   namespace: 'CART',
   applications: [Postgres as any]
-}).pipe(
-  context('A shopper signs in and adds products to their cart. A product that is out of stock cannot be added.')
-)
+}).pipe(context('A shopper signs in and adds products to their cart. A product that is out of stock cannot be added.'))
