@@ -6,3 +6,4 @@ playwright-report/
 krudo/evidence/
 pnpm-lock.yaml
 .oxlint/
+.agents/
