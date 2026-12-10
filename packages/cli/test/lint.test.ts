@@ -506,3 +506,75 @@ describe('the real binary', () => {
     expect(result.stdout).toContain('0 warnings, 0 errors')
   })
 })
+
+// ---------------------------------------------------------------------------
+// missing-application-declaration rule
+// ---------------------------------------------------------------------------
+
+describe('missing-application-declaration rule', () => {
+  const dir = 'pkg'
+
+  const featureWithExecutors = (name: string, applications?: ReadonlyArray<string>): FeatureExport => ({
+    ...featureExport(name, dir),
+    applications
+  })
+
+  const claimWithExecutors = (featureName: string): Claim => ({
+    ...claim('I can search', featureName, dir),
+    executors: ['api'],
+    registrationCount: 1
+  })
+
+  it.effect('fires when config has services and feature has no applications', () =>
+    Effect.sync(() => {
+      const feature = featureWithExecutors('Search')
+      const c = claimWithExecutors('Search')
+      const report = assess(
+        { claims: [c], features: [feature], systems: [], domains: [] },
+        { servicesCount: 1 }
+      )
+      const rule = report.results.find((r) => r.rule === 'missing-application-declaration')
+      expect(rule).toBeDefined()
+      expect(rule?.severity).toBe('warn')
+      expect(rule?.message).toContain('1 service(s)')
+    })
+  )
+
+  it.effect('does not fire when feature has applications declared', () =>
+    Effect.sync(() => {
+      const feature = featureWithExecutors('Search', ['postgres'])
+      const c = claimWithExecutors('Search')
+      const report = assess(
+        { claims: [c], features: [feature], systems: [], domains: [] },
+        { servicesCount: 1 }
+      )
+      const rule = report.results.find((r) => r.rule === 'missing-application-declaration')
+      expect(rule).toBeUndefined()
+    })
+  )
+
+  it.effect('does not fire when config has no services', () =>
+    Effect.sync(() => {
+      const feature = featureWithExecutors('Search')
+      const c = claimWithExecutors('Search')
+      // No servicesCount passed, defaults to 0
+      const report = assess({ claims: [c], features: [feature], systems: [], domains: [] })
+      const rule = report.results.find((r) => r.rule === 'missing-application-declaration')
+      expect(rule).toBeUndefined()
+    })
+  )
+
+  it.effect('does not fire when feature has no executors', () =>
+    Effect.sync(() => {
+      const feature = featureWithExecutors('Search')
+      // No executors — registrationCount is 0
+      const c = { ...claim('I can search', 'Search', dir), registrationCount: 0, executors: [] }
+      const report = assess(
+        { claims: [c], features: [feature], systems: [], domains: [] },
+        { servicesCount: 1 }
+      )
+      const rule = report.results.find((r) => r.rule === 'missing-application-declaration')
+      expect(rule).toBeUndefined()
+    })
+  )
+})

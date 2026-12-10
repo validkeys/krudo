@@ -6,6 +6,7 @@ import {
   FeatureTypeId,
   RequirementTypeId,
   SystemTypeId,
+  collectApplications,
   type Domain,
   type Feature,
   type Requirement,
@@ -105,6 +106,12 @@ export interface FeatureExport {
   readonly dir: string
   /** The business context attached to the feature, if any. */
   readonly context: string | undefined
+  /**
+   * The `.key` strings of application tags declared on this feature (or its ancestors
+   * at the time the feature was loaded). Used by the `missing-application-declaration`
+   * lint rule to advise when services are configured but no applications are declared.
+   */
+  readonly applications?: ReadonlyArray<string> | undefined
 }
 
 /** A system exported from a feature file, whether or not it has claims. */
@@ -360,6 +367,8 @@ const indexPackage = (
 
     for (const [value, candidates] of featCandidates) {
       const { relFile: file, exportName } = bestFile(candidates)
+      // Collect application keys from this feature and its ancestors.
+      const apps = collectApplications([value])
       features.push({
         id: featurePath(value),
         code: value.meta.code,
@@ -371,7 +380,8 @@ const indexPackage = (
         file,
         package: pkg.name,
         dir: pkg.dir,
-        context: value.context
+        context: value.context,
+        applications: apps.length > 0 ? apps.map((a) => a.key as string) : undefined
       })
     }
 
