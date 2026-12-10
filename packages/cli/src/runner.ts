@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { RunnerBinding } from '@krudo/core'
+import { Context, Effect, Exit, Layer, Scope } from 'effect'
+import type { RunnerBinding, ServiceBinding } from '@krudo/core'
 import { claimBelongsToPackage, relativeTo, type Workspace, type WorkspacePackage } from './workspace.js'
 import { index, type Index, type RunnableClaim } from './claims.js'
 import { collect, type Collected, openRun } from './evidence.js'
@@ -14,7 +15,8 @@ import { CliError, err, out, runEffect } from './command.js'
 
 /** Loaded bindings from a `krudo.config.ts`, together with the file that was loaded. */
 export type ConfigResult =
-  { readonly bindings: ReadonlyArray<RunnerBinding>; readonly file: string } | { readonly absent: true }
+  | { readonly bindings: ReadonlyArray<RunnerBinding>; readonly services: ReadonlyArray<ServiceBinding<any>>; readonly file: string }
+  | { readonly absent: true }
 
 // ---------------------------------------------------------------------------
 // Options
@@ -30,6 +32,11 @@ export interface RunnerOptions {
   /** Absolute path to the evidence run folder. */
   readonly evidence: string
   readonly jsonMode?: boolean | undefined
+  /**
+   * Service bindings loaded from krudo.config.ts. Services are started once
+   * before any runner fires and stopped after all runners exit.
+   */
+  readonly serviceBindings?: ReadonlyArray<ServiceBinding<any>> | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -163,14 +170,58 @@ const generateShims = (
  * this run, so that a second run on it is refused instead of deleting its shims.
  */
 export const runWithConfig = (options: RunnerOptions): Promise<number> => {
-  const { workspace, configByPkg, claimIndex, filter, runnerFilter, evidence, jsonMode = false } = options
+  const { workspace, configByPkg, claimIndex, filter, runnerFilter, evidence, jsonMode = false, serviceBindings = [] } = options
 
   return (async () => {
     let overallCode = 0
     // With --json, all non-JSON output goes to stderr.
     const announce = jsonMode ? err : out
 
-    for (const pkg of workspace.packages) {
+    // ---------------------------------------------------------------------------
+    // Service lifecycle: start services before the runner loop, close after.
+    // ---------------------------------------------------------------------------
+    let scope: Scope.Closeable | undefined
+
+    const warnNoEnv = (binding: ServiceBinding<any>): void => {
+      if (Object.keys(binding.env ?? {}).length === 0) {
+        err(`krudo: service '${binding.tag.key}' started but has no env mappings — runners will not receive its output.`)
+      }
+    }
+
+    const applyEnv = (binding: ServiceBinding<any>, ctx: Context.Context<any>): void => {
+      let value: unknown
+      try {
+        value = Context.getUnsafe(ctx, binding.tag)
+      } catch {
+        // No value available (should not happen with a well-formed layer).
+        return
+      }
+      for (const [envKey, extract] of Object.entries(binding.env ?? {})) {
+        if (extract) process.env[envKey] = (extract as (v: unknown) => string)(value)
+      }
+    }
+
+    if (serviceBindings.length > 0) {
+      scope = Scope.makeUnsafe()
+      for (const binding of serviceBindings) {
+        warnNoEnv(binding)
+        // Build the layer within the scope so finalisers run when scope closes.
+        let ctx: Context.Context<any>
+        try {
+          ctx = await Effect.runPromise(
+            Layer.buildWithScope(binding.layer, scope)
+          )
+        } catch (cause: unknown) {
+          const msg = cause instanceof Error ? cause.message : String(cause)
+          throw new CliError({ message: `service '${binding.tag.key}' failed to start: ${msg}` })
+        }
+        // Apply env mappings so child processes inherit them.
+        applyEnv(binding, ctx)
+      }
+    }
+
+    try {
+      for (const pkg of workspace.packages) {
       const config = configByPkg.get(pkg.path)
       if (config === undefined || isAbsent(config)) {
         // With a filter, only report packages that the filter actually selected claims from.
@@ -270,6 +321,14 @@ export const runWithConfig = (options: RunnerOptions): Promise<number> => {
         process.off('SIGINT', onSigint)
         process.off('SIGTERM', onSigterm)
         cleanup()
+      }
+    }
+    } finally {
+      // Close the service scope exactly once after all runners have exited.
+      // This path runs whether runners completed normally, threw, or the process
+      // receives SIGINT/SIGTERM (process.exit triggers finally before Node exits).
+      if (scope !== undefined) {
+        await Effect.runPromise(Scope.close(scope, Exit.void))
       }
     }
 
@@ -388,6 +447,11 @@ export const orchestrate = async (options: OrchestrateOptions): Promise<Orchestr
   }
 
   const evidenceDir = await runEffect(openRun(workspace.root, `run-${new Date().toISOString().replace(/[:.]/g, '-')}`))
+
+  // Collect all service bindings from configs that carry them.
+  const allServices: ReadonlyArray<ServiceBinding<any>> = [...configByPkg.values()]
+    .flatMap((c) => ('services' in c ? c.services : []))
+
   let code: number
   try {
     code = await runWithConfig({
@@ -397,7 +461,8 @@ export const orchestrate = async (options: OrchestrateOptions): Promise<Orchestr
       filter,
       runnerFilter: runnerFlag,
       evidence: evidenceDir,
-      jsonMode
+      jsonMode,
+      serviceBindings: allServices
     })
   } catch (error) {
     // Refused at a lock on a package reached after the pre-flight above.

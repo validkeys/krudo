@@ -221,7 +221,7 @@ import { register } from '@krudo/${binding.runner}'
 import config from '${configPath}'
 ${importLines}
 
-const binding = config.find(b => b.tags.some(t => ${tagKeys.map((k) => `t.key === ${k}`).join(' || ')}))
+const binding = config.runners.find(b => b.tags.some(t => ${tagKeys.map((k) => `t.key === ${k}`).join(' || ')}))
 ${registerCalls}
 `
 
