@@ -42,13 +42,12 @@ export interface ApplicationKey<Id, A> extends Context.Key<Id, A> {
  *
  * @example
  * export class Postgres extends application('postgres')<{ readonly connectionString: string }>() {
- *   static readonly Live = Layer.scoped(Postgres, Effect.acquireRelease(...))
+ *   static readonly Live = Layer.effect(Postgres, Effect.acquireRelease(...))
  * }
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const application = (key: string) =>
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  <A = any>() => {
+  // The generic parameter A is the shape of the service value.
+  <A = object>() => {
     // Build a Context.Service base class. We use `any` casts here deliberately:
     // the two-stage generic form Context.Service<Self, Shape>()("key") requires
     // the concrete Self class, which is impossible to express before the class
@@ -57,8 +56,9 @@ export const application = (key: string) =>
     const Base = class extends (Context.Service<any, any>()(key) as any) {}
     // Brand the static tag so collectApplications can recognise it at runtime.
     Object.defineProperty(Base, ApplicationTypeId, { value: ApplicationTypeId, enumerable: false })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return Base as any as abstract new () => A
+    // Return typed as the result of Context.Service<any, A>()() so callers
+    // extending the class inherit the full static Key interface.
+    return Base as unknown as ReturnType<ReturnType<typeof Context.Service<any, A>>>
   }
 
 // ---------------------------------------------------------------------------
@@ -87,8 +87,11 @@ export interface Registration {
 
 /** Options common to system, domain, and feature factories. */
 export interface HierarchyOptions {
-  /** Application tags to declare on this node. Services are started once per run and shared. */
-  readonly applications?: ReadonlyArray<ApplicationKey<any, any>> | undefined
+  /**
+   * Application tags to declare on this node. Services are started once per run and shared.
+   * Pass the class created by `application()` directly (e.g. `[Postgres, Redis]`).
+   */
+  readonly applications?: ReadonlyArray<Context.Key<any, any>> | undefined
 }
 
 /** A top-level product or service boundary. Optional; omitting it shortens the dot-path. */
@@ -100,14 +103,14 @@ export interface System extends Pipeable.Pipeable {
   /** The business background a reader needs to understand this node. See `context` and `contextFromFile`. */
   readonly context: string | undefined
   /** Application services declared on this node. */
-  readonly applications: ReadonlyArray<ApplicationKey<any, any>>
+  readonly applications: ReadonlyArray<Context.Key<any, any>>
 }
 
 const makeSystem = (
   name: string,
   meta: Meta,
   context: string | undefined,
-  applications: ReadonlyArray<ApplicationKey<any, any>>
+  applications: ReadonlyArray<Context.Key<any, any>>
 ): System => ({
   [SystemTypeId]: SystemTypeId,
   name,
@@ -139,7 +142,7 @@ export interface Domain extends Pipeable.Pipeable {
   /** The business background a reader needs to understand this node. See `context` and `contextFromFile`. */
   readonly context: string | undefined
   /** Application services declared on this node. */
-  readonly applications: ReadonlyArray<ApplicationKey<any, any>>
+  readonly applications: ReadonlyArray<Context.Key<any, any>>
 }
 
 const makeDomain = (
@@ -147,7 +150,7 @@ const makeDomain = (
   parent: System | undefined,
   meta: Meta,
   context: string | undefined,
-  applications: ReadonlyArray<ApplicationKey<any, any>>
+  applications: ReadonlyArray<Context.Key<any, any>>
 ): Domain => ({
   [DomainTypeId]: DomainTypeId,
   name,
@@ -186,7 +189,7 @@ export interface Feature extends Pipeable.Pipeable {
   /** The business background a reader needs to understand this node. See `context` and `contextFromFile`. */
   readonly context: string | undefined
   /** Application services declared on this node. */
-  readonly applications: ReadonlyArray<ApplicationKey<any, any>>
+  readonly applications: ReadonlyArray<Context.Key<any, any>>
 }
 
 const makeFeature = (
@@ -194,7 +197,7 @@ const makeFeature = (
   parent: Domain | undefined,
   meta: Meta,
   context: string | undefined,
-  applications: ReadonlyArray<ApplicationKey<any, any>>
+  applications: ReadonlyArray<Context.Key<any, any>>
 ): Feature => ({
   [FeatureTypeId]: FeatureTypeId,
   name,
@@ -209,14 +212,14 @@ const makeFeature = (
 })
 
 /** Declares a business capability. Optionally anchored to a domain. */
-export function feature(name: string, meta?: Meta): Feature
-export function feature(name: string, parent: Domain, meta?: Meta): Feature
-export function feature(name: string, parentOrMeta?: Domain | Meta, meta?: Meta): Feature {
+export function feature(name: string, meta?: Meta & HierarchyOptions): Feature
+export function feature(name: string, parent: Domain, meta?: Meta & HierarchyOptions): Feature
+export function feature(name: string, parentOrMeta?: Domain | (Meta & HierarchyOptions), meta?: Meta & HierarchyOptions): Feature {
   if (parentOrMeta === undefined || DomainTypeId in parentOrMeta) {
-    const apps = (meta as (Meta & HierarchyOptions) | undefined)?.applications ?? []
+    const apps = meta?.applications ?? []
     return makeFeature(name, parentOrMeta as Domain | undefined, meta ?? {}, undefined, apps)
   }
-  const apps = (parentOrMeta as Meta & HierarchyOptions).applications ?? []
+  const apps = (parentOrMeta as HierarchyOptions).applications ?? []
   return makeFeature(name, undefined, parentOrMeta as Meta, undefined, apps)
 }
 
@@ -325,11 +328,11 @@ export const registrationName = (req: Requirement, registration: Registration): 
  */
 export const collectApplications = (
   features: ReadonlyArray<Feature>
-): ReadonlyArray<ApplicationKey<any, any>> => {
+): ReadonlyArray<Context.Key<any, any>> => {
   const seen = new Set<string>()
-  const result: Array<ApplicationKey<any, any>> = []
+  const result: Array<Context.Key<any, any>> = []
   for (const feature of features) {
-    const nodes: Array<{ readonly applications?: ReadonlyArray<ApplicationKey<any, any>> }> = [
+    const nodes: Array<{ readonly applications?: ReadonlyArray<Context.Key<any, any>> }> = [
       feature,
       ...(feature.parent ? [feature.parent] : []),
       ...(feature.parent?.parent ? [feature.parent.parent] : [])

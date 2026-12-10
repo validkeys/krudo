@@ -66,9 +66,9 @@ it.effect('feature takes a meta object in place of a domain, or after one', () =
   })
 )
 
-it.effect('defineConfig returns the bindings it is given', () =>
+it.effect('defineConfig returns the config it is given', () =>
   Effect.sync(() => {
-    const bindings = [{ runner: 'vitest', tags: [Doubler], executors: both }] as const
-    expect(defineConfig(bindings)).toBe(bindings)
+    const config = { runners: [{ runner: 'vitest', tags: [Doubler], executors: both }] } as const
+    expect(defineConfig(config)).toBe(config)
   })
 )
