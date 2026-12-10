@@ -32,10 +32,13 @@ export const addToCart = requirement('I can add a product to my shopping cart', 
 ## API
 
 - `given(effect)` declares a requirement's setup. The Effect's success type is the data, yielded as a service inside `act` and `observe`. Anything the setup must undo is an `Effect.acquireRelease` inside it.
-- `system(name)`, `domain(name, system?)`, `feature(name, domain?)` and `requirement(name, feature, ...givens)` place a business claim: the requirement names it and declares its givens, under a feature, and optionally a domain and a system.
+- `system(name, options?)`, `domain(name, parent?, options?)`, `feature(name, parent?, options?)` and `requirement(name, feature, ...givens)` place a business claim: the requirement names it and declares its givens, under a feature, and optionally a domain and a system. `options.applications` declares which application services a subtree depends on (see `application` below).
+- `application(key)` is a base-class factory for an external service (database, server, container) that the test runner starts once per run, before any test fires. Extend it to declare a service: `class Postgres extends application('postgres')<{ connectionString: string }>() {}`. The `applications` option on `system`, `domain` and `feature` names which services a subtree depends on.
+- `collectApplications(features)` walks a feature hierarchy and returns all unique application tags declared on it and its ancestors, deduplicated by key.
 - `context(text)` and `contextFromFile(file)` are pipeable operators for any of those levels: the business background a reader, human or agent, needs in order to understand the node. A file is read when it is named, relative to the file that names it, and the node carries its text. [`krudo lint`](../cli/README.md) recommends context on every system, domain and feature.
 - `executor(tag, { act, observe })` is a pipeable operator that registers an executor on a requirement. `observe` receives whatever `act` returned. `act` or `observe` must yield `tag`: registering a spec that drives another handle is a type error.
 - `plan(requirement, { executors, vacuity? })` is for runner authors. It returns every test a requirement produces: one per registration, each followed by a vacuity check unless `vacuity` is false. Each test knows its claim, its boundary and whether it is the vacuity check.
+- `defineConfig(config)` types a `krudo.config.ts` default export. The config object carries `runners` (required) and `services` (optional). Services are started before runners and stopped after.
 
 Registering the tests is the runners' job: [`@krudo/vitest`](../vitest/README.md) and [`@krudo/playwright`](../playwright/README.md). Reading the claims back, and judging whether they hold, is the [`krudo` command's](../cli/README.md).
 
