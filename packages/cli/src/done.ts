@@ -94,9 +94,10 @@ export const format = (verdict: Verdict): string => {
     verdict.evidenceAt === undefined ? 'no evidence yet: run "krudo run" first' : `evidence from ${verdict.evidenceAt}`
   ]
   for (const { claim, registrations, notRun } of verdict.claims) {
-    lines.push('', `${claim.feature}  ${claim.name}`)
-    if (claim.domain !== undefined) lines[lines.length - 2] = `${claim.domain} › ${lines[lines.length - 2]}`
-    if (claim.system !== undefined) lines[lines.length - 2] = `${claim.system} › ${lines[lines.length - 2]}`
+    // Build the claim line: "System › Domain  Feature  Claim"
+    const prefix = [claim.system, claim.domain].filter((s): s is string => s !== undefined).join(' › ')
+    const claimLine = `${prefix ? prefix + '  ' : ''}${claim.feature}  ${claim.name}`
+    lines.push('', claimLine)
     const results = [
       ...registrations.map((r) => `${r.boundary} ${r.status === 'passed' ? 'ok' : r.status.toUpperCase()}`),
       ...notRun.map((boundary) => `${boundary} not run`)
@@ -149,7 +150,7 @@ Usage:
 Options:
   --root <dir>   The workspace root. Default: found upward from the current directory
   --json         Print JSON instead of text
-  package        A package name or a path, to judge that package only
+  package        A package name, or a path relative to the current directory
 
 Scope: from inside a package, that package; anywhere else, every package.
 Exit codes: 0 when done, 1 when not, 2 for a usage error.

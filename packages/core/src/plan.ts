@@ -54,6 +54,12 @@ export interface RegisterOptions {
   readonly executors: Layer.Layer<any, any, any>
   /** Also run each registration with `act` as a no-op and fail if it still passes. Default true. */
   readonly vacuity?: boolean | undefined
+  /**
+   * When set, only registrations whose tag key is in this set are included.
+   * Used by generated shims to prevent cross-runner executor tags from leaking
+   * into the wrong runner (e.g. a `Web` executor running under vitest).
+   */
+  readonly tags?: ReadonlySet<string> | undefined
 }
 
 /** One test a requirement produces, ready for a runner to schedule. */
@@ -64,6 +70,11 @@ export interface Test {
    * `"shopping-cart.i-can-add-a-product"`. Used as the evidence key.
    */
   readonly id: string
+  /**
+   * The frozen global code for this requirement, e.g. `"CART-R.add-to-cart"`.
+   * Present only when `meta.code` is set on the requirement.
+   */
+  readonly code?: string | undefined
   /** The requirement's plain-text name. */
   readonly claim: string
   /** The feature's plain-text name. */
@@ -87,6 +98,11 @@ export interface Evidence {
    * Replaces the former `claim` + `cwd` pair.
    */
   readonly id: string
+  /**
+   * The frozen global code for this requirement, e.g. `"CART-R.add-to-cart"`.
+   * Present only when `meta.code` is set on the requirement.
+   */
+  readonly code?: string | undefined
   readonly boundary: string
   readonly vacuous: boolean
   readonly status: 'passed' | 'failed'
@@ -95,6 +111,7 @@ export interface Evidence {
 /** The evidence for a test's outcome. Runners record one per test when `KRUDO_EVIDENCE` names a directory. */
 export const evidence = (test: Test, status: Evidence['status']): Evidence => ({
   id: test.id,
+  code: test.code,
   boundary: test.boundary,
   vacuous: test.vacuous,
   status
@@ -108,12 +125,16 @@ export const evidence = (test: Test, status: Evidence['status']): Evidence => ({
 export const plan = (req: Requirement, options: RegisterOptions): ReadonlyArray<Test> => {
   const env = Layer.provideMerge(givensLayer(req), options.executors)
   const id = requirementPath(req)
+  const code = req.meta.code
   const tests: Array<Test> = []
   for (const registration of req.registrations) {
+    // Skip registrations whose tag is not in the allowed set, when a set is provided.
+    if (options.tags !== undefined && !options.tags.has(registration.tag.key)) continue
     const name = registrationName(req, registration)
     const boundary = registration.tag.key
     const base: Omit<Test, 'name' | 'vacuous' | 'effect'> = {
       id,
+      code,
       claim: req.name,
       feature: req.parent.name,
       domain: req.parent.parent?.name,

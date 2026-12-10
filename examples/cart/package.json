@@ -7,8 +7,8 @@
   "license": "MIT",
   "scripts": {
     "db:setup": "node scripts/db-setup.mjs",
-    "test": "vitest run && playwright test",
-    "test:browser": "playwright test",
+    "test": "krudo run",
+    "test:browser": "krudo run --runner playwright",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

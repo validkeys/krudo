@@ -28,6 +28,6 @@ export const cart = given(
 // ---------------------------------------------------------------------------
 
 /** Shopping cart feature. */
-export const Cart = feature('Shopping cart').pipe(
+export const Cart = feature('Shopping cart', { code: 'CART-F.shopping-cart', namespace: 'CART' }).pipe(
   context('A shopper signs in and adds products to their cart. A product that is out of stock cannot be added.')
 )

@@ -1,5 +1,9 @@
 import { basename, join } from 'node:path'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname } from 'node:path'
 import { expect, it } from '@effect/vitest'
+import { afterEach } from 'vitest'
 import { Context, Effect } from 'effect'
 import { context, domain, executor, feature, given, requirement, system } from '@krudo/core'
 import { format, index } from '../src/claims.js'
@@ -32,6 +36,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         dir: 'packages/shop',
         givens: ['shopper'],
         registrationCount: 0,
+        executors: [],
         meta: {}
       },
       {
@@ -46,6 +51,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         dir: 'packages/shop',
         givens: ['shopper'],
         registrationCount: 0,
+        executors: [],
         meta: {}
       },
       {
@@ -60,6 +66,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         dir: 'packages/shop',
         givens: ['shopper', null],
         registrationCount: 0,
+        executors: [],
         meta: {}
       }
     ])
@@ -88,6 +95,7 @@ it.effect('a given that is exported from nowhere is named null, and other export
         dir: 'packages/shop',
         givens: [null],
         registrationCount: 0,
+        executors: [],
         meta: {}
       }
     ])
@@ -212,5 +220,75 @@ it.effect('text lists the claims under their feature hierarchy', () =>
     const text = format(yield* index(w))
     expect(text).toContain('packages/shop  shop')
     expect(text).toContain('I can see whether a product is in stock  (showsStock, given shopper, ?)')
+  })
+)
+
+// ---------------------------------------------------------------------------
+// Helpers for temporary-package tests
+// ---------------------------------------------------------------------------
+
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const scratch = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-claims-')))
+  dirs.push(dir)
+  return dir
+}
+
+const write = (file: string, text: string): void => {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, text)
+}
+
+// ---------------------------------------------------------------------------
+// D1: a claim carries the tag keys of its executors
+// ---------------------------------------------------------------------------
+
+it.effect('a claim carries the tag keys of its executors', () =>
+  Effect.gen(function* () {
+    class Api extends Context.Service<Api, string>()('api') {}
+    class Web extends Context.Service<Web, string>()('web') {}
+    const F = feature('F')
+    const driven = requirement('I can run', F).pipe(
+      executor(Api, { act: Api, observe: Effect.void }),
+      executor(Web, { act: Web, observe: Effect.void })
+    )
+    const loader = (): Promise<unknown> => Promise.resolve({ driven })
+    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const indexed = yield* index(w, loader)
+    // The claim must expose the executor tag keys so the shim can check membership.
+    expect(indexed.claims[0]).toMatchObject({ executors: ['api', 'web'] })
+  })
+)
+
+// ---------------------------------------------------------------------------
+// D9: a claim's file is the file that declares it, not one that re-exports it
+// ---------------------------------------------------------------------------
+
+it.effect("a claim's file is the file that declares it, not one that re-exports it", () =>
+  Effect.gen(function* () {
+    // Build a temporary package: krudo/main.ts declares canDo; krudo/aaa.ts re-exports it.
+    const pkg = join(scratch(), 'pkg')
+    write(join(pkg, 'package.json'), '{ "name": "pkg" }\n')
+    const main = join(pkg, 'krudo', 'main.ts')
+    const aaa = join(pkg, 'krudo', 'aaa.ts')
+    // main.ts declares canDo with `export const canDo = ...`
+    write(main, "import { requirement } from '@krudo/core'\nexport const canDo = requirement('I can do', F)\n")
+    // aaa.ts re-exports canDo — has no `export const canDo = ...`
+    write(aaa, "import { requirement } from '@krudo/core'\nexport { canDo } from './main.js'\n")
+    const F = feature('F')
+    const canDo = requirement('I can do', F)
+    const Again = requirement('I can again', F)
+    // The loader simulates: main declares canDo, aaa re-exports it and declares Again.
+    const loader = (file: string): Promise<unknown> =>
+      Promise.resolve(file === main ? { canDo } : file === aaa ? { canDo, Again } : {})
+    const w = yield* resolveWorkspace({ start: pkg, root: pkg })
+    const indexed = yield* index(w, loader)
+    const canDoEntry = indexed.claims.find((c) => c.name === 'I can do')
+    // canDo is declared in main.ts; aaa.ts only re-exports it, so the file must be main.ts.
+    expect(canDoEntry?.file).toBe('krudo/main.ts')
   })
 )

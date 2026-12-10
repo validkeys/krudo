@@ -1,5 +1,7 @@
+import { basename } from 'node:path'
 import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
-import { type Claim, index, type Index } from './claims.js'
+import { type Claim, type FeatureExport, index, type Index } from './claims.js'
+import { parseCode } from './codes.js'
 import { resolveWorkspace } from './workspace.js'
 
 /** A structural completeness rule, as it is named in output. */
@@ -11,6 +13,11 @@ export type Rule =
   | 'no-context'
   | 'no-executor'
   | 'duplicate-id'
+  | 'duplicate-code'
+  | 'filename-code-mismatch'
+  | 'malformed-code'
+  | 'code-kind-mismatch'
+  | 'code-namespace-mismatch'
 
 /** A warning is advice; an error fails the lint. */
 export type Severity = 'warn' | 'error'
@@ -41,7 +48,12 @@ const severityOf: Record<Rule, Severity> = {
   'empty-feature': 'warn',
   'no-context': 'warn',
   'no-executor': 'warn',
-  'duplicate-id': 'error'
+  'duplicate-id': 'error',
+  'duplicate-code': 'error',
+  'filename-code-mismatch': 'warn',
+  'malformed-code': 'error',
+  'code-kind-mismatch': 'error',
+  'code-namespace-mismatch': 'warn'
 }
 
 // A feature's dot-path is its claims' id without the requirement's slug; slugs contain no dots.
@@ -49,6 +61,11 @@ const featurePath = (claim: Claim): string => claim.id.slice(0, claim.id.lastInd
 
 // Two packages can each have a feature of the same name, so a feature is told apart by its package too.
 const featureKey = (dir: string, path: string): string => JSON.stringify([dir, path])
+
+// A feature's namespace is its own when it has one, otherwise that of its code: the order
+// "krudo codes" resolves it in. A feature with neither has none, so nothing is compared with it.
+const featureNamespace = (feature: FeatureExport): string | undefined =>
+  feature.namespace || (feature.code ? parseCode(feature.code)?.namespace : undefined)
 
 /** The items by their key, in first-seen order. */
 const groupBy = <A>(items: ReadonlyArray<A>, key: (item: A) => string): Map<string, Array<A>> => {
@@ -128,6 +145,113 @@ export const assess = (indexed: Index): Report => {
     add('duplicate-id', first.id, first.file, `also declared in ${others.map((claim) => claim.file).join(', ')}`)
   }
 
+  // duplicate-code: two requirements share the same frozen code.
+  const allCoded: Array<{ code: string; id: string; file: string }> = []
+  for (const claim of indexed.claims) {
+    if (claim.code) allCoded.push({ code: claim.code, id: claim.id, file: claim.file })
+  }
+  for (const feature of indexed.features) {
+    if (feature.code) allCoded.push({ code: feature.code, id: feature.id, file: feature.file })
+  }
+  for (const nodes of groupBy(allCoded, (n) => n.code).values()) {
+    const [first, ...others] = nodes
+    if (first === undefined || others.length === 0) continue
+    add(
+      'duplicate-code',
+      first.code,
+      first.file,
+      `code '${first.code}' is used by more than one node: ${[first.id, ...others.map((n) => n.id)].join(', ')}`
+    )
+  }
+
+  // filename-code-mismatch: code in source does not match the file's name.
+  // Only fires when the node is the sole coded node in its file, so a shared feature file
+  // that holds several requirements is not asked to be renamed — only files dedicated to
+  // one coded node need to follow the naming convention.
+  const codedPerFile = new Map<string, number>()
+  for (const claim of indexed.claims) {
+    if (claim.code) codedPerFile.set(claim.file, (codedPerFile.get(claim.file) ?? 0) + 1)
+  }
+  for (const feature of indexed.features) {
+    if (feature.code) codedPerFile.set(feature.file, (codedPerFile.get(feature.file) ?? 0) + 1)
+  }
+
+  const checkFilename = (code: string, file: string, id: string): void => {
+    const base = basename(file)
+    // Skip index files — they aggregate re-exports and are not the canonical declaration file.
+    if (base === 'index.ts' || base === 'index.js') return
+    // Skip when the file has more than one coded node: it is a shared file, not a per-code file.
+    if ((codedPerFile.get(file) ?? 0) > 1) return
+    const parsed = parseCode(code)
+    if (!parsed) return
+    const expectedFeature = `${code}.feature.ts`
+    const expectedReq = `${code}.ts`
+    const matches = parsed.kind === 'F' ? base === expectedFeature : base === expectedReq
+    if (!matches) {
+      const expected = parsed.kind === 'F' ? expectedFeature : expectedReq
+      add(
+        'filename-code-mismatch',
+        id,
+        file,
+        `file is '${base}' but code '${code}' expects '${expected}' — rename it in your editor, which updates the imports`
+      )
+    }
+  }
+  for (const claim of indexed.claims) {
+    if (claim.code) checkFilename(claim.code, claim.file, claim.id)
+  }
+  for (const feature of indexed.features) {
+    if (feature.code) checkFilename(feature.code, feature.file, feature.id)
+  }
+
+  // malformed-code: the code does not match <NAMESPACE>-<F|R>.<slug>.
+  // code-kind-mismatch: a requirement with an F code, or a feature with an R code.
+  // code-namespace-mismatch: a requirement whose namespace differs from its feature's.
+  // Each feature's namespace, keyed by package dir + feature id, so a requirement can
+  // look up its parent feature's.
+  const featureNamespaceByKey = new Map<string, string>()
+  for (const feature of indexed.features) {
+    const namespace = featureNamespace(feature)
+    if (namespace !== undefined) featureNamespaceByKey.set(featureKey(feature.dir, feature.id), namespace)
+  }
+
+  const checkCodeShape = (code: string, id: string, file: string, kind: 'F' | 'R', dir: string): void => {
+    const parsed = parseCode(code)
+    if (!parsed) {
+      add('malformed-code', id, file, `code '${code}' is not <NAMESPACE>-<F|R>.<slug>`)
+      return
+    }
+    if (parsed.kind !== kind) {
+      add(
+        'code-kind-mismatch',
+        id,
+        file,
+        `code '${code}' has kind '${parsed.kind}' but the node is a ${kind === 'F' ? 'feature' : 'requirement'}`
+      )
+      return
+    }
+    // For requirements, check that the namespace matches the parent feature's when the feature has one.
+    if (kind === 'R') {
+      const featureDotPath = id.slice(0, id.lastIndexOf('.'))
+      const parentNamespace = featureNamespaceByKey.get(featureKey(dir, featureDotPath))
+      if (parentNamespace !== undefined && parentNamespace !== parsed.namespace) {
+        add(
+          'code-namespace-mismatch',
+          id,
+          file,
+          `code '${code}' has namespace '${parsed.namespace}' but its feature has namespace '${parentNamespace}'`
+        )
+      }
+    }
+  }
+
+  for (const claim of indexed.claims) {
+    if (claim.code) checkCodeShape(claim.code, claim.id, claim.file, 'R', claim.dir)
+  }
+  for (const feature of indexed.features) {
+    if (feature.code) checkCodeShape(feature.code, feature.id, feature.file, 'F', feature.dir)
+  }
+
   const errors = results.filter((result) => result.severity === 'error').length
   return { results, warnings: results.length - errors, errors }
 }
@@ -154,19 +278,26 @@ Reads the feature files, as "krudo claims" does, and reports what is missing.
 Nothing is run. A warning is advice; an error fails the lint.
 
 Rules:
-  missing-outcome  warn   a requirement has no outcome: fulfilled or constrained
-  no-constrained    warn   a feature has requirements, but none is constrained
-  no-fulfilled      warn   a feature has requirements, but none is fulfilled
-  empty-feature     warn   a feature has no requirements
-  no-context        warn   a system, domain or feature has no context: its business background
-  no-executor       warn   a requirement is exported with no executor piped onto it
-  duplicate-id      error  two requirements share one dot-path id
+  missing-outcome         warn   a requirement has no outcome: fulfilled or constrained
+  no-constrained          warn   a feature has requirements, but none is constrained
+  no-fulfilled            warn   a feature has requirements, but none is fulfilled
+  empty-feature           warn   a feature has no requirements
+  no-context              warn   a system, domain or feature has no context: its business background
+  no-executor             warn   a requirement is exported with no executor piped onto it
+  duplicate-id            error  two requirements share one dot-path id
+  duplicate-code          error  two nodes share the same frozen claim code
+  filename-code-mismatch  warn   the file's name does not match the code in source (single-node files only)
+  malformed-code          error  the code is not <NAMESPACE>-<F|R>.<slug>
+  code-kind-mismatch      error  a requirement with an F code, or a feature with an R code
+  code-namespace-mismatch warn   a requirement whose namespace differs from its feature's
 
 Context is recommended for every system, domain and feature, with context() or
 contextFromFile(). A requirement may carry it too, but is not asked for it.
 
-krudo reads feature files only. An executor piped onto a requirement in a test
-file is not seen, so such a requirement is reported as having no executor.
+krudo reads claim files only: every *.feature.ts file, and every other .ts file
+that imports system, domain, feature, or requirement from @krudo/core. An
+executor piped onto a requirement in a test file is not seen, so such a
+requirement is reported as having no executor.
 
 Usage:
   krudo lint [--root <dir>] [--json] [package]
@@ -174,16 +305,16 @@ Usage:
 Options:
   --root <dir>   The workspace root. Default: found upward from the current directory
   --json         Print JSON instead of text: the results, then the counts
-  package        A package name or a path, to lint that package only
+  package        A package name, or a path relative to the current directory
 
 Scope: from inside a package, that package; anywhere else, every package.
 Exit codes: 0 when there is no error, whatever the warnings; 1 when there is
-one, or a feature file could not be loaded; 2 for a usage error.
+one, or a claim file could not be loaded; 2 for a usage error.
 
 Example:
   $ krudo lint
     WARN  shopping-cart.i-can-add-a-product-to-my-shopping-cart
-          examples/cart/features/cart.feature.ts
+          examples/cart/krudo/CART-R.add-to-cart.ts
           outcome not set — is this fulfilled or constrained?
 
   1 warning, 0 errors`,

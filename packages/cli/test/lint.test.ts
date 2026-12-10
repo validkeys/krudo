@@ -38,6 +38,7 @@ const claim = (name: string, feature: string, dir: string, patch: Partial<Claim>
   dir,
   givens: [],
   registrationCount: 1,
+  executors: [],
   meta: { outcome: 'fulfilled' },
   context: undefined,
   ...patch
@@ -498,22 +499,10 @@ describe('the real binary', () => {
       [join(fixtures, '../../bin/krudo.mjs'), 'lint', '--root', join(import.meta.dirname, '../../../examples/cart')],
       { encoding: 'utf8' }
     )
-    // The example pipes its executors in its test files, which krudo does not read: hence no-executor.
+    // The example now has executors inline, all outcomes set, and passes lint clean.
     expect(result.status).toBe(0)
     expect(result.stderr).toBe('')
-    expect(result.stdout.match(/^  (?:WARN|ERROR) +\S+$/gm)).toEqual([
-      '  WARN  shopping-cart.i-can-add-a-product-to-my-shopping-cart',
-      '  WARN  shopping-cart.i-cannot-add-an-out-of-stock-product',
-      '  WARN  shopping-cart.i-must-be-signed-in-to-add-a-product',
-      '  WARN  shopping-cart',
-      '  WARN  shopping-cart',
-      '  WARN  shopping-cart.i-can-add-a-product-to-my-shopping-cart',
-      '  WARN  shopping-cart.i-cannot-add-an-out-of-stock-product',
-      '  WARN  shopping-cart.i-must-be-signed-in-to-add-a-product'
-    ])
-    expect(result.stdout).toContain(
-      '        features/cart.feature.ts\n        no constrained requirements — unhappy paths not covered'
-    )
-    expect(result.stdout).toContain('8 warnings, 0 errors')
+    expect(result.stdout.match(/^  (?:WARN|ERROR) +\S+$/gm)).toBeNull()
+    expect(result.stdout).toContain('0 warnings, 0 errors')
   })
 })

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { Context, Effect } from 'effect'
 import {
@@ -14,7 +15,7 @@ import {
 } from '@krudo/core'
 import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
 import {
-  featureFiles,
+  claimFiles,
   relativeTo,
   resolveWorkspace,
   type Workspace,
@@ -26,6 +27,16 @@ import {
 export interface Claim {
   /** The stable dot-path identity, e.g. `"shopping-cart.i-can-add-a-product"`. */
   readonly id: string
+  /**
+   * The frozen global code, e.g. `"CART-R.add-to-cart"`.
+   * Present only when `meta.code` is set on the requirement.
+   */
+  readonly code?: string | undefined
+  /**
+   * The frozen global code of the parent feature, e.g. `"CART-F.shopping-cart"`.
+   * Present only when `meta.code` is set on the parent feature.
+   */
+  readonly featureCode?: string | undefined
   /** The requirement's plain-text name. */
   readonly name: string
   /** The parent feature's plain-text name. */
@@ -46,11 +57,19 @@ export interface Claim {
   readonly givens: ReadonlyArray<string | null>
   /** How many executors are piped onto the requirement where it is exported. */
   readonly registrationCount: number
+  /**
+   * The tag keys of the executors piped onto the requirement where it is exported,
+   * in order. Used by shim generation to skip features that have no executor for
+   * the runner being bound.
+   */
+  readonly executors: ReadonlyArray<string>
   /** Metadata attached to the requirement. */
   readonly meta: {
     readonly description?: string | undefined
     readonly tickets?: ReadonlyArray<string> | undefined
     readonly outcome?: 'fulfilled' | 'constrained' | undefined
+    readonly code?: string | undefined
+    readonly namespace?: string | undefined
   }
   /** The business context attached to the requirement, if any. */
   readonly context: string | undefined
@@ -60,6 +79,16 @@ export interface Claim {
 export interface FeatureExport {
   /** The stable dot-path identity, e.g. `"shopping-cart"`: what its requirements' ids start with. */
   readonly id: string
+  /**
+   * The frozen global code, e.g. `"CART-F.shopping-cart"`.
+   * Present only when `meta.code` is set on the feature.
+   */
+  readonly code?: string | undefined
+  /**
+   * The namespace, e.g. `"CART"`.
+   * Present only when `meta.namespace` is set on the feature.
+   */
+  readonly namespace?: string | undefined
   /** The feature's plain-text name. */
   readonly name: string
   /** The parent domain's plain-text name, if any. */
@@ -142,10 +171,30 @@ export type Loader = (file: string) => Promise<unknown>
 
 const load: Loader = (file) => import(pathToFileURL(file).href)
 
-const isFeature = (value: unknown): value is Feature =>
+/**
+ * Returns true when the file at `absPath` contains a declaration of `exportName`.
+ * A declaration is an `export const <name> = ` statement. A re-export, such as
+ * `export { <name> } from '...'`, is not a declaration.
+ * Returns false when the file cannot be read.
+ */
+const declaresExport = (absPath: string, exportName: string): boolean => {
+  let src: string
+  try {
+    src = readFileSync(absPath, 'utf8')
+  } catch {
+    return false
+  }
+  // Simple regex: looks for `export const <name>` or `export function <name>` etc.
+  // This is intentionally loose — the same approach claimFiles uses to detect constructors.
+  return new RegExp(`\\bexport\\s+const\\s+${exportName}\\b`).test(src)
+}
+
+/** Returns true when value is a Feature node exported from @krudo/core. */
+export const isFeature = (value: unknown): value is Feature =>
   typeof value === 'object' && value !== null && FeatureTypeId in value
 
-const isRequirement = (value: unknown): value is Requirement =>
+/** Returns true when value is a Requirement node exported from @krudo/core. */
+export const isRequirement = (value: unknown): value is Requirement =>
   typeof value === 'object' && value !== null && RequirementTypeId in value
 
 const isSystem = (value: unknown): value is System =>
@@ -196,7 +245,7 @@ const indexPackage = (
   loader: Loader
 ): Effect.Effect<PackageIndex, WorkspaceError> =>
   Effect.gen(function* () {
-    const files = yield* featureFiles(pkg.path)
+    const files = yield* claimFiles(pkg.path)
     const loaded = yield* loadAll(files, loader)
     // A given is named by the export it is found under, in any feature file of its package.
     const givenNames = new Map<Given.Any, string>()
@@ -212,8 +261,16 @@ const indexPackage = (
     const errors: Array<LoadError> = []
     const systems: Array<SystemExport> = []
     const domains: Array<DomainExport> = []
-    // A node exported under a second name is indexed once, not twice: it is the same object.
-    const seen = new Set<Requirement | Feature | System | Domain>()
+
+    // For each node, collect all (file, exportName) pairs it appears in, in sorted-path order.
+    // The declaring file is the first (sorted) that has `export const <exportName> = `.
+    // This is what the index uses: a re-exporting file does not shadow the declaring file.
+    type Candidate = { readonly absFile: string; readonly relFile: string; readonly exportName: string }
+    const reqCandidates = new Map<Requirement, Array<Candidate>>()
+    const featCandidates = new Map<Feature, Array<Candidate>>()
+    const sysCandidates = new Map<System, Array<Candidate>>()
+    const domCandidates = new Map<Domain, Array<Candidate>>()
+
     for (const entry of loaded) {
       const file = relativeTo(root, entry.file)
       if ('error' in entry) {
@@ -221,66 +278,101 @@ const indexPackage = (
         continue
       }
       for (const [exportName, value] of entry.exports) {
+        const c: Candidate = { absFile: entry.file, relFile: file, exportName }
         if (isRequirement(value)) {
-          if (seen.has(value)) continue
-          seen.add(value)
-          claims.push({
-            id: requirementPath(value),
-            name: value.name,
-            feature: value.parent.name,
-            domain: value.parent.parent?.name,
-            system: value.parent.parent?.parent?.name,
-            export: exportName,
-            file,
-            package: pkg.name,
-            dir: pkg.dir,
-            givens: value.givens.map((g) => givenNames.get(g) ?? null),
-            registrationCount: value.registrations.length,
-            meta: value.meta,
-            context: value.context
-          })
+          if (!reqCandidates.has(value)) reqCandidates.set(value, [])
+          reqCandidates.get(value)!.push(c)
         } else if (isFeature(value)) {
-          if (seen.has(value)) continue
-          seen.add(value)
-          features.push({
-            id: featurePath(value),
-            name: value.name,
-            domain: value.parent?.name,
-            system: value.parent?.parent?.name,
-            export: exportName,
-            file,
-            package: pkg.name,
-            dir: pkg.dir,
-            context: value.context
-          })
+          if (!featCandidates.has(value)) featCandidates.set(value, [])
+          featCandidates.get(value)!.push(c)
         } else if (isSystem(value)) {
-          if (seen.has(value)) continue
-          seen.add(value)
-          systems.push({
-            id: value.slug,
-            name: value.name,
-            export: exportName,
-            file,
-            package: pkg.name,
-            dir: pkg.dir,
-            context: value.context
-          })
+          if (!sysCandidates.has(value)) sysCandidates.set(value, [])
+          sysCandidates.get(value)!.push(c)
         } else if (isDomain(value)) {
-          if (seen.has(value)) continue
-          seen.add(value)
-          domains.push({
-            id: domainPath(value),
-            name: value.name,
-            system: value.parent?.name,
-            export: exportName,
-            file,
-            package: pkg.name,
-            dir: pkg.dir,
-            context: value.context
-          })
+          if (!domCandidates.has(value)) domCandidates.set(value, [])
+          domCandidates.get(value)!.push(c)
         }
       }
     }
+
+    // Given a list of candidates for a node, return the first that declares the node
+    // (has `export const <name> = ...`), or the first overall when none declares it.
+    const bestFile = (candidates: ReadonlyArray<Candidate>): Candidate => {
+      for (const c of candidates) {
+        if (declaresExport(c.absFile, c.exportName)) return c
+      }
+      return candidates[0]!
+    }
+
+    for (const [value, candidates] of reqCandidates) {
+      const { relFile: file, exportName } = bestFile(candidates)
+      claims.push({
+        id: requirementPath(value),
+        code: value.meta.code,
+        // The parent feature's code, so run.ts can filter by feature code without
+        // loading the feature index separately.
+        featureCode: value.parent.meta.code,
+        name: value.name,
+        feature: value.parent.name,
+        domain: value.parent.parent?.name,
+        system: value.parent.parent?.parent?.name,
+        export: exportName,
+        file,
+        package: pkg.name,
+        dir: pkg.dir,
+        givens: value.givens.map((g) => givenNames.get(g) ?? null),
+        registrationCount: value.registrations.length,
+        // The tag key of each executor, in order, for use by shim generation.
+        executors: value.registrations.map((r) => r.tag.key as string),
+        meta: value.meta,
+        context: value.context
+      })
+    }
+
+    for (const [value, candidates] of featCandidates) {
+      const { relFile: file, exportName } = bestFile(candidates)
+      features.push({
+        id: featurePath(value),
+        code: value.meta.code,
+        namespace: value.meta.namespace,
+        name: value.name,
+        domain: value.parent?.name,
+        system: value.parent?.parent?.name,
+        export: exportName,
+        file,
+        package: pkg.name,
+        dir: pkg.dir,
+        context: value.context
+      })
+    }
+
+    for (const [value, candidates] of sysCandidates) {
+      const { relFile: file, exportName } = bestFile(candidates)
+      systems.push({
+        id: value.slug,
+        name: value.name,
+        export: exportName,
+        file,
+        package: pkg.name,
+        dir: pkg.dir,
+        context: value.context
+      })
+    }
+
+    for (const [value, candidates] of domCandidates) {
+      const { relFile: file, exportName } = bestFile(candidates)
+      domains.push({
+        id: domainPath(value),
+        name: value.name,
+        system: value.parent?.name,
+        export: exportName,
+        file,
+        package: pkg.name,
+        dir: pkg.dir,
+        context: value.context
+      })
+    }
+
     return { claims, features, errors, systems, domains }
   })
 
@@ -357,8 +449,10 @@ export const claims: Command = {
   help: `krudo claims: list the claims a workspace makes
 
 A claim is a requirement. Its name is a sentence a business person would say,
-grouped under a feature, optionally under a domain and system. krudo finds the
-*.feature.ts files and imports them; they are data until registered, so nothing runs.
+grouped under a feature, optionally under a domain and system. krudo reads
+claim files: every *.feature.ts file, and every other .ts file that imports
+system, domain, feature, or requirement from @krudo/core. They are data until
+registered, so nothing runs.
 
 Usage:
   krudo claims [--root <dir>] [--json] [package]
@@ -366,10 +460,10 @@ Usage:
 Options:
   --root <dir>   The workspace root. Default: found upward from the current directory
   --json         Print JSON instead of text
-  package        A package name or a path, to list that package only
+  package        A package name, or a path relative to the current directory
 
 Scope: from inside a package, that package; anywhere else, every package.
-Exit codes: 0, or 1 when a feature file could not be loaded.
+Exit codes: 0, or 1 when a claim file could not be loaded.
 
 Example:
   $ krudo claims --json
@@ -383,7 +477,7 @@ Example:
         "domain": null,
         "system": null,
         "export": "addToCart",
-        "file": "examples/cart/features/cart.feature.ts",
+        "file": "examples/cart/krudo/CART-R.add-to-cart.ts",
         "package": "@krudo/example-cart",
         "dir": "examples/cart",
         "givens": ["shopper", "cart"],

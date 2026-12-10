@@ -44,7 +44,7 @@ Status: prototype. The API is being proven against a real example before anythin
 | [`packages/core`](packages/core/README.md)             | The hierarchy (`system`, `domain`, `feature`, `requirement`), `given`, `executor` and `plan`, which runners turn into tests. No runner; the filesystem is read only for context files |
 | [`packages/vitest`](packages/vitest/README.md)         | `register`: turns a feature's requirements into `it.effect` tests                                                                                                                     |
 | [`packages/playwright`](packages/playwright/README.md) | `register`: turns them into Playwright tests, with the browser fixtures as services                                                                                                   |
-| [`packages/cli`](packages/cli/README.md)               | `krudo claims`, `krudo lint`, `krudo run` and `krudo done`: the claims a workspace makes, and whether they hold                                                                       |
+| [`packages/cli`](packages/cli/README.md)               | `krudo claims`, `krudo codes`, `krudo lint`, `krudo run` and `krudo done`: the claims a workspace makes, and whether they hold                                                        |
 | [`examples/cart`](examples/cart/README.md)             | A shopping cart with a database, cookie sessions, a UI, and three executors: in process, HTTP and browser                                                                             |
 
 ## Develop
@@ -68,7 +68,7 @@ It expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to point elsew
 The `krudo` command runs against this repo like it would against any other:
 
 ```sh
-pnpm krudo claims                 # the claims, read from the feature files
+pnpm krudo claims                 # the claims, read from the claim files
 pnpm krudo lint examples/cart     # check the claims for completeness
 pnpm krudo run examples/cart      # the example's tests, with evidence on
 pnpm krudo done examples/cart     # are the example's claims done?

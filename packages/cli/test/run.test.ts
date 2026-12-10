@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from '@effect/vitest'
@@ -13,6 +13,11 @@ beforeEach(() => {
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
 })
 afterEach(() => vi.restoreAllMocks())
+// Every test makes a temp folder of its own; none is left in the temp folder once its test is over.
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
 
 // A stand-in for a runner: it appends one record where krudo told it to.
 const writer = (status: 'passed' | 'failed', exit = 0): ReadonlyArray<string> => [
@@ -23,6 +28,7 @@ const writer = (status: 'passed' | 'failed', exit = 0): ReadonlyArray<string> =>
 
 const tempRoot = (): string => {
   const root = mkdtempSync(join(tmpdir(), 'krudo-run-'))
+  dirs.push(root)
   writeFileSync(join(root, 'package.json'), '{ "name": "tmp", "type": "module" }\n')
   return root
 }

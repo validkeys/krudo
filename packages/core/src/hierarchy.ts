@@ -125,7 +125,14 @@ const makeFeature = (name: string, parent: Domain | undefined, meta: Meta, conte
 })
 
 /** Declares a business capability. Optionally anchored to a domain. */
-export const feature = (name: string, parent?: Domain): Feature => makeFeature(name, parent, {}, undefined)
+export function feature(name: string, meta?: Meta): Feature
+export function feature(name: string, parent: Domain, meta?: Meta): Feature
+export function feature(name: string, parentOrMeta?: Domain | Meta, meta?: Meta): Feature {
+  if (parentOrMeta === undefined || DomainTypeId in parentOrMeta) {
+    return makeFeature(name, parentOrMeta as Domain | undefined, meta ?? {}, undefined)
+  }
+  return makeFeature(name, undefined, parentOrMeta as Meta, undefined)
+}
 
 // ---------------------------------------------------------------------------
 // Requirement

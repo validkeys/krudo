@@ -20,6 +20,7 @@ const claim = (name: string, dir = 'packages/shop'): Claim => ({
   dir,
   givens: [],
   registrationCount: 0,
+  executors: [],
   meta: {},
   context: undefined
 })
@@ -149,5 +150,25 @@ it.effect('JSON flattens each claim next to its registrations', () =>
     expect(parsed.done).toBe(true)
     expect(parsed.claims[0]).toMatchObject({ name: 'a', dir: 'packages/shop' })
     expect(parsed.claims[0]?.registrations).toEqual([{ boundary: 'api', status: 'passed' }])
+  })
+)
+
+it.effect('text names the system and the domain on the line of the claim', () =>
+  Effect.sync(() => {
+    const a: ReturnType<typeof claim> = {
+      ...claim('a'),
+      domain: 'Wing',
+      system: 'Mall',
+      id: 'mall.wing.test-feature.a'
+    }
+    const v = judge([a], run([record(a.id, 'api', 'passed')]))
+    const text = format(v)
+    // The claim line should read "Mall › Wing  Test feature  a".
+    expect(text).toContain('Mall › Wing  Test feature  a')
+    // The line before it must be blank (empty string in the joined output).
+    const lines = text.split('\n')
+    const claimLineIdx = lines.findIndex((l) => l.includes('Mall › Wing  Test feature  a'))
+    expect(claimLineIdx).toBeGreaterThan(0)
+    expect(lines[claimLineIdx - 1]).toBe('')
   })
 )

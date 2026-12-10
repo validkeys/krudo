@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, matchesGlob, relative, resolve, sep } from 'node:path'
 import { Data, Effect } from 'effect'
 import { parse } from 'yaml'
@@ -157,17 +157,67 @@ export const resolveWorkspace = (options: ResolveOptions = {}): Effect.Effect<Wo
     return { root, packages }
   })
 
-/** Every `*.feature.ts` file under a directory, by absolute path. */
-export const featureFiles = (dir: string): Effect.Effect<ReadonlyArray<string>, WorkspaceError> =>
+// The value types that make a file a claims file when imported from @krudo/core.
+// A file that imports only `slug` or only types is not a claims file.
+const coreNodeConstructors = /\b(system|domain|feature|requirement)\b/
+
+/** True when the first 256 KB of a TypeScript file imports a node constructor from @krudo/core. */
+const importsNodeConstructor = (path: string): boolean => {
+  let text: string
+  try {
+    // Read only the beginning of the file; large executor files need not be read in full.
+    const buf = Buffer.alloc(256 * 1024)
+    const fd = openSync(path, 'r')
+    let bytesRead = 0
+    try {
+      bytesRead = readSync(fd, buf, 0, buf.length, 0)
+    } finally {
+      closeSync(fd)
+    }
+    text = buf.subarray(0, bytesRead).toString('utf8')
+  } catch {
+    return false
+  }
+  // Look for an import of @krudo/core that names at least one node constructor.
+  // A simple regex is sufficient: this is a cheap filter, not a full parser.
+  const importClause = /import\s*\{([^}]*)\}\s*from\s*['"]@krudo\/core['"]/g
+  let match: RegExpExecArray | null
+  while ((match = importClause.exec(text)) !== null) {
+    if (coreNodeConstructors.test(match[1]!)) return true
+  }
+  return false
+}
+
+/**
+ * Every file that declares claims under a directory, sorted by absolute path.
+ *
+ * A file is a claims file when it:
+ * - ends in `.feature.ts`, OR
+ * - ends in `.ts` (but not `.test.ts`, `.spec.ts`, or `.d.ts`) and imports
+ *   `system`, `domain`, `feature`, or `requirement` from `@krudo/core`.
+ *
+ * Dot-folders (e.g. `.krudo/`) and the directories in `skipped` are never entered.
+ */
+export const claimFiles = (dir: string): Effect.Effect<ReadonlyArray<string>, WorkspaceError> =>
   attempt(() => {
     const found: Array<string> = []
     const visit = (current: string): void => {
       for (const entry of readdirSync(current, { withFileTypes: true })) {
         const path = join(current, entry.name)
         if (entry.isDirectory()) {
+          // Dot-folders are skipped so .krudo/ is never read.
           if (!skipped.has(entry.name) && !entry.name.startsWith('.')) visit(path)
-        } else if (entry.isFile() && entry.name.endsWith('.feature.ts')) {
-          found.push(path)
+        } else if (entry.isFile()) {
+          const name = entry.name
+          if (!name.endsWith('.ts')) continue
+          // Never return type declaration or test files.
+          if (name.endsWith('.d.ts') || name.endsWith('.test.ts') || name.endsWith('.spec.ts')) continue
+          if (name.endsWith('.feature.ts')) {
+            found.push(path)
+          } else if (importsNodeConstructor(path)) {
+            // Only include non-feature .ts files that actually declare claims.
+            found.push(path)
+          }
         }
       }
     }
