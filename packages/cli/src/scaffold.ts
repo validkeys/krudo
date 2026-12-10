@@ -14,7 +14,7 @@ interface ScaffoldEntry {
 /** Empty placeholder that ensures the executors directory is tracked by git. */
 const GITKEEP = ''
 
-const ENV_STUB = `import { Layer } from 'effect'
+const ENV_STUB = `// import { Layer } from 'effect'
 // ---------------------------------------------------------------------------
 // Layer graphs — wire executors and services together for each runner.
 //
