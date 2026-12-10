@@ -16,7 +16,7 @@ import { afterEach, describe } from 'vitest'
 import { Context, Effect } from 'effect'
 import { domain, executor, feature, meta, requirement } from '@krudo/core'
 import { type Loader, index } from '../src/claims.js'
-import { assignCodes, deriveCode, insertCode, parseCode } from '../src/codes.js'
+import { assignCodes, declaresExport, deriveCode, insertCode, parseCode, resolveDeclaringFiles } from '../src/codes.js'
 import { claimFiles, resolveWorkspace } from '../src/workspace.js'
 
 const dirs: Array<string> = []
@@ -485,6 +485,99 @@ describe('D9: krudo codes assigns into the declaring file, not a re-exporting on
         report.skipped.filter((s) => s.exportName === 'canDo'),
         'canDo must not be skipped'
       ).toEqual([])
+    })
+  )
+})
+
+// ---------------------------------------------------------------------------
+// declaresExport — pure regex check for whether a source text declares a name
+// ---------------------------------------------------------------------------
+
+describe('declaresExport', () => {
+  it.effect('returns true when the source declares export const <name>', () =>
+    Effect.sync(() => {
+      expect(declaresExport("export const Cart = feature('Shopping cart', { namespace: 'CART' })", 'Cart')).toBe(true)
+      expect(declaresExport("export const addToCart = requirement('I can add', Cart)", 'addToCart')).toBe(true)
+      expect(declaresExport('export const F = feature()', 'F')).toBe(true)
+    })
+  )
+
+  it.effect('returns false for a re-export (export { Name } from ...)', () =>
+    Effect.sync(() => {
+      expect(declaresExport("export { Cart } from './cart.js'", 'Cart')).toBe(false)
+      expect(declaresExport("export { Cart } from './cart.feature.js'", 'Cart')).toBe(false)
+    })
+  )
+
+  it.effect('returns false when the name does not appear as a declaration', () =>
+    Effect.sync(() => {
+      expect(declaresExport("export const Other = feature('x')", 'Cart')).toBe(false)
+      expect(declaresExport("const Cart = feature('x')", 'Cart')).toBe(false)
+    })
+  )
+})
+
+// ---------------------------------------------------------------------------
+// resolveDeclaringFiles — maps entries to canonical { declaringFile, exportName, value }
+// ---------------------------------------------------------------------------
+
+describe('resolveDeclaringFiles', () => {
+  it.effect('returns a declaration for a single entry that declares a node', () =>
+    Effect.sync(() => {
+      const cartRef = {}
+      const entries = [
+        {
+          file: 'cart.ts',
+          exports: [['Cart', cartRef]] as ReadonlyArray<readonly [string, unknown]>,
+          source: "export const Cart = feature('Shopping cart')"
+        }
+      ]
+      const result = resolveDeclaringFiles(entries)
+      expect(result).toHaveLength(1)
+      expect(result[0]).toEqual({ declaringFile: 'cart.ts', exportName: 'Cart', value: cartRef })
+    })
+  )
+
+  it.effect('returns the declaring file when a re-export file appears first', () =>
+    Effect.sync(() => {
+      const cartRef = {}
+      const entries = [
+        {
+          file: 'index.ts',
+          exports: [['Cart', cartRef]] as ReadonlyArray<readonly [string, unknown]>,
+          source: "export { Cart } from './cart.js'"
+        },
+        {
+          file: 'cart.ts',
+          exports: [['Cart', cartRef]] as ReadonlyArray<readonly [string, unknown]>,
+          source: "export const Cart = feature('Shopping cart')"
+        }
+      ]
+      const result = resolveDeclaringFiles(entries)
+      expect(result).toHaveLength(1)
+      expect(result[0]!.declaringFile).toBe('cart.ts')
+      expect(result[0]!.exportName).toBe('Cart')
+      expect(result[0]!.value).toBe(cartRef)
+    })
+  )
+
+  it.effect('omits a node that only appears in re-exporting files (unresolvable)', () =>
+    Effect.sync(() => {
+      const cartRef = {}
+      const entries = [
+        {
+          file: 'a.ts',
+          exports: [['Cart', cartRef]] as ReadonlyArray<readonly [string, unknown]>,
+          source: "export { Cart } from './b.js'"
+        },
+        {
+          file: 'b.ts',
+          exports: [['Cart', cartRef]] as ReadonlyArray<readonly [string, unknown]>,
+          source: "export { Cart } from './a.js'"
+        }
+      ]
+      const result = resolveDeclaringFiles(entries)
+      expect(result).toHaveLength(0)
     })
   )
 })

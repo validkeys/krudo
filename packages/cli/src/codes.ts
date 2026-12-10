@@ -277,6 +277,65 @@ const ancestorMeta = (node: Feature | Requirement): ParentMeta | undefined => {
   return undefined
 }
 
+/**
+ * Returns true when the given TypeScript source text declares
+ * `export const <exportName> = ...` (i.e. the node is declared here, not
+ * just re-exported).
+ * Pure — no I/O.
+ */
+export const declaresExport = (source: string, exportName: string): boolean =>
+  new RegExp(`(?:^|\\n)export\\s+const\\s+${exportName}\\s*[=<(]`).test(source)
+
+/** The authoritative declaring file and export name for one node. */
+export interface ResolvedDeclaration {
+  /** The same object reference used as a Map key; enables identity comparison. */
+  readonly value: unknown
+  /** Relative path of the file that declares (not just re-exports) the node. */
+  readonly declaringFile: string
+  /** The export name under which the node is exported from the declaring file. */
+  readonly exportName: string
+}
+
+/**
+ * Given a list of loaded file entries, returns one ResolvedDeclaration per
+ * node that has an authoritative declaring file.
+ * Nodes seen only in re-exporting files are absent from the result.
+ * Pure — no I/O.
+ */
+export const resolveDeclaringFiles = (
+  entries: ReadonlyArray<{
+    readonly file: string
+    readonly exports: ReadonlyArray<readonly [string, unknown]>
+    readonly source: string
+  }>
+): ReadonlyArray<ResolvedDeclaration> => {
+  // Map from value reference → resolved declaration (or undefined when only re-exports seen so far).
+  const resolved = new Map<unknown, ResolvedDeclaration | undefined>()
+
+  for (const entry of entries) {
+    for (const [exportName, value] of entry.exports) {
+      // Already resolved to a declaring file; skip subsequent appearances.
+      if (resolved.get(value) !== undefined) continue
+
+      if (declaresExport(entry.source, exportName)) {
+        // This file declares the node.
+        resolved.set(value, { value, declaringFile: entry.file, exportName })
+      } else {
+        // Re-export: record as seen but unresolved (only if not already tracked).
+        if (!resolved.has(value)) {
+          resolved.set(value, undefined)
+        }
+      }
+    }
+  }
+
+  const results: Array<ResolvedDeclaration> = []
+  for (const decl of resolved.values()) {
+    if (decl !== undefined) results.push(decl)
+  }
+  return results
+}
+
 /** Assigns codes to all features and requirements in the given files that lack them. */
 export const assignCodes = (
   root: string,
@@ -302,12 +361,12 @@ export const assignCodes = (
 
     const assigned: Array<AssignResult> = []
     const skipped: Array<SkipResult> = []
-    // A node reached a second time (e.g. via a barrel re-export) is not processed again,
-    // unless the first file only re-exported it and did not declare it.
-    const handled = new Set<Feature | Requirement>()
-    // A node whose first file(s) all re-export it; the last-seen first-file is tracked to
-    // report a skip naming that file when no declaring file is found.
-    const firstSeen = new Map<Feature | Requirement, string>()
+
+    // Collect file-load errors and build entries for resolveDeclaringFiles.
+    // For each node, also track the first file it was seen in (for skip attribution).
+    const firstSeenFile = new Map<unknown, string>()
+    const resolveEntries: Array<{ file: string; exports: ReadonlyArray<readonly [string, unknown]>; source: string }> =
+      []
 
     for (const entry of loaded) {
       const relFile = relativeTo(root, entry.file)
@@ -320,112 +379,128 @@ export const assignCodes = (
         continue
       }
 
-      for (const [exportName, value] of entry.exports) {
-        let kind: 'F' | 'R'
-        let name: string
-        let nodeMeta: ParentMeta
-        let parentMeta: ParentMeta | undefined
-
-        if (isFeature(value)) {
-          if (value.meta.code) continue
-          if (handled.has(value)) continue
-          if (!firstSeen.has(value)) firstSeen.set(value, relFile)
-          kind = 'F'
-          name = value.name
-          nodeMeta = value.meta
-          // Walk up to domain/system to find a namespace when the feature has none.
-          parentMeta = ancestorMeta(value)
-        } else if (isRequirement(value)) {
-          if (value.meta.code) continue
-          if (handled.has(value)) continue
-          if (!firstSeen.has(value)) firstSeen.set(value, relFile)
-          kind = 'R'
-          name = value.name
-          nodeMeta = value.meta
-          // Prefer the parent feature's own meta; fall back to its ancestors.
-          const featureMeta = value.parent.meta
-          parentMeta =
-            featureMeta.code !== undefined || featureMeta.namespace !== undefined ? featureMeta : ancestorMeta(value)
-        } else {
-          continue
-        }
-
-        const code = deriveCode(kind, name, nodeMeta, parentMeta)
-        if (!code) {
-          handled.add(value)
-          skipped.push({
-            file: relFile,
-            exportName,
-            reason:
-              "no namespace found — set meta.namespace on the feature or a parent node, e.g. feature('Name', { namespace: 'CART' })"
-          })
-          continue
-        }
-
-        let source: string
-        try {
-          source = readFileSync(entry.file, 'utf8')
-        } catch (e) {
-          handled.add(value)
-          skipped.push({ file: relFile, exportName, reason: `could not read file: ${e}` })
-          continue
-        }
-
-        const result = insertCode(entry.file, source, exportName, code)
-        if ('reason' in result) {
-          // When the reason is that the file has no `export const <name>`, the file is
-          // only re-exporting the node. Do not mark it as handled so that a later file
-          // (which declares the node) can still assign the code.
-          const isReExport = result.reason.includes(`no 'export const ${exportName}'`)
-          if (!isReExport) {
-            handled.add(value)
-            skipped.push({
-              file: firstSeen.get(value) ?? relFile,
-              exportName,
-              reason: `could not insert code — ${result.reason}. Add code: '${code}' to the meta manually`
-            })
-          }
-          continue
-        }
-
-        // No change means the code is already in the source.
-        if (result.text === source) {
-          handled.add(value)
-          skipped.push({
-            file: relFile,
-            exportName,
-            reason: 'source already has a code'
-          })
-          continue
-        }
-
-        handled.add(value)
-        try {
-          writeFileSync(entry.file, result.text, 'utf8')
-        } catch (e) {
-          skipped.push({ file: relFile, exportName, reason: `could not write file: ${e}` })
-          continue
-        }
-
-        assigned.push({ file: relFile, exportName, code })
+      // Track first-seen file for every node (for unresolvable skip attribution).
+      for (const [, value] of entry.exports) {
+        if (!firstSeenFile.has(value)) firstSeenFile.set(value, relFile)
       }
+
+      let source: string
+      try {
+        source = readFileSync(entry.file, 'utf8')
+      } catch (e) {
+        skipped.push({ file: relFile, exportName: '(file)', reason: `could not read file: ${e}` })
+        continue
+      }
+
+      resolveEntries.push({ file: entry.file, exports: entry.exports, source })
     }
 
-    // Report a skip for any node that was seen but never assigned a code because all its
-    // files only re-exported it and none declared it.
-    for (const [value, file] of firstSeen) {
+    // Determine the authoritative declaring file for every node.
+    const declarations = resolveDeclaringFiles(resolveEntries)
+
+    // Track which values have been fully handled (assigned or given a final skip).
+    const handled = new Set<unknown>()
+
+    for (const decl of declarations) {
+      const { value, declaringFile, exportName } = decl
+      const relFile = relativeTo(root, declaringFile)
+
+      if (!isFeature(value) && !isRequirement(value)) continue
+      if (value.meta.code) continue
+
+      let kind: 'F' | 'R'
+      let name: string
+      let nodeMeta: ParentMeta
+      let parentMeta: ParentMeta | undefined
+
+      if (isFeature(value)) {
+        kind = 'F'
+        name = value.name
+        nodeMeta = value.meta
+        parentMeta = ancestorMeta(value)
+      } else {
+        kind = 'R'
+        name = value.name
+        nodeMeta = value.meta
+        const featureMeta = value.parent.meta
+        parentMeta =
+          featureMeta.code !== undefined || featureMeta.namespace !== undefined ? featureMeta : ancestorMeta(value)
+      }
+
+      const code = deriveCode(kind, name, nodeMeta, parentMeta)
+      if (!code) {
+        handled.add(value)
+        skipped.push({
+          file: relFile,
+          exportName,
+          reason:
+            "no namespace found — set meta.namespace on the feature or a parent node, e.g. feature('Name', { namespace: 'CART' })"
+        })
+        continue
+      }
+
+      let source: string
+      try {
+        source = readFileSync(declaringFile, 'utf8')
+      } catch (e) {
+        handled.add(value)
+        skipped.push({ file: relFile, exportName, reason: `could not read file: ${e}` })
+        continue
+      }
+
+      const result = insertCode(declaringFile, source, exportName, code)
+      if ('reason' in result) {
+        handled.add(value)
+        skipped.push({
+          file: relFile,
+          exportName,
+          reason: `could not insert code — ${result.reason}. Add code: '${code}' to the meta manually`
+        })
+        continue
+      }
+
+      // No change means the code is already in the source.
+      if (result.text === source) {
+        handled.add(value)
+        skipped.push({ file: relFile, exportName, reason: 'source already has a code' })
+        continue
+      }
+
+      handled.add(value)
+      try {
+        writeFileSync(declaringFile, result.text, 'utf8')
+      } catch (e) {
+        skipped.push({ file: relFile, exportName, reason: `could not write file: ${e}` })
+        continue
+      }
+
+      assigned.push({ file: relFile, exportName, code })
+    }
+
+    // Report a skip for any feature/requirement node seen across the loaded files but
+    // absent from declarations (all files only re-exported it, no declaring file found).
+    for (const [value, firstFile] of firstSeenFile) {
       if (handled.has(value)) continue
-      // The node appears in the index but no file declared it. Report using the first file.
-      const name = isFeature(value) ? value.name : value.name
+      if (!isFeature(value) && !isRequirement(value)) continue
+      if (value.meta.code) continue
+
+      const exportName = resolveEntries.flatMap((e) => e.exports).find(([, v]) => v === value)?.[0] ?? '(unknown)'
+
+      const name = value.name
       const kind = isFeature(value) ? 'F' : 'R'
-      const exportName =
-        [...loaded].flatMap((e) => ('exports' in e ? e.exports : [])).find(([, v]) => v === value)?.[0] ?? '(unknown)'
-      const nodeMeta = isFeature(value) ? value.meta : value.meta
-      const parentMeta = isFeature(value) ? ancestorMeta(value) : undefined
-      const code = deriveCode(kind as 'F' | 'R', name, nodeMeta, parentMeta)
+      const nodeMeta = value.meta
+      const parentMeta = isFeature(value)
+        ? ancestorMeta(value)
+        : (() => {
+            const featureMeta = (value as Requirement).parent.meta
+            return featureMeta.code !== undefined || featureMeta.namespace !== undefined
+              ? featureMeta
+              : ancestorMeta(value)
+          })()
+      const code = deriveCode(kind, name, nodeMeta, parentMeta)
       if (code) {
         skipped.push({
-          file,
+          file: firstFile,
           exportName,
           reason: `could not insert code — no 'export const ${exportName}' found. Add code: '${code}' to the meta manually`
         })
