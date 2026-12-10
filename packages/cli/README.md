@@ -4,10 +4,31 @@ The `krudo` command: the claims a codebase makes, and whether they hold.
 
 ```sh
 pnpm add -D @krudo/cli
-pnpm krudo claims
 ```
 
 It is a devDependency of the repo it serves, because it loads that repo's own feature files. `krudo` then comes from the repo's `node_modules/.bin`.
+
+## Getting started
+
+Run `krudo scaffold` once from inside a fresh package to generate the krudo folder structure:
+
+```sh
+pnpm krudo scaffold
+```
+
+```text
+created  krudo/executors/.gitkeep
+created  krudo/env.ts
+created  krudo/index.ts
+created  krudo.config.ts
+```
+
+- `krudo/executors/` — place executor files here, one per boundary (API, browser, etc.)
+- `krudo/env.ts` — Layer graphs that wire executors to runners
+- `krudo/index.ts` — barrel that re-exports all features and requirements; krudo discovers claims through it
+- `krudo.config.ts` — binds executors to runners; edit this before running `krudo run`
+
+Running `krudo scaffold` again is safe — existing files are skipped.
 
 ## Commands
 
