@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
@@ -16,6 +16,7 @@ import {
 } from './workspace.js'
 import { index, type Index } from './claims.js'
 import { parseCode } from './codes.js'
+import { claimMatchesFilter, compileShims } from './shim.js'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -180,20 +181,13 @@ interface GeneratedShim {
   readonly shimDir: string
 }
 
-// The leading dot-path segments that identify a claim's feature, matching lint.ts.
-const featureDotPath = (id: string): string => id.slice(0, id.lastIndexOf('.'))
-
-// A feature is scoped by package directory and dot-path, so two packages with
-// the same feature name are distinct groups.
-const featureGroupKey = (dir: string, dotPath: string): string => JSON.stringify([dir, dotPath])
-
 /**
  * Generates shim files for a package given its `krudo.config.ts` bindings
  * and an optional code/file filter. Returns the generated shim paths and
  * a cleanup function.
  *
- * The shim folder is created only when at least one shim is about to be
- * written, so a package that gets no shim is left as it was.
+ * Text generation is delegated to {@link compileShims}. This function is
+ * responsible only for filesystem I/O and cleanup.
  */
 const generateShims = (
   pkg: WorkspacePackage,
@@ -203,148 +197,17 @@ const generateShims = (
   claimIndex: Index,
   filter: { code?: string; file?: string } | undefined
 ): { shims: ReadonlyArray<GeneratedShim>; cleanup: () => void } => {
-  // Place shims in <package>/.krudo/ so they are hidden from runner globs
-  // and isolated from the package's real source files.
   const shimDir = join(pkg.path, SHIM_FOLDER)
-
-  // Determine which requirements to include.
-  let claims = claimIndex.claims.filter((c) => claimBelongsToPackage(c.dir, pkg, claimIndex.root))
-
-  if (filter?.code) {
-    claims = claims.filter((c) => c.code === filter.code || c.featureCode === filter.code || c.id === filter.code)
-  } else if (filter?.file) {
-    // A file filter matches a claim whose file equals the path as given, resolved
-    // against the root, or ends with the path as given. The second half is what
-    // makes a path given relative to its package match, such as
-    // krudo/CART-R.add-to-cart.ts.
-    const fileFilter = filter.file
-    const absFile = resolve(claimIndex.root, fileFilter)
-    const relFile = relativeTo(claimIndex.root, absFile)
-    claims = claims.filter((c) => c.file === relFile || c.file.endsWith(fileFilter))
+  const sources = compileShims({ pkgPath: pkg.path, bindings, configFile, claimIndex, filter })
+  for (const source of sources) {
+    mkdirSync(source.shimDir, { recursive: true })
+    writeFileSync(source.shimFile, source.text, 'utf8')
+    writeFileSync(source.configFile, source.configText, 'utf8')
   }
-
-  // Group claims by their feature: package directory and feature dot-path, as lint.ts does.
-  // This ensures two packages with the same feature name each run under their own group,
-  // and a claim whose feature is not exported from the barrel still gets a group.
-  type FeatureGroup = {
-    // Alias of the first requirement in the group — used to get the feature via .parent.
-    readonly firstAlias: string
-    readonly requirementAliases: Array<string>
-    // Tag keys of the executors across all requirements in this group.
-    readonly executorKeys: ReadonlySet<string>
-  }
-
-  // Assign each claim a unique import alias that cannot collide with another claim's
-  // export name or with the names the shim declares itself (`config`, `register`, `binding`).
-  // The alias is shared between bindings: the index is stable across the full claim list.
-  const aliasOf = new Map<string, string>()
-  for (let i = 0; i < claims.length; i++) {
-    aliasOf.set(claims[i]!.file + '\0' + claims[i]!.export, `_r${i}`)
-  }
-  const alias = (c: (typeof claims)[number]): string => aliasOf.get(c.file + '\0' + c.export)!
-
-  const byFeature = new Map<string, FeatureGroup>()
-  for (const claim of claims) {
-    const key = featureGroupKey(claim.dir, featureDotPath(claim.id))
-    if (!byFeature.has(key)) {
-      byFeature.set(key, { firstAlias: alias(claim), requirementAliases: [], executorKeys: new Set() })
-    }
-    const group = byFeature.get(key)!
-    group.requirementAliases.push(alias(claim))
-    // Accumulate the executor keys so we can skip groups that have none for a binding.
-    for (const key of claim.executors) (group.executorKeys as Set<string>).add(key)
-  }
-
-  const shims: Array<GeneratedShim> = []
-
-  for (const binding of bindings) {
-    const bindingTagKeys = new Set(binding.tags.map((t) => t.key as string))
-
-    // A feature group is runnable under this binding when at least one of its
-    // requirements has an executor whose tag is among the binding's tags.
-    const runnableGroups = [...byFeature.entries()].filter(([, g]) =>
-      [...g.executorKeys].some((k) => bindingTagKeys.has(k))
-    )
-
-    if (runnableGroups.length === 0) continue
-
-    // The claims needed for the runnable groups.
-    const runnableClaims = claims.filter((c) => {
-      const groupKey = featureGroupKey(c.dir, featureDotPath(c.id))
-      return runnableGroups.some(([k]) => k === groupKey)
-    })
-
-    if (runnableClaims.length === 0) continue
-
-    // For krudo.config.ts, the shim imports the .js extension (which the runner resolves
-    // to the TypeScript file via its own loader). For .js files the shim imports the actual
-    // file, since there is no TypeScript source for the runner to find.
-    const configPath = configFile.endsWith('.ts')
-      ? relativeTo(shimDir, join(pkg.path, 'krudo.config.js'))
-      : relativeTo(shimDir, configFile)
-    const ext = binding.runner === 'vitest' ? '.test.ts' : '.browser.spec.ts'
-    const shimFile = join(shimDir, `krudo-${binding.runner}${ext}`)
-
-    const tagKeys = binding.tags.map((t) => JSON.stringify(t.key))
-    const tagSet = `new Set([${tagKeys.join(', ')}])`
-
-    // One import line per distinct claim file; each export is renamed to its unique alias
-    // so two files that export the same name do not cause a redeclaration in the shim.
-    const importLines = [...new Set(runnableClaims.map((c) => c.file))]
-      .map((file) => {
-        const absFile = join(claimIndex.root, file)
-        const spec = relativeTo(shimDir, absFile).replace(/\.ts$/, '.js')
-        const specifiers = runnableClaims.filter((c) => c.file === file).map((c) => `${c.export} as ${alias(c)}`)
-        return `import { ${specifiers.join(', ')} } from '${spec}'`
-      })
-      .join('\n')
-
-    // Build one register() call per runnable feature group.
-    const registerCalls = runnableGroups
-      .map(
-        ([, g]) =>
-          `  if (binding) register(${g.firstAlias}.parent, [${g.requirementAliases.join(', ')}], { executors: binding.executors, tags: ${tagSet} })`
-      )
-      .join('\n')
-
-    const content = `// AUTO-GENERATED by krudo run — do not edit
-import { register } from '@krudo/${binding.runner}'
-import config from '${configPath}'
-${importLines}
-
-const binding = config.find(b => b.tags.some(t => ${tagKeys.map((k) => `t.key === ${k}`).join(' || ')}))
-${registerCalls}
-`
-    // Create the folder only when we are about to write a shim, so packages
-    // that produce no shim are not left with an empty .krudo/ directory.
-    mkdirSync(shimDir, { recursive: true })
-    writeFileSync(shimFile, content, 'utf8')
-
-    // Write a runner-specific config that includes only the shim, so the project's existing
-    // test globs don't pull in the regular test files alongside it.
-    if (binding.runner === 'vitest') {
-      const vitestCfg = join(shimDir, 'vitest.config.ts')
-      writeFileSync(
-        vitestCfg,
-        `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { include: [${JSON.stringify(shimFile)}] } })\n`,
-        'utf8'
-      )
-    } else {
-      const pwCfg = join(shimDir, 'playwright.config.ts')
-      writeFileSync(
-        pwCfg,
-        `import { defineConfig } from '@playwright/test'\nexport default defineConfig({ testDir: ${JSON.stringify(shimDir)}, testMatch: ${JSON.stringify(basename(shimFile))}, fullyParallel: false, workers: 1, reporter: 'list', use: { headless: true } })\n`,
-        'utf8'
-      )
-    }
-
-    shims.push({ path: shimFile, runner: binding.runner, shimDir })
-  }
-
+  const shims = sources.map((s) => ({ path: s.shimFile, runner: s.runner, shimDir: s.shimDir }))
   const cleanup = (): void => {
     rmSync(shimDir, { recursive: true, force: true })
   }
-
   return { shims, cleanup }
 }
 
@@ -416,13 +279,7 @@ const executeWithConfig = (
         // With a filter, only report packages that the filter actually selected claims from.
         // Without a filter, report any package that has claims and no config.
         const pkgClaims = claimIndex.claims.filter((c) => claimBelongsToPackage(c.dir, pkg, claimIndex.root))
-        const isSelected = filter
-          ? pkgClaims.some((c) => {
-              if (filter.code) return c.code === filter.code || c.featureCode === filter.code || c.id === filter.code
-              if (filter.file) return c.file.endsWith(filter.file)
-              return false
-            })
-          : pkgClaims.length > 0
+        const isSelected = filter ? pkgClaims.some((c) => claimMatchesFilter(c, filter)) : pkgClaims.length > 0
         if (isAbsent(config ?? { absent: true }) && isSelected) {
           // A package with selected claims but no config: tell the user, then move on.
           err(`krudo: ${pkg.dir || pkg.name}: no krudo.config.ts, skipped`)
@@ -682,18 +539,14 @@ Example:
       // to the root, or ends with the path as given.
       let filter: { code?: string; file?: string } | undefined
       if (fileFlag !== undefined) {
-        const absFile = resolve(cwd, fileFlag)
-        const relFile = relativeTo(workspace.root, absFile)
-        const matched = claimIndex.claims.some((c) => c.file === relFile || c.file.endsWith(fileFlag))
+        const matched = claimIndex.claims.some((c) => claimMatchesFilter(c, { file: fileFlag }, cwd))
         if (!matched) {
           err(`krudo: no claim matches '${fileFlag}'`)
           return 2
         }
         filter = { file: fileFlag }
       } else if (codeFilter !== undefined) {
-        const matched = claimIndex.claims.some(
-          (c) => c.code === codeFilter || c.featureCode === codeFilter || c.id === codeFilter
-        )
+        const matched = claimIndex.claims.some((c) => claimMatchesFilter(c, { code: codeFilter }))
         if (!matched) {
           err(`krudo: no claim matches '${codeFilter}'`)
           return 2
@@ -705,19 +558,9 @@ Example:
       // A claim can run when its package has a config and the config has at least one binding
       // whose runner will run (the runnerFilter, or any runner when no filter is given) and
       // whose tags include one of the claim's executor tags.
-      const selectedClaims = (() => {
-        if (filter?.code) {
-          const f = filter.code
-          return claimIndex.claims.filter((c) => c.code === f || c.featureCode === f || c.id === f)
-        }
-        if (filter?.file) {
-          const ff = filter.file
-          const absFile = resolve(cwd, ff)
-          const relFile = relativeTo(workspace.root, absFile)
-          return claimIndex.claims.filter((c) => c.file === relFile || c.file.endsWith(ff))
-        }
-        return claimIndex.claims
-      })()
+      const selectedClaims = filter
+        ? claimIndex.claims.filter((c) => claimMatchesFilter(c, filter, cwd))
+        : claimIndex.claims
 
       // A claim's package is determined the same way generateShims does it: by its dir.
       const claimHasConfig = (c: (typeof claimIndex.claims)[number]): boolean => {
