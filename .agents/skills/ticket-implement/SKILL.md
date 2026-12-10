@@ -133,7 +133,15 @@ The issue labels determine the conventional-commit type used in plan tasks:
 
 Branch and worktree names are derived from the issue number: issue `42` → branch `issue-42`.
 
-Worktrees for this repo live at `/Users/kydavis/Sites/krudo-issue-<number>` on branch `issue-<number>`.
+First, derive the worktree base directory at runtime:
+
+```bash
+REPO_ROOT=$(git rev-parse --show-toplevel)
+WORKTREE_BASE="$(dirname "$REPO_ROOT")/krudo-worktrees"
+mkdir -p "$WORKTREE_BASE"
+```
+
+Worktrees live at `<WORKTREE_BASE>/issue-<number>` on branch `issue-<number>`.
 
 First check whether it already exists:
 
@@ -146,10 +154,10 @@ If it exists, stop and tell the user rather than overwriting it.
 Otherwise create it:
 
 ```bash
-git worktree add -b issue-<number> /Users/kydavis/Sites/krudo-issue-<number>
+git worktree add -b issue-<number> "$WORKTREE_BASE/issue-<number>"
 ```
 
-Record the worktree path: `WORKTREE=/Users/kydavis/Sites/krudo-issue-<number>`.
+Record the worktree path: `WORKTREE="$WORKTREE_BASE/issue-<number>"`.
 
 ---
 
@@ -284,8 +292,8 @@ The continuation prompt must include:
 ```
 Picked #<NUMBER>: "<title>"
 Branch:   issue-<number>
-Worktree: /Users/kydavis/Sites/krudo-issue-<number>
-Plan:     <worktree>/.tmp-docs/ (<M> milestones, <T> tasks)
+Worktree: <WORKTREE>
+Plan:     <WORKTREE>/.tmp-docs/ (<M> milestones, <T> tasks)
 Review:   <ready | ready-with-modifications | needs-work>
 
 Paste the continuation prompt above into a fresh agent session opened in the worktree.
