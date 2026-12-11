@@ -1,12 +1,15 @@
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Evidence } from '@krudo/core'
 import { type Command, parse, runEffect, UsageError } from './command.js'
 import { index, type AuditableClaim, type LoadError } from './claims.js'
 import { type EvidenceFile, knownKey, readLatest } from './evidence.js'
-import { resolveWorkspace } from './workspace.js'
+import { resolveWorkspace, claimFiles, relativeTo } from './workspace.js'
 import { emit, type Verb } from './verb.js'
-import type { Foul } from './guard.js'
+import { fouls as computeFouls, type Foul, type FoulsInput } from './guard.js'
+import { readLock } from './lock.js'
+import { readClaimSource } from './source.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { list as listBriefs, save as saveBrief, briefsDir } from './briefstore.js'
 import { reportCard, formatReportCard } from './reportcard.js'
@@ -177,10 +180,67 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
 
     // A claim in a file that did not load cannot be judged, so the workspace is not done.
     const judged = judge(indexed.claims, readLatest(workspace.root))
+
+    // Run the fouls check on each package — a live foul keeps done false.
+    // This mirrors the same check in review.ts, without the guard rails or model.
+    const allFouls: Array<Foul> = []
+    for (const pkg of workspace.packages) {
+      const pkgFiles = await runEffect(claimFiles(pkg.path))
+      const sources: Map<string, import('./source.js').ClaimSource | undefined> = new Map()
+      const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
+      const claimList: Array<FoulsInput['claims'][0]> = []
+      for (const claimFile of pkgFiles) {
+        let text: string
+        try {
+          text = readFileSync(claimFile, 'utf8')
+        } catch {
+          continue
+        }
+        const stat = (() => {
+          try {
+            return statSync(claimFile)
+          } catch {
+            return undefined
+          }
+        })()
+        texts.set(claimFile, { text, mtimeMs: stat?.mtimeMs ?? Date.now() })
+        const sourceResult = readClaimSource(claimFile, text)
+        if (!('error' in sourceResult)) {
+          for (const src of sourceResult.claims) {
+            sources.set(claimFile, src)
+            claimList.push({
+              id: src.export,
+              code: undefined,
+              name: src.name,
+              givens: src.givens,
+              executors: src.executors.map((e) => e.tag),
+              file: relativeTo(workspace.root, claimFile)
+            })
+          }
+        }
+      }
+      const lock = readLock(pkg.path)
+      let agentsText: string | undefined
+      try {
+        agentsText = readFileSync(join(pkg.path, 'krudo', 'AGENTS.md'), 'utf8')
+      } catch {
+        /* absent */
+      }
+      const evidenceFile = readLatest(workspace.root)
+      const evidenceAt = evidenceFile?.at ? new Date(evidenceFile.at).getTime() : undefined
+      const result = computeFouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
+      allFouls.push(...result.fouls)
+    }
+
     const verdict: Verdict = {
       ...judged,
-      done: judged.done && indexed.errors.length === 0,
-      reasons: [...indexed.errors.map(loadFailure), ...judged.reasons],
+      done: judged.done && indexed.errors.length === 0 && allFouls.length === 0,
+      reasons: [
+        ...indexed.errors.map(loadFailure),
+        ...judged.reasons,
+        ...allFouls.map((f) => `foul: ${f.message} — run "krudo guard" to see what it found`)
+      ],
+      fouls: allFouls,
       ruleOverrides
     }
     // Load failures always go to stderr, in both text and json mode.
