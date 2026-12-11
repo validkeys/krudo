@@ -1,6 +1,7 @@
 import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { AnalystOutput } from '@krudo/agents'
 
 // ---------------------------------------------------------------------------
 // Brief state
@@ -221,6 +222,46 @@ export const briefsDir = (pkgPath: string): string => join(pkgPath, 'krudo', 'br
 
 /** Absolute path of the proposals directory for one brief. */
 export const proposalsDir = (pkgPath: string, id: string): string => join(pkgPath, 'krudo', 'proposals', id)
+
+// ---------------------------------------------------------------------------
+// Analyst output mapping
+// ---------------------------------------------------------------------------
+
+/**
+ * Converts an AnalystOutput into the Requirements stored on the brief.
+ *
+ * Shared by brief.ts and answer.ts so the mapping logic lives in one place.
+ */
+export const toRequirements = (output: AnalystOutput): ReadonlyArray<Requirement> =>
+  output.requirements.map((r, i): Requirement => ({
+    n: i + 1,
+    name: r.name,
+    outcome: r.outcome,
+    givens: r.givens,
+    placement: {
+      feature: r.placement.feature,
+      existing: r.placement.existing,
+      reason: r.placement.reason,
+      system: r.placement.system,
+      domain: r.placement.domain
+    },
+    behaviour: r.behaviour,
+    covers: r.covers,
+    agreed: false
+  }))
+
+/**
+ * Converts an AnalystOutput into the Questions stored on the brief.
+ *
+ * Shared by brief.ts and answer.ts so the mapping logic lives in one place.
+ */
+export const toQuestions = (output: AnalystOutput, now: Date): ReadonlyArray<Question> =>
+  output.openQuestions.map((q): Question => ({
+    id: q.id,
+    text: q.text,
+    why: q.why,
+    askedAt: now.toISOString()
+  }))
 
 // ---------------------------------------------------------------------------
 // ID generation

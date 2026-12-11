@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
-import { runRole, type AnalystOutput } from '@krudo/agents'
+import { runRole } from '@krudo/agents'
 import { analyst } from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
@@ -11,6 +11,8 @@ import { index as indexWorkspace, type Index } from './claims.js'
 import {
   open as openBrief,
   save as saveBrief,
+  toRequirements,
+  toQuestions,
   type Brief,
   type Requirement,
   type Question,
@@ -44,34 +46,6 @@ export interface BriefResult {
 // ---------------------------------------------------------------------------
 // briefVerb
 // ---------------------------------------------------------------------------
-
-/** Converts an AnalystOutput into the Requirements stored on the brief. */
-const toRequirements = (output: AnalystOutput): ReadonlyArray<Requirement> =>
-  output.requirements.map((r, i): Requirement => ({
-    n: i + 1,
-    name: r.name,
-    outcome: r.outcome,
-    givens: r.givens,
-    placement: {
-      feature: r.placement.feature,
-      existing: r.placement.existing,
-      reason: r.placement.reason,
-      system: r.placement.system,
-      domain: r.placement.domain
-    },
-    behaviour: r.behaviour,
-    covers: r.covers,
-    agreed: false
-  }))
-
-/** Converts an AnalystOutput into the Questions stored on the brief. */
-const toQuestions = (output: AnalystOutput, now: Date): ReadonlyArray<Question> =>
-  output.openQuestions.map((q): Question => ({
-    id: q.id,
-    text: q.text,
-    why: q.why,
-    askedAt: now.toISOString()
-  }))
 
 /**
  * The verb for `krudo brief`.
