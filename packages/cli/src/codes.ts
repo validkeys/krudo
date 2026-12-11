@@ -512,7 +512,14 @@ Options:
   --json         Print JSON instead of text
   package        A package name, or a path relative to the current directory
 
-Exit codes: 0, or 1 when any codes could not be assigned.`,
+Exit codes: 0, or 1 when any codes could not be assigned.
+
+Example:
+  $ krudo codes examples/cart
+  assigned  CART-F.shopping-cart   (Shopping cart in krudo/cart.feature.ts)
+  assigned  CART-R.add-to-cart     (I can add a product in krudo/CART-R.add-to-cart.ts)
+
+Each package path is relative to the current directory.`,
   main: async (args, cwd) => {
     const parsed = parse(args)
     if (parsed.positionals.length > 1) throw new UsageError({ message: 'codes takes at most one package' })
