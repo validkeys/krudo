@@ -86,13 +86,15 @@ describe('claudeHooks m3-008', () => {
     expect(hooks).toHaveProperty('PreToolUse')
   })
 
-  it('PostToolUse has the Edit|Write matcher and the save command', () => {
+  it('PostToolUse has the Edit|Write matcher and runs lint then guard on save', () => {
     const hooks = claudeHooks()
     const groups = hooks['PostToolUse']!
     expect(groups.length).toBeGreaterThan(0)
     const group = groups[0]!
     expect(group.matcher).toMatch(/Edit|Write/)
-    expect(group.hooks[0]!.command).toContain('krudo guard --hook save')
+    // lint runs first (spec: save hook runs krudo lint and krudo guard)
+    expect(group.hooks[0]!.command).toContain('krudo lint')
+    expect(group.hooks[1]!.command).toContain('krudo guard --hook save')
   })
 
   it('PreToolUse has the Bash matcher and the commit command', () => {

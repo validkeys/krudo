@@ -19,7 +19,7 @@ interface HookGroup {
  * Returns the Claude Code hook groups that krudo manages, keyed by event name.
  *
  * Stop: runs krudo done.
- * PostToolUse: runs krudo guard --hook save after any Edit or Write tool.
+ * PostToolUse: runs krudo lint then krudo guard --hook save after any Edit or Write tool.
  * PreToolUse: runs krudo guard --hook commit before any Bash tool.
  *
  * The verdict and guard report go to stderr (1>&2) because that is what Claude
@@ -49,8 +49,12 @@ export const claudeHooks = (): Record<string, ReadonlyArray<HookGroup>> => ({
   PostToolUse: [
     {
       // Fires after any Edit or Write tool use. Reads the saved file from stdin.
+      // Spec requires both krudo lint and krudo guard to run on save.
       matcher: 'Edit|Write',
       hooks: [
+        {
+          command: 'npx --no-install krudo lint 1>&2 || exit 2'
+        },
         {
           command: 'npx --no-install krudo guard --hook save 1>&2 || exit 2'
         }
