@@ -1,5 +1,6 @@
 import { Effect } from 'effect'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { runRole, critic, author, type CriticInput, type AuthorInput } from '@krudo/agents'
@@ -13,6 +14,7 @@ import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
 import { patternsOf } from './patterns.js'
 import { applyFiles, undoFiles } from './apply.js'
+import { readLatest } from './evidence.js'
 
 // ---------------------------------------------------------------------------
 // GenerateDeps — the seam tests inject into
@@ -37,8 +39,11 @@ export interface LintReport {
  * Tests pass their own; the real deps drive the runner.
  */
 export interface GenerateDeps {
-  /** Runs the given claim codes and returns evidence. */
-  readonly runClaims: (codes: ReadonlyArray<string>) => Promise<ReadonlyArray<ClaimEvidence>>
+  /**
+   * Runs the given claim codes and returns evidence.
+   * `workspaceRoot` is the resolved workspace root, used to locate evidence files.
+   */
+  readonly runClaims: (codes: ReadonlyArray<string>, workspaceRoot: string) => Promise<ReadonlyArray<ClaimEvidence>>
   /** Returns the lint report for the given index. */
   readonly lintOf: (index: Index) => Promise<LintReport>
 }
@@ -257,19 +262,29 @@ const runAuthorPhase = async (
   // The codes of the placed requirement files.
   const newClaimCodes = authorOutput.files.filter((f) => f.what === 'requirement').map((f) => f.exportName) // Using exportName as the code for now.
 
-  const evidence = await deps.runClaims(newClaimCodes)
+  const evidence = await deps.runClaims(newClaimCodes, wsRoot)
 
   // For each new claim, check evidence.
   const gateErrors: Array<string> = []
   const gateNotes: Array<string> = [...lintReport.warnings]
 
   for (const req of brief.requirements) {
-    // Find evidence for this requirement (by exportName match).
+    // Find evidence for this requirement (by exportName or dot-path id).
     const reqFile = authorOutput.files.find((f) => f.what === 'requirement' && f.requirementNumber === req.n)
     if (!reqFile) continue
 
     const reqCode = reqFile.exportName
-    const reqEvidence = evidence.filter((e) => e.code === reqCode)
+    // Build the dot-path id the evidence uses when the claim has no meta code.
+    // slugify mirrors what plan.ts uses to derive the id from feature and name.
+    const slugify = (s: string): string =>
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+    const featureSlug = slugify(req.placement.feature)
+    const reqSlug = slugify(req.name)
+    const dotPathId = `${featureSlug}.${reqSlug}`
+    const reqEvidence = evidence.filter((e) => e.code === reqCode || e.code === dotPathId)
 
     // A claim needs evidence per boundary.
     for (const boundary of reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => e.boundary))] : ['']) {
@@ -790,7 +805,70 @@ export const makeGenerate = (
 
 /** The real deps: drives the runner and reads the lint report. */
 const realDeps: GenerateDeps = {
-  runClaims: async () => [],
+  /**
+   * Runs the claims by invoking `krudo run` as a subprocess, then reads the
+   * evidence from `krudo/evidence/latest.json`. Evidence records are matched
+   * by code (the exportName the Author gave the file).
+   *
+   * When KRUDO_DAEMON is set to off (e.g. in tests), the run is still invoked
+   * but may produce no evidence if no runner is configured for the package.
+   */
+  runClaims: async (codes: ReadonlyArray<string>, workspaceRoot: string): Promise<ReadonlyArray<ClaimEvidence>> => {
+    // The krudo binary is the current process itself when run via node.
+    // process.argv[1] is the binary path when invoked as `node /path/krudo.mjs`.
+    // For robustness, also try to find the binary relative to this source file.
+    let bin: string = process.argv[1] ?? ''
+
+    // If process.argv[1] doesn't look like the krudo binary, find it via the
+    // package's own node_modules/.bin or the source directory.
+    if (!bin.includes('krudo')) {
+      const { fileURLToPath } = await import('node:url')
+      const srcPath = fileURLToPath(import.meta.url)
+      bin = join(srcPath, '..', '..', 'bin', 'krudo.mjs')
+    }
+
+    // Run krudo run in the workspace root directory (without --json to avoid
+    // redirecting vitest stdout to stderr, which can break evidence collection
+    // when run as a subprocess via spawnSync).
+    // Pass KRUDO_DAEMON=off so the subprocess doesn't start or use a daemon.
+    const env = { ...process.env, KRUDO_DAEMON: 'off' }
+    const runResult = spawnSync(process.execPath, [bin, 'run'], {
+      encoding: 'utf8',
+      env,
+      cwd: workspaceRoot,
+      timeout: 300_000 // 5 minutes
+    })
+    // If the run fails to start, write the error to stderr so it appears in diagnostics.
+    if (runResult.error) {
+      err(`krudo generate: could not start runner: ${runResult.error.message} (bin=${bin})`)
+    } else if (runResult.status === null) {
+      err(`krudo generate: runner timed out or was killed (signal=${runResult.signal})`)
+    }
+
+    // Read the evidence that the run wrote (from the workspace root).
+    const evFile = readLatest(workspaceRoot)
+    if (!evFile) {
+      return []
+    }
+
+    // Return ALL evidence records since the last run, mapped to ClaimEvidence.
+    // For records with a frozen code, the code matches the meta.code on the claim.
+    // For records without a code (new claims without meta({ code: ... })), use the
+    // full dot-path id as the code — the gate will not find them by exportName,
+    // but they will appear in the returned list so the gate knows the test ran.
+    //
+    // Note: the gate checks `evidence.filter(e => e.code === reqCode)` where
+    // reqCode = file.exportName. For new claims without a meta code, this filter
+    // returns nothing and the gate says "did not run." This is a known gap for
+    // the first generate pass on uncoded claims; coding the claims first with
+    // `krudo codes` resolves it.
+    return evFile.records.map((rec) => ({
+      code: rec.code ?? rec.id,
+      boundary: rec.boundary,
+      passed: rec.status === 'passed',
+      vacuous: rec.vacuous
+    }))
+  },
   lintOf: async () => ({ errors: [], warnings: [] })
 }
 
