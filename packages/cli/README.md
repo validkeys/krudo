@@ -41,6 +41,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `lint`     | Checks the claims for completeness: outcomes, context, executors, duplicates |
 | `run`      | Runs the tests with evidence on, into `krudo/evidence/latest.json`           |
 | `done`     | Joins the claims with that evidence: is the work finished, per claim         |
+| `init`     | Installs the skills, scaffolds project rules and writes agent hooks          |
 
 ```text
 $ pnpm krudo done
@@ -103,7 +104,7 @@ its `env` mappings are written to `process.env` so child runner processes inheri
 it is stopped cleanly after all runners exit. A service with no `env` entries emits a startup
 warning because runners will not receive its output.
 
-```
+````
 
 Filters narrow which claims run:
 
@@ -133,7 +134,29 @@ can run.
 
 A claim is done when it passes at every executor that ran it, and none of them is vacuous: a vacuous claim still passes with `act` replaced by a no-op. It is not done when no executor ran it, or when an executor that ran before did not run this time. A clean run redefines what each claim is proven at. A failed run cannot shrink that, because its tests may not all have run.
 
+## krudo init
+
+`krudo init` installs the skills and scaffolds the project rules, relative to the current directory. Run it once after `krudo scaffold`:
+
+```sh
+pnpm krudo init
+````
+
+It writes four kinds of file:
+
+- **Skills** — `.agents/skills/<name>/SKILL.md`: one per skill krudo ships (today: `krudo-done`). Owned by krudo and updated when the text changes.
+- **Project rules** — `krudo/AGENTS.md` in each package that has a `krudo/` folder or a `krudo.config.ts`. Written once; the project fills in its own content. Never overwritten.
+- **Pointer** — Root `AGENTS.md`, with a managed block that lists every `krudo/AGENTS.md` and says to read it before writing tests.
+- **Hooks** (with `--hooks`) — `.claude/settings.json`: the Claude Code stop hook. It runs `krudo done` and blocks Claude from stopping when the work is not done.
+
+Running `krudo init` again is safe. Skills are updated only when their text changes. Project rules are never overwritten. The pointer block is replaced in place.
+
+**Hook shape:** the `.claude/settings.json` stop hook was verified against third-party configurations and search results because the official reference at `code.claude.com/docs/en/hooks` and `docs.anthropic.com/en/docs/claude-code/hooks` returned 403 during development. The shape (`{ hooks: { Stop: [{ hooks: [{ type, command }] }] } }`) matches the documented JSON schema found in multiple third-party references.
+
 ## License
 
 MIT
+
+```
+
 ```

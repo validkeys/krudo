@@ -106,6 +106,7 @@ pnpm krudo config ai:register anthropic # register an AI provider credential
 pnpm krudo lint examples/cart     # check the claims for completeness
 pnpm krudo run examples/cart     # run the example's tests
 pnpm krudo done examples/cart    # check which claims are satisfied
+pnpm krudo init                  # install skills, scaffold project rules, configure hooks
 ```
 
 Node 26 (see `.nvmrc`) and pnpm 9 are required.
