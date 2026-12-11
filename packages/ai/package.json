@@ -1,0 +1,32 @@
+{
+  "name": "@krudo/ai",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AI provider configuration and credential management for krudo.",
+  "license": "MIT",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@napi-rs/keyring": "^2.1.2"
+  },
+  "peerDependencies": {
+    "effect": ">=4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "effect": "4.2.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

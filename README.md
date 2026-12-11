@@ -44,7 +44,7 @@ Status: prototype. The API is being proven against a real example before anythin
 | [`packages/core`](packages/core/README.md)             | The hierarchy (`system`, `domain`, `feature`, `requirement`), `given`, `executor` and `plan`, which runners turn into tests. No runner; the filesystem is read only for context files |
 | [`packages/vitest`](packages/vitest/README.md)         | `register`: turns a feature's requirements into `it.effect` tests                                                                                                                     |
 | [`packages/playwright`](packages/playwright/README.md) | `register`: turns them into Playwright tests, with the browser fixtures as services                                                                                                   |
-| [`packages/cli`](packages/cli/README.md)               | `krudo claims`, `krudo codes`, `krudo scaffold`, `krudo lint`, `krudo run` and `krudo done`: the claims a workspace makes, and whether they hold                                      |
+| [`packages/cli`](packages/cli/README.md)               | `krudo claims`, `krudo codes`, `krudo scaffold`, `krudo config`, `krudo lint`, `krudo run` and `krudo done`: the claims a workspace makes, and whether they hold                      |
 | [`examples/cart`](examples/cart/README.md)             | A shopping cart with a database, cookie sessions, a UI, and three executors: in process, HTTP and browser                                                                             |
 
 ## Develop

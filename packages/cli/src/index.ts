@@ -1,13 +1,14 @@
 import { type Command, CliError, err, messageOf, out, splitAt, UsageError } from './command.js'
 import { claims } from './claims.js'
 import { codes } from './codes.js'
+import { config } from './config.js'
 import { done } from './done.js'
 import { lint } from './lint.js'
 import { run } from './run.js'
 import { scaffold } from './scaffold.js'
 
 /** Every command, in the order the main help lists them. */
-export const commands: ReadonlyArray<Command> = [claims, codes, scaffold, lint, run, done]
+export const commands: ReadonlyArray<Command> = [claims, codes, scaffold, config, lint, run, done]
 
 const mainHelp = `krudo: the claims a codebase makes, and whether they hold
 
