@@ -33,7 +33,10 @@ export interface ResolveOptions {
 }
 
 // Dependencies, build output and test data are never where a claim lives.
-const skipped = new Set(['node_modules', '.git', 'dist', 'fixtures', '__fixtures__'])
+// Directories never entered when scanning for claim files. 'proposals', 'briefs'
+// and 'evidence' are krudo's own generated folders; scanning them as claim files
+// would pick up Author drafts and stale copies that are not live tests.
+const skipped = new Set(['node_modules', '.git', 'dist', 'fixtures', '__fixtures__', 'proposals', 'briefs', 'evidence'])
 const maxDepth = 5
 
 const toPosix = (path: string): string => path.split(sep).join('/')

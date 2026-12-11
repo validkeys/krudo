@@ -1,0 +1,95 @@
+{
+  "answers": [
+    {
+      "requirements": [
+        {
+          "name": "A shopper can remove an item from the cart",
+          "outcome": "The item is no longer in the cart",
+          "givens": ["a signed-in shopper", "an item in the cart"],
+          "placement": {
+            "feature": "Shopping cart",
+            "existing": false,
+            "reason": "This feature does not yet exist in the dictionary"
+          },
+          "behaviour": "new",
+          "covers": []
+        }
+      ],
+      "openQuestions": [
+        {
+          "id": "q1",
+          "text": "Should signed-out shoppers be able to remove items?",
+          "why": "The brief does not say whether removal requires sign-in"
+        }
+      ],
+      "overlapping": []
+    },
+    {
+      "requirements": [
+        {
+          "name": "A shopper can remove an item from the cart",
+          "outcome": "The item is no longer in the cart",
+          "givens": ["a signed-in shopper", "an item in the cart"],
+          "placement": {
+            "feature": "Shopping cart",
+            "existing": false,
+            "reason": "This feature does not yet exist in the dictionary"
+          },
+          "behaviour": "new",
+          "covers": []
+        }
+      ],
+      "openQuestions": [],
+      "overlapping": []
+    },
+    {
+      "missingClaims": [
+        {
+          "sentence": "A shopper cannot remove an item that is not in the cart",
+          "kind": "invalid-input",
+          "feature": "Shopping cart",
+          "why": "Removing a non-existent item should be handled gracefully"
+        }
+      ],
+      "unitTestsInDisguise": [],
+      "stubbedBoundaries": []
+    },
+    {
+      "files": [
+        {
+          "path": "krudo/CONV-F.shopping-cart.feature.ts",
+          "exportName": "ShoppingCart",
+          "what": "feature",
+          "source": "import { feature } from '@krudo/core'\nexport const ShoppingCart = feature('Shopping cart')\n"
+        },
+        {
+          "path": "krudo/CONV-R.remove-item.ts",
+          "exportName": "removeItem",
+          "what": "requirement",
+          "requirementNumber": 1,
+          "source": "import { requirement, executor } from '@krudo/core'\nimport { ShoppingCart } from './CONV-F.shopping-cart.feature.js'\nexport const removeItem = requirement('A shopper can remove an item from the cart', ShoppingCart).pipe(\n  executor(Domain, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) })\n)\n"
+        },
+        {
+          "path": "krudo/CONV-R.remove-nonexistent.ts",
+          "exportName": "removeNonexistent",
+          "what": "requirement",
+          "requirementNumber": 2,
+          "source": "import { requirement, executor } from '@krudo/core'\nimport { ShoppingCart } from './CONV-F.shopping-cart.feature.js'\nexport const removeNonexistent = requirement('A shopper cannot remove an item that is not in the cart', ShoppingCart).pipe(\n  executor(Domain, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) })\n)\n"
+        }
+      ],
+      "notes": []
+    },
+    {
+      "missingClaims": [
+        {
+          "sentence": "A shopper cannot remove the last item when the cart must keep at least one",
+          "kind": "rule-refused",
+          "feature": "Shopping cart",
+          "why": "A minimum-cart-size rule might apply"
+        }
+      ],
+      "unitTestsInDisguise": [],
+      "stubbedBoundaries": []
+    }
+  ]
+}
