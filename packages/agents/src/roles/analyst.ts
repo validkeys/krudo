@@ -1,0 +1,216 @@
+import { Schema } from 'effect'
+import type { Role } from '../role.js'
+import type { Dictionary } from '../dictionary.js'
+
+// ---------------------------------------------------------------------------
+// AnalystInput
+// ---------------------------------------------------------------------------
+
+/**
+ * What the Analyst is given.
+ *
+ * The Analyst reads the brief text, the dictionary of what the product already
+ * does, the existing given names, a digest of the codebase, and the rounds of
+ * conversation so far.
+ */
+export interface AnalystInput {
+  /** The dictionary: what the product does, feature by feature. */
+  readonly dictionary: Dictionary
+  /** The names of the givens the project already has. */
+  readonly existingGivens: ReadonlyArray<string>
+  /**
+   * A compact digest of the codebase: which .ts files exist under src/ and
+   * what each exports. Capped at six thousand characters.
+   */
+  readonly codeDigest: string
+  /** The rounds of conversation so far: each a question the analyst asked and the user's answer. */
+  readonly rounds: ReadonlyArray<{ readonly question: string; readonly answer: string }>
+}
+
+// ---------------------------------------------------------------------------
+// Output schemas
+// ---------------------------------------------------------------------------
+
+/**
+ * The placement of one requirement: where in the hierarchy it belongs.
+ */
+export const AnalystPlacement = Schema.Struct({
+  /** The feature name. */
+  feature: Schema.String,
+  /** Whether the feature already exists in the dictionary. */
+  existing: Schema.Boolean,
+  /** Why this placement was chosen. */
+  reason: Schema.NonEmptyString,
+  /** The parent system's name, when known. */
+  system: Schema.optional(Schema.String),
+  /** The parent domain's name, when known. */
+  domain: Schema.optional(Schema.String)
+})
+
+/**
+ * One requirement the Analyst proposes.
+ */
+export const AnalystRequirement = Schema.Struct({
+  /** Plain-text name. A sentence a business person would say. */
+  name: Schema.NonEmptyString,
+  /** The fulfilled or constrained outcome. */
+  outcome: Schema.NonEmptyString,
+  /** The names of the givens this requirement uses. */
+  givens: Schema.Array(Schema.String),
+  /** Where in the hierarchy this requirement belongs. */
+  placement: AnalystPlacement,
+  /**
+   * Whether the product already does this.
+   * `'existing'` = already in the product; `'new'` = not yet.
+   */
+  behaviour: Schema.Union([Schema.Literal('existing'), Schema.Literal('new')]),
+  /** The claim ids that already cover part of this requirement. */
+  covers: Schema.Array(Schema.String)
+})
+export type AnalystRequirement = typeof AnalystRequirement.Type
+
+/**
+ * One open question the Analyst raises when it cannot place or define a
+ * requirement without more information.
+ */
+export const AnalystQuestion = Schema.Struct({
+  /** Stable id within the output, e.g. `'q1'`. */
+  id: Schema.NonEmptyString,
+  /** The question text. */
+  text: Schema.NonEmptyString,
+  /** Why the Analyst raised this question. */
+  why: Schema.NonEmptyString
+})
+export type AnalystQuestion = typeof AnalystQuestion.Type
+
+/**
+ * The full output the Analyst returns.
+ */
+export const AnalystOutput = Schema.Struct({
+  /** The requirements the Analyst proposes. */
+  requirements: Schema.Array(AnalystRequirement),
+  /** Questions the Analyst cannot answer from the brief and the dictionary alone. */
+  openQuestions: Schema.Array(AnalystQuestion),
+  /**
+   * The claim ids (dot-path or code) in the dictionary that already cover part
+   * of this brief's scope.
+   */
+  overlapping: Schema.Array(Schema.String)
+})
+export type AnalystOutput = typeof AnalystOutput.Type
+
+// ---------------------------------------------------------------------------
+// analyst — the Role
+// ---------------------------------------------------------------------------
+
+/**
+ * The Analyst role.
+ *
+ * Given a brief, the dictionary, and the codebase digest, the Analyst proposes
+ * requirements, raises open questions, and identifies the claims that already
+ * overlap. It never writes to a file.
+ */
+export const analyst: Role<AnalystInput, AnalystOutput> = {
+  name: 'analyst',
+  kind: 'judgment',
+
+  instructions: `You are the Analyst for a software project.
+
+A brief has arrived. Your job is to turn it into requirements, open questions,
+and a placement — a proposal for the user to review round by round.
+
+Rules:
+- A claim is a sentence a business person would say (e.g., "A shopper can remove an item from the cart").
+- An unhappy path is its own claim.
+- State whether the product already does each thing (existing) or not yet (new).
+  Give the reason: what in the codebase or dictionary tells you so.
+- Name the claims in the dictionary that already cover part of this brief.
+- Ask what you cannot know from the brief and the dictionary alone.
+- When a requirement needs something the codebase does not have, say so as a question.
+- You change nothing. You propose; the user agrees.
+
+Respond with valid JSON matching the AnalystOutput schema:
+{
+  "requirements": [
+    {
+      "name": "<sentence>",
+      "outcome": "<fulfilled or constrained outcome>",
+      "givens": ["<given name>"],
+      "placement": {
+        "feature": "<feature name>",
+        "existing": true|false,
+        "reason": "<why>",
+        "system": "<system name or omit>",
+        "domain": "<domain name or omit>"
+      },
+      "behaviour": "existing"|"new",
+      "covers": ["<claim id or code>"]
+    }
+  ],
+  "openQuestions": [
+    { "id": "q1", "text": "<question>", "why": "<why you need to know>" }
+  ],
+  "overlapping": ["<claim id or code>"]
+}`,
+
+  schema: AnalystOutput,
+
+  gate: (output: AnalystOutput, input: AnalystInput): ReadonlyArray<string> => {
+    const reasons: Array<string> = []
+
+    // Collect all feature names in the dictionary.
+    const dictionaryFeatures = new Set(input.dictionary.features.map((f) => f.name))
+    // Collect all claim ids and codes from the dictionary.
+    const dictionaryClaims = new Set<string>()
+    for (const feature of input.dictionary.features) {
+      for (const claim of feature.claims) {
+        dictionaryClaims.add(claim.id)
+        if (claim.code) dictionaryClaims.add(claim.code)
+      }
+    }
+
+    // Check requirement names for duplicates.
+    const names = new Set<string>()
+    for (const req of output.requirements) {
+      // A requirement with an empty name is refused.
+      if (!req.name.trim()) {
+        reasons.push('A requirement has an empty name.')
+        continue
+      }
+
+      // Two requirements with the same name.
+      if (names.has(req.name)) {
+        reasons.push(`Two requirements share the name "${req.name}".`)
+      }
+      names.add(req.name)
+
+      // A placement said to exist and not in the dictionary.
+      if (req.placement.existing && !dictionaryFeatures.has(req.placement.feature)) {
+        reasons.push(
+          `Requirement "${req.name}" is placed in feature "${req.placement.feature}" which is said to exist but is not in the dictionary.`
+        )
+      }
+
+      // A new placement with no reason.
+      if (!req.placement.existing && !req.placement.reason.trim()) {
+        reasons.push(`Requirement "${req.name}" has a new placement but no reason.`)
+      }
+
+      // A covers list naming an unknown claim.
+      for (const cover of req.covers) {
+        if (!dictionaryClaims.has(cover)) {
+          reasons.push(`Requirement "${req.name}" covers "${cover}" which is not in the dictionary.`)
+        }
+      }
+    }
+
+    // A question with no text.
+    for (const q of output.openQuestions) {
+      if (!q.text.trim()) {
+        reasons.push(`Question "${q.id}" has no text.`)
+      }
+    }
+
+    return reasons
+  }
+}

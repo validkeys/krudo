@@ -1,0 +1,96 @@
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it } from '@effect/vitest'
+import { briefsDir, latest, list, open, proposalsDir, read, save, type Brief } from '../src/briefstore.js'
+
+/** Creates a fresh temporary package directory. */
+const tempPkg = (): string => {
+  const dir = join(tmpdir(), `krudo-bs-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+  mkdirSync(dir, { recursive: true })
+  // Write a minimal package.json so open() can read the name.
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg' }))
+  return dir
+}
+
+it('open gives an id that starts with b_ and the state requirements', () => {
+  const pkg = tempPkg()
+  const now = new Date('2026-01-01T00:00:00Z')
+  const brief = open(pkg, 'Let a shopper remove an item', now)
+  expect(brief.id).toMatch(/^b_[0-9a-f]{12}$/)
+  expect(brief.state).toBe('requirements')
+  expect(brief.text).toBe('Let a shopper remove an item')
+  expect(brief.openedAt).toBe('2026-01-01T00:00:00.000Z')
+  expect(brief.requirements).toEqual([])
+  expect(brief.overlapping).toEqual([])
+})
+
+it('save then read gives the same brief', () => {
+  const pkg = tempPkg()
+  const brief = open(pkg, 'A brief', new Date())
+  const path = save(pkg, brief)
+  const loaded = read(pkg, brief.id)
+  expect(loaded).toEqual(brief)
+  expect(path.endsWith(`${brief.id}.json`)).toBe(true)
+})
+
+it('the file is under krudo/briefs and named after the id', () => {
+  const pkg = tempPkg()
+  const brief = open(pkg, 'A brief', new Date())
+  save(pkg, brief)
+  const expected = join(briefsDir(pkg), `${brief.id}.json`)
+  expect(existsSync(expected)).toBe(true)
+})
+
+it('read of an unknown id is undefined', () => {
+  const pkg = tempPkg()
+  expect(read(pkg, 'b_000000000000')).toBeUndefined()
+})
+
+it('list is newest first and latest skips a closed brief', () => {
+  const pkg = tempPkg()
+  const b1 = open(pkg, 'First', new Date('2026-01-01T00:00:00Z'))
+  const b2 = open(pkg, 'Second', new Date('2026-01-02T00:00:00Z'))
+  const b3: Brief = {
+    ...open(pkg, 'Third (closed)', new Date('2026-01-03T00:00:00Z')),
+    state: 'closed'
+  }
+  save(pkg, b1)
+  save(pkg, b2)
+  save(pkg, b3)
+
+  const all = list(pkg)
+  expect(all.map((b) => b.id)).toEqual([b3.id, b2.id, b1.id])
+
+  const l = latest(pkg)
+  expect(l?.id).toBe(b2.id)
+})
+
+it('a file that is not JSON reads as undefined', () => {
+  const pkg = tempPkg()
+  mkdirSync(briefsDir(pkg), { recursive: true })
+  writeFileSync(join(briefsDir(pkg), 'b_bad.json'), 'not json')
+  expect(read(pkg, 'b_bad')).toBeUndefined()
+})
+
+it('save leaves no temporary file behind', () => {
+  const pkg = tempPkg()
+  const brief = open(pkg, 'A brief', new Date())
+  save(pkg, brief)
+  const dir = briefsDir(pkg)
+  const files = (() => {
+    try {
+      return require('node:fs').readdirSync(dir) as string[]
+    } catch {
+      return []
+    }
+  })()
+  const tmpFiles = files.filter((f: string) => f.endsWith('.tmp'))
+  expect(tmpFiles).toHaveLength(0)
+})
+
+it('proposalsDir gives a path under krudo/proposals', () => {
+  const pkg = tempPkg()
+  const dir = proposalsDir(pkg, 'b_abc123def456')
+  expect(dir).toBe(join(pkg, 'krudo', 'proposals', 'b_abc123def456'))
+})

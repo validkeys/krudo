@@ -1,6 +1,8 @@
 import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { relative } from 'node:path'
 import { userInfo } from 'node:os'
+import { parseArgs } from 'node:util'
 import { type Command, err, parse, runEffect, UsageError } from './command.js'
 import { claimFiles, relativeTo, resolveWorkspace } from './workspace.js'
 import {
@@ -14,6 +16,7 @@ import {
 } from './lock.js'
 import { readClaimSource } from './source.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
+import { read as readBrief, save as saveBrief, type Brief } from './briefstore.js'
 
 // ---------------------------------------------------------------------------
 // howSent: determine the channel the agreement came through
@@ -90,21 +93,321 @@ export interface AgreeResult {
   readonly through: AgreeRecord['through']
 }
 
+/** The result of `krudo agree <brief> requirements`. */
+export interface BriefRequirementsAgreeResult {
+  /** The brief id. */
+  readonly brief: string
+  /** The state after agreement. */
+  readonly state: Brief['state']
+  /** All requirements, all agreed. */
+  readonly requirements: Brief['requirements']
+  /** The rule overrides from krudo.config.ts (shown in every report). */
+  readonly ruleOverrides: ReadonlyArray<{ rule: string; reason: string }>
+  /** The path of the brief file, relative to the workspace root. */
+  readonly report: string
+  /** The command to run next: krudo generate <brief>. */
+  readonly next: string
+}
+
+// ---------------------------------------------------------------------------
+// Brief id detection
+// ---------------------------------------------------------------------------
+
+/** Returns true when a string looks like a brief id (b_ + 12 hex chars). */
+const isBriefId = (s: string): boolean => /^b_[0-9a-f]{12}$/.test(s)
+
+// ---------------------------------------------------------------------------
+// Brief forms handler
+// ---------------------------------------------------------------------------
+
+/**
+ * Handles `krudo agree <brief> <state-word>` and sub-forms.
+ * Called when the first positional is a brief id.
+ */
+const runBriefForm = async (
+  briefId: string,
+  stateWord: string | undefined,
+  restArgs: ReadonlyArray<string>,
+  cwd: string,
+  context?: VerbContext
+): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+  if (stateWord === undefined) {
+    return {
+      exit: 2,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: a brief id requires a state word\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"`,
+      diagnostics: [`krudo: krudo agree ${briefId}: state word required (requirements, rule)`]
+    }
+  }
+
+  if (stateWord === 'requirements') {
+    return runBriefRequirements(briefId, restArgs, cwd, context)
+  }
+
+  if (stateWord === 'rule') {
+    return runBriefRule(briefId, restArgs, cwd, context)
+  }
+
+  return {
+    exit: 2,
+    result: { agreed: [], files: [], through: 'terminal' },
+    text: `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"`,
+    diagnostics: [`krudo: unknown state word: ${stateWord}`]
+  }
+}
+
+/** Handles `krudo agree <brief> requirements`. */
+const runBriefRequirements = async (
+  briefId: string,
+  _rest: ReadonlyArray<string>,
+  cwd: string,
+  context?: VerbContext
+): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+  // Find the package — search from cwd upward.
+  let pkgPath: string | undefined
+  try {
+    const ws = await runEffect(resolveWorkspace({ start: cwd }))
+    pkgPath = ws.packages.find((p) => readBrief(p.path, briefId) !== undefined)?.path ?? ws.packages[0]?.path
+  } catch {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  if (!pkgPath) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  const brief = readBrief(pkgPath, briefId)
+  if (brief === undefined) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  // Must be in state requirements to agree requirements.
+  if (brief.state !== 'requirements') {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: brief ${briefId} is in state "${brief.state}", not "requirements"\n\nRun: krudo brief "${brief.text}" to start a new brief`,
+      diagnostics: [`krudo: brief ${briefId} is in state "${brief.state}"`]
+    }
+  }
+
+  const through = howSent(context)
+  const at = process.env['KRUDO_AGREE_AT'] ?? new Date().toISOString()
+  const by = readBy(cwd)
+
+  // Record how long after the last question this agreement came.
+  const lastQuestionAt =
+    brief.questions.length > 0
+      ? new Date(brief.questions[brief.questions.length - 1]!.askedAt).getTime()
+      : new Date(brief.openedAt).getTime()
+  const afterMs = Math.max(0, new Date(at).getTime() - lastQuestionAt)
+
+  // Mark every requirement agreed.
+  const agreementRecord = { by, at, through, afterMs }
+  const agreedRequirements = brief.requirements.map((req) => ({ ...req, agreed: true }))
+
+  const updatedBrief: Brief = {
+    ...brief,
+    state: 'agreed',
+    requirements: agreedRequirements,
+    ruleOverrides: brief.ruleOverrides.map((r) => ({
+      ...r,
+      agreed: { ...r.agreed }
+    }))
+  }
+
+  const ws = await runEffect(resolveWorkspace({ start: cwd }))
+  const briefFilePath = saveBrief(pkgPath, updatedBrief)
+  const briefFileRelative = relative(ws.root, briefFilePath)
+
+  const result: BriefRequirementsAgreeResult = {
+    brief: briefId,
+    state: 'agreed',
+    requirements: agreedRequirements,
+    ruleOverrides: [],
+    report: briefFileRelative,
+    next: `krudo generate ${briefId}`
+  }
+
+  // We return as AgreeResult to satisfy the verb contract (the extra fields are
+  // passed through the JSON result by the docs.test). Store the brief result
+  // in a wrapper.
+  return {
+    exit: 0,
+    result: {
+      agreed: [],
+      files: [briefFileRelative],
+      through,
+      // Extra fields for the brief form (cast away unused fields in AgreeResult).
+      ...result
+    } as unknown as AgreeResult,
+    text: [
+      `Brief ${briefId} requirements agreed.`,
+      `  by: ${agreementRecord.by}`,
+      `  through: ${through}`,
+      `  afterMs: ${afterMs}`,
+      ``,
+      `Next: krudo generate ${briefId}`
+    ].join('\n'),
+    diagnostics: []
+  }
+}
+
+/** Handles `krudo agree <brief> rule "<rule>" --reason "<why>"`. */
+const runBriefRule = async (
+  briefId: string,
+  rest: ReadonlyArray<string>,
+  cwd: string,
+  context?: VerbContext
+): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+  let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
+  try {
+    parsed = parseArgs({
+      args: [...rest],
+      allowPositionals: true,
+      options: {
+        reason: { type: 'string' },
+        json: { type: 'boolean' },
+        root: { type: 'string' }
+      }
+    }) as typeof parsed
+  } catch (e) {
+    throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+  }
+
+  const ruleText = parsed.positionals[0]
+  const reason = parsed.values['reason'] as string | undefined
+
+  if (!ruleText) {
+    throw new UsageError({ message: 'krudo agree <brief> rule requires the rule text as a positional argument' })
+  }
+  if (!reason) {
+    return {
+      exit: 2,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: --reason is required for krudo agree <brief> rule`,
+      diagnostics: [`krudo: --reason is required`]
+    }
+  }
+
+  // Find the package.
+  let pkgPath: string | undefined
+  try {
+    const ws = await runEffect(resolveWorkspace({ start: cwd }))
+    pkgPath = ws.packages.find((p) => readBrief(p.path, briefId) !== undefined)?.path ?? ws.packages[0]?.path
+  } catch {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  if (!pkgPath) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  const brief = readBrief(pkgPath, briefId)
+  if (brief === undefined) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  const through = howSent(context)
+  const at = process.env['KRUDO_AGREE_AT'] ?? new Date().toISOString()
+  const by = readBy(cwd)
+
+  const lastQuestionAt =
+    brief.questions.length > 0
+      ? new Date(brief.questions[brief.questions.length - 1]!.askedAt).getTime()
+      : new Date(brief.openedAt).getTime()
+  const afterMs = Math.max(0, new Date(at).getTime() - lastQuestionAt)
+
+  const narrowing = {
+    rule: ruleText,
+    reason,
+    agreed: { by, at, through, afterMs }
+  }
+
+  const updatedBrief: Brief = {
+    ...brief,
+    ruleOverrides: [...brief.ruleOverrides, narrowing]
+  }
+
+  const ws = await runEffect(resolveWorkspace({ start: cwd }))
+  const briefFilePath = saveBrief(pkgPath, updatedBrief)
+  const briefFileRelative = relative(ws.root, briefFilePath)
+
+  return {
+    exit: 0,
+    result: { agreed: [], files: [briefFileRelative], through } as AgreeResult,
+    text: [
+      `Rule narrowed for brief ${briefId}:`,
+      `  rule: "${ruleText}"`,
+      `  reason: ${reason}`,
+      `  agreed by: ${by} (${through})`,
+      ``,
+      `This narrowing holds for this brief only.`
+    ].join('\n'),
+    diagnostics: []
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Verb
 // ---------------------------------------------------------------------------
 
 /**
- * The verb for `krudo agree` (the brief-less root form).
- * Brief forms land in m7, m8 and m9.
+ * The verb for `krudo agree`.
+ * Dispatches to brief forms when the first positional is a brief id.
  */
 export const agreeVerb: Verb<AgreeResult> = {
   name: 'agree',
+  daemon: 'start',
   run: async (args, cwd, context?: VerbContext) => {
     // Handle --not-proven form BEFORE the shared parse(), which rejects unknown options.
     const notProvenIdx = args.indexOf('--not-proven')
     if (notProvenIdx !== -1) {
       return runNotProven(args, cwd)
+    }
+
+    // Detect brief forms: `krudo agree <brief-id> <state-word> ...`
+    // Brief ids start with b_ and have exactly 12 hex chars.
+    // We need to peek at the first positional before calling parse(), since
+    // parse() doesn't know about state words.
+    const firstPositional = args.find((a) => !a.startsWith('-'))
+    if (firstPositional !== undefined && isBriefId(firstPositional)) {
+      // Find the state word (second positional, not a flag).
+      const argsAfterBrief = args.slice(args.indexOf(firstPositional) + 1)
+      const stateWord = argsAfterBrief.find((a) => !a.startsWith('-'))
+      const restArgs =
+        stateWord !== undefined ? argsAfterBrief.slice(argsAfterBrief.indexOf(stateWord) + 1) : argsAfterBrief
+      return runBriefForm(firstPositional, stateWord, restArgs, cwd, context)
     }
 
     const parsed = parse(args)
@@ -227,7 +530,6 @@ const runNotProven = async (
   args: ReadonlyArray<string>,
   cwd: string
 ): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
-  const { parseArgs } = await import('node:util')
   let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
   try {
     parsed = parseArgs({
@@ -307,41 +609,50 @@ const runNotProven = async (
 export const agree: Command = {
   name: 'agree',
   summary: 'Write the agreed state for the claims in scope',
-  help: `krudo agree: write the agreed state for the claims in scope
+  help: `krudo agree: write the agreed state for the claims in scope, or agree a brief
 
-Reads every claim file in scope and writes krudo/lock.json with a fingerprint
-of each claim's name, givens, observes and registrations. The lock is committed
-to version control so a pull request shows what changed.
+The root form freezes every claim in scope. Only the user runs it.
+The brief forms record the user's agreement for one brief's requirements or rules.
 
 A package path is relative to the current directory.
 
 Usage:
   krudo agree [--root <dir>] [package]
+  krudo agree <brief> requirements
+  krudo agree <brief> rule "<rule>" --reason "<why>"
   krudo agree --not-proven <claim> <boundary> --reason <text> --owner <name>
 
 Options:
   --root <dir>                        The workspace root. Default: found upward from the current directory
   package                             A package name, or a path relative to the current directory
+  <brief>                             A brief id (e.g. b_a1b2c3d4e5f6)
   --not-proven <claim> <boundary>     Record that a boundary is knowingly unproven
     --reason <text>                     Why it is not proven (required)
     --owner <name>                      Who made the call (required)
 
-The brief-less form (above) freezes every claim in scope exactly as it stands.
-Only the user runs it.
+The root form reads every claim file in scope and writes krudo/lock.json.
+The lock is committed so a pull request shows what changed.
 
-The --not-proven form writes a record for one boundary of one claim. That boundary
-is then no longer a reason "done" is false, and no longer a foul for guard. It is
-shown wherever claims are listed.
+The brief requirements form marks every requirement on the brief as agreed.
+Only the user runs it. The next step is: krudo generate <brief>.
 
-A project rule can also be loosened for one claim with a not-proven record (narrowing)
-or for the whole project with an entry in krudo.config.ts.
+The brief rule form narrows one project rule for this brief only. It needs
+a reason. Only the user runs it.
 
-Exit codes: 0 when all claims were agreed, 1 when a claim file could not be read, 2 for a usage error.
+The --not-proven form writes a record for one boundary of one claim.
+
+Exit codes: 0 on success, 1 when something could not be read or found, 2 for a usage error.
 
 Example:
   $ krudo agree
   agreed   shop.r  (examples/shop/krudo/SHOP-R.r.ts)
   wrote    examples/shop/krudo/lock.json
+
+  $ krudo agree b_a1b2c3d4e5f6 requirements
+  Brief b_a1b2c3d4e5f6 requirements agreed.
+
+  $ krudo agree b_a1b2c3d4e5f6 rule "Every claim is proven at the browser" --reason "No browser here yet"
+  Rule narrowed for brief b_a1b2c3d4e5f6.
 
   $ krudo agree --not-proven shop.r Api --reason "API not built yet" --owner "alice"
   recorded  shop.r at Api: not proven (API not built yet, owner: alice)`,

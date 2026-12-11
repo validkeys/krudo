@@ -1,0 +1,325 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+// ---------------------------------------------------------------------------
+// Brief state
+// ---------------------------------------------------------------------------
+
+/**
+ * The lifecycle of a brief.
+ *
+ * - `requirements`: the Analyst has proposed, the user has not yet agreed.
+ * - `agreed`: the user agreed the requirements list.
+ * - `gap-check`: the Critic is running a gap check (m8).
+ * - `generating`: the Author is writing claims (m8).
+ * - `proposed`: the Author has proposed claims, the user has not yet agreed tests (m8).
+ * - `frozen`: the user agreed the tests (m8).
+ * - `closed`: a passing `krudo done` has closed the brief (m9).
+ */
+export type BriefState = 'requirements' | 'agreed' | 'gap-check' | 'generating' | 'proposed' | 'frozen' | 'closed'
+
+// ---------------------------------------------------------------------------
+// Requirement
+// ---------------------------------------------------------------------------
+
+/**
+ * The placement of a requirement: where in the hierarchy it belongs and why.
+ */
+export interface Placement {
+  /** The system this requirement belongs to, if any. */
+  readonly system?: string | undefined
+  /** The domain this requirement belongs to, if any. */
+  readonly domain?: string | undefined
+  /** The feature this requirement belongs to. */
+  readonly feature: string
+  /**
+   * Whether the feature already exists in the dictionary.
+   * `true` = the feature is there; `false` = it must be created.
+   */
+  readonly existing: boolean
+  /** Why this placement was chosen. */
+  readonly reason: string
+}
+
+/**
+ * One requirement that the Analyst proposed.
+ *
+ * The gate of `krudo generate` depends on `behaviour` (m8-008): a new test
+ * must fail first; a test of behaviour that already exists must pass.
+ */
+export interface Requirement {
+  /** Sequence number within the brief, 1-based. */
+  readonly n: number
+  /** Plain-text name of the requirement. A sentence a business person would say. */
+  readonly name: string
+  /** The fulfilled or constrained outcome. */
+  readonly outcome: string
+  /** The names of the givens this requirement uses. */
+  readonly givens: ReadonlyArray<string>
+  /** Where in the hierarchy this requirement belongs. */
+  readonly placement: Placement
+  /**
+   * Whether the product already does this.
+   * `'existing'` = already in the product; `'new'` = not yet.
+   */
+  readonly behaviour: 'existing' | 'new'
+  /** The claim ids (dot-path or code) that already cover part of this requirement. */
+  readonly covers: ReadonlyArray<string>
+  /** Whether the user agreed this requirement. */
+  readonly agreed: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Round — a question-and-answer exchange
+// ---------------------------------------------------------------------------
+
+/** One open question the Analyst raised. */
+export interface Question {
+  /** Stable id within the brief, e.g. `'q1'`. */
+  readonly id: string
+  /** The question text. */
+  readonly text: string
+  /** Why the Analyst raised this question. */
+  readonly why: string
+  /** ISO timestamp when the question was asked. */
+  readonly askedAt: string
+}
+
+/**
+ * One round of the brief conversation: either the Analyst asked, or the user
+ * answered.
+ */
+export interface Round {
+  /** ISO timestamp when the round was recorded. */
+  readonly at: string
+  /**
+   * Who contributed this round.
+   * `'user'` for the user's words; `'agent'` for the Analyst's question.
+   */
+  readonly by: 'user' | 'agent'
+  /**
+   * When the main agent relayed the user's words, the agent's name goes here.
+   * Absent when the user typed the command themselves.
+   */
+  readonly relayedBy?: string | undefined
+  /** The text of the round. */
+  readonly text: string
+  /**
+   * How many milliseconds after the last question this round was recorded.
+   * Zero for the opening round.
+   */
+  readonly afterMs: number
+}
+
+// ---------------------------------------------------------------------------
+// Brief
+// ---------------------------------------------------------------------------
+
+/** The agreed narrowing of one project rule for this brief. */
+export interface RuleNarrowing {
+  /** The rule text as it appears in krudo/AGENTS.md. */
+  readonly rule: string
+  /** Why this rule is narrowed for this brief only. */
+  readonly reason: string
+  /** Who agreed the narrowing and when. */
+  readonly agreed: {
+    readonly by: string
+    readonly at: string
+    readonly through: string
+    readonly afterMs: number
+  }
+}
+
+/**
+ * A brief: the unit of work. Opens with the user's text and comes to hold
+ * the agreed requirements, their placement, the frozen claims and every
+ * change since (section 3 of the spec).
+ *
+ * Lives in `krudo/briefs/` in the package, ignored by git (user decision u5),
+ * because `krudo run` deletes `.krudo/` at the start of every run.
+ */
+export interface Brief {
+  /** Unique id of the form `b_<twelve hex chars>`. */
+  readonly id: string
+  /** The package name this brief belongs to. */
+  readonly package: string
+  /** ISO timestamp when the brief was opened. */
+  readonly openedAt: string
+  /** Current lifecycle state. */
+  readonly state: BriefState
+  /** The original text the user sent. */
+  readonly text: string
+  /** Every round of the conversation, in order. */
+  readonly rounds: ReadonlyArray<Round>
+  /** The open questions the Analyst raised. Updated on each answer. */
+  readonly questions: ReadonlyArray<Question>
+  /** The requirements the Analyst proposed. Updated on each answer. */
+  readonly requirements: ReadonlyArray<Requirement>
+  /**
+   * The claim ids that already overlap with this brief's scope.
+   * Set by the first Analyst run.
+   */
+  readonly overlapping: ReadonlyArray<string>
+  /**
+   * Proposals from the Author (m8), one per claim the Author wrote.
+   * Empty until m8.
+   */
+  readonly proposals: ReadonlyArray<unknown>
+  /**
+   * Change requests from the Healer (m9).
+   * Empty until m9.
+   */
+  readonly changeRequests: ReadonlyArray<unknown>
+  /**
+   * The claim files the Author wrote (m8).
+   * Empty until m8.
+   */
+  readonly applied: ReadonlyArray<string>
+  /** Project rules narrowed for this brief only, by the user. */
+  readonly ruleOverrides: ReadonlyArray<RuleNarrowing>
+}
+
+// ---------------------------------------------------------------------------
+// Paths
+// ---------------------------------------------------------------------------
+
+/** Absolute path of the `krudo/briefs/` directory for a package. */
+export const briefsDir = (pkgPath: string): string => join(pkgPath, 'krudo', 'briefs')
+
+/** Absolute path of the proposals directory for one brief. */
+export const proposalsDir = (pkgPath: string, id: string): string => join(pkgPath, 'krudo', 'proposals', id)
+
+// ---------------------------------------------------------------------------
+// ID generation
+// ---------------------------------------------------------------------------
+
+/** Generates an id of the form `b_<twelve lowercase hex characters>`. */
+const generateId = (): string => {
+  const bytes = new Uint8Array(6)
+  crypto.getRandomValues(bytes)
+  return 'b_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+// ---------------------------------------------------------------------------
+// open
+// ---------------------------------------------------------------------------
+
+/**
+ * Opens a new brief for a package.
+ *
+ * Creates the `krudo/briefs/` directory when absent. The brief starts in the
+ * `requirements` state. The id is `b_` followed by twelve hex characters.
+ */
+export const open = (pkgPath: string, text: string, now: Date): Brief => {
+  const dir = briefsDir(pkgPath)
+  mkdirSync(dir, { recursive: true })
+
+  // Read the package name from package.json if available.
+  let packageName: string
+  try {
+    const pkg = JSON.parse(readFileSync(join(pkgPath, 'package.json'), 'utf8')) as { name?: string }
+    packageName = pkg.name ?? pkgPath
+  } catch {
+    packageName = pkgPath
+  }
+
+  return {
+    id: generateId(),
+    package: packageName,
+    openedAt: now.toISOString(),
+    state: 'requirements',
+    text,
+    rounds: [],
+    questions: [],
+    requirements: [],
+    overlapping: [],
+    proposals: [],
+    changeRequests: [],
+    applied: [],
+    ruleOverrides: []
+  }
+}
+
+// ---------------------------------------------------------------------------
+// read
+// ---------------------------------------------------------------------------
+
+/**
+ * Reads a brief by id from a package's `krudo/briefs/` directory.
+ * Returns `undefined` when the file is absent or cannot be parsed as JSON.
+ */
+export const read = (pkgPath: string, id: string): Brief | undefined => {
+  const file = join(briefsDir(pkgPath), `${id}.json`)
+  if (!existsSync(file)) return undefined
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Brief
+    if (typeof parsed !== 'object' || parsed === null) return undefined
+    if (typeof parsed.id !== 'string') return undefined
+    return parsed
+  } catch {
+    // A file that is not valid JSON counts as none.
+    return undefined
+  }
+}
+
+// ---------------------------------------------------------------------------
+// save
+// ---------------------------------------------------------------------------
+
+/**
+ * Saves a brief to `krudo/briefs/<id>.json`, atomically (write to a temporary
+ * file, then rename). Returns the absolute path of the brief file.
+ *
+ * The directory is created when absent.
+ */
+export const save = (pkgPath: string, brief: Brief): string => {
+  const dir = briefsDir(pkgPath)
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, `${brief.id}.json`)
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(tmp, JSON.stringify(brief, null, 2) + '\n', 'utf8')
+  renameSync(tmp, file)
+  return file
+}
+
+// ---------------------------------------------------------------------------
+// list
+// ---------------------------------------------------------------------------
+
+/**
+ * Lists all briefs in `krudo/briefs/`, newest first.
+ * Unreadable files are silently skipped.
+ */
+export const list = (pkgPath: string): ReadonlyArray<Brief> => {
+  const dir = briefsDir(pkgPath)
+  if (!existsSync(dir)) return []
+  const names = (() => {
+    try {
+      return readdirSync(dir)
+    } catch {
+      return []
+    }
+  })()
+
+  const briefs: Array<Brief> = []
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue
+    const id = name.slice(0, -'.json'.length)
+    const brief = read(pkgPath, id)
+    if (brief !== undefined) briefs.push(brief)
+  }
+
+  // Sort newest first by openedAt.
+  briefs.sort((a, b) => (a.openedAt < b.openedAt ? 1 : a.openedAt > b.openedAt ? -1 : 0))
+  return briefs
+}
+
+// ---------------------------------------------------------------------------
+// latest
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns the most recently opened brief that is not `closed`, or `undefined`
+ * when all briefs are closed or there are none.
+ */
+export const latest = (pkgPath: string): Brief | undefined => list(pkgPath).find((b) => b.state !== 'closed')

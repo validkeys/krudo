@@ -11,6 +11,8 @@ test-results/
 playwright-report/
 .playwright-mcp/
 krudo/evidence/
+**/krudo/briefs/
+**/krudo/proposals/
 .krudo/
 
 # Agent-generated notes

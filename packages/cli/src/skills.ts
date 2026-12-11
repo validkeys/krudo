@@ -40,7 +40,7 @@ ${body}`.trimEnd() + '\n'
  * All skills this krudo ships.
  *
  * A skill names only commands that are registered. Skills that name later
- * commands (krudo-brief, krudo-goalposts, krudo-build) arrive in their own
+ * commands (krudo-goalposts, krudo-build) arrive in their own
  * milestones, once those commands exist.
  */
 export const skills: ReadonlyArray<Skill> = [
@@ -57,6 +57,32 @@ export const skills: ReadonlyArray<Skill> = [
 3. When it does not pass, read the reasons it prints.
 4. Fix the code — never a claim.
 5. Ask again.`
+    )
+  },
+  {
+    name: 'krudo-brief',
+    description:
+      'Use when the user brings a piece of work to build. Opens a brief and runs the Analyst, then relays questions and answers until the user agrees the requirements.',
+    text: skill(
+      'krudo-brief',
+      'Use when the user brings a piece of work to build. Opens a brief and runs the Analyst, then relays questions and answers until the user agrees the requirements.',
+      `## When a piece of work arrives
+
+The user typed a brief. Hand it to krudo, relay what comes back, and stop where only the user can go on.
+
+**Only the user agrees.** Never run \`krudo agree\` yourself.
+
+### Steps
+
+1. Send the whole brief to krudo with \`krudo brief "<text>"\` (or \`--file=<path>\`).
+2. Read the requirements and open questions krudo prints.
+3. Put every question to the user **as written**. Do not rephrase or answer for them.
+4. Return the user's words **as written** with \`krudo answer <brief> "<their words>"\`.
+5. Repeat steps 2-4 until there are no more open questions.
+6. Tell the user the requirements list and ask them to agree it. Only the user runs:
+   \`\`\`
+   krudo agree <brief> requirements
+   \`\`\``
     )
   }
 ]

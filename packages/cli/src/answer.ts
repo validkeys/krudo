@@ -1,0 +1,391 @@
+import { readFileSync } from 'node:fs'
+import { relative } from 'node:path'
+import { parseArgs } from 'node:util'
+import { Effect } from 'effect'
+import { runRole, type AnalystOutput } from '@krudo/agents'
+import { analyst } from '@krudo/agents'
+import { type Command, err, UsageError } from './command.js'
+import { emit, type Verb, type VerbResult } from './verb.js'
+import { resolveWorkspace } from './workspace.js'
+import { index as indexWorkspace, type Index } from './claims.js'
+import {
+  read as readBrief,
+  save as saveBrief,
+  type Brief,
+  type Requirement,
+  type Question,
+  type Round
+} from './briefstore.js'
+import { roleContext } from './rolecontext.js'
+import { modelPort } from './roleport.js'
+import type { BriefResult } from './brief.js'
+
+// ---------------------------------------------------------------------------
+// answerVerb
+// ---------------------------------------------------------------------------
+
+/** Converts an AnalystOutput into the Requirements stored on the brief. */
+const toRequirements = (output: AnalystOutput): ReadonlyArray<Requirement> =>
+  output.requirements.map((r, i): Requirement => ({
+    n: i + 1,
+    name: r.name,
+    outcome: r.outcome,
+    givens: r.givens,
+    placement: {
+      feature: r.placement.feature,
+      existing: r.placement.existing,
+      reason: r.placement.reason,
+      system: r.placement.system,
+      domain: r.placement.domain
+    },
+    behaviour: r.behaviour,
+    covers: r.covers,
+    agreed: false
+  }))
+
+/** Converts an AnalystOutput into the Questions stored on the brief. */
+const toQuestions = (output: AnalystOutput, now: Date): ReadonlyArray<Question> =>
+  output.openQuestions.map((q): Question => ({
+    id: q.id,
+    text: q.text,
+    why: q.why,
+    askedAt: now.toISOString()
+  }))
+
+/**
+ * The verb for `krudo answer`.
+ *
+ * Reads the brief, appends a user round, re-runs the Analyst with all rounds
+ * so far, and saves the updated requirements and questions.
+ *
+ * Not registered until m7-009; until then tests call `answerCmd.main` directly.
+ */
+export const answerVerb: Verb<BriefResult> = {
+  name: 'answer',
+  daemon: 'start',
+
+  run: async (args, cwd): Promise<VerbResult<BriefResult>> => {
+    const { values, positionals } = (() => {
+      try {
+        return parseArgs({
+          args: [...args],
+          allowPositionals: true,
+          options: {
+            root: { type: 'string' },
+            json: { type: 'boolean' },
+            help: { type: 'boolean', short: 'h' },
+            file: { type: 'string' }
+          }
+        })
+      } catch (e) {
+        throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+      }
+    })()
+
+    const briefId = positionals[0]
+    if (!briefId) {
+      throw new UsageError({ message: 'answer requires a brief id' })
+    }
+
+    // Read the answer text: positional, --file, or stdin.
+    let answerText: string
+    const fileArg = values['file'] as string | undefined
+    const textPositional = positionals[1]
+
+    if (fileArg !== undefined) {
+      try {
+        answerText = readFileSync(fileArg, 'utf8').trim()
+      } catch (e) {
+        const exit = 1 as const
+        const msg = `could not read ${fileArg}: ${e instanceof Error ? e.message : String(e)}`
+        return { exit, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+      }
+    } else if (textPositional === '-') {
+      answerText = await readStdin()
+    } else if (textPositional !== undefined) {
+      answerText = textPositional
+    } else {
+      throw new UsageError({
+        message: 'answer text is required: pass it as a second argument, --file=<path>, or - for stdin'
+      })
+    }
+
+    if (!answerText.trim()) {
+      throw new UsageError({ message: 'answer text must not be empty' })
+    }
+
+    // Resolve workspace.
+    const root = values['root'] as string | undefined
+    let workspace: Awaited<ReturnType<typeof resolveWorkspace.prototype.pipe>>
+    try {
+      workspace = await Effect.runPromise(resolveWorkspace({ start: cwd, root }))
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return { exit: 1, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+    }
+
+    if (workspace.packages.length > 1) {
+      return {
+        exit: 2,
+        result: emptyResult(),
+        text: `krudo: answer needs one package; run from inside a package or name one`,
+        diagnostics: [`krudo: answer needs one package; run from inside a package or name one`]
+      }
+    }
+
+    const pkg = workspace.packages[0]
+    if (pkg === undefined) {
+      return {
+        exit: 1,
+        result: emptyResult(),
+        text: `krudo: no package found`,
+        diagnostics: [`krudo: no package found`]
+      }
+    }
+
+    // Read the brief.
+    const brief = readBrief(pkg.path, briefId)
+    if (brief === undefined) {
+      return {
+        exit: 1,
+        result: emptyResult(),
+        text: `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`,
+        diagnostics: [`krudo: no brief ${briefId} here`]
+      }
+    }
+
+    // A brief in state `proposed` means the user is declining tests (m8).
+    if (brief.state === 'proposed') {
+      return {
+        exit: 1,
+        result: emptyResult(),
+        text: `krudo: brief ${briefId} is in the state proposed — use krudo agree <brief> to accept or decline the generated tests (m8)`,
+        diagnostics: [`krudo: brief ${briefId} is in state proposed`]
+      }
+    }
+
+    // Record the time the last question was asked.
+    const lastQuestionAt =
+      brief.questions.length > 0
+        ? new Date(brief.questions[brief.questions.length - 1]!.askedAt).getTime()
+        : new Date(brief.openedAt).getTime()
+    const now = new Date()
+    const afterMs = Math.max(0, now.getTime() - lastQuestionAt)
+
+    // Append a user round.
+    const userRound: Round = {
+      at: now.toISOString(),
+      by: 'user',
+      text: answerText,
+      afterMs
+    }
+    const updatedRounds = [...brief.rounds, userRound]
+
+    // Map rounds back to Q&A pairs for the Analyst.
+    const qaRounds: Array<{ question: string; answer: string }> = []
+    for (let i = 0; i < updatedRounds.length - 1; i++) {
+      const round = updatedRounds[i]!
+      const next = updatedRounds[i + 1]
+      if (round.by === 'agent' && next?.by === 'user') {
+        qaRounds.push({ question: round.text, answer: next.text })
+      }
+    }
+
+    // Build the claims index.
+    let idx: Index
+    try {
+      idx = await Effect.runPromise(Effect.mapError(indexWorkspace(workspace), (e) => new Error(e.message)))
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return { exit: 1, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+    }
+
+    // Build the role context.
+    const briefWithRounds: Brief = { ...brief, rounds: updatedRounds }
+    let ctxResult: Awaited<ReturnType<typeof roleContext>>
+    try {
+      ctxResult = await roleContext({ index: idx, pkgPath: pkg.path, brief: briefWithRounds, tags: [] }, analyst)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return { exit: 1, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+    }
+
+    // Re-run the Analyst with all rounds.
+    const proposal = await Effect.runPromise(
+      runRole(
+        analyst,
+        {
+          dictionary: { package: pkg.name, features: [] },
+          existingGivens: [],
+          codeDigest: '',
+          rounds: qaRounds
+        },
+        ctxResult.context,
+        modelPort
+      )
+    )
+
+    if (proposal.status === 'refused') {
+      const reasons = proposal.reasons
+      const reasonText = reasons.map((r) => `  - ${r}`).join('\n')
+      return {
+        exit: 1,
+        result: emptyResult(),
+        text: `krudo: the Analyst refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${reasonText}`,
+        diagnostics: reasons.map((r) => `krudo: ${r}`)
+      }
+    }
+
+    const output = proposal.output!
+    const requirements = toRequirements(output)
+    const questions = toQuestions(output, now)
+
+    // Append the agent's round with the new questions.
+    const agentRoundText = questions.length > 0 ? questions.map((q) => q.text).join('\n') : ''
+    const allRounds = agentRoundText
+      ? [...updatedRounds, { at: now.toISOString(), by: 'agent' as const, text: agentRoundText, afterMs: 0 }]
+      : updatedRounds
+
+    // Save the updated brief.
+    const updatedBrief: Brief = {
+      ...briefWithRounds,
+      rounds: allRounds,
+      requirements,
+      questions
+    }
+
+    const reportPath = saveBrief(pkg.path, updatedBrief)
+    const reportRelative = relative(workspace.root, reportPath)
+
+    const result: BriefResult = {
+      brief: updatedBrief.id,
+      state: updatedBrief.state,
+      requirements,
+      openQuestions: questions,
+      overlapping: output.overlapping,
+      ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
+      report: reportRelative
+    }
+
+    const textLines: Array<string> = [`Brief ${updatedBrief.id} updated.`, '']
+    if (requirements.length > 0) {
+      textLines.push('Requirements:')
+      for (const req of requirements) {
+        textLines.push(`  ${req.n}. ${req.name}`)
+      }
+      textLines.push('')
+    }
+    if (questions.length > 0) {
+      textLines.push('Open questions:')
+      for (const q of questions) {
+        textLines.push(`  ${q.id}: ${q.text}`)
+      }
+      textLines.push('')
+    }
+    textLines.push(`Report: ${reportRelative}`)
+    textLines.push('')
+    textLines.push(`Next steps:`)
+    textLines.push(`  krudo answer ${updatedBrief.id} "<your words>"`)
+    textLines.push(`  krudo agree ${updatedBrief.id} requirements`)
+
+    return {
+      exit: 0,
+      result,
+      text: textLines.join('\n'),
+      diagnostics: []
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const emptyResult = (): BriefResult => ({
+  brief: '',
+  state: 'requirements',
+  requirements: [],
+  openQuestions: [],
+  overlapping: [],
+  ruleOverrides: [],
+  report: ''
+})
+
+/** Reads all of stdin as UTF-8. */
+const readStdin = (): Promise<string> =>
+  new Promise((resolve) => {
+    let data = ''
+    process.stdin.setEncoding('utf8')
+    process.stdin.on('data', (chunk) => {
+      data += chunk
+    })
+    process.stdin.on('end', () => resolve(data.trim()))
+  })
+
+// ---------------------------------------------------------------------------
+// Command
+// ---------------------------------------------------------------------------
+
+/** `krudo answer`: add a user round to a brief and re-run the Analyst. */
+export const answerCmd: Command = {
+  name: 'answer',
+  summary: "Answer the Analyst's questions and get updated requirements",
+
+  help: `krudo answer: add your answer to a brief and re-run the Analyst
+
+The Analyst asks what it cannot determine from the brief alone. You answer
+round by round. The main agent relays the words as written; it never answers
+for you.
+
+A brief in the state "proposed" means you are deciding about the generated
+tests (m8): use krudo agree to accept or krudo answer to revise.
+
+A package path is relative to the current directory.
+
+Usage:
+  krudo answer <brief> "<text>"
+  krudo answer <brief> --file=<path>
+  krudo answer <brief> -
+
+Options:
+  <brief>            The brief id (e.g. b_a1b2c3d4e5f6)
+  "<text>"           Your answer, as a positional argument
+  --file=<path>      Read the answer from a file
+  -                  Read the answer from stdin
+  --root <dir>       The workspace root. Default: found upward from the current directory
+  --json             Print JSON instead of text
+  -h, --help         Show what this command does
+
+Exit codes:
+  0  The Analyst produced updated requirements
+  1  Brief not found, Analyst refused, or no model is configured
+  2  Usage error (brief id missing, answer missing)
+
+Example:
+  $ krudo answer b_a1b2c3d4e5f6 "No, only signed-in shoppers" --json
+  {
+    "brief": "b_a1b2c3d4e5f6",
+    "state": "requirements",
+    "requirements": [ ... ],
+    "openQuestions": [ ... ]
+  }`,
+
+  main: async (args, cwd) => {
+    const json = args.includes('--json')
+    if (args.includes('--help') || args.includes('-h')) {
+      process.stdout.write(answerCmd.help + '\n')
+      return 0
+    }
+    try {
+      const result = await answerVerb.run(args, cwd)
+      return emit(result, json)
+    } catch (e) {
+      if (e instanceof UsageError) {
+        err(`krudo: ${e.message}\n\n${answerCmd.help}`)
+        return 2
+      }
+      err(`krudo: ${e instanceof Error ? e.message : String(e)}`)
+      return 1
+    }
+  }
+}

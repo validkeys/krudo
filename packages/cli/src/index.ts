@@ -10,6 +10,8 @@ import { lint, lintVerb } from './lint.js'
 import { run } from './run.js'
 import { scaffold } from './scaffold.js'
 import { up } from './up.js'
+import { briefCmd, briefVerb } from './brief.js'
+import { answerCmd, answerVerb } from './answer.js'
 import { emit, type Verb } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
@@ -25,6 +27,8 @@ export const commands: ReadonlyArray<Command> = [
   init,
   guard,
   up,
+  briefCmd,
+  answerCmd,
   agree
 ]
 
@@ -39,6 +43,8 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [lintVerb.name]: lintVerb,
   [doneVerb.name]: doneVerb,
   [guardVerb.name]: guardVerb,
+  [briefVerb.name]: briefVerb,
+  [answerVerb.name]: answerVerb,
   [agreeVerb.name]: agreeVerb
 }
 

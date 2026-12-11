@@ -1,0 +1,216 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { briefCmd } from '../src/brief.js'
+import type { BriefResult } from '../src/brief.js'
+import { read as readBrief } from '../src/briefstore.js'
+
+// ---------------------------------------------------------------------------
+// Environment
+// ---------------------------------------------------------------------------
+
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  vi.restoreAllMocks()
+  delete process.env['KRUDO_MODEL_REPLAY']
+})
+
+beforeEach(() => {
+  process.env['KRUDO_DAEMON'] = 'off'
+  process.env['KRUDO_MEMORY_HOME'] = mkdtempSync(join(tmpdir(), 'krudo-mem-'))
+})
+
+const scratch = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'krudo-brief-'))
+  dirs.push(dir)
+  return dir
+}
+
+/** Creates a package with a package.json. */
+const makePackage = (name = '@test/pkg'): string => {
+  const dir = scratch()
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, type: 'module' }))
+  mkdirSync(join(dir, 'krudo'), { recursive: true })
+  return dir
+}
+
+// ---------------------------------------------------------------------------
+// Replay helpers
+// ---------------------------------------------------------------------------
+
+/** A well-formed AnalystOutput for the replay. */
+const goodAnalystOutput = {
+  requirements: [
+    {
+      name: 'A shopper can remove an item from the cart',
+      outcome: 'The item is no longer in the cart',
+      givens: ['a signed-in shopper', 'an item in the cart'],
+      placement: {
+        feature: 'Shopping cart',
+        existing: false,
+        reason: 'This feature does not yet exist'
+      },
+      behaviour: 'new',
+      covers: []
+    }
+  ],
+  openQuestions: [
+    { id: 'q1', text: 'Should signed-out shoppers be able to remove items?', why: 'The brief does not say' }
+  ],
+  overlapping: []
+}
+
+/** Writes a replay file and sets KRUDO_MODEL_REPLAY. Returns the replay file path. */
+const writeReplay = (dir: string, answers: Array<unknown>): string => {
+  const replayFile = join(dir, 'replay.json')
+  writeFileSync(replayFile, JSON.stringify({ answers }))
+  process.env['KRUDO_MODEL_REPLAY'] = replayFile
+  return replayFile
+}
+
+// ---------------------------------------------------------------------------
+// Capture helpers
+// ---------------------------------------------------------------------------
+
+let stdout = ''
+let stderr = ''
+
+const capture = (): void => {
+  stdout = ''
+  stderr = ''
+  vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+    stdout += String(text)
+    return true
+  })
+  vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+    stderr += String(text)
+    return true
+  })
+}
+
+const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+  capture()
+  return briefCmd.main([...args], cwd)
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+it('--json with a brief argument exits 0 and prints the id, state, one requirement, questions and report path', async () => {
+  const pkg = makePackage()
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput])
+
+  const exit = await run(['Let a shopper remove an item', '--json'], pkg)
+  expect(exit).toBe(0)
+
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.brief).toMatch(/^b_[0-9a-f]{12}$/)
+  expect(result.state).toBe('requirements')
+  expect(result.requirements).toHaveLength(1)
+  expect(result.requirements[0]?.name).toBe('A shopper can remove an item from the cart')
+  expect(result.requirements[0]?.placement.feature).toBe('Shopping cart')
+  expect(result.requirements[0]?.behaviour).toBe('new')
+  expect(result.openQuestions).toHaveLength(1)
+  expect(result.report).toMatch(/krudo\/briefs\/b_/)
+})
+
+it('the brief file exists and holds the text that was sent', async () => {
+  const pkg = makePackage()
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput])
+
+  const exit = await run(['Let a shopper remove an item', '--json'], pkg)
+  expect(exit).toBe(0)
+
+  const result = JSON.parse(stdout) as BriefResult
+  const brief = readBrief(pkg, result.brief)
+  expect(brief).toBeDefined()
+  expect(brief?.text).toBe('Let a shopper remove an item')
+})
+
+it('when the replay answer fails the gate and nothing follows, exit is 1 and reasons are in the result', async () => {
+  const pkg = makePackage()
+  const replay = scratch()
+  // A bad output: empty requirement name should trigger the gate.
+  const badOutput = {
+    requirements: [
+      {
+        name: '',
+        outcome: 'x',
+        givens: [],
+        placement: { feature: 'F', existing: false, reason: 'r' },
+        behaviour: 'new',
+        covers: []
+      }
+    ],
+    openQuestions: [],
+    overlapping: []
+  }
+  writeReplay(replay, [badOutput])
+
+  const exit = await run(['A brief text', '--json'], pkg)
+  // After 3 refused attempts, exit is 1.
+  expect(exit).toBe(1)
+})
+
+it('with no model set and no replay, exit is 1 and the result names krudo config ai:model', async () => {
+  const pkg = makePackage()
+  // No KRUDO_MODEL_REPLAY set, so it will try to load the model.
+  // With no model configured, it should return exit 1.
+  const exit = await run(['A brief text'], pkg)
+  expect(exit).toBe(1)
+  // The error should mention model, config, or provider.
+  expect(stderr + stdout).toMatch(/model|config|provider/)
+})
+
+it('the text form names krudo answer and krudo agree', async () => {
+  const pkg = makePackage()
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput])
+
+  const exit = await run(['A brief'], pkg)
+  expect(exit).toBe(0)
+  expect(stdout).toContain('krudo answer')
+  expect(stdout).toContain('krudo agree')
+})
+
+it('--file=<path> gives the same result as the positional', async () => {
+  const pkg = makePackage()
+  const replay = scratch()
+  const briefFile = join(replay, 'brief.txt')
+  writeFileSync(briefFile, 'Let a shopper remove an item')
+  writeReplay(replay, [goodAnalystOutput, goodAnalystOutput])
+
+  // First with positional.
+  const exit1 = await run(['Let a shopper remove an item', '--json'], pkg)
+  expect(exit1).toBe(0)
+  const result1 = JSON.parse(stdout) as BriefResult
+
+  // Second with --file.
+  const exit2 = await run([`--file=${briefFile}`, '--json'], pkg)
+  expect(exit2).toBe(0)
+  const result2 = JSON.parse(stdout) as BriefResult
+
+  // Both should have the same requirement count.
+  expect(result1.requirements.length).toBe(result2.requirements.length)
+})
+
+it('from the root of a workspace of two packages, exit is 2 and the message says to name a package', async () => {
+  const root = scratch()
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root', type: 'module' }))
+  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+  const pkg1 = join(root, 'packages', 'a')
+  const pkg2 = join(root, 'packages', 'b')
+  mkdirSync(pkg1, { recursive: true })
+  mkdirSync(pkg2, { recursive: true })
+  writeFileSync(join(pkg1, 'package.json'), JSON.stringify({ name: '@test/a' }))
+  writeFileSync(join(pkg2, 'package.json'), JSON.stringify({ name: '@test/b' }))
+
+  const exit = await run(['A brief text', '--json'], root)
+  expect(exit).toBe(2)
+  expect(stdout + stderr).toContain('package')
+})

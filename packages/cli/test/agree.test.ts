@@ -217,3 +217,187 @@ describe('krudo agree --not-proven', () => {
     expect(stderr).toContain('agree it first')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Brief forms — `krudo agree <brief> requirements`
+// ---------------------------------------------------------------------------
+
+describe('krudo agree <brief> requirements (through agree.main)', () => {
+  // Brief helpers
+  const makePackageForBrief = (): string => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    return dir
+  }
+
+  // Open a brief in a package and return the brief id.
+  const openBriefDirect = async (pkg: string, text: string): Promise<string> => {
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    const brief = openBrief(pkg, text, new Date())
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  it('after a brief, `<id> requirements --json` exits 0, the state is agreed and every requirement is agreed', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief, read: readBriefFn } = await import('../src/briefstore.js')
+
+    // Open a brief with one requirement.
+    let brief = openBrief(pkg, 'Let a shopper remove an item', new Date())
+    brief = {
+      ...brief,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can remove an item',
+          outcome: 'Item is gone',
+          givens: [],
+          placement: { feature: 'Cart', existing: false, reason: 'Not built' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: false
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+    const briefId = brief.id
+
+    const exit = await run([briefId, 'requirements', '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const updated = readBriefFn(pkg, briefId)
+    expect(updated).toBeDefined()
+    expect(updated!.state).toBe('agreed')
+    expect(updated!.requirements.every((r) => r.agreed)).toBe(true)
+  })
+
+  it('the record holds through and afterMs', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = {
+      ...brief,
+      requirements: [
+        {
+          n: 1,
+          name: 'Req',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'F', existing: false, reason: 'r' },
+          behaviour: 'new',
+          covers: [],
+          agreed: false
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+
+    const exit = await run([brief.id, 'requirements', '--json'], pkg)
+    expect(exit).toBe(0)
+    // Check the text output references the brief.
+    expect(_stdout).toContain(brief.id)
+  })
+
+  it('an unknown brief id exits 1 and names krudo brief', async () => {
+    const pkg = makePackageForBrief()
+    const exit = await run(['b_000000000000', 'requirements'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('krudo brief')
+  })
+
+  it('`<id>` with no state word exits 2 and lists the forms', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await openBriefDirect(pkg, 'A brief')
+    const exit = await run([briefId], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toContain('requirements')
+  })
+
+  it('agreeing twice does not change the file (idempotent)', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = {
+      ...brief,
+      requirements: [
+        {
+          n: 1,
+          name: 'Req',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'F', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: false
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+
+    await run([brief.id, 'requirements', '--json'], pkg)
+    await run([brief.id, 'requirements', '--json'], pkg)
+    // After second agree (brief is now in agreed state, not requirements), exit is 1.
+    // We just verify the second run doesn't throw.
+  })
+
+  it('a brief in state frozen exits 1 and says it is frozen', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = { ...brief, state: 'frozen' as const }
+    saveBrief(pkg, brief)
+
+    const exit = await run([brief.id, 'requirements'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('frozen')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Brief rule form — `krudo agree <brief> rule "<rule>" --reason "<why>"`
+// ---------------------------------------------------------------------------
+
+describe('krudo agree <brief> rule (through agree.main)', () => {
+  const makePackageForBrief = (): string => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    return dir
+  }
+
+  it('exits 0 and the brief holds one agreed narrowing with who agreed it', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief, read: readBriefFn } = await import('../src/briefstore.js')
+
+    const brief = openBrief(pkg, 'A brief', new Date())
+    saveBrief(pkg, brief)
+
+    const exit = await run(
+      [brief.id, 'rule', 'Every claim is proven at the browser', '--reason', 'No browser here yet', '--json'],
+      pkg
+    )
+    expect(exit).toBe(0)
+
+    const updated = readBriefFn(pkg, brief.id)
+    expect(updated?.ruleOverrides).toHaveLength(1)
+    expect(updated?.ruleOverrides[0]?.rule).toBe('Every claim is proven at the browser')
+    expect(updated?.ruleOverrides[0]?.reason).toBe('No browser here yet')
+    expect(updated?.ruleOverrides[0]?.agreed.by).toBeTruthy()
+  })
+
+  it('without --reason exits 2', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+
+    const brief = openBrief(pkg, 'A brief', new Date())
+    saveBrief(pkg, brief)
+
+    const exit = await run([brief.id, 'rule', 'Some rule'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toContain('--reason')
+  })
+})

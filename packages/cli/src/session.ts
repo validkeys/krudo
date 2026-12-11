@@ -6,6 +6,7 @@ import { runEffect } from './command.js'
 import { encode, decode, isRequest } from './daemon-protocol.js'
 import { verbs } from './index.js'
 import { UsageError } from './command.js'
+import { closeAllSessionMemories } from './roleport.js'
 
 // ---------------------------------------------------------------------------
 // Session options
@@ -258,7 +259,8 @@ export const runSession = (options: SessionOptions): Promise<void> => {
       if (buffer.trim() !== '') processLine(buffer)
       chain.then(() => {
         output.end()
-        resolve()
+        // Close all session memories before the session resolves.
+        closeAllSessionMemories().then(() => resolve(), resolve)
       }, resolve)
     })
   })

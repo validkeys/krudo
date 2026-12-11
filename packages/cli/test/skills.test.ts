@@ -27,9 +27,10 @@ describe('skill()', () => {
 })
 
 describe('skills', () => {
-  it('holds exactly one skill today, named krudo-done', () => {
-    expect(skills).toHaveLength(1)
+  it('holds exactly two skills: krudo-done and krudo-brief', () => {
+    expect(skills).toHaveLength(2)
     expect(skills[0]!.name).toBe('krudo-done')
+    expect(skills[1]!.name).toBe('krudo-brief')
   })
 
   it('every skill name is lower case with hyphens', () => {
@@ -56,5 +57,15 @@ describe('skills', () => {
         ).toBe(true)
       }
     }
+  })
+
+  it('the krudo-brief skill text says only the user agrees, and names krudo brief, krudo answer and krudo agree', () => {
+    const briefSkill = skills.find((s) => s.name === 'krudo-brief')!
+    expect(briefSkill).toBeDefined()
+    expect(briefSkill.text).toContain('krudo brief')
+    expect(briefSkill.text).toContain('krudo answer')
+    expect(briefSkill.text).toContain('krudo agree')
+    // Says only the user agrees.
+    expect(briefSkill.text).toMatch(/only the user/i)
   })
 })

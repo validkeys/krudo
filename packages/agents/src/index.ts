@@ -7,3 +7,5 @@ export type { RoleName, RoleKind, ModelRequest, ModelPort, Role, Proposal } from
 export { runRole } from './role.js'
 export type { RuleOverride, BriefRound, ContextLayers } from './context.js'
 export { buildContext } from './context.js'
+export type { AnalystInput, AnalystRequirement, AnalystQuestion, AnalystOutput } from './roles/analyst.js'
+export { analyst } from './roles/analyst.js'

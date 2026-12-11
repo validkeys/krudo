@@ -44,6 +44,8 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `init`     | Installs the skills, scaffolds project rules and writes agent hooks                              |
 | `guard`    | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                 |
 | `up`       | Runs the daemon in the foreground, or hosts a session for one project with `--session`           |
+| `brief`    | Opens a brief and runs the Analyst to propose requirements, questions and placements             |
+| `answer`   | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                     |
 | `agree`    | Writes the agreed state for the claims in scope; `--not-proven` for a known gap                  |
 
 ```text
@@ -254,6 +256,51 @@ The session starts and stops the memory tool with the first role that uses it, i
 The save hook reads the saved file path from the JSON Claude Code sends on stdin; if it is not a claim file it exits 0 silently. The commit hook reads the command from stdin and runs only when it includes `git commit`. Both redirect stdout to stderr, so the host shows the report to the model.
 
 **Shape note:** the hook shape was verified against third-party Claude Code configurations because the official reference (`code.claude.com/docs/en/hooks`) returned 403 during development.
+
+## How a piece of work goes
+
+A brief is what you bring to krudo when you have a piece of work to do. The harness sends the whole brief to krudo at once; krudo never prompts for it. Only the user agrees.
+
+**1. Open a brief.**
+
+```sh
+krudo brief "Let a shopper remove an item from the cart"
+# → Brief b_a1b2c3d4e5f6 opened.
+# → Requirements:
+# →   1. A shopper can remove an item from the cart
+# → Open questions:
+# →   q1: Should signed-out shoppers be able to remove items?
+# → Next steps:
+# →   krudo answer b_a1b2c3d4e5f6 "<your words>"
+# →   krudo agree b_a1b2c3d4e5f6 requirements
+```
+
+The brief is saved to `krudo/briefs/<id>.json` and never committed to git.
+
+**2. Answer round by round.**
+
+The builder relays each question to the user as written, and returns the user's words as written:
+
+```sh
+krudo answer b_a1b2c3d4e5f6 "No, only signed-in shoppers"
+# → Brief b_a1b2c3d4e5f6 updated.
+# → Requirements:
+# →   1. A signed-in shopper can remove an item from the cart
+```
+
+Repeat until there are no more open questions.
+
+**3. Agree the list (user only).**
+
+The user runs:
+
+```sh
+krudo agree b_a1b2c3d4e5f6 requirements
+# → Brief b_a1b2c3d4e5f6 requirements agreed.
+# → Next: krudo generate b_a1b2c3d4e5f6
+```
+
+The agreement records who agreed, how, and how long after the last question. The next step is `krudo generate` (m8), which writes the claims.
 
 ## License
 

@@ -111,6 +111,9 @@ pnpm krudo done examples/cart    # check which claims are satisfied
 pnpm krudo init                  # install skills, scaffold project rules, configure hooks
 pnpm krudo guard examples/cart   # check the agreed state and scan for cheating
 pnpm krudo up                    # run the daemon in the foreground
+pnpm krudo brief "Let a shopper remove an item" # open a brief and get requirements
+pnpm krudo answer <brief> "<your words>" # answer the Analyst's questions
+pnpm krudo agree <brief> requirements # agree the requirements list (user only)
 pnpm krudo agree examples/cart   # write the agreed state for the claims
 ```
 
