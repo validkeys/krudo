@@ -7,6 +7,7 @@ import { encode, decode, isRequest } from './daemon-protocol.js'
 import { verbs } from './index.js'
 import { UsageError } from './command.js'
 import { closeAllSessionMemories } from './roleport.js'
+import { inFlightRegistry } from './generate.js'
 
 // ---------------------------------------------------------------------------
 // Session options
@@ -257,7 +258,13 @@ export const runSession = (options: SessionOptions): Promise<void> => {
 
     input.on('end', () => {
       if (buffer.trim() !== '') processLine(buffer)
-      chain.then(() => {
+      chain.then(async () => {
+        // Wait for any in-flight generate work to finish before ending.
+        const inFlight = [...inFlightRegistry.values()]
+        if (inFlight.length > 0) {
+          log?.(`session: waiting for ${inFlight.length} in-flight generate work to finish`)
+          await Promise.allSettled(inFlight)
+        }
         output.end()
         // Close all session memories before the session resolves.
         closeAllSessionMemories().then(() => resolve(), resolve)

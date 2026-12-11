@@ -434,8 +434,22 @@ describe('krudo agree <brief> proposal <n> (through agree.main)', () => {
         }
       ],
       proposals: [
-        { n: 1, sentence: 'A shopper cannot add more than the stock allows', kind: 'limit-reached', feature: 'Shopping cart', why: 'Stock limit is a business rule', status: 'pending' },
-        { n: 2, sentence: 'A signed-out shopper sees an empty cart', kind: 'empty-state', feature: 'Shopping cart', why: 'Cart is empty when not signed in', status: 'pending' }
+        {
+          n: 1,
+          sentence: 'A shopper cannot add more than the stock allows',
+          kind: 'limit-reached',
+          feature: 'Shopping cart',
+          why: 'Stock limit is a business rule',
+          status: 'pending'
+        },
+        {
+          n: 2,
+          sentence: 'A signed-out shopper sees an empty cart',
+          kind: 'empty-state',
+          feature: 'Shopping cart',
+          why: 'Cart is empty when not signed in',
+          status: 'pending'
+        }
       ]
     }
     saveBrief(pkg, brief)
@@ -501,5 +515,83 @@ describe('krudo agree <brief> proposal <n> (through agree.main)', () => {
 
     const updated = readBriefFn(pkg, briefId)
     expect(updated!.state).toBe('gap-check')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Brief tests form — `krudo agree <brief> tests`
+// ---------------------------------------------------------------------------
+
+describe('krudo agree <brief> tests (through agree.main)', () => {
+  const makePackageForBrief = (): string => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    return dir
+  }
+
+  /** Creates a brief in proposed state with one placed claim file. */
+  const makeProposedBrief = async (pkg: string): Promise<string> => {
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    // Write a fake claim file so we can fingerprint it.
+    const claimFile = join(pkg, 'krudo', 'SHOP-R.add-item.ts')
+    writeFileSync(
+      claimFile,
+      `import { Effect } from 'effect'\nimport { executor, requirement } from '@krudo/core'\nclass F { static readonly _tag = 'F'; static readonly slug = 'f' }\nconst ft = F as unknown as import('@krudo/core').Feature<typeof F>\nclass App { static readonly key = 'App'; static readonly _tag = 'App' }\nconst at = App as unknown as import('@krudo/core').ServiceTag<typeof App, App>\nexport const addItem = requirement('A shopper can add an item', ft).pipe(\n  executor(at, {\n    act: Effect.gen(function* () { return yield* at }),\n    observe: (r) => Effect.gen(function* () { const { assert } = yield* at; yield* assert.deepEqual(r, true) })\n  })\n)\n`
+    )
+
+    let brief = openBrief(pkg, 'test brief', new Date())
+    brief = {
+      ...brief,
+      state: 'proposed' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item in cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ],
+      applied: ['krudo/SHOP-R.add-item.ts']
+    }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  it('after a generate that was accepted, `krudo agree <id> tests --json` exits 0, state is frozen, and each lock entry names the brief', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    const { readLock } = await import('../src/lock.js')
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    const exit = await run([briefId, 'tests', '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const updated = readBriefFn(pkg, briefId)
+    expect(updated!.state).toBe('frozen')
+
+    // Lock should have an entry
+    const lock = readLock(pkg)
+    expect(lock).toBeDefined()
+    // The lock entry should name the brief
+    const entries = Object.values(lock!.claims)
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries[0]!.agreed.brief).toBe(briefId)
+  })
+
+  it('in any other state it exits 1 with the state', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'test', new Date())
+    brief = { ...brief, state: 'agreed' as const }
+    saveBrief(pkg, brief)
+
+    const exit = await run([brief.id, 'tests'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('proposed')
   })
 })

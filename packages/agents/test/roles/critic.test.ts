@@ -158,8 +158,6 @@ it.effect('runRole with a scripted port proposes on the first answer', () =>
     expect(proposal.status).toBe('proposed')
     expect(proposal.reasons).toHaveLength(0)
     expect(proposal.output?.missingClaims).toHaveLength(1)
-    expect(proposal.output?.missingClaims[0]?.sentence).toBe(
-      'A shopper cannot add more items than the stock allows'
-    )
+    expect(proposal.output?.missingClaims[0]?.sentence).toBe('A shopper cannot add more items than the stock allows')
   })
 )

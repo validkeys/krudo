@@ -47,6 +47,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `brief`    | Opens a brief and runs the Analyst to propose requirements, questions and placements             |
 | `answer`   | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                     |
 | `agree`    | Writes the agreed state for the claims in scope; `--not-proven` for a known gap                  |
+| `generate` | Runs the gap check and writes the claims and their executors for a brief                         |
 
 ```text
 $ pnpm krudo done
@@ -300,7 +301,66 @@ krudo agree b_a1b2c3d4e5f6 requirements
 # → Next: krudo generate b_a1b2c3d4e5f6
 ```
 
-The agreement records who agreed, how, and how long after the last question. The next step is `krudo generate` (m8), which writes the claims.
+The agreement records who agreed, how, and how long after the last question. The next step is `krudo generate`, which writes the claims.
+
+## krudo generate
+
+The goalposts are the claims, written before the code. `krudo generate` takes a brief from agreed requirements to frozen tests.
+
+### One gap check first
+
+Before anything is written, the Critic reviews the agreed requirements and proposes the business situations not yet claimed. Each gap names a feature, a kind (empty-state, limit-reached, not-allowed, etc.) and why it matters. The command returns at once with the gaps. Nothing is written.
+
+The user agrees each gap they want with:
+
+```sh
+krudo agree b_a1b2c3d4e5f6 proposal 1
+krudo agree b_a1b2c3d4e5f6 proposal 2
+# ...
+```
+
+Gaps that are never agreed are passed over. `krudo generate b_a1b2c3d4e5f6` runs again when the user has settled all the gaps they care about.
+
+### Then the Author writes
+
+With no pending gaps, the Author reads the agreed requirements, the project's own executor handles, factories and example claims, and writes one claim file per requirement. Each claim has an executor for every boundary the project has. A new test must fail before the feature exists; a test of existing behaviour must pass.
+
+### The gate
+
+No test is shown to the user until the gate accepts it:
+
+1. **Parse** — every file parses cleanly.
+2. **Lint** — `krudo lint` finds no errors (warnings are kept as notes).
+3. **Run** — for new behaviour, the real run fails and the vacuity run passes; for existing behaviour, the real run passes. A boundary with no record is refused.
+
+A refusal leaves the workspace exactly as it was before `krudo generate` ran.
+
+### Approve or decline
+
+When the gate accepts the tests, they are proposed:
+
+```sh
+krudo agree b_a1b2c3d4e5f6 tests
+# → Brief b_a1b2c3d4e5f6: tests frozen.
+# → Next: krudo done
+```
+
+To decline and start over:
+
+```sh
+krudo answer b_a1b2c3d4e5f6 "The second claim is wrong"
+# → Brief b_a1b2c3d4e5f6: tests declined.
+```
+
+The decline takes back exactly what krudo placed and returns the brief to the agreed state.
+
+### Issue #3
+
+What issue #3 asked for — adding a domain, feature or requirement from the command line — lives here, as the step that places a declaration in the right file. The user agrees first. The code writes second.
+
+### Through the daemon
+
+`krudo generate` runs through the daemon. Inside a session it returns at once with the state `generating` and continues in the background. The next call brings the result.
 
 ## License
 

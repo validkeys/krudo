@@ -205,3 +205,113 @@ it('the new question from the second round is stored with an askedAt time', asyn
   expect(result.openQuestions[0]?.askedAt).toBeDefined()
   expect(typeof result.openQuestions[0]?.askedAt).toBe('string')
 })
+
+// ---------------------------------------------------------------------------
+// m8-009: `krudo answer` declines proposed tests
+// ---------------------------------------------------------------------------
+
+it('a brief in state proposed: `krudo answer` declines and takes back what was placed', async () => {
+  const pkg = makePackage()
+
+  // Write a claim file that was "placed" by generate.
+  mkdirSync(join(pkg, 'krudo'), { recursive: true })
+  const claimFile = join(pkg, 'krudo', 'SHOP-R.add-item.ts')
+  writeFileSync(claimFile, `export const addItem = 'placed'\n`)
+
+  // Create a brief in proposed state with that file listed as applied.
+  const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+  let brief = openBrief(pkg, 'test brief', new Date())
+  brief = {
+    ...brief,
+    state: 'proposed' as const,
+    requirements: [
+      {
+        n: 1,
+        name: 'A shopper can add an item',
+        outcome: 'x',
+        givens: [],
+        placement: { feature: 'F', existing: false, reason: 'r' },
+        behaviour: 'new' as const,
+        covers: [],
+        agreed: true
+      }
+    ],
+    applied: ['krudo/SHOP-R.add-item.ts']
+  }
+  // Manually add the barrel line too.
+  writeFileSync(join(pkg, 'krudo', 'index.ts'), `export { addItem } from './SHOP-R.add-item.js'\n`)
+  saveBrief(pkg, brief)
+  const briefId = brief.id
+
+  // Run krudo answer with a decline message.
+  const { existsSync } = await import('node:fs')
+  let _stdout2 = ''
+  let _stderr2 = ''
+  vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+    _stdout2 += String(t)
+    return true
+  })
+  vi.spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+    _stderr2 += String(t)
+    return true
+  })
+  const exit = await answerCmd.main([briefId, 'The second claim is wrong'], pkg)
+  vi.restoreAllMocks()
+  expect(exit).toBe(0)
+
+  // The placed file should be gone.
+  expect(existsSync(claimFile)).toBe(false)
+
+  // The brief should be in state agreed.
+  const { read: readBriefFn } = await import('../src/briefstore.js')
+  const updated = readBriefFn(pkg, briefId)
+  expect(updated!.state).toBe('agreed')
+
+  // The applied list should be empty.
+  expect(updated!.applied).toHaveLength(0)
+
+  // The words should be kept as a round.
+  const userRounds = updated!.rounds.filter((r: { by: string }) => r.by === 'user')
+  expect(userRounds.some((r: { text: string }) => r.text === 'The second claim is wrong')).toBe(true)
+})
+
+it('after the decline, krudo/lock.json does not exist', async () => {
+  const pkg = makePackage()
+  mkdirSync(join(pkg, 'krudo'), { recursive: true })
+  const claimFile = join(pkg, 'krudo', 'SHOP-R.add-item.ts')
+  writeFileSync(claimFile, `export const addItem = 'placed'\n`)
+  writeFileSync(join(pkg, 'krudo', 'index.ts'), `export { addItem } from './SHOP-R.add-item.js'\n`)
+
+  const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+  let brief = openBrief(pkg, 'test brief 2', new Date())
+  brief = {
+    ...brief,
+    state: 'proposed' as const,
+    requirements: [
+      {
+        n: 1,
+        name: 'Req',
+        outcome: 'x',
+        givens: [],
+        placement: { feature: 'F', existing: false, reason: 'r' },
+        behaviour: 'new' as const,
+        covers: [],
+        agreed: true
+      }
+    ],
+    applied: ['krudo/SHOP-R.add-item.ts']
+  }
+  saveBrief(pkg, brief)
+
+  let _stdout2 = ''
+  vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+    _stdout2 += String(t)
+    return true
+  })
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+  await answerCmd.main([brief.id, 'Decline everything'], pkg)
+  vi.restoreAllMocks()
+
+  const { existsSync } = await import('node:fs')
+  expect(existsSync(join(pkg, 'krudo', 'lock.json'))).toBe(false)
+})

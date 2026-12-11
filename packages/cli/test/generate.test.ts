@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeGenerate, type GenerateResult } from '../src/generate.js'
-import { open as openBrief, save as saveBrief, read as readBrief, type Brief } from '../src/briefstore.js'
+import { open as openBrief, save as saveBrief, read as readBrief } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -123,9 +123,14 @@ const makeFakeDeps = () => {
   return {
     runClaims: async (_codes: ReadonlyArray<string>) => {
       runClaimsCallCount++
-      return []
+      // Return evidence that passes the gate for new behaviour:
+      // real run failed (before feature exists) + vacuity run passed.
+      return [
+        { code: 'addItem', boundary: 'Api', passed: false, vacuous: false },
+        { code: 'addItem', boundary: 'Api', passed: true, vacuous: true }
+      ]
     },
-    lintOf: async () => ({ errors: [], warnings: [] })
+    lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
   }
 }
 
@@ -204,8 +209,19 @@ describe('krudo generate — gap check', () => {
     const requirementSource = `import { requirement, executor } from '@krudo/core'\nexport const addItem = requirement('A shopper can add an item').pipe(executor(Api, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) }))\n`
     const authorWithFiles = {
       files: [
-        { path: 'krudo/SHOP-F.shopping-cart.feature.ts', exportName: 'ShoppingCart', what: 'feature', source: featureSource },
-        { path: 'krudo/SHOP-R.add-item.ts', exportName: 'addItem', what: 'requirement', requirementNumber: 1, source: requirementSource }
+        {
+          path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+          exportName: 'ShoppingCart',
+          what: 'feature',
+          source: featureSource
+        },
+        {
+          path: 'krudo/SHOP-R.add-item.ts',
+          exportName: 'addItem',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: requirementSource
+        }
       ],
       notes: []
     }
@@ -238,7 +254,18 @@ describe('krudo generate — gap check', () => {
     brief = {
       ...brief,
       state: 'requirements',
-      requirements: [{ n: 1, name: 'Req', outcome: 'x', givens: [], placement: { feature: 'F', existing: false, reason: 'r' }, behaviour: 'new', covers: [], agreed: false }]
+      requirements: [
+        {
+          n: 1,
+          name: 'Req',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'F', existing: false, reason: 'r' },
+          behaviour: 'new',
+          covers: [],
+          agreed: false
+        }
+      ]
     }
     saveBrief(pkg, brief)
 
@@ -397,7 +424,26 @@ describe('krudo generate — Author phase', () => {
     // Run generate once more with valid Author output: no pending → goes to Author.
     const featureSource = `import { feature } from '@krudo/core'\nexport const ShoppingCart = feature('Shopping cart')\n`
     const reqSource = `import { requirement, executor } from '@krudo/core'\nexport const addItem = requirement('A shopper can add an item').pipe(executor(Api, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) }))\n`
-    writeReplay(pkg, [{ files: [{ path: 'krudo/SHOP-F.shopping-cart.feature.ts', exportName: 'ShoppingCart', what: 'feature', source: featureSource }, { path: 'krudo/SHOP-R.add-item.ts', exportName: 'addItem', what: 'requirement', requirementNumber: 1, source: reqSource }], notes: [] }])
+    writeReplay(pkg, [
+      {
+        files: [
+          {
+            path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+            exportName: 'ShoppingCart',
+            what: 'feature',
+            source: featureSource
+          },
+          {
+            path: 'krudo/SHOP-R.add-item.ts',
+            exportName: 'addItem',
+            what: 'requirement',
+            requirementNumber: 1,
+            source: reqSource
+          }
+        ],
+        notes: []
+      }
+    ])
     await run([briefId, '--json'], pkg)
 
     brief = readBrief(pkg, briefId)
@@ -406,5 +452,425 @@ describe('krudo generate — Author phase', () => {
     // All proposals should be agreed (we marked them all as agreed manually)
     const proposals = brief!.proposals as Array<{ n: number; status: string }>
     expect(proposals.every((p) => p.status === 'agreed')).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// m8-008: The gate
+// ---------------------------------------------------------------------------
+
+describe('krudo generate — gate', () => {
+  const featureSource = `import { feature } from '@krudo/core'\nexport const ShoppingCart = feature('Shopping cart')\n`
+  const requirementSource = `import { requirement, executor } from '@krudo/core'\nexport const addItem = requirement('A shopper can add an item').pipe(executor(Api, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) }))\n`
+
+  const authorTwoFiles = {
+    files: [
+      {
+        path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+        exportName: 'ShoppingCart',
+        what: 'feature',
+        source: featureSource
+      },
+      {
+        path: 'krudo/SHOP-R.add-item.ts',
+        exportName: 'addItem',
+        what: 'requirement',
+        requirementNumber: 1,
+        source: requirementSource
+      }
+    ],
+    notes: []
+  }
+
+  /** Creates generate with specific gate evidence. */
+  const makeGateDeps = (evidence: Array<{ code: string; boundary: string; passed: boolean; vacuous?: boolean }>) => {
+    return {
+      runClaims: async (_codes: ReadonlyArray<string>) => evidence,
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+    }
+  }
+
+  const makeGateRun = (deps: ReturnType<typeof makeGateDeps>) => {
+    let _stdout = ''
+    let _stderr = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      _stdout += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+      _stderr += String(t)
+      return true
+    })
+    const generate = makeGenerate(deps)
+    const getStdout = () => _stdout
+    const getStderr = () => _stderr
+    return { run: generate.main.bind(generate), getStdout, getStderr }
+  }
+
+  it('a new claim whose real run failed and whose vacuity run passed is accepted (state proposed, exit 0)', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    const evidence = [
+      { code: 'addItem', boundary: 'Api', passed: false, vacuous: false }, // real: failed ✓ (new behaviour)
+      { code: 'addItem', boundary: 'Api', passed: true, vacuous: true } // vacuity: passed ✓
+    ]
+    const deps = makeGateDeps(evidence)
+    const { run: gateRun } = makeGateRun(deps)
+
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('proposed')
+  })
+
+  it('an existing-behaviour claim whose real run passed and whose vacuity run passed is accepted', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    // Brief with existing behaviour requirement
+    let brief = openBrief(pkg, 'test', new Date())
+    brief = {
+      ...brief,
+      state: 'agreed',
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item in cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'r' },
+          behaviour: 'existing',
+          covers: [],
+          agreed: true
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+
+    const evidence = [
+      { code: 'addItem', boundary: 'Api', passed: true, vacuous: false }, // real: passed ✓ (existing)
+      { code: 'addItem', boundary: 'Api', passed: true, vacuous: true } // vacuity: passed ✓
+    ]
+    const deps = makeGateDeps(evidence)
+    const { run: gateRun } = makeGateRun(deps)
+    const exit = await gateRun([brief.id, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+    const updated = readBrief(pkg, brief.id)
+    expect(updated!.state).toBe('proposed')
+  })
+
+  it('a new claim that already passes is refused with a reason that says it should fail first', async () => {
+    const { existsSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    // New behaviour but test already passes (should fail first!)
+    const evidence = [
+      { code: 'addItem', boundary: 'Api', passed: true, vacuous: false }, // real: passed ✗ (new should fail)
+      { code: 'addItem', boundary: 'Api', passed: true, vacuous: true }
+    ]
+    const deps = makeGateDeps(evidence)
+    const { run: gateRun, getStderr, getStdout } = makeGateRun(deps)
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+    expect(getStderr() + getStdout()).toMatch(/fail|before/)
+
+    // No file left behind
+    expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
+
+    // State back to agreed
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('agreed')
+  })
+
+  it('a boundary with no record is refused with a reason that says it did not run', async () => {
+    const { existsSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    // No evidence at all (the test never ran)
+    const evidence: Array<{ code: string; boundary: string; passed: boolean; vacuous?: boolean }> = []
+    const deps = makeGateDeps(evidence)
+    const { run: gateRun, getStdout, getStderr } = makeGateRun(deps)
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+    expect(getStdout() + getStderr()).toMatch(/did not run|no record/)
+
+    expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('agreed')
+  })
+
+  it('a vacuous pass is refused', async () => {
+    const { existsSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    // Vacuity run passed means observe passes even when act does nothing → vacuous
+    const evidence = [
+      { code: 'addItem', boundary: 'Api', passed: false, vacuous: false }, // real failed ✓
+      { code: 'addItem', boundary: 'Api', passed: false, vacuous: true } // vacuity: failed ✗ (should pass)
+    ]
+    const deps = makeGateDeps(evidence)
+    const { run: gateRun, getStdout, getStderr } = makeGateRun(deps)
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+    expect(getStdout() + getStderr()).toMatch(/vacuous/)
+
+    expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
+  })
+
+  it('a lint error undoes the run: the files are gone and exit is 1', async () => {
+    const { existsSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    const deps = {
+      runClaims: async () => [] as Array<{ code: string; boundary: string; passed: boolean; vacuous?: boolean }>,
+      lintOf: async () => ({ errors: ['Feature file missing outcome'] as string[], warnings: [] as string[] })
+    }
+    const { run: gateRun } = makeGateRun(deps)
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+
+    // Files removed
+    expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
+
+    // State back to agreed
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('agreed')
+  })
+
+  it('a lint warning is kept as a note and exit is 0', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    const evidence = [
+      { code: 'addItem', boundary: 'Api', passed: false, vacuous: false },
+      { code: 'addItem', boundary: 'Api', passed: true, vacuous: true }
+    ]
+    const deps = {
+      runClaims: async () => evidence,
+      lintOf: async () => ({ errors: [] as string[], warnings: ['Missing context in feature'] as string[] })
+    }
+    const { run: gateRun, getStdout } = makeGateRun(deps)
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+
+    const result = JSON.parse(getStdout()) as GenerateResult
+    expect(result.notes.some((n: string) => n.includes('Missing context'))).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// m8-012: Async behaviour inside a session
+// ---------------------------------------------------------------------------
+
+describe('krudo generate — async', () => {
+  const featureSource = `import { feature } from '@krudo/core'\nexport const ShoppingCart = feature('Shopping cart')\n`
+  const requirementSource = `import { requirement, executor } from '@krudo/core'\nexport const addItem = requirement('A shopper can add an item').pipe(executor(Api, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) }))\n`
+
+  const authorTwoFiles = {
+    files: [
+      {
+        path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+        exportName: 'ShoppingCart',
+        what: 'feature',
+        source: featureSource
+      },
+      {
+        path: 'krudo/SHOP-R.add-item.ts',
+        exportName: 'addItem',
+        what: 'requirement',
+        requirementNumber: 1,
+        source: requirementSource
+      }
+    ],
+    notes: []
+  }
+
+  it('with KRUDO_SESSION=1, generate answers at once with state generating while runClaims waits; a second call after settling gives proposed', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    // Create a deps where runClaims blocks until released.
+    let releaseClaims: () => void = () => {}
+    const claimsGate = new Promise<void>((resolve) => {
+      releaseClaims = resolve
+    })
+
+    const evidence = [
+      { code: 'addItem', boundary: 'Api', passed: false, vacuous: false },
+      { code: 'addItem', boundary: 'Api', passed: true, vacuous: true }
+    ]
+
+    const asyncDeps = {
+      runClaims: async (_codes: ReadonlyArray<string>) => {
+        await claimsGate
+        return evidence
+      },
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+    }
+
+    const { makeGenerate: mg } = await import('../src/generate.js')
+    const generateCmd2 = mg(asyncDeps)
+
+    // First call: should return generating immediately
+    let _stdout = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      _stdout += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    const firstCallPromise = generateCmd2.main([briefId, '--json'], pkg)
+
+    // The first call should resolve quickly with 'generating'
+    const firstExit = await firstCallPromise
+    vi.restoreAllMocks()
+
+    expect(firstExit).toBe(0)
+    const firstResult = JSON.parse(_stdout) as GenerateResult
+    expect(firstResult.state).toBe('generating')
+
+    // Release the claims gate so work finishes.
+    releaseClaims()
+
+    // Wait for the background work to complete.
+    await new Promise((r) => setTimeout(r, 2000))
+
+    // Second call: should return the settled result.
+    _stdout = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      _stdout += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const secondExit = await generateCmd2.main([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+
+    expect(secondExit).toBe(0)
+    const secondResult = JSON.parse(_stdout) as GenerateResult
+    expect(secondResult.state).toBe('proposed')
+
+    delete process.env['KRUDO_SESSION']
+  })
+
+  it('with --wait the first call gives proposed', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    const evidence = [
+      { code: 'addItem', boundary: 'Api', passed: false, vacuous: false },
+      { code: 'addItem', boundary: 'Api', passed: true, vacuous: true }
+    ]
+    const deps = {
+      runClaims: async () => evidence,
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+    }
+
+    const { makeGenerate: mg2 } = await import('../src/generate.js')
+    const generateCmd3 = mg2(deps)
+    // Set session so --wait is relevant
+    process.env['KRUDO_SESSION'] = '1'
+    let _stdout = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      _stdout += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const exit = await generateCmd3.main([briefId, '--json', '--wait'], pkg)
+    vi.restoreAllMocks()
+    delete process.env['KRUDO_SESSION']
+    expect(exit).toBe(0)
+    const result = JSON.parse(_stdout) as GenerateResult
+    expect(result.state).toBe('proposed')
+  })
+
+  it('with KRUDO_SESSION unset the first call gives proposed', async () => {
+    // KRUDO_SESSION is already unset (default in these tests)
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+    const result = JSON.parse(stdout) as GenerateResult
+    expect(result.state).toBe('proposed')
+  })
+
+  it('a brief saved in state generating with no work in flight is started again and a diagnostic says so', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+
+    // Create a brief stuck in generating state (interrupted).
+    let brief = openBrief(pkg, 'stuck brief', new Date())
+    brief = {
+      ...brief,
+      state: 'generating' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+
+    const evidence = [
+      { code: 'addItem', boundary: 'Api', passed: false, vacuous: false },
+      { code: 'addItem', boundary: 'Api', passed: true, vacuous: true }
+    ]
+    const deps = {
+      runClaims: async () => evidence,
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+    }
+
+    const { makeGenerate: mg3 } = await import('../src/generate.js')
+    const generateCmd4 = mg3(deps)
+    let _stdout = ''
+    let _stderr = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      _stdout += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+      _stderr += String(t)
+      return true
+    })
+    const exit = await generateCmd4.main([brief.id, '--json'], pkg)
+    vi.restoreAllMocks()
+
+    // Should have restarted and have a diagnostic about it
+    expect(_stderr).toContain('interrupted')
+    // After restarting, should give a result (not stuck in generating)
+    expect(exit).toBe(0)
   })
 })

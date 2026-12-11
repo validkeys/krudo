@@ -152,10 +152,14 @@ const runBriefForm = async (
     return runBriefProposal(briefId, restArgs, cwd, context)
   }
 
+  if (stateWord === 'tests') {
+    return runBriefTests(briefId, restArgs, cwd, context)
+  }
+
   return {
     exit: 2,
     result: { agreed: [], files: [], through: 'terminal' },
-    text: `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"\n  krudo agree <brief> proposal <n>`,
+    text: `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"\n  krudo agree <brief> proposal <n>\n  krudo agree <brief> tests`,
     diagnostics: [`krudo: unknown state word: ${stateWord}`]
   }
 }
@@ -383,8 +387,148 @@ const runBriefRule = async (
 }
 
 // ---------------------------------------------------------------------------
-// runBriefProposal — `krudo agree <brief> proposal <n>`
+// runBriefTests — `krudo agree <brief> tests`
 // ---------------------------------------------------------------------------
+
+/** Handles `krudo agree <brief> tests`. */
+const runBriefTests = async (
+  briefId: string,
+  _rest: ReadonlyArray<string>,
+  cwd: string,
+  context?: VerbContext
+): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+  // Find the package.
+  let pkgPath: string | undefined
+  let wsRoot: string | undefined
+  try {
+    const ws = await runEffect(resolveWorkspace({ start: cwd }))
+    pkgPath = ws.packages.find((p) => readBrief(p.path, briefId) !== undefined)?.path ?? ws.packages[0]?.path
+    wsRoot = ws.root
+  } catch {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  if (!pkgPath) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  const brief = readBrief(pkgPath, briefId)
+  if (brief === undefined) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  if (brief.state !== 'proposed') {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: brief ${briefId} is in state "${brief.state}", not "proposed"\n\nTo freeze tests, the brief must be in state proposed (after krudo generate).`,
+      diagnostics: [`krudo: brief ${briefId} is not in state proposed`]
+    }
+  }
+
+  const through = howSent(context)
+  const at = process.env['KRUDO_AGREE_AT'] ?? new Date().toISOString()
+  const by = readBy(cwd)
+
+  // For each placed claim file, write a lock entry.
+  const appliedPaths = brief.applied as ReadonlyArray<string>
+  const entries: Array<{
+    claim: { readonly id: string; readonly code: string | undefined }
+    fp: ReturnType<typeof fingerprint>
+    file: string
+  }> = []
+
+  for (const relPath of appliedPaths) {
+    const absPath = relPath.startsWith('/') ? relPath : `${pkgPath}/${relPath}`
+    let text: string
+    try {
+      text = readFileSync(absPath, 'utf8')
+    } catch {
+      return {
+        exit: 1,
+        result: { agreed: [], files: [], through },
+        text: `krudo: could not read placed file ${relPath}`,
+        diagnostics: [`krudo: could not read ${relPath}`]
+      }
+    }
+
+    const sourceResult = readClaimSource(absPath, text)
+    if ('error' in sourceResult) {
+      return {
+        exit: 1,
+        result: { agreed: [], files: [], through },
+        text: `krudo: ${relPath}: ${sourceResult.error}`,
+        diagnostics: [`krudo: ${relPath}: ${sourceResult.error}`]
+      }
+    }
+
+    for (const claimSrc of sourceResult.claims) {
+      if (claimSrc.unreadable !== undefined) continue
+      const minimalClaim = {
+        id: claimSrc.export,
+        name: claimSrc.name,
+        givens: claimSrc.givens,
+        executors: claimSrc.executors.map((e) => e.tag)
+      }
+      try {
+        const fp = fingerprint(minimalClaim, claimSrc)
+        entries.push({
+          claim: { id: claimSrc.export, code: undefined },
+          fp,
+          file: relPath
+        })
+      } catch {
+        // Fingerprint failed: skip this claim.
+      }
+    }
+  }
+
+  // Write the lock entries with the brief id.
+  const agreeRecord: AgreeRecord = { by, at, through, brief: briefId }
+  await agreeEntries({ pkgPath, entries, agreed: agreeRecord })
+
+  // Update the brief to frozen.
+  const frozenBrief = { ...brief, state: 'frozen' as const }
+  const briefFilePath = saveBrief(pkgPath, frozenBrief)
+  const briefFileRelative = wsRoot ? relative(wsRoot, briefFilePath) : briefFilePath
+
+  const claimKeys = entries.map((e) => e.claim.id)
+  return {
+    exit: 0,
+    result: {
+      agreed: entries.map((e) => ({ key: e.claim.id, file: e.file, hash: e.fp.hash, changed: false })),
+      files: [briefFileRelative],
+      through,
+      brief: briefId,
+      state: 'frozen',
+      claims: claimKeys.map((k) => ({ key: k, file: '', hash: '' })),
+      report: briefFileRelative,
+      next: 'krudo done'
+    } as unknown as AgreeResult,
+    text: [
+      `Brief ${briefId}: tests frozen.`,
+      `  agreed: ${entries.length} claim${entries.length === 1 ? '' : 's'}`,
+      ``,
+      `Next: krudo done`
+    ].join('\n'),
+    diagnostics: []
+  }
+}
 
 /** A gap proposal stored on the brief. */
 interface StoredProposal {
@@ -507,9 +651,7 @@ const runBriefProposal = async (
   }
 
   // Mark the proposal as agreed.
-  const updatedProposals = proposals.map((p) =>
-    p.n === n ? { ...p, status: 'agreed' as const } : p
-  )
+  const updatedProposals = proposals.map((p) => (p.n === n ? { ...p, status: 'agreed' as const } : p))
 
   const updatedBrief: Brief = {
     ...brief,
@@ -781,6 +923,7 @@ Usage:
   krudo agree <brief> requirements
   krudo agree <brief> rule "<rule>" --reason "<why>"
   krudo agree <brief> proposal <n>
+  krudo agree <brief> tests
   krudo agree --not-proven <claim> <boundary> --reason <text> --owner <name>
 
 Options:
@@ -804,6 +947,10 @@ The brief proposal form agrees one gap from the Critic's gap check,
 adding it as a new requirement. Use after \`krudo generate <brief>\` runs the
 gap check. Number the gap from the list the Critic returned.
 
+The brief tests form freezes the claims that krudo generate placed.
+Use after the gate accepted them. Only the user runs it. The next step is:
+krudo done.
+
 The --not-proven form writes a record for one boundary of one claim.
 
 Exit codes: 0 on success, 1 when something could not be read or found, 2 for a usage error.
@@ -818,6 +965,9 @@ Example:
 
   $ krudo agree b_a1b2c3d4e5f6 rule "Every claim is proven at the browser" --reason "No browser here yet"
   Rule narrowed for brief b_a1b2c3d4e5f6.
+
+  $ krudo agree b_a1b2c3d4e5f6 tests
+  Brief b_a1b2c3d4e5f6: tests frozen.
 
   $ krudo agree --not-proven shop.r Api --reason "API not built yet" --owner "alice"
   recorded  shop.r at Api: not proven (API not built yet, owner: alice)`,

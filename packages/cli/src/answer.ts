@@ -18,6 +18,7 @@ import {
 } from './briefstore.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
+import { undoFiles, type AppliedEntry } from './apply.js'
 import type { BriefResult } from './brief.js'
 
 // ---------------------------------------------------------------------------
@@ -154,13 +155,67 @@ export const answerVerb: Verb<BriefResult> = {
       }
     }
 
-    // A brief in state `proposed` means the user is declining tests (m8).
+    // A brief in state `proposed` means the user is declining tests.
+    // The words become a round for the Author's next run.
+    // Applied files are undone, applied is emptied, state goes back to agreed.
     if (brief.state === 'proposed') {
+      const now = new Date()
+      const declineRound: Round = {
+        at: now.toISOString(),
+        by: 'user',
+        text: answerText,
+        afterMs: 0
+      }
+
+      // Undo the applied files.
+      const appliedPaths = brief.applied as ReadonlyArray<string>
+      if (appliedPaths.length > 0) {
+        // Reconstruct AppliedEntry records from the stored paths for undoFiles.
+        // We need barrel lines too; we can read the barrel and find them.
+        // Simpler: use the barrel text to find the line for each path.
+        const { readFileSync: readFs, existsSync } = await import('node:fs')
+        const { join } = await import('node:path')
+        const barrelPath = join(pkg.path, 'krudo', 'index.ts')
+        const barrelText = existsSync(barrelPath) ? readFs(barrelPath, 'utf8') : ''
+
+        const appliedEntries: ReadonlyArray<AppliedEntry> = appliedPaths.map((p) => {
+          // Find the barrel line for this path.
+          const jsPath = p.replace(/^krudo\//, './').replace(/\.ts$/, '.js')
+          const lineMatch = barrelText.split('\n').find((l) => l.includes(jsPath))
+          return {
+            path: p,
+            action: 'create' as const,
+            exportName: '',
+            barrelLine: lineMatch ?? ''
+          }
+        })
+
+        undoFiles(pkg.path, appliedEntries)
+      }
+
+      const declinedBrief: Brief = {
+        ...brief,
+        state: 'agreed',
+        rounds: [...brief.rounds, declineRound],
+        applied: []
+      }
+      const briefFilePath = saveBrief(pkg.path, declinedBrief)
+      const briefFileRelative = relative(workspace.root, briefFilePath)
+
       return {
-        exit: 1,
-        result: emptyResult(),
-        text: `krudo: brief ${briefId} is in the state proposed — use krudo agree <brief> to accept or decline the generated tests (m8)`,
-        diagnostics: [`krudo: brief ${briefId} is in state proposed`]
+        exit: 0,
+        result: {
+          ...emptyResult(),
+          brief: briefId,
+          state: 'agreed',
+          report: briefFileRelative
+        } as unknown as BriefResult,
+        text: [
+          `Brief ${briefId}: tests declined.`,
+          ``,
+          `Your words have been kept. Run \`krudo generate ${briefId}\` to try again.`
+        ].join('\n'),
+        diagnostics: []
       }
     }
 

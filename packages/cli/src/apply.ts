@@ -1,10 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type {
-  ExportNamedDeclaration,
-  Statement,
-  VariableDeclaration
-} from '@oxc-project/types'
+import type { ExportNamedDeclaration, Statement, VariableDeclaration } from '@oxc-project/types'
 import { parseSync } from 'oxc-parser'
 import { slug as makeSlug } from '@krudo/core'
 
@@ -125,12 +121,10 @@ const namespaceFromParent = (parent: string): string => {
 }
 
 /** Returns the relative path (from package root) for a feature file. */
-const featureFilePath = (namespace: string, name: string): string =>
-  `krudo/${namespace}-F.${makeSlug(name)}.feature.ts`
+const featureFilePath = (namespace: string, name: string): string => `krudo/${namespace}-F.${makeSlug(name)}.feature.ts`
 
 /** Returns the relative path (from package root) for a requirement file. */
-const requirementFilePath = (namespace: string, name: string): string =>
-  `krudo/${namespace}-R.${makeSlug(name)}.ts`
+const requirementFilePath = (namespace: string, name: string): string => `krudo/${namespace}-R.${makeSlug(name)}.ts`
 
 // ---------------------------------------------------------------------------
 // planFiles — pure

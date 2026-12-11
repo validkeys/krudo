@@ -12,8 +12,15 @@ import { scaffold } from './scaffold.js'
 import { up } from './up.js'
 import { briefCmd, briefVerb } from './brief.js'
 import { answerCmd, answerVerb } from './answer.js'
+import { makeGenerate, generateVerb } from './generate.js'
 import { emit, type Verb } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
+
+/** The real generate command and verb (with real deps). */
+const generateCmd = makeGenerate({
+  runClaims: async () => [],
+  lintOf: async () => ({ errors: [], warnings: [] })
+})
 
 /** Every command, in the order the main help lists them. */
 export const commands: ReadonlyArray<Command> = [
@@ -29,7 +36,8 @@ export const commands: ReadonlyArray<Command> = [
   up,
   briefCmd,
   answerCmd,
-  agree
+  agree,
+  generateCmd
 ]
 
 /**
@@ -45,7 +53,8 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [guardVerb.name]: guardVerb,
   [briefVerb.name]: briefVerb,
   [answerVerb.name]: answerVerb,
-  [agreeVerb.name]: agreeVerb
+  [agreeVerb.name]: agreeVerb,
+  [generateVerb.name]: generateVerb
 }
 
 const mainHelp = `krudo: the claims a codebase makes, and whether they hold

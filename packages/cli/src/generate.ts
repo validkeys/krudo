@@ -1,23 +1,18 @@
 import { Effect } from 'effect'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
-import { runRole, critic, author, type CriticInput, type AuthorInput, type AuthorOutput } from '@krudo/agents'
+import { runRole, critic, author, type CriticInput, type AuthorInput } from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace, type Workspace } from './workspace.js'
 import { index as indexWorkspace, type Index } from './claims.js'
-import {
-  read as readBrief,
-  save as saveBrief,
-  proposalsDir,
-  type Brief
-} from './briefstore.js'
+import { read as readBrief, save as saveBrief, proposalsDir, type Brief } from './briefstore.js'
 import { toDictionary } from './dictionary.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
 import { patternsOf } from './patterns.js'
-import { planFiles, applyFiles, undoFiles, type ClaimIndex } from './apply.js'
+import { applyFiles, undoFiles } from './apply.js'
 
 // ---------------------------------------------------------------------------
 // GenerateDeps — the seam tests inject into
@@ -88,11 +83,7 @@ export interface GenerateResult {
 // ---------------------------------------------------------------------------
 
 /** Returns an error result with a text message. */
-const errResult = (
-  exit: 1 | 2,
-  text: string,
-  briefId: string
-): VerbResult<GenerateResult> => ({
+const errResult = (exit: 1 | 2, text: string, briefId: string): VerbResult<GenerateResult> => ({
   exit,
   result: {
     brief: briefId,
@@ -158,7 +149,7 @@ const runAuthorPhase = async (
   idx: Index,
   dictionary: ReturnType<typeof toDictionary>,
   _ctxResult: Awaited<ReturnType<typeof roleContext>>,
-  _deps: GenerateDeps
+  deps: GenerateDeps
 ): Promise<VerbResult<GenerateResult>> => {
   // Set state to generating before the Author runs, so an interrupted generate
   // is visible as unfinished (not as done).
@@ -244,10 +235,98 @@ const runAuthorPhase = async (
 
   const applied = applyFiles(pkgPath, plan)
 
+  // -------------------------------------------------------------------------
+  // Gate: lint then run
+  // -------------------------------------------------------------------------
+
+  // Lint: a lint error undoes the run and is refused.
+  const lintReport = await deps.lintOf(idx)
+  if (lintReport.errors.length > 0) {
+    // Undo everything placed.
+    undoFiles(pkgPath, applied)
+    const failedBrief2: Brief = { ...brief, state: 'agreed' }
+    saveBrief(pkgPath, failedBrief2)
+    return errResult(
+      1,
+      `krudo: lint errors after placing the tests:\n${lintReport.errors.map((e) => `  - ${e}`).join('\n')}`,
+      brief.id
+    )
+  }
+
+  // Run: check each new claim's evidence.
+  // The codes of the placed requirement files.
+  const newClaimCodes = authorOutput.files.filter((f) => f.what === 'requirement').map((f) => f.exportName) // Using exportName as the code for now.
+
+  const evidence = await deps.runClaims(newClaimCodes)
+
+  // For each new claim, check evidence.
+  const gateErrors: Array<string> = []
+  const gateNotes: Array<string> = [...lintReport.warnings]
+
+  for (const req of brief.requirements) {
+    // Find evidence for this requirement (by exportName match).
+    const reqFile = authorOutput.files.find((f) => f.what === 'requirement' && f.requirementNumber === req.n)
+    if (!reqFile) continue
+
+    const reqCode = reqFile.exportName
+    const reqEvidence = evidence.filter((e) => e.code === reqCode)
+
+    // A claim needs evidence per boundary.
+    for (const boundary of reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => e.boundary))] : ['']) {
+      const realRun = reqEvidence.find((e) => e.boundary === boundary && !e.vacuous)
+      const vacuityRun = reqEvidence.find((e) => e.boundary === boundary && e.vacuous === true)
+
+      // If no evidence at all, the test never ran.
+      if (reqEvidence.length === 0) {
+        gateErrors.push(
+          `Claim "${req.name}" did not run — no record found. A claim file that does not load looks like a failing test and is not one.`
+        )
+        break
+      }
+
+      if (!realRun) {
+        gateErrors.push(`Claim "${req.name}" at boundary "${boundary}": no real run record.`)
+        continue
+      }
+
+      if (req.behaviour === 'new') {
+        // New behaviour: real run must have failed.
+        if (realRun.passed) {
+          gateErrors.push(
+            `Claim "${req.name}" at "${boundary}": a new test must fail before the feature exists. This one already passes.`
+          )
+        }
+      } else {
+        // Existing behaviour: real run must have passed.
+        if (!realRun.passed) {
+          gateErrors.push(`Claim "${req.name}" at "${boundary}": existing-behaviour test failed. It must pass.`)
+        }
+      }
+
+      // Vacuity check: vacuity run must pass (observe fails when act does nothing).
+      if (!vacuityRun) {
+        gateErrors.push(`Claim "${req.name}" at "${boundary}": vacuity run record missing.`)
+      } else if (!vacuityRun.passed) {
+        gateErrors.push(
+          `Claim "${req.name}" at "${boundary}": the test is vacuous. The observe still passes when act does nothing.`
+        )
+      }
+    }
+  }
+
+  if (gateErrors.length > 0) {
+    // Undo everything placed.
+    undoFiles(pkgPath, applied)
+    const failedBrief3: Brief = { ...brief, state: 'agreed' }
+    saveBrief(pkgPath, failedBrief3)
+    return errResult(1, `krudo: the gate refused the tests:\n${gateErrors.map((e) => `  - ${e}`).join('\n')}`, brief.id)
+  }
+
+  // Gate passed: record the brief run time.
+  const gateNotesAll: Array<string> = [...gateNotes, ...authorOutput.notes]
+
   // Record the applied list on the brief.
-  const appliedPaths = applied
-    .filter((e) => e.action !== 'exists')
-    .map((e) => e.path)
+  const appliedPaths = applied.filter((e) => e.action !== 'exists').map((e) => e.path)
 
   const proposedBrief: Brief = {
     ...brief,
@@ -267,7 +346,7 @@ const runAuthorPhase = async (
       brief: brief.id,
       state: 'proposed',
       proposals: (brief.proposals as ReadonlyArray<GapProposal>).filter((p) => p.status === 'agreed'),
-      notes: authorOutput.notes,
+      notes: gateNotesAll,
       ruleOverrides,
       report: briefFileRelative,
       next: `krudo agree ${brief.id} tests`
@@ -289,7 +368,22 @@ const runAuthorPhase = async (
  *
  * Tests inject fake deps so no runner is started and no model is called.
  */
+/**
+ * Module-level registry of all in-flight generate work, by brief id.
+ * Session.ts waits on these before exiting when files change.
+ */
+export const inFlightRegistry = new Map<string, Promise<void>>()
+
 export const makeGenerate = (deps: GenerateDeps): Command => {
+  /**
+   * Table of in-flight work, by brief id.
+   * When a session runs generate async, the work is recorded here so the
+   * next call can poll its result. Each entry is a Promise that resolves when
+   * the work is done (the brief has been saved). Never rejects.
+   * Also recorded in the module-level inFlightRegistry.
+   */
+  const inFlight = new Map<string, Promise<void>>()
+
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<GenerateResult>> => {
     const { values, positionals } = (() => {
       try {
@@ -322,23 +416,14 @@ export const makeGenerate = (deps: GenerateDeps): Command => {
       return errResult(1, `krudo: ${msg}`, briefId)
     }
 
-    const pkg =
-      workspace.packages.find((p) => readBrief(p.path, briefId) !== undefined) ?? workspace.packages[0]
+    const pkg = workspace.packages.find((p) => readBrief(p.path, briefId) !== undefined) ?? workspace.packages[0]
     if (!pkg) {
-      return errResult(
-        1,
-        `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`,
-        briefId
-      )
+      return errResult(1, `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`, briefId)
     }
 
     let brief = readBrief(pkg.path, briefId)
     if (brief === undefined) {
-      return errResult(
-        1,
-        `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`,
-        briefId
-      )
+      return errResult(1, `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`, briefId)
     }
 
     // Guard: a brief must be in a valid state.
@@ -352,6 +437,94 @@ export const makeGenerate = (deps: GenerateDeps): Command => {
 
     if (brief.state === 'frozen' || brief.state === 'closed') {
       return errResult(1, `krudo: brief ${briefId} is already ${brief.state}`, briefId)
+    }
+
+    // -----------------------------------------------------------------------
+    // Async dispatch: inside a session without --wait, start work in background
+    // -----------------------------------------------------------------------
+
+    const isSession = process.env['KRUDO_SESSION'] === '1'
+    const shouldWait = (values['wait'] as boolean | undefined) ?? false
+
+    // Only use async dispatch when in a session, not waiting, and the brief
+    // needs new work (not already proposed or in gap-check).
+    if (isSession && !shouldWait && brief.state !== 'proposed' && brief.state !== 'gap-check') {
+      const existing = inFlight.get(briefId)
+
+      if (existing !== undefined) {
+        // Work is in flight (or just settled).
+        // We need to know if it's done. Check using a 1ms race.
+        let settled = false
+        const settledPromise = existing.then(() => {
+          settled = true
+        })
+        // If settled, the then() runs synchronously in the next microtask.
+        // We race against a brief delay to detect if it's truly pending.
+        await Promise.race([settledPromise, new Promise<void>((resolve) => setTimeout(resolve, 0))])
+
+        if (!settled) {
+          // Still running: return generating immediately.
+          const briefFileRelative = `${pkg.path}/krudo/briefs/${briefId}.json`
+          return {
+            exit: 0,
+            result: {
+              brief: briefId,
+              state: 'generating',
+              proposals: [],
+              notes: [],
+              ruleOverrides: [],
+              report: briefFileRelative,
+              next: `Run \`krudo generate ${briefId}\` again to get the result.`
+            },
+            text: `Brief ${briefId} is still generating. Run \`krudo generate ${briefId}\` again to get the result.`,
+            diagnostics: []
+          }
+        }
+
+        // Settled: remove from inFlight, re-read brief, fall through.
+        inFlight.delete(briefId)
+        brief = readBrief(pkg.path, briefId) ?? brief
+        // Fall through to the state-specific handling below.
+      } else {
+        // No in-flight work: check if brief is in generating state (interrupted).
+        if (brief.state === 'generating') {
+          err(`krudo: brief ${briefId} was interrupted in the generating state; restarting`)
+          const restartedBrief: Brief = { ...brief, state: 'agreed' }
+          saveBrief(pkg.path, restartedBrief)
+          brief = readBrief(pkg.path, briefId)!
+        }
+
+        // Start work in background, record in inFlight and the module registry.
+        const workDone = runWork(briefId, args, cwd, pkg.path, workspace, deps, inFlight)
+          .then(() => {
+            inFlightRegistry.delete(briefId)
+          })
+          .catch(() => {
+            inFlightRegistry.delete(briefId)
+          })
+        inFlight.set(briefId, workDone)
+        inFlightRegistry.set(briefId, workDone)
+
+        // Save the brief in generating state so the caller sees it.
+        const generatingBrief: Brief = { ...brief, state: 'generating' }
+        saveBrief(pkg.path, generatingBrief)
+
+        const briefFileRelative = `${pkg.path}/krudo/briefs/${briefId}.json`
+        return {
+          exit: 0,
+          result: {
+            brief: briefId,
+            state: 'generating',
+            proposals: [],
+            notes: [],
+            ruleOverrides: [],
+            report: briefFileRelative,
+            next: `Run \`krudo generate ${briefId}\` again to get the result.`
+          },
+          text: `Brief ${briefId} started generating. Run \`krudo generate ${briefId}\` again to get the result.`,
+          diagnostics: []
+        }
+      }
     }
 
     // Build the claims index.
@@ -464,10 +637,7 @@ export const makeGenerate = (deps: GenerateDeps): Command => {
       const pendingProposals = allProposals.filter((p: GapProposal) => p.status === 'pending')
 
       if (pendingProposals.length > 0) {
-        const briefFileRelative = relative(
-          workspace.root,
-          `${pkg.path}/krudo/briefs/${briefId}.json`
-        )
+        const briefFileRelative = relative(workspace.root, `${pkg.path}/krudo/briefs/${briefId}.json`)
         return {
           exit: 0,
           result: {
@@ -525,10 +695,7 @@ export const makeGenerate = (deps: GenerateDeps): Command => {
     // State: proposed → waiting for user action
     // -----------------------------------------------------------------------
     if (brief.state === 'proposed') {
-      const briefFileRelative = relative(
-        workspace.root,
-        `${pkg.path}/krudo/briefs/${briefId}.json`
-      )
+      const briefFileRelative = relative(workspace.root, `${pkg.path}/krudo/briefs/${briefId}.json`)
       return {
         exit: 0,
         result: {
@@ -546,6 +713,35 @@ export const makeGenerate = (deps: GenerateDeps): Command => {
     }
 
     return errResult(1, `krudo: brief ${briefId} is in state "${brief.state}"`, briefId)
+  }
+
+  /**
+   * Runs the full generate work synchronously (using --wait) and saves the
+   * result to the brief. Called from the async dispatch path.
+   */
+  const runWork = async (
+    briefId: string,
+    originalArgs: ReadonlyArray<string>,
+    cwd: string,
+    pkgPath: string,
+    _workspace: Workspace,
+    _deps: GenerateDeps,
+    _inFlight: Map<string, Promise<void>>
+  ): Promise<void> => {
+    // Run with --wait to force the synchronous path.
+    const argsWithWait = originalArgs.includes('--wait') ? originalArgs : [...originalArgs, '--wait']
+    // Reset the brief to agreed so the work can proceed.
+    const currentBrief = readBrief(pkgPath, briefId)
+    if (currentBrief && currentBrief.state === 'generating') {
+      const agreedBrief: Brief = { ...currentBrief, state: 'agreed' }
+      saveBrief(pkgPath, agreedBrief)
+    }
+    // Run the full flow.
+    try {
+      await run(argsWithWait, cwd)
+    } catch {
+      // Errors are saved to the brief via the internal run function.
+    }
   }
 
   const cmd: Command = {
@@ -591,7 +787,7 @@ const realDeps: GenerateDeps = {
 export const generateVerb: Verb<GenerateResult> = {
   name: 'generate',
   daemon: 'start',
-  run: async (args, cwd, context) => {
+  run: async (args, cwd, _context) => {
     // Bridge to makeGenerate's internal run. We call main() without json and
     // capture via VerbResult-style logic. The cleaner pattern is used in m8-010.
     const cmd = makeGenerate(realDeps)

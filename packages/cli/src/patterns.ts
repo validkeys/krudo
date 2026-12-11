@@ -137,9 +137,7 @@ export const renderPatterns = (patterns: Patterns): string => {
 
   const addSection = (label: string, text: string | undefined): void => {
     if (text === undefined) return
-    sections.push(
-      `## ${label} (this is the project's own code — follow it, do not change it)\n\n${text}`
-    )
+    sections.push(`## ${label} (this is the project's own code — follow it, do not change it)\n\n${text}`)
   }
 
   addSection('handles', patterns.handles)

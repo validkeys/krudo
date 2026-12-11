@@ -84,5 +84,36 @@ The user typed a brief. Hand it to krudo, relay what comes back, and stop where 
    krudo agree <brief> requirements
    \`\`\``
     )
+  },
+  {
+    name: 'krudo-goalposts',
+    description:
+      'Use when `krudo agree <brief> requirements` has been run. The requirements are agreed; now the builder asks krudo to write the tests and the user approves them.',
+    text: skill(
+      'krudo-goalposts',
+      'Use when `krudo agree <brief> requirements` has been run. The requirements are agreed; now the builder asks krudo to write the tests and the user approves them.',
+      `## When the requirements are agreed
+
+The user has run \`krudo agree <brief> requirements\`. The goalposts phase writes the claims. Only the user freezes them.
+
+**Only the user approves the tests.** Never run \`krudo agree <brief> tests\` yourself.
+
+### Steps
+
+1. Run \`krudo generate <brief>\` to start the gap check.
+2. Read each gap the Critic proposes. Put each one to the user, one at a time.
+3. For each gap the user accepts, run:
+   \`\`\`
+   krudo agree <brief> proposal <n>
+   \`\`\`
+4. When all gaps are settled, run \`krudo generate <brief>\` again to have the Author write the claims.
+5. When the tests are proposed, tell the user and ask them to review and approve. Only the user runs:
+   \`\`\`
+   krudo agree <brief> tests
+   \`\`\`
+6. If the user wants changes, relay their words with \`krudo answer <brief> "<their words>"\`.
+
+**Never edit a claim.** To change a test, use \`krudo answer\`.`
+    )
   }
 ]

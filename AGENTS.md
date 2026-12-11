@@ -115,6 +115,8 @@ pnpm krudo brief "Let a shopper remove an item" # open a brief and get requireme
 pnpm krudo answer <brief> "<your words>" # answer the Analyst's questions
 pnpm krudo agree <brief> requirements # agree the requirements list (user only)
 pnpm krudo agree examples/cart   # write the agreed state for the claims
+pnpm krudo agree <brief> tests   # freeze the goalposts (user only)
+pnpm krudo generate <brief>      # run the gap check and write the claims
 ```
 
 Node 26 (see `.nvmrc`) and pnpm 9 are required.
