@@ -18,10 +18,13 @@ interface HookGroup {
 /**
  * Returns the Claude Code hook groups that krudo manages, keyed by event name.
  *
- * Today: one event, Stop, with one command.
- * The verdict goes to stderr (1>&2) because that is what Claude Code shows the
- * model when it blocks. `|| exit 2` maps any non-zero exit of krudo done to the
- * exit code that keeps Claude working (blocks stop).
+ * Stop: runs krudo done.
+ * PostToolUse: runs krudo guard --hook save after any Edit or Write tool.
+ * PreToolUse: runs krudo guard --hook commit before any Bash tool.
+ *
+ * The verdict and guard report go to stderr (1>&2) because that is what Claude
+ * Code shows the model when it blocks. `|| exit 2` maps any non-zero exit of
+ * krudo done to the exit code that keeps Claude working (blocks the event).
  *
  * Note: the shape was verified against third-party configurations and search
  * results (aftergradient.com/guides/claude-code-hooks, dankdev.com, et al.)
@@ -39,6 +42,28 @@ export const claudeHooks = (): Record<string, ReadonlyArray<HookGroup>> => ({
           // stderr carries the done verdict so the host shows it to the model when it blocks.
           // exit 2 is the code that keeps Claude working (blocks the Stop event).
           command: 'npx --no-install krudo done 1>&2 || exit 2'
+        }
+      ]
+    }
+  ],
+  PostToolUse: [
+    {
+      // Fires after any Edit or Write tool use. Reads the saved file from stdin.
+      matcher: 'Edit|Write',
+      hooks: [
+        {
+          command: 'npx --no-install krudo guard --hook save 1>&2 || exit 2'
+        }
+      ]
+    }
+  ],
+  PreToolUse: [
+    {
+      // Fires before any Bash tool use. Reads the command from stdin.
+      matcher: 'Bash',
+      hooks: [
+        {
+          command: 'npx --no-install krudo guard --hook commit 1>&2 || exit 2'
         }
       ]
     }

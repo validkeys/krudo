@@ -4,6 +4,7 @@ import { index, type AuditableClaim, type LoadError } from './claims.js'
 import { type EvidenceFile, knownKey, readLatest } from './evidence.js'
 import { resolveWorkspace } from './workspace.js'
 import { emit, type Verb } from './verb.js'
+import type { Foul } from './guard.js'
 
 export type Status = 'passed' | 'failed' | 'vacuous'
 
@@ -31,6 +32,8 @@ export interface Verdict {
   readonly stale: ReadonlyArray<string>
   /** Why the workspace is not done, one line each. Empty when it is. */
   readonly reasons: ReadonlyArray<string>
+  /** Fouls found by guard, if any. Empty when guard has not run. */
+  readonly fouls: ReadonlyArray<Foul>
 }
 
 const where = (claim: AuditableClaim): string => (claim.dir === '' ? claim.package : claim.dir)
@@ -86,7 +89,14 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
     }
     return { claim, registrations, notRun }
   })
-  return { done: reasons.length === 0, evidenceAt: evidence?.at, claims: verdicts, stale: [...stale], reasons }
+  return {
+    done: reasons.length === 0,
+    evidenceAt: evidence?.at,
+    claims: verdicts,
+    stale: [...stale],
+    reasons,
+    fouls: []
+  }
 }
 
 /** The verdict as text. */
@@ -123,7 +133,8 @@ export const toObject = (verdict: Verdict) => ({
   evidenceAt: verdict.evidenceAt,
   claims: verdict.claims.map(({ claim, registrations, notRun }) => ({ ...claim, registrations, notRun })),
   stale: verdict.stale,
-  reasons: verdict.reasons
+  reasons: verdict.reasons,
+  fouls: verdict.fouls
 })
 
 /** The verdict as JSON: each claim flattened next to its registrations. */
@@ -174,6 +185,9 @@ when it passes at every executor that ran it and none of them is vacuous: a
 vacuous claim still passes with act replaced by a no-op. A claim that no
 executor ran is not done, and so is one an executor did not run this time
 although it had before.
+
+A foul found by krudo guard also keeps done false. Run "krudo guard" to see
+what it found.
 
 Usage:
   krudo done [--root <dir>] [--json] [package]

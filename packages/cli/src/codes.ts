@@ -5,7 +5,6 @@ import type {
   ExportNamedDeclaration,
   Expression,
   ImportDeclaration,
-  MemberExpression,
   ObjectExpression,
   Statement,
   VariableDeclaration
@@ -16,6 +15,7 @@ import { type Feature, type Requirement, slug as makeSlug } from '@krudo/core'
 import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
 import { isFeature, isRequirement, type Loader } from './claims.js'
 import { claimFiles, relativeTo, resolveWorkspace, type WorkspaceError } from './workspace.js'
+import { pipeChain } from './source.js'
 
 // ---------------------------------------------------------------------------
 // Code derivation helpers
@@ -50,37 +50,6 @@ export const deriveCode = (
   const namespace = resolveNamespace(meta, parentMeta)
   if (!namespace) return undefined
   return `${namespace}-${kind}.${makeSlug(name)}`
-}
-
-// ---------------------------------------------------------------------------
-// AST helpers
-// ---------------------------------------------------------------------------
-
-/** True when the expression is a CallExpression with .pipe as the method. */
-const isPipeCall = (expr: Expression): expr is CallExpression => {
-  if (expr.type !== 'CallExpression') return false
-  const callee = expr.callee
-  if (callee.type !== 'MemberExpression') return false
-  const member = callee as MemberExpression
-  return member.property.type === 'Identifier' && member.property.name === 'pipe'
-}
-
-/**
- * Collect every node in the .pipe chain from outermost to innermost, then the base call.
- * chain[0] is the outermost .pipe(), chain[last] is the base call.
- */
-const pipeChain = (node: CallExpression): ReadonlyArray<CallExpression> => {
-  const chain: Array<CallExpression> = []
-  let current: Expression = node
-  while (isPipeCall(current)) {
-    chain.push(current)
-    // Safe: isPipeCall guarantees callee is MemberExpression with an `object` field.
-    current = (current.callee as MemberExpression).object
-  }
-  // The base call is the innermost expression; it may not be a CallExpression
-  // (e.g. a plain identifier), but insertCode has already verified that init is one.
-  chain.push(current as unknown as CallExpression)
-  return chain
 }
 
 /** Insert `code: '<code>', ` after `{` or replace an empty `{}` with `{ code: '<code>' }`. */

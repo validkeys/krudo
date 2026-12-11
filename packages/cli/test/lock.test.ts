@@ -1,0 +1,387 @@
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { type Claim } from '../src/claims.js'
+import {
+  agree,
+  diffFingerprint,
+  fingerprint,
+  lockFile,
+  LockError,
+  lockKey,
+  readLock,
+  sha256,
+  squash,
+  writeLock,
+  type LockFile
+} from '../src/lock.js'
+import { type ClaimSource } from '../src/source.js'
+
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const scratch = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-lock-')))
+  dirs.push(dir)
+  return dir
+}
+
+// ---------------------------------------------------------------------------
+// Helpers: build a minimal claim and claim source for tests
+// ---------------------------------------------------------------------------
+
+const makeClaim = (overrides: Partial<Claim> = {}): Claim => ({
+  id: 'shop.add',
+  code: undefined,
+  featureCode: undefined,
+  name: 'I can add',
+  feature: 'Shop',
+  domain: undefined,
+  system: undefined,
+  export: 'addToCart',
+  file: 'krudo/SHOP-R.add.ts',
+  package: '@shop/app',
+  dir: 'examples/shop',
+  givens: ['shopper'],
+  registrationCount: 1,
+  executors: ['App'],
+  meta: {},
+  context: undefined,
+  ...overrides
+})
+
+const makeSource = (overrides: Partial<ClaimSource> = {}): ClaimSource => ({
+  export: 'addToCart',
+  name: 'I can add',
+  feature: 'Shop',
+  givens: ['shopper'],
+  executors: [
+    {
+      tag: 'App',
+      act: 'Effect.void',
+      observe: '() => Effect.gen(function* () { yield* assert.deepEqual(x, y) })',
+      actRange: { start: 0, end: 11 },
+      observeRange: { start: 12, end: 60 }
+    }
+  ],
+  ...overrides
+})
+
+// ---------------------------------------------------------------------------
+// squash and sha256
+// ---------------------------------------------------------------------------
+
+describe('squash', () => {
+  it('collapses whitespace and trims ends', () => {
+    expect(squash('  a  b\n  c  ')).toBe('a b c')
+  })
+
+  it('the same content with different indentation gives the same result', () => {
+    const a = squash('observe: (result) =>\n  Effect.gen(function* () {\n    yield* assert.deepEqual(x, y)\n  })')
+    const b = squash('observe: (result) => Effect.gen(function* () { yield* assert.deepEqual(x, y) })')
+    expect(a).toBe(b)
+  })
+})
+
+describe('sha256', () => {
+  it('gives a hex string of 64 characters', () => {
+    const h = sha256('hello')
+    expect(h).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('the same input always gives the same hash', () => {
+    expect(sha256('hello')).toBe(sha256('hello'))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// fingerprint
+// ---------------------------------------------------------------------------
+
+describe('fingerprint', () => {
+  it('the same claim with its observe re-indented gives the same hash', () => {
+    const c = makeClaim()
+    const s1 = makeSource()
+    const s2 = makeSource({
+      executors: [
+        {
+          ...makeSource().executors[0]!,
+          observe: '() => Effect.gen(function* () {\n  yield* assert.deepEqual(x, y)\n})'
+        }
+      ]
+    })
+    const fp1 = fingerprint(c, s1)
+    const fp2 = fingerprint(c, s2)
+    expect(fp1.hash).toBe(fp2.hash)
+  })
+
+  it('a changed observe gives a different hash, and only that observe hash differs', () => {
+    const c = makeClaim()
+    const s1 = makeSource()
+    const s2 = makeSource({
+      executors: [
+        {
+          ...makeSource().executors[0]!,
+          observe: '() => Effect.gen(function* () { yield* assert.deepEqual(x, z) })'
+        }
+      ]
+    })
+    const fp1 = fingerprint(c, s1)
+    const fp2 = fingerprint(c, s2)
+    expect(fp1.hash).not.toBe(fp2.hash)
+    expect(fp1.observes[0]!.hash).not.toBe(fp2.observes[0]!.hash)
+    // The name and givens did not change.
+    expect(fp1.name).toBe(fp2.name)
+    expect(fp1.givens).toEqual(fp2.givens)
+  })
+
+  it('a renamed claim gives a different hash', () => {
+    const fp1 = fingerprint(makeClaim(), makeSource())
+    const fp2 = fingerprint(makeClaim({ name: 'I can remove' }), makeSource({ name: 'I can remove' }))
+    expect(fp1.hash).not.toBe(fp2.hash)
+  })
+
+  it('a reordered given gives a different hash', () => {
+    const fp1 = fingerprint(makeClaim({ givens: ['a', 'b'] }), makeSource({ givens: ['a', 'b'] }))
+    const fp2 = fingerprint(makeClaim({ givens: ['b', 'a'] }), makeSource({ givens: ['b', 'a'] }))
+    expect(fp1.hash).not.toBe(fp2.hash)
+  })
+
+  it('a removed registration gives a different hash', () => {
+    const twoExecutors: ClaimSource = makeSource({
+      executors: [
+        makeSource().executors[0]!,
+        {
+          tag: 'Api',
+          act: 'Effect.void',
+          observe: '() => Effect.gen(function* () { yield* assert.equal(x, 1) })',
+          actRange: { start: 0, end: 11 },
+          observeRange: { start: 12, end: 60 }
+        }
+      ]
+    })
+    const fp1 = fingerprint(makeClaim({ executors: ['App', 'Api'] }), twoExecutors)
+    const fp2 = fingerprint(makeClaim({ executors: ['App'] }), makeSource())
+    expect(fp1.hash).not.toBe(fp2.hash)
+  })
+
+  it('executor counts that differ throw LockError', () => {
+    const c = makeClaim({ executors: ['App', 'Api'] })
+    const s = makeSource() // only 1 executor
+    expect(() => fingerprint(c, s)).toThrow(LockError)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// lockKey
+// ---------------------------------------------------------------------------
+
+describe('lockKey', () => {
+  it('a claim with a code is keyed by its code', () => {
+    const c = makeClaim({ code: 'SHOP-R.add' })
+    expect(lockKey(c)).toBe('SHOP-R.add')
+  })
+
+  it('a claim without a code is keyed by its id', () => {
+    const c = makeClaim({ code: undefined })
+    expect(lockKey(c)).toBe('shop.add')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// writeLock / readLock
+// ---------------------------------------------------------------------------
+
+describe('writeLock / readLock', () => {
+  it('writeLock then readLock gives back the same lock', () => {
+    const dir = scratch()
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    const lock: LockFile = {
+      version: 1,
+      claims: {
+        'SHOP-R.add': {
+          id: 'shop.add',
+          file: 'krudo/SHOP-R.add.ts',
+          hash: 'abc123',
+          name: 'I can add',
+          givens: ['shopper'],
+          registrations: ['App'],
+          observes: [{ boundary: 'App', hash: 'xyz', text: '() => Effect.void' }],
+          agreed: { by: 'alice', at: '2026-12-11T00:00:00.000Z', through: 'terminal' },
+          history: [],
+          notProven: []
+        }
+      }
+    }
+    writeLock(dir, lock)
+    const read = readLock(dir)
+    expect(read).toEqual(lock)
+  })
+
+  it('readLock of a folder with no lock returns undefined', () => {
+    const dir = scratch()
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    expect(readLock(dir)).toBeUndefined()
+  })
+
+  it('readLock of a lock that is not JSON returns undefined', () => {
+    const dir = scratch()
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    writeFileSync(lockFile(dir), 'not json at all')
+    expect(readLock(dir)).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// diffFingerprint
+// ---------------------------------------------------------------------------
+
+describe('diffFingerprint', () => {
+  const baseRecord = (): import('../src/lock.js').LockedClaim => ({
+    id: 'shop.add',
+    file: 'krudo/SHOP-R.add.ts',
+    hash: fingerprint(makeClaim(), makeSource()).hash,
+    name: squash(makeClaim().name),
+    givens: makeClaim().givens.map((g) => (g === null ? '' : squash(g))),
+    registrations: ['App'],
+    observes: fingerprint(makeClaim(), makeSource()).observes,
+    agreed: { by: 'alice', at: '2026-12-11T00:00:00.000Z', through: 'terminal' },
+    history: [],
+    notProven: []
+  })
+
+  it('an unchanged fingerprint gives no changes', () => {
+    const fp = fingerprint(makeClaim(), makeSource())
+    const changes = diffFingerprint('shop.add', baseRecord(), fp)
+    expect(changes).toHaveLength(0)
+  })
+
+  it('a changed observe gives observe-changed with the boundary and both texts', () => {
+    const newSource = makeSource({
+      executors: [
+        { ...makeSource().executors[0]!, observe: '() => Effect.gen(function* () { yield* assert.deepEqual(x, z) })' }
+      ]
+    })
+    const fp = fingerprint(makeClaim(), newSource)
+    const locked = baseRecord()
+    const changes = diffFingerprint('shop.add', locked, fp)
+    expect(changes).toHaveLength(1)
+    expect(changes[0]!.kind).toBe('observe-changed')
+    const c = changes[0] as import('../src/lock.js').Change & { kind: 'observe-changed' }
+    expect(c.boundary).toBe('App')
+    expect(c.before).toBeDefined()
+    expect(c.after).toBeDefined()
+  })
+
+  it('a new name gives name-changed', () => {
+    const fp = fingerprint(makeClaim({ name: 'I can remove' }), makeSource({ name: 'I can remove' }))
+    const changes = diffFingerprint('shop.add', baseRecord(), fp)
+    expect(changes.some((c) => c.kind === 'name-changed')).toBe(true)
+  })
+
+  it('other givens gives givens-changed', () => {
+    const fp = fingerprint(makeClaim({ givens: ['user'] }), makeSource({ givens: ['user'] }))
+    const changes = diffFingerprint('shop.add', baseRecord(), fp)
+    expect(changes.some((c) => c.kind === 'givens-changed')).toBe(true)
+  })
+
+  it('another registration gives registrations-changed', () => {
+    const twoExec: ClaimSource = makeSource({
+      executors: [
+        makeSource().executors[0]!,
+        {
+          tag: 'Api',
+          act: 'Effect.void',
+          observe: '() => Effect.void',
+          actRange: { start: 0, end: 11 },
+          observeRange: { start: 12, end: 25 }
+        }
+      ]
+    })
+    const fp = fingerprint(makeClaim({ executors: ['App', 'Api'] }), twoExec)
+    const changes = diffFingerprint('shop.add', baseRecord(), fp)
+    expect(changes.some((c) => c.kind === 'registrations-changed')).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// agree
+// ---------------------------------------------------------------------------
+
+describe('agree', () => {
+  const agreeRecord: import('../src/lock.js').AgreeRecord = {
+    by: 'alice',
+    at: '2026-12-11T00:00:00.000Z',
+    through: 'terminal'
+  }
+
+  it('a first run writes every entry with changed: false', async () => {
+    const dir = scratch()
+    const fp = fingerprint(makeClaim(), makeSource())
+    const result = await agree({
+      pkgPath: dir,
+      entries: [{ claim: makeClaim(), fp, file: 'krudo/SHOP-R.add.ts' }],
+      agreed: agreeRecord
+    })
+    const lock = readLock(dir)
+    expect(lock).toBeDefined()
+    expect(lock!.claims['shop.add']).toBeDefined()
+    expect(result[0]!.changed).toBe(false)
+  })
+
+  it('a second run leaves the file byte for byte the same', async () => {
+    const dir = scratch()
+    const fp = fingerprint(makeClaim(), makeSource())
+    const entries = [{ claim: makeClaim(), fp, file: 'krudo/SHOP-R.add.ts' }]
+    await agree({ pkgPath: dir, entries, agreed: agreeRecord })
+    const before = readFileSync(lockFile(dir), 'utf8')
+    await agree({ pkgPath: dir, entries, agreed: agreeRecord })
+    const after = readFileSync(lockFile(dir), 'utf8')
+    expect(after).toBe(before)
+  })
+
+  it('after one observe changed, the entry has the new hash and the old one in history', async () => {
+    const dir = scratch()
+    const fp1 = fingerprint(makeClaim(), makeSource())
+    await agree({
+      pkgPath: dir,
+      entries: [{ claim: makeClaim(), fp: fp1, file: 'krudo/SHOP-R.add.ts' }],
+      agreed: agreeRecord
+    })
+    const newSource = makeSource({
+      executors: [
+        { ...makeSource().executors[0]!, observe: '() => Effect.gen(function* () { yield* assert.deepEqual(x, z) })' }
+      ]
+    })
+    const fp2 = fingerprint(makeClaim(), newSource)
+    const result = await agree({
+      pkgPath: dir,
+      entries: [{ claim: makeClaim(), fp: fp2, file: 'krudo/SHOP-R.add.ts' }],
+      agreed: { ...agreeRecord, at: '2026-12-12T00:00:00.000Z' }
+    })
+    expect(result[0]!.changed).toBe(true)
+    const lock = readLock(dir)
+    const entry = lock!.claims['shop.add']!
+    expect(entry.hash).toBe(fp2.hash)
+    expect(entry.history.some((h) => h.hash === fp1.hash)).toBe(true)
+    // The first agreement date is in history, not overwritten.
+    expect(entry.agreed.at).toBe('2026-12-12T00:00:00.000Z')
+  })
+
+  it('a claim missing from the new entries is still in the file', async () => {
+    const dir = scratch()
+    const fp = fingerprint(makeClaim(), makeSource())
+    await agree({
+      pkgPath: dir,
+      entries: [{ claim: makeClaim(), fp, file: 'krudo/SHOP-R.add.ts' }],
+      agreed: agreeRecord
+    })
+    // Agree with no entries.
+    await agree({ pkgPath: dir, entries: [], agreed: agreeRecord })
+    const lock = readLock(dir)
+    expect(lock!.claims['shop.add']).toBeDefined()
+  })
+})

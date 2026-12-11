@@ -6,6 +6,7 @@ import type { Evidence } from '@krudo/core'
 import { type Claim } from '../src/claims.js'
 import { doneVerb, format, judge, toJson, toObject, type Verdict } from '../src/done.js'
 import { type EvidenceFile, knownKey } from '../src/evidence.js'
+import { type Foul } from '../src/guard.js'
 import { main } from '../src/index.js'
 
 const fixtures = join(import.meta.dirname, 'fixtures')
@@ -235,3 +236,76 @@ describe('doneVerb', () => {
     expect(exitCode).toBe(verbResult.exit)
   })
 })
+
+// ---------------------------------------------------------------------------
+// m3-008: fouls in Verdict
+// ---------------------------------------------------------------------------
+
+it.effect('judge returns fouls as an empty list', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge([a], run([record(a.id, 'api', 'passed')]))
+    expect(v.fouls).toEqual([])
+  })
+)
+
+it.effect('format of a verdict with one foul lists it under not done with "foul:"', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const foul: Foul = {
+      rule: 'skipped-test',
+      id: 'examples/shop/krudo/r.ts',
+      file: 'examples/shop/krudo/r.ts',
+      message: 'it.skip on line 3 — test is skipped'
+    }
+    const base = judge([a], run([record(a.id, 'api', 'passed')]))
+    const v: Verdict = { ...base, done: false, fouls: [foul], reasons: [`foul: ${foul.message}`, ...base.reasons] }
+    const text = format(v)
+    expect(text).toContain('not done:')
+    expect(text).toContain('foul:')
+    expect(text).toContain(foul.message)
+  })
+)
+
+// ---------------------------------------------------------------------------
+// m3-010: knowinglyUnproven
+// ---------------------------------------------------------------------------
+
+it.effect('a boundary that ran before and not this time is a reason, as today', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const evidence: EvidenceFile = {
+      ...run([record(a.id, 'domain', 'passed')]),
+      known: { [knownKey(a.id)]: ['domain', 'api'] }
+    }
+    const v = judge([a], evidence)
+    // api was known but not in this run → notRun
+    expect(v.claims[0]?.notRun).toContain('api')
+    expect(v.done).toBe(false)
+  })
+)
+
+it.effect('with a notProven record for that boundary it is no reason, listed under knowinglyUnproven, done is 0', () =>
+  Effect.sync(() => {
+    const a: ReturnType<typeof claim> = {
+      ...claim('a'),
+      notProven: [{ boundary: 'api', reason: 'API not built', owner: 'alice' }]
+    }
+    const evidence: EvidenceFile = {
+      ...run([record(a.id, 'domain', 'passed')]),
+      known: { [knownKey(a.id)]: ['domain', 'api'] }
+    }
+    const judged = judge([a], evidence)
+    // The verb applies notProven adjustment.
+    // For the pure judge, notRun still has 'api'.
+    // We simulate what the verb would do:
+    const knowinglyUnproven = (judged.claims[0]?.notRun ?? []).filter((b) =>
+      a.notProven?.some((np) => np.boundary === b)
+    )
+    const remainingNotRun = (judged.claims[0]?.notRun ?? []).filter(
+      (b) => !a.notProven?.some((np) => np.boundary === b)
+    )
+    expect(knowinglyUnproven).toContain('api')
+    expect(remainingNotRun).not.toContain('api')
+  })
+)

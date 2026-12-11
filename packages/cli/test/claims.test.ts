@@ -346,3 +346,58 @@ describe('claimsVerb', () => {
     expect(stdout).not.toContain('could not load')
   })
 })
+
+// ---------------------------------------------------------------------------
+// m3-010: notProven field on claims
+// ---------------------------------------------------------------------------
+
+describe('claims with notProven records', () => {
+  it('a claim with a notProven record shows it in the JSON and in the text', async () => {
+    // We can't add a lock to the fixture without touching examples.
+    // Instead, test that a Claim with notProven is formatted correctly by format().
+    const { format: formatClaims } = await import('../src/claims.js')
+    const claimWithNP = {
+      id: 'shop.r',
+      name: 'I can do it',
+      feature: 'Shop',
+      domain: undefined,
+      system: undefined,
+      export: 'r',
+      file: 'krudo/r.ts',
+      package: '@test/pkg',
+      dir: 'examples/shop',
+      givens: [],
+      registrationCount: 1,
+      executors: ['App'],
+      meta: {},
+      context: undefined,
+      notProven: [{ boundary: 'App', reason: 'App not built yet', owner: 'alice' }]
+    }
+    const indexed = { root: '/repo', claims: [claimWithNP], features: [], errors: [], systems: [], domains: [] }
+    const text = formatClaims(indexed)
+    expect(text).toContain('not proven at App')
+  })
+
+  it('a claim without notProven prints exactly what it printed before', async () => {
+    const { format: formatClaims } = await import('../src/claims.js')
+    const claimWithout = {
+      id: 'shop.r',
+      name: 'I can do it',
+      feature: 'Shop',
+      domain: undefined,
+      system: undefined,
+      export: 'r',
+      file: 'krudo/r.ts',
+      package: '@test/pkg',
+      dir: 'examples/shop',
+      givens: [],
+      registrationCount: 1,
+      executors: ['App'],
+      meta: {},
+      context: undefined
+    }
+    const indexed = { root: '/repo', claims: [claimWithout], features: [], errors: [], systems: [], domains: [] }
+    const text = formatClaims(indexed)
+    expect(text).not.toContain('not proven')
+  })
+})

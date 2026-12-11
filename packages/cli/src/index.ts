@@ -3,6 +3,8 @@ import { claims, claimsVerb } from './claims.js'
 import { codes } from './codes.js'
 import { config } from './config.js'
 import { done, doneVerb } from './done.js'
+import { guard, guardVerb } from './guard.js'
+import { agree, agreeVerb } from './agree.js'
 import { init } from './init.js'
 import { lint, lintVerb } from './lint.js'
 import { run } from './run.js'
@@ -10,7 +12,7 @@ import { scaffold } from './scaffold.js'
 import { type Verb } from './verb.js'
 
 /** Every command, in the order the main help lists them. */
-export const commands: ReadonlyArray<Command> = [claims, codes, scaffold, config, lint, run, done, init]
+export const commands: ReadonlyArray<Command> = [claims, codes, scaffold, config, lint, run, done, init, guard, agree]
 
 /**
  * The verbs the daemon and the MCP door call directly. Each verb takes the
@@ -21,7 +23,9 @@ export const commands: ReadonlyArray<Command> = [claims, codes, scaffold, config
 export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [claimsVerb.name]: claimsVerb,
   [lintVerb.name]: lintVerb,
-  [doneVerb.name]: doneVerb
+  [doneVerb.name]: doneVerb,
+  [guardVerb.name]: guardVerb,
+  [agreeVerb.name]: agreeVerb
 }
 
 const mainHelp = `krudo: the claims a codebase makes, and whether they hold

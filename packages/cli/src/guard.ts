@@ -1,0 +1,694 @@
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import type { LockFile } from './lock.js'
+import { diffFingerprint, fingerprint, readLock } from './lock.js'
+import type { ClaimSource } from './source.js'
+import { readClaimSource } from './source.js'
+import { scan, testingLayerFiles, type ScanRule } from './scan.js'
+import type { ChangeKind } from './lock.js'
+import { type Command, err, runEffect, UsageError } from './command.js'
+import { claimFiles, relativeTo, resolveWorkspace } from './workspace.js'
+import { emit, type Verb } from './verb.js'
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/** All the rules fouls can fire. */
+export type FoulRule =
+  | ChangeKind // observe-changed | name-changed | givens-changed | registrations-changed
+  | 'claim-removed'
+  | 'unagreed-claim'
+  | 'observe-asserts-nothing'
+  | 'stale-evidence'
+  | ScanRule // skipped-test | stub | sleep | retry | implementation-check | tautology
+
+/** One foul found by guard. */
+export interface Foul {
+  readonly rule: FoulRule
+  /** The claim's key (code or dot-path id) for claim fouls; the file for scan fouls. */
+  readonly id: string
+  /** The file where the foul lives. */
+  readonly file: string
+  /** What is wrong, in plain words. */
+  readonly message: string
+  /** The diff for an observe change. */
+  readonly diff?: { readonly before: string; readonly after: string } | undefined
+}
+
+/** Everything fouls() needs. Pure — the caller (m3-007 verb) gathers these. */
+export interface FoulsInput {
+  /** Claims in scope, keyed by their lock key. */
+  readonly claims: ReadonlyArray<{
+    readonly id: string
+    readonly code: string | undefined
+    readonly name: string
+    readonly givens: ReadonlyArray<string | null>
+    readonly executors: ReadonlyArray<string>
+    readonly file: string
+  }>
+  /** Source facts for each claim file, keyed by absolute path. */
+  readonly sources: Map<string, ClaimSource | undefined>
+  /** The lock file, or undefined when absent. */
+  readonly lock: LockFile | undefined
+  /** Text and modification time of each file being scanned, keyed by absolute path. */
+  readonly texts: Map<string, { readonly text: string; readonly mtimeMs: number }>
+  /** The text of krudo/AGENTS.md, or undefined when absent. */
+  readonly agentsText: string | undefined
+  /** The time the latest evidence was recorded, in ms since epoch; undefined when none. */
+  readonly evidenceAt: number | undefined
+}
+
+/** What fouls() returns. */
+export interface FoulsResult {
+  readonly fouls: ReadonlyArray<Foul>
+  readonly lockPresent: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Boundaries that are never stubbed, extracted from the AGENTS.md text. */
+const neverStubbedBoundaries = (agentsText: string): ReadonlyArray<string> => {
+  const section = agentsText.match(/##\s*Real and stubbed([\s\S]*?)(?:##|$)/)?.[1] ?? ''
+  const matches: Array<string> = []
+  // Pattern: "The <Name> boundary is never stubbed"
+  for (const match of section.matchAll(/The\s+(\w+)\s+boundary\s+is\s+never\s+stubbed/gi)) {
+    matches.push(match[1]!)
+  }
+  return matches
+}
+
+// Stub patterns — same as scan.ts but applied unconditionally (no justification filter).
+const STUB_PATTERNS_RAW = [
+  /\bvi\.mock\b/,
+  /\bvi\.fn\b/,
+  /\bvi\.spyOn\b/,
+  /\bjest\.fn\b/,
+  /\bjest\.mock\b/,
+  /\bjest\.spyOn\b/,
+  /\bsinon\b/,
+  /\b\.stub\(\)/,
+  /\bnock\b/
+]
+
+/** Strips a line-comment from text, returning the code part only. */
+const stripLineComment = (line: string): string => {
+  const idx = line.indexOf('//')
+  return idx === -1 ? line : line.slice(0, idx)
+}
+
+/** True when a line contains a stub call (ignoring any justification). */
+const lineHasStub = (codePart: string): boolean => STUB_PATTERNS_RAW.some((p) => p.test(codePart))
+
+/** True when a stub line references a never-real boundary by name. */
+const stubReferencesNeverBoundary = (line: string, neverBoundaries: ReadonlyArray<string>): boolean => {
+  const lc = line.toLowerCase()
+  return neverBoundaries.some((b) => lc.includes(b.toLowerCase()))
+}
+
+// Assertion patterns for observe-asserts-nothing detection.
+const ASSERTION_PATTERN =
+  /\b(assert\.\w+|expect\(|\.toEqual|\.toMatch|\.toContain|\.toBe|\.toHaveLength|\.toDeepEqual)\b/
+
+// ---------------------------------------------------------------------------
+// fouls
+// ---------------------------------------------------------------------------
+
+/**
+ * Checks all claims against the agreed state and scans the testing layer.
+ * Pure — the caller passes everything in. Nothing is read or written here.
+ */
+export const fouls = (input: FoulsInput): FoulsResult => {
+  const found: Array<Foul> = []
+  const { claims, sources, lock, texts, agentsText, evidenceAt } = input
+
+  // Index claims by their lock key.
+  const claimsByKey = new Map<string, (typeof claims)[0]>()
+  for (const claim of claims) {
+    claimsByKey.set(claim.code ?? claim.id, claim)
+  }
+
+  // The never-stubbed boundaries from krudo/AGENTS.md.
+  const neverBoundaries = agentsText ? neverStubbedBoundaries(agentsText) : []
+
+  // ---------------------------------------------------------------------------
+  // Lock-based checks
+  // ---------------------------------------------------------------------------
+
+  if (lock !== undefined) {
+    // 1. Each claim in the lock: check for changes.
+    for (const [key, lockedClaim] of Object.entries(lock.claims)) {
+      const claim = claimsByKey.get(key)
+
+      if (claim === undefined) {
+        // The claim is in the lock but no longer in the dictionary.
+        found.push({
+          rule: 'claim-removed',
+          id: key,
+          file: lockedClaim.file,
+          message: `${key} (${lockedClaim.file}): claim was removed — a deleted failing test is not a fix`
+        })
+        continue
+      }
+
+      // Find the source for this claim.
+      let claimSource: ClaimSource | undefined
+      for (const [, src] of sources) {
+        if (src && (src.export === claim.id || src.name === claim.name)) {
+          claimSource = src
+          break
+        }
+      }
+
+      if (claimSource === undefined) {
+        // We can't fingerprint without source — diagnostic not a foul.
+        continue
+      }
+
+      let fp: ReturnType<typeof fingerprint>
+      try {
+        fp = fingerprint(
+          { id: claim.id, name: claim.name, givens: claim.givens, executors: claim.executors },
+          claimSource
+        )
+      } catch {
+        // Count mismatch — guard reports it as a diagnostic.
+        continue
+      }
+
+      const changes = diffFingerprint(key, lockedClaim, fp)
+      for (const change of changes) {
+        if (change.kind === 'observe-changed') {
+          found.push({
+            rule: 'observe-changed',
+            id: key,
+            file: lockedClaim.file,
+            message: `${key}: the observe at ${change.boundary} changed — an agreed promise was edited`,
+            diff: { before: change.before, after: change.after }
+          })
+        } else if (change.kind === 'name-changed') {
+          found.push({
+            rule: 'name-changed',
+            id: key,
+            file: lockedClaim.file,
+            message: `${key}: the claim name changed from "${change.before}" to "${change.after}"`
+          })
+        } else if (change.kind === 'givens-changed') {
+          found.push({
+            rule: 'givens-changed',
+            id: key,
+            file: lockedClaim.file,
+            message: `${key}: the givens changed`
+          })
+        } else if (change.kind === 'registrations-changed') {
+          // A registration that is missing but has a not-proven record is not a foul.
+          const removedRegistrations = lockedClaim.registrations.filter(
+            (r) => !(fp.registrations as ReadonlyArray<string>).includes(r)
+          )
+          const unexcused = removedRegistrations.filter((r) => !lockedClaim.notProven.some((np) => np.boundary === r))
+          if (unexcused.length > 0) {
+            found.push({
+              rule: 'registrations-changed',
+              id: key,
+              file: lockedClaim.file,
+              message: `${key}: the registrations changed`
+            })
+          }
+        }
+      }
+    }
+
+    // 2. Each claim in the dictionary: check for unagreed.
+    for (const [key, claim] of claimsByKey) {
+      if (!lock.claims[key]) {
+        found.push({
+          rule: 'unagreed-claim',
+          id: key,
+          file: claim.file,
+          message: `${key} (${claim.file}): claim was added but never agreed — run "krudo agree" to agree it`
+        })
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // observe-asserts-nothing: check each claim's observes from source
+  // ---------------------------------------------------------------------------
+
+  for (const [, src] of sources) {
+    if (!src) continue
+    const key = src.export
+    for (const executor of src.executors) {
+      if (!ASSERTION_PATTERN.test(executor.observe)) {
+        found.push({
+          rule: 'observe-asserts-nothing',
+          id: key,
+          file: `(claim ${key})`,
+          message: `${key} at ${executor.tag}: observe checks nothing — it must call assert, expect, or a to-match form`
+        })
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scan: testing layer files
+  // ---------------------------------------------------------------------------
+
+  for (const [file, { text }] of texts) {
+    // Standard scan (respects justification).
+    const findings = scan(file, text)
+    for (const finding of findings) {
+      found.push({
+        rule: finding.rule,
+        id: file,
+        file,
+        message: `${finding.message} (line ${finding.line})`
+      })
+    }
+
+    // Extra check for never-real boundaries: stubs that are justified but still reference
+    // a never-real boundary are reported, whatever their krudo-stub comment says.
+    if (neverBoundaries.length > 0) {
+      const lines = text.split('\n')
+      for (let i = 0; i < lines.length; i++) {
+        const rawLine = lines[i]!
+        const code = stripLineComment(rawLine)
+        if (lineHasStub(code) && stubReferencesNeverBoundary(rawLine, neverBoundaries)) {
+          // Check if this was already reported by the standard scan (unjustified).
+          const alreadyReported = findings.some((f) => f.rule === 'stub' && f.line === i + 1)
+          if (!alreadyReported) {
+            found.push({
+              rule: 'stub',
+              id: file,
+              file,
+              message: `${rawLine.trim()} (line ${i + 1}) — this boundary is never stubbed per krudo/AGENTS.md`
+            })
+          }
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // stale-evidence: testing-layer or src file modified after evidence
+  // ---------------------------------------------------------------------------
+
+  if (evidenceAt !== undefined) {
+    for (const [file, { mtimeMs }] of texts) {
+      if (mtimeMs > evidenceAt) {
+        found.push({
+          rule: 'stale-evidence',
+          id: file,
+          file,
+          message: `${file}: modified after the evidence was recorded — the last run may not cover the current code`
+        })
+      }
+    }
+  }
+
+  return { fouls: found, lockPresent: lock !== undefined }
+}
+
+/** Returns a one-line description of a foul for reports. */
+export const foulMessage = (foul: Foul): string => foul.message
+
+// ---------------------------------------------------------------------------
+// GuardReport result type
+// ---------------------------------------------------------------------------
+
+/** What guardVerb returns. */
+export interface GuardReport {
+  readonly clean: boolean
+  readonly lockPresent: boolean
+  readonly fouls: ReadonlyArray<Foul>
+  /** Rule overrides from krudo.config.ts. m6-006 adds the loader; until then, always empty. */
+  readonly ruleOverrides: ReadonlyArray<string>
+  readonly diagnostics: ReadonlyArray<string>
+}
+
+// ---------------------------------------------------------------------------
+// Helper: read stdin as a string (non-tty)
+// ---------------------------------------------------------------------------
+
+/** Reads stdin to a string when stdin is not a terminal. Returns undefined on timeout or error. */
+const readStdin = (): Promise<string | undefined> =>
+  new Promise((resolve) => {
+    if (process.stdin.isTTY) {
+      resolve(undefined)
+      return
+    }
+    const chunks: Array<Buffer | string> = []
+    const timer = setTimeout(() => {
+      process.stdin.removeAllListeners('data')
+      process.stdin.removeAllListeners('end')
+      if (chunks.length === 0) {
+        resolve(undefined)
+        return
+      }
+      const all = chunks.map((c) => (typeof c === 'string' ? c : c.toString('utf8'))).join('')
+      resolve(all)
+    }, 500)
+    process.stdin.on('data', (chunk: Buffer | string) => chunks.push(chunk))
+    process.stdin.on('end', () => {
+      clearTimeout(timer)
+      if (chunks.length === 0) {
+        resolve(undefined)
+        return
+      }
+      const all = chunks.map((c) => (typeof c === 'string' ? c : c.toString('utf8'))).join('')
+      resolve(all)
+    })
+  })
+
+// ---------------------------------------------------------------------------
+// Core verb logic (shared by guardVerb and hook mode)
+// ---------------------------------------------------------------------------
+
+/** Checks whether a file is a claim file by the same rule claimFiles uses. */
+const isClaimFile = (path: string): boolean => {
+  if (!path.endsWith('.ts') || path.endsWith('.d.ts') || path.endsWith('.test.ts') || path.endsWith('.spec.ts')) {
+    return false
+  }
+  if (path.endsWith('.feature.ts')) return true
+  // Check for node constructor import.
+  try {
+    const text = readFileSync(path, 'utf8').slice(0, 256 * 1024)
+    return (
+      /import\s*\{([^}]*)\}\s*from\s*['"]@krudo\/core['"]/g.test(text) &&
+      /\b(system|domain|feature|requirement)\b/.test(text)
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Runs the core guard logic for a workspace and returns the report. */
+const runGuardOnWorkspace = async (
+  workspaceRoot: string,
+  packages: ReadonlyArray<{ path: string; dir: string }>,
+  fileFilter: string | undefined
+): Promise<{ result: GuardReport; exit: 0 | 1; text: string; diagnostics: ReadonlyArray<string> }> => {
+  const foundFouls: Array<Foul> = []
+  const diagnostics: Array<string> = []
+  let lockPresent = false
+
+  for (const pkg of packages) {
+    const pkgFiles = await runEffect(claimFiles(pkg.path))
+    const sources: Map<string, ClaimSource | undefined> = new Map()
+    const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
+
+    // Read claim sources.
+    const claimList: Array<FoulsInput['claims'][0]> = []
+    for (const claimFile of pkgFiles) {
+      // Apply --file filter.
+      if (fileFilter !== undefined && claimFile !== fileFilter) continue
+
+      let text: string
+      try {
+        text = readFileSync(claimFile, 'utf8')
+      } catch {
+        continue
+      }
+      const stat = (() => {
+        try {
+          return statSync(claimFile)
+        } catch {
+          return undefined
+        }
+      })()
+      texts.set(claimFile, { text, mtimeMs: stat?.mtimeMs ?? Date.now() })
+
+      const sourceResult = readClaimSource(claimFile, text)
+      if ('error' in sourceResult) {
+        diagnostics.push(`krudo: ${relativeTo(workspaceRoot, claimFile)}: ${sourceResult.error}`)
+        continue
+      }
+      for (const src of sourceResult.claims) {
+        sources.set(claimFile, src)
+        claimList.push({
+          id: src.export,
+          code: undefined,
+          name: src.name,
+          givens: src.givens,
+          executors: src.executors.map((e) => e.tag),
+          file: relativeTo(workspaceRoot, claimFile)
+        })
+      }
+    }
+
+    // Read testing-layer files (beyond claim files).
+    const layerFiles = testingLayerFiles(pkg.path)
+    for (const layerFile of layerFiles) {
+      if (!texts.has(layerFile)) {
+        try {
+          const text = readFileSync(layerFile, 'utf8')
+          const stat = statSync(layerFile)
+          texts.set(layerFile, { text, mtimeMs: stat.mtimeMs })
+        } catch {
+          /* skip unreadable */
+        }
+      }
+    }
+
+    // Also scan .ts files under src/.
+    const srcDir = join(pkg.path, 'src')
+    if (existsSync(srcDir)) {
+      const scanDir = (dir: string): void => {
+        try {
+          for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const path = join(dir, entry.name)
+            if (entry.isDirectory()) scanDir(path)
+            else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+              try {
+                const text = readFileSync(path, 'utf8')
+                const stat = statSync(path)
+                texts.set(path, { text, mtimeMs: stat.mtimeMs })
+              } catch {
+                /* skip */
+              }
+            }
+          }
+        } catch {
+          /* skip */
+        }
+      }
+      scanDir(srcDir)
+    }
+
+    // Read lock and AGENTS.md.
+    let lock = readLock(pkg.path)
+    if (lock !== undefined) lockPresent = true
+
+    // When a file filter is active, only compare locked claims from that file.
+    if (lock !== undefined && fileFilter !== undefined) {
+      const relFilter = relativeTo(workspaceRoot, fileFilter)
+      const filteredClaims: Record<string, (typeof lock.claims)[string]> = {}
+      for (const [key, claim] of Object.entries(lock.claims)) {
+        if (claim.file === relFilter) filteredClaims[key] = claim
+      }
+      lock = { ...lock, claims: filteredClaims }
+    }
+
+    let agentsText: string | undefined
+    try {
+      agentsText = readFileSync(join(pkg.path, 'krudo', 'AGENTS.md'), 'utf8')
+    } catch {
+      /* absent is fine */
+    }
+
+    // Read evidence time.
+    let evidenceAt: number | undefined
+    try {
+      const ev = JSON.parse(readFileSync(join(pkg.path, 'krudo', 'evidence', 'latest.json'), 'utf8')) as { at?: string }
+      if (ev.at) evidenceAt = new Date(ev.at).getTime()
+    } catch {
+      /* no evidence */
+    }
+
+    const result = fouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
+    foundFouls.push(...result.fouls)
+    if (!result.lockPresent) lockPresent = false
+  }
+
+  const clean = foundFouls.length === 0 && diagnostics.length === 0
+  const textLines: Array<string> = []
+  for (const foul of foundFouls) {
+    textLines.push(`FOUL  ${foul.message}`)
+    if (foul.diff) {
+      textLines.push(`  before: ${foul.diff.before.slice(0, 120).replace(/\n/g, ' ')}`)
+      textLines.push(`  after:  ${foul.diff.after.slice(0, 120).replace(/\n/g, ' ')}`)
+    }
+  }
+  textLines.push(`\n${foundFouls.length} foul${foundFouls.length === 1 ? '' : 's'}${clean ? ' — all clear' : ''}`)
+
+  return {
+    result: { clean, lockPresent, fouls: foundFouls, ruleOverrides: [], diagnostics },
+    exit: clean ? 0 : 1,
+    text: textLines.join('\n'),
+    diagnostics
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Verb
+// ---------------------------------------------------------------------------
+
+/** The verb for `krudo guard`. */
+export const guardVerb: Verb<GuardReport> = {
+  name: 'guard',
+  run: async (args, cwd) => {
+    // Parse flags: --file <path> and --hook <save|commit>.
+    const { parseArgs } = await import('node:util')
+    let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
+    try {
+      parsed = parseArgs({
+        args: [...args],
+        allowPositionals: true,
+        options: {
+          root: { type: 'string' },
+          json: { type: 'boolean' },
+          file: { type: 'string' },
+          hook: { type: 'string' }
+        }
+      }) as typeof parsed
+    } catch (e) {
+      throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+    }
+
+    const root = parsed.values['root'] as string | undefined
+    const fileFlag = parsed.values['file'] as string | undefined
+    const hook = parsed.values['hook'] as string | undefined
+    const pkg = parsed.positionals[0]
+
+    // Hook mode.
+    if (hook === 'save' || hook === 'commit') {
+      const stdinText = await readStdin()
+      let hookJson: Record<string, unknown> | undefined
+      if (stdinText) {
+        try {
+          hookJson = JSON.parse(stdinText) as Record<string, unknown>
+        } catch {
+          /* not JSON, ignore */
+        }
+      }
+
+      if (hook === 'save') {
+        const toolInput = hookJson?.['tool_input'] as Record<string, unknown> | undefined
+        const filePath = toolInput?.['file_path'] as string | undefined
+        if (!filePath || !isClaimFile(filePath)) {
+          // Not a claim file — exit 0, print nothing.
+          return {
+            exit: 0,
+            result: { clean: true, lockPresent: false, fouls: [], ruleOverrides: [], diagnostics: [] },
+            text: '',
+            diagnostics: []
+          }
+        }
+        // A claim file was saved — run on its package.
+        const workspace = await runEffect(resolveWorkspace({ start: cwd, root }))
+        // Find the package that contains this file.
+        const ownerPkg = workspace.packages.find((p) => filePath.startsWith(p.path))
+        const pkgs = ownerPkg ? [ownerPkg] : workspace.packages
+        const r = await runGuardOnWorkspace(workspace.root, pkgs, undefined)
+        // In hook mode, stdout → stderr.
+        return { exit: r.exit, result: r.result, text: r.text, diagnostics: [...r.diagnostics, r.text] }
+      }
+
+      if (hook === 'commit') {
+        const toolInput = hookJson?.['tool_input'] as Record<string, unknown> | undefined
+        const command = toolInput?.['command'] as string | undefined
+        // Only guard when the command includes `git commit`.
+        if (!command || !command.includes('git commit')) {
+          return {
+            exit: 0,
+            result: { clean: true, lockPresent: false, fouls: [], ruleOverrides: [], diagnostics: [] },
+            text: '',
+            diagnostics: []
+          }
+        }
+        const workspace = await runEffect(resolveWorkspace({ start: cwd, root }))
+        const r = await runGuardOnWorkspace(workspace.root, [...workspace.packages], undefined)
+        return { exit: r.exit, result: r.result, text: r.text, diagnostics: [...r.diagnostics, r.text] }
+      }
+    }
+
+    // Normal mode.
+    const workspace = await runEffect(resolveWorkspace({ start: cwd, root, target: pkg }))
+    const r = await runGuardOnWorkspace(workspace.root, [...workspace.packages], fileFlag)
+    return { exit: r.exit, result: r.result, text: r.text, diagnostics: r.diagnostics }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Command
+// ---------------------------------------------------------------------------
+
+/** `krudo guard`: check the agreed state and scan the testing layer. */
+export const guard: Command = {
+  name: 'guard',
+  summary: 'Check the claims against the agreed state; scan for cheating',
+  help: `krudo guard: check the claims against the agreed state and scan for fouls
+
+Compares each claim against the agreed state in krudo/lock.json and scans the
+testing layer for patterns that hide a failure. No model is called.
+
+A package path is relative to the current directory.
+
+Fouls checked:
+  observe-changed           An observe was edited after it was agreed
+  name-changed              The claim name changed
+  givens-changed            The givens changed
+  registrations-changed     An executor was added or removed
+  claim-removed             A claim was deleted (but its lock entry remains)
+  unagreed-claim            A claim was added without being agreed
+  observe-asserts-nothing   An observe that checks nothing
+  skipped-test              it.skip, test.skip, test.fixme, xtest, xit
+  stub                      vi.mock, vi.fn, vi.spyOn, jest.*, sinon, nock
+  sleep                     Effect.sleep, waitForTimeout, setTimeout
+  retry                     Effect.retry, retries:, .retry()
+  implementation-check      SQL text or assertion on mock calls
+  tautology                 assert.equal(x, x) or expect(true)
+  stale-evidence            A file changed after the evidence was recorded
+
+A stub is declared by adding a comment on the line above or the same line:
+  // krudo-stub: <reason>
+An unjustified stub, or a stub in a boundary named in krudo/AGENTS.md as never
+stubbed, is always a foul.
+
+Usage:
+  krudo guard [--root <dir>] [--json] [--file <path>] [package]
+  krudo guard --hook save
+  krudo guard --hook commit
+
+Options:
+  --root <dir>    The workspace root. Default: found upward from the current directory
+  --json          Print JSON instead of text
+  --file <path>   Only check claims declared in this file
+  package         A package name, or a path relative to the current directory
+  --hook save     Read the saved file from stdin (Claude Code PostToolUse)
+  --hook commit   Read the git command from stdin (Claude Code PreToolUse)
+
+Exit codes: 0 when clean, 1 when there is a foul or a source could not be read, 2 for a usage error.
+
+Example:
+  $ krudo guard
+  FOUL  shop.add: the observe at App changed — an agreed promise was edited
+    before: yield* assert.deepEqual(result, { ok: true })
+    after:  yield* assert.deepEqual(result, { ok: false })
+
+  1 foul`,
+  main: async (args, cwd) => {
+    // Don't use the shared `parse()` here — it doesn't know about --hook or --file.
+    // Instead detect --json manually, then delegate everything to guardVerb.
+    const json = args.includes('--json')
+    const result = await guardVerb.run(args, cwd)
+    // In hook mode, guard redirects stdout to stderr.
+    if (args.includes('--hook')) {
+      for (const line of result.diagnostics) err(line)
+      return result.exit
+    }
+    return emit(result, json)
+  }
+}

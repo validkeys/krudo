@@ -75,6 +75,12 @@ export interface Claim {
   }
   /** The business context attached to the requirement, if any. */
   readonly context: string | undefined
+  /**
+   * Boundaries that are knowingly not proven, with reasons.
+   * Present only when the lock has such a record for this claim.
+   */
+  readonly notProven?:
+    ReadonlyArray<{ readonly boundary: string; readonly reason: string; readonly owner: string }> | undefined
 }
 
 /** A feature exported from a feature file, whether or not it has requirements. */
@@ -474,6 +480,11 @@ export const format = (indexed: Index): string => {
             lines.push(
               `${reqIndent}${claim.name}${outcomeTag}${ticketTag}  (${claim.export}${givens.length === 0 ? '' : `, given ${givens.join(', ')}`})`
             )
+            if (claim.notProven && claim.notProven.length > 0) {
+              for (const np of claim.notProven) {
+                lines.push(`${reqIndent}  not proven at ${np.boundary} (${np.reason}, owner: ${np.owner})`)
+              }
+            }
           }
         }
       }

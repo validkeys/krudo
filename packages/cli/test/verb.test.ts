@@ -3,6 +3,8 @@ import { type Verb, type VerbContext, type VerbResult, emit } from '../src/verb.
 import { claimsVerb } from '../src/claims.js'
 import { lintVerb } from '../src/lint.js'
 import { doneVerb } from '../src/done.js'
+import { guardVerb } from '../src/guard.js'
+import { agreeVerb } from '../src/agree.js'
 import { verbs } from '../src/index.js'
 
 // ---------------------------------------------------------------------------
@@ -110,8 +112,8 @@ describe('Verb contract', () => {
 // ---------------------------------------------------------------------------
 
 describe('verbs registry', () => {
-  it('the names in verbs are exactly claims, lint and done, in that order', () => {
-    expect(Object.keys(verbs)).toEqual(['claims', 'lint', 'done'])
+  it('the names in verbs are exactly claims, lint, done, guard and agree, in that order', () => {
+    expect(Object.keys(verbs)).toEqual(['claims', 'lint', 'done', 'guard', 'agree'])
   })
 
   it('verbs.claims is the verb claims.ts exports', () => {
@@ -124,6 +126,14 @@ describe('verbs registry', () => {
 
   it('verbs.done is the verb done.ts exports', () => {
     expect(verbs['done']).toBe(doneVerb)
+  })
+
+  it('verbs.guard is the verb guard.ts exports', () => {
+    expect(verbs['guard']).toBe(guardVerb)
+  })
+
+  it('verbs.agree is the verb agree.ts exports', () => {
+    expect(verbs['agree']).toBe(agreeVerb)
   })
 
   it('every name in verbs is the name of a command', () => {

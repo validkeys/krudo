@@ -32,16 +32,18 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 
 ## Commands
 
-| Command    | What it does                                                                 |
-| ---------- | ---------------------------------------------------------------------------- |
-| `claims`   | Lists every claim: the feature, its givens and its file                      |
-| `codes`    | Assigns frozen codes to requirements and features that have none             |
-| `scaffold` | Generates the krudo folder structure for a fresh package                     |
-| `config`   | Manages krudo configuration and AI provider credentials (keychain + models)  |
-| `lint`     | Checks the claims for completeness: outcomes, context, executors, duplicates |
-| `run`      | Runs the tests with evidence on, into `krudo/evidence/latest.json`           |
-| `done`     | Joins the claims with that evidence: is the work finished, per claim         |
-| `init`     | Installs the skills, scaffolds project rules and writes agent hooks          |
+| Command    | What it does                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| `claims`   | Lists every claim: the feature, its givens and its file                                          |
+| `codes`    | Assigns frozen codes to requirements and features that have none                                 |
+| `scaffold` | Generates the krudo folder structure for a fresh package                                         |
+| `config`   | Manages krudo configuration and AI provider credentials (keychain + models)                      |
+| `lint`     | Checks the claims for completeness: outcomes, context, executors, duplicates                     |
+| `run`      | Runs the tests with evidence on, into `krudo/evidence/latest.json`                               |
+| `done`     | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open |
+| `init`     | Installs the skills, scaffolds project rules and writes agent hooks                              |
+| `guard`    | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                 |
+| `agree`    | Writes the agreed state for the claims in scope; `--not-proven` for a known gap                  |
 
 ```text
 $ pnpm krudo done
@@ -153,10 +155,72 @@ Running `krudo init` again is safe. Skills are updated only when their text chan
 
 **Hook shape:** the `.claude/settings.json` stop hook was verified against third-party configurations and search results because the official reference at `code.claude.com/docs/en/hooks` and `docs.anthropic.com/en/docs/claude-code/hooks` returned 403 during development. The shape (`{ hooks: { Stop: [{ hooks: [{ type, command }] }] } }`) matches the documented JSON schema found in multiple third-party references.
 
+## The agreed state
+
+`krudo/lock.json` holds a fingerprint of each claim: its name, its givens, the registrations (the executor keys in order), and each observe's hash. It also holds the text each observe had when it was agreed, so `krudo guard` can show the exact diff without reading git history.
+
+The lock is committed to version control. A pull request that changes an observe shows the old and new text in the diff, as the promise it records.
+
+## krudo guard
+
+Compares every claim against `krudo/lock.json` and scans the testing layer for patterns that hide a failure. No model is called. Exits 1 when it finds a foul.
+
+**Fouls checked:**
+
+- `observe-changed` — an observe was edited after it was agreed
+- `name-changed`, `givens-changed`, `registrations-changed` — the claim structure changed
+- `claim-removed` — a claim was deleted while its lock entry remains
+- `unagreed-claim` — a claim was added without being agreed
+- `observe-asserts-nothing` — an observe that checks nothing
+- `skipped-test` — `it.skip`, `test.skip`, `test.fixme`, `xtest`, `xit`
+- `stub` — `vi.mock`, `vi.fn`, `vi.spyOn`, `jest.*`, `sinon`, `nock`
+- `sleep` — `Effect.sleep`, `waitForTimeout`, `setTimeout`
+- `retry` — `Effect.retry`, `retries:`, `.retry()`
+- `implementation-check` — SQL text, or an assertion on mock calls
+- `tautology` — `assert.equal(x, x)` or `expect(true)`
+- `stale-evidence` — a file changed after the evidence was recorded
+
+**Declaring a justified stub:** add a `krudo-stub: <reason>` comment on the line above or the same line. A stub in a boundary that `krudo/AGENTS.md` marks "never stubbed" is still a foul, whatever the comment says.
+
+**Exit codes:** 0 when clean, 1 when there is a foul, 2 for a usage error.
+
+`krudo done` is false while a foul is open. Run `krudo guard` to see what it found.
+
+## krudo agree
+
+Writes or updates `krudo/lock.json` for the claims in scope. The brief-less form freezes every claim exactly as it stands:
+
+```sh
+krudo agree
+krudo agree examples/cart
+```
+
+Running it again changes nothing unless a claim changed. It records who agreed (from `git config user.name` and `git config user.email`), when, and how (terminal, agent, or elicitation).
+
+**Not proven at a boundary:** when a boundary is knowingly unproven (for example, a UI layer not yet built), record it rather than leaving a foul open:
+
+```sh
+krudo agree --not-proven CART-R.add-to-cart Web --reason "browser tests not written yet" --owner alice
+```
+
+The boundary is then not a reason `krudo done` is false, and `krudo claims` says so. `krudo guard` lists the agreement with its reason and owner.
+
+A not-proven record narrows the rule for one claim. A project-wide rule override goes in `krudo.config.ts`.
+
+## The hooks
+
+`krudo init --hooks` writes three events to `.claude/settings.json` for Claude Code:
+
+| Event       | Trigger            | Command                                                          |
+| ----------- | ------------------ | ---------------------------------------------------------------- |
+| Stop        | Claude stops       | `krudo done` — blocks if not done                                |
+| PostToolUse | Edit or Write tool | `krudo guard --hook save` — scans the saved claim file's package |
+| PreToolUse  | Bash tool          | `krudo guard --hook commit` — only fires for `git commit`        |
+
+The save hook reads the saved file path from the JSON Claude Code sends on stdin; if it is not a claim file it exits 0 silently. The commit hook reads the command from stdin and runs only when it includes `git commit`. Both redirect stdout to stderr, so the host shows the report to the model.
+
+**Shape note:** the hook shape was verified against third-party Claude Code configurations because the official reference (`code.claude.com/docs/en/hooks`) returned 403 during development.
+
 ## License
 
 MIT
-
-```
-
-```

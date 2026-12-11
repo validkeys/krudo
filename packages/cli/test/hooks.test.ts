@@ -73,3 +73,60 @@ describe('mergeSettings', () => {
     expect(result).toHaveProperty('reason')
   })
 })
+
+// ---------------------------------------------------------------------------
+// m3-008: PostToolUse and PreToolUse
+// ---------------------------------------------------------------------------
+
+describe('claudeHooks m3-008', () => {
+  it('has Stop, PostToolUse and PreToolUse', () => {
+    const hooks = claudeHooks()
+    expect(hooks).toHaveProperty('Stop')
+    expect(hooks).toHaveProperty('PostToolUse')
+    expect(hooks).toHaveProperty('PreToolUse')
+  })
+
+  it('PostToolUse has the Edit|Write matcher and the save command', () => {
+    const hooks = claudeHooks()
+    const groups = hooks['PostToolUse']!
+    expect(groups.length).toBeGreaterThan(0)
+    const group = groups[0]!
+    expect(group.matcher).toMatch(/Edit|Write/)
+    expect(group.hooks[0]!.command).toContain('krudo guard --hook save')
+  })
+
+  it('PreToolUse has the Bash matcher and the commit command', () => {
+    const hooks = claudeHooks()
+    const groups = hooks['PreToolUse']!
+    expect(groups.length).toBeGreaterThan(0)
+    const group = groups[0]!
+    expect(group.matcher).toMatch(/Bash/)
+    expect(group.hooks[0]!.command).toContain('krudo guard --hook commit')
+  })
+
+  it('merging three events into settings that already hold a Stop group keeps theirs and adds krudo once', () => {
+    const userStop = { hooks: [{ type: 'command', command: 'my-custom-check' }] }
+    const existing = JSON.stringify({ hooks: { Stop: [userStop] } })
+    const result = mergeSettings(existing, claudeHooks())
+    const text = (result as { text: string }).text
+    const parsed = JSON.parse(text) as { hooks: { Stop: unknown[]; PostToolUse: unknown[]; PreToolUse: unknown[] } }
+    // User's Stop is kept.
+    const stopGroups = parsed.hooks.Stop
+    expect(
+      stopGroups.some((g: unknown) => {
+        const group = g as { hooks: Array<{ command: string }> }
+        return group.hooks.some((h) => h.command === 'my-custom-check')
+      })
+    ).toBe(true)
+    // Krudo's Stop is there too.
+    expect(
+      stopGroups.some((g: unknown) => {
+        const group = g as { hooks: Array<{ command: string }> }
+        return group.hooks.some((h) => h.command.includes('krudo done'))
+      })
+    ).toBe(true)
+    // Merging twice gives the same text.
+    const result2 = mergeSettings(text, claudeHooks())
+    expect((result2 as { text: string }).text).toBe(text)
+  })
+})
