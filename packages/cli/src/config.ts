@@ -126,6 +126,11 @@ Subcommands:
                                       OS keychain. Provider must be one of:
                                       anthropic, openai, openrouter,
                                       amazon-bedrock, google
+                                      For amazon-bedrock, the stored key is
+                                      used as the bearer key. Region and AWS
+                                      credentials come from the environment:
+                                      AWS_REGION, AWS_ACCESS_KEY_ID,
+                                      AWS_SECRET_ACCESS_KEY.
   ai:model <provider/model-id>        Set the default model (e.g.
                                       anthropic/claude-sonnet-4-5)
   ai:decision-model <provider/model-id>  Set the optional decision model (e.g.

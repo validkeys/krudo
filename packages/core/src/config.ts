@@ -45,6 +45,52 @@ export interface ServiceBinding<A> {
   readonly env?: Partial<Record<string, (value: A) => string>>
 }
 
+// ---------------------------------------------------------------------------
+// Agent configuration types
+// ---------------------------------------------------------------------------
+
+/**
+ * The five agent names. Used to key the agents field of KrudoConfig.
+ * Analyst and Critic are judgment roles; Author, Healer and Referee are routine.
+ */
+export type AgentName = 'analyst' | 'critic' | 'author' | 'healer' | 'referee'
+
+/**
+ * When an agent trigger fires: on save, commit, stop (Claude Code hooks), or
+ * on a schedule. Unset defaults: free checks run at commit and stop; paid agents
+ * run only when asked.
+ */
+export type Trigger = 'save' | 'commit' | 'stop' | 'schedule'
+
+/**
+ * When an agent runs in a project.
+ * `on` lists the triggers; `every` gives the schedule interval in minutes.
+ */
+export interface AgentTriggers {
+  /** The triggers that fire this agent. */
+  readonly on: ReadonlyArray<Trigger>
+  /**
+   * For the `schedule` trigger: how often to run, in minutes.
+   * For example, `30` means every 30 minutes.
+   */
+  readonly every?: number
+}
+
+/**
+ * Loosens one krudo rule for this project, with a reason.
+ * The spec says a loosened rule must be named in a report with its reason.
+ * Unset: all nine rules apply.
+ */
+export interface RuleOverride {
+  /**
+   * The id of the rule to loosen, e.g. `'t2'` or `'b3'`.
+   * See `RuleId` in `@krudo/agents`.
+   */
+  readonly rule: string
+  /** Why this rule is loosened for this project. Shown in every report. */
+  readonly reason: string
+}
+
 /**
  * The shape of a `krudo.config.ts` default export.
  * Pass to `defineConfig` for type-checking.
@@ -57,6 +103,10 @@ export interface ServiceBinding<A> {
  *     { runner: 'vitest', tags: [App, Api], executors: apiEnv },
  *     { runner: 'playwright', tags: [Web], executors: webEnv },
  *   ],
+ *   agents: {
+ *     referee: { on: ['commit', 'stop'] },
+ *   },
+ *   ruleOverrides: [{ rule: 't2', reason: 'All calls go through the seam layer' }],
  * })
  * ```
  */
@@ -65,6 +115,16 @@ export interface KrudoConfig {
   readonly services?: ReadonlyArray<ServiceBinding<any>>
   /** Runner bindings: which runners own which executor tags. */
   readonly runners: ReadonlyArray<RunnerBinding>
+  /**
+   * Per-agent trigger configuration. Unset agents run only when explicitly
+   * invoked; free checks (guard) run at commit and stop by default.
+   */
+  readonly agents?: Partial<Record<AgentName, AgentTriggers>>
+  /**
+   * Rules loosened for this project. Each entry names a rule and gives a
+   * reason; the reason appears in every report that covers that rule.
+   */
+  readonly ruleOverrides?: ReadonlyArray<RuleOverride>
 }
 
 /**
@@ -83,6 +143,10 @@ export interface KrudoConfig {
  *     { runner: 'vitest',     tags: [App, Api], executors: apiEnv },
  *     { runner: 'playwright', tags: [Web],      executors: webEnv },
  *   ],
+ *   agents: {
+ *     referee: { on: ['commit', 'stop'] },
+ *   },
+ *   ruleOverrides: [{ rule: 't2', reason: 'All calls go through the seam layer' }],
  * })
  * ```
  */

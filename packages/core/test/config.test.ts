@@ -1,0 +1,70 @@
+import { Effect } from 'effect'
+import { expect, it } from '@effect/vitest'
+import { type AgentName, type AgentTriggers, type RuleOverride, type Trigger, defineConfig } from '../src/index.js'
+
+// ---------------------------------------------------------------------------
+// 1. defineConfig accepts agents and ruleOverrides beside runners
+// ---------------------------------------------------------------------------
+
+it.effect('defineConfig accepts agents and ruleOverrides', () =>
+  Effect.sync(() => {
+    const cfg = defineConfig({
+      runners: [],
+      agents: {
+        analyst: { on: ['stop', 'schedule'], every: 60 },
+        referee: { on: ['commit'] }
+      },
+      ruleOverrides: [{ rule: 't2', reason: 'All calls are mocked in a seam test' }]
+    })
+    expect(cfg.agents?.analyst?.on).toContain('stop')
+    expect(cfg.agents?.analyst?.every).toBe(60)
+    expect(cfg.ruleOverrides?.[0]?.rule).toBe('t2')
+    expect(cfg.ruleOverrides?.[0]?.reason).toBe('All calls are mocked in a seam test')
+  })
+)
+
+// ---------------------------------------------------------------------------
+// 2. A config with runners alone is still valid
+// ---------------------------------------------------------------------------
+
+it.effect('defineConfig with runners alone is still valid', () =>
+  Effect.sync(() => {
+    const cfg = defineConfig({ runners: [] })
+    expect(cfg.runners).toEqual([])
+    expect(cfg.agents).toBeUndefined()
+    expect(cfg.ruleOverrides).toBeUndefined()
+  })
+)
+
+// ---------------------------------------------------------------------------
+// 3. The JSDoc example compiles (copied into the test body)
+// ---------------------------------------------------------------------------
+
+it.effect('defineConfig JSDoc example compiles', () =>
+  Effect.sync(() => {
+    // This replicates the JSDoc example from defineConfig.
+    const example = defineConfig({
+      runners: [],
+      agents: {
+        referee: { on: ['commit', 'stop'] }
+      },
+      ruleOverrides: [{ rule: 'b3', reason: 'AI-managed claim lifecycle' }]
+    })
+    expect(example).toBeDefined()
+  })
+)
+
+// ---------------------------------------------------------------------------
+// 4. Type checks — these would cause TS errors if the types were wrong.
+//    Verified by pnpm typecheck, not at runtime.
+// ---------------------------------------------------------------------------
+
+const _agentName: AgentName = 'critic'
+const _trigger: Trigger = 'save'
+const _agentTriggers: AgentTriggers = { on: ['save', 'commit'] }
+const _ruleOverride: RuleOverride = { rule: 't2', reason: 'justified' }
+// Suppress unused-variable warnings.
+void _agentName
+void _trigger
+void _agentTriggers
+void _ruleOverride

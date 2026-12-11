@@ -9,6 +9,7 @@ import type { ChangeKind } from './lock.js'
 import { type Command, err, runEffect, UsageError } from './command.js'
 import { claimFiles, relativeTo, resolveWorkspace } from './workspace.js'
 import { emit, type Verb } from './verb.js'
+import { loadKrudoConfig } from './krudoconfig.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -323,8 +324,8 @@ export interface GuardReport {
   readonly clean: boolean
   readonly lockPresent: boolean
   readonly fouls: ReadonlyArray<Foul>
-  /** Rule overrides from krudo.config.ts. m6-006 adds the loader; until then, always empty. */
-  readonly ruleOverrides: ReadonlyArray<string>
+  /** Rule overrides from krudo.config.ts. Each names a rule and gives a reason. */
+  readonly ruleOverrides: ReadonlyArray<{ readonly rule: string; readonly reason: string }>
   readonly diagnostics: ReadonlyArray<string>
 }
 
@@ -393,6 +394,16 @@ const runGuardOnWorkspace = async (
   const foundFouls: Array<Foul> = []
   const diagnostics: Array<string> = []
   let lockPresent = false
+
+  // Load ruleOverrides from the first package that has a config (or empty).
+  let ruleOverrides: ReadonlyArray<{ rule: string; reason: string }> = []
+  for (const pkg of packages) {
+    const cfgResult = await loadKrudoConfig(pkg.path, workspaceRoot).catch(() => ({ absent: true as const }))
+    if (!('absent' in cfgResult) && cfgResult.config.ruleOverrides) {
+      ruleOverrides = cfgResult.config.ruleOverrides
+      break
+    }
+  }
 
   for (const pkg of packages) {
     const pkgFiles = await runEffect(claimFiles(pkg.path))
@@ -524,7 +535,7 @@ const runGuardOnWorkspace = async (
   textLines.push(`\n${foundFouls.length} foul${foundFouls.length === 1 ? '' : 's'}${clean ? ' — all clear' : ''}`)
 
   return {
-    result: { clean, lockPresent, fouls: foundFouls, ruleOverrides: [], diagnostics },
+    result: { clean, lockPresent, fouls: foundFouls, ruleOverrides, diagnostics },
     exit: clean ? 0 : 1,
     text: textLines.join('\n'),
     diagnostics

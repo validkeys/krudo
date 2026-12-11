@@ -5,6 +5,7 @@ import { type EvidenceFile, knownKey, readLatest } from './evidence.js'
 import { resolveWorkspace } from './workspace.js'
 import { emit, type Verb } from './verb.js'
 import type { Foul } from './guard.js'
+import { loadKrudoConfig } from './krudoconfig.js'
 
 export type Status = 'passed' | 'failed' | 'vacuous'
 
@@ -34,6 +35,8 @@ export interface Verdict {
   readonly reasons: ReadonlyArray<string>
   /** Fouls found by guard, if any. Empty when guard has not run. */
   readonly fouls: ReadonlyArray<Foul>
+  /** Rule overrides from krudo.config.ts. Each names a rule and gives a reason. */
+  readonly ruleOverrides: ReadonlyArray<{ readonly rule: string; readonly reason: string }>
 }
 
 const where = (claim: AuditableClaim): string => (claim.dir === '' ? claim.package : claim.dir)
@@ -95,7 +98,8 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
     claims: verdicts,
     stale: [...stale],
     reasons,
-    fouls: []
+    fouls: [],
+    ruleOverrides: []
   }
 }
 
@@ -134,7 +138,8 @@ export const toObject = (verdict: Verdict) => ({
   claims: verdict.claims.map(({ claim, registrations, notRun }) => ({ ...claim, registrations, notRun })),
   stale: verdict.stale,
   reasons: verdict.reasons,
-  fouls: verdict.fouls
+  fouls: verdict.fouls,
+  ruleOverrides: verdict.ruleOverrides
 })
 
 /** The verdict as JSON: each claim flattened next to its registrations. */
@@ -155,12 +160,24 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
       resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
     )
     const indexed = await runEffect(index(workspace))
+
+    // Load ruleOverrides from the first package that has a config (or empty).
+    let ruleOverrides: Array<{ rule: string; reason: string }> = []
+    for (const pkg of workspace.packages) {
+      const cfgResult = await loadKrudoConfig(pkg.path, workspace.root).catch(() => ({ absent: true as const }))
+      if (!('absent' in cfgResult) && cfgResult.config.ruleOverrides) {
+        ruleOverrides = [...cfgResult.config.ruleOverrides]
+        break
+      }
+    }
+
     // A claim in a file that did not load cannot be judged, so the workspace is not done.
     const judged = judge(indexed.claims, readLatest(workspace.root))
     const verdict: Verdict = {
       ...judged,
       done: judged.done && indexed.errors.length === 0,
-      reasons: [...indexed.errors.map(loadFailure), ...judged.reasons]
+      reasons: [...indexed.errors.map(loadFailure), ...judged.reasons],
+      ruleOverrides
     }
     // Load failures always go to stderr, in both text and json mode.
     // (In json mode this is a new addition; krudo claims already behaved this way.)

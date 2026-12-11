@@ -78,10 +78,28 @@ importers:
 
   packages/ai:
     dependencies:
+      '@effect/ai-amazon-bedrock':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)
+      '@effect/ai-anthropic':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)
+      '@effect/ai-openai':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)
+      '@effect/ai-openai-compat':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)
+      '@effect/ai-openrouter':
+        specifier: 4.2.1
+        version: 4.2.1(effect@4.2.1)
       '@napi-rs/keyring':
         specifier: ^2.1.2
         version: 2.1.2
     devDependencies:
+      '@effect/vitest':
+        specifier: ^4.2.1
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.11
@@ -201,6 +219,31 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
 packages:
+
+  '@effect/ai-amazon-bedrock@4.2.1':
+    resolution: {integrity: sha512-WxSLBDvkWdelBlnHRgOc11OieAMB8v3zRi6ZtrB7JU9FzUNHk18OPGmEwDxdceRUSPC+/3hPgXQvI2uPOhQmNg==}
+    peerDependencies:
+      effect: ^4.2.1
+
+  '@effect/ai-anthropic@4.2.1':
+    resolution: {integrity: sha512-HWES05v3WnIRfg9I7a1+g+uUs5phBK3KFv7ND00IGUV9MJMjZ9107jxL2xCs1ml0B0SIxmYaFCD8mHdvJYvfAQ==}
+    peerDependencies:
+      effect: ^4.2.1
+
+  '@effect/ai-openai-compat@4.2.1':
+    resolution: {integrity: sha512-wcLlc+Z2eiZBJ+JlaihPgSnv0orTCNf//hzNaXjwyHG0S5gUuS3UHerXXxfVGomRQf1EHPTMZPMcuMc9ocpxKw==}
+    peerDependencies:
+      effect: ^4.2.1
+
+  '@effect/ai-openai@4.2.1':
+    resolution: {integrity: sha512-+BIQrddpazg6lvS96MJ8jVYq832vHi3hVriRQQmXyi2IHFkkVQBl7aHe7avYFOke06YNDqglqCa9JvIDnBUnVA==}
+    peerDependencies:
+      effect: ^4.2.1
+
+  '@effect/ai-openrouter@4.2.1':
+    resolution: {integrity: sha512-lvw+X7JDHir/K0TL0OpAk6wuW1zXWC7pv9SccLURRQV+9X4CifcX8fZ5VoveKONe3k6Mak6DzSN6VFYFF5ZTxA==}
+    peerDependencies:
+      effect: ^4.2.1
 
   '@effect/vitest@4.2.1':
     resolution: {integrity: sha512-7F/u/v1xbegPssiyTjGUzpFe2U0V/+jJ4I0KgPPjdc4HNHb35fDPJBWd57Ok8GdT2EDF9n8DIa6EHMcFCCFQfg==}
@@ -1380,6 +1423,26 @@ packages:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
+
+  '@effect/ai-amazon-bedrock@4.2.1(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
+
+  '@effect/ai-anthropic@4.2.1(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
+
+  '@effect/ai-openai-compat@4.2.1(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
+
+  '@effect/ai-openai@4.2.1(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
+
+  '@effect/ai-openrouter@4.2.1(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
 
   '@effect/vitest@4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))':
     dependencies:

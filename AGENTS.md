@@ -52,9 +52,11 @@ krudo/
 
 ## Package Boundaries
 
-- `packages/core` has no runner dependencies. It reads the filesystem in one place only, `contextFromFile`, to load a node's context file. It is the only source of `system`, `domain`, `feature`, `requirement`, `given`, `executor`, and `plan` types.
+- `packages/core` has no runner dependencies. It reads the filesystem in one place only, `contextFromFile`, to load a node's context file. It is the only source of `system`, `domain`, `feature`, `requirement`, `given`, `executor`, and `plan` types. `packages/core` never calls a model.
 - `packages/vitest` and `packages/playwright` depend on `@krudo/core` only. Runner-specific wiring stays in these packages.
 - `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `codes`, `lint`, `run`, `done`). They share `workspace`, `evidence`, `verb` and `command`.
+- `packages/agents` depends on no other krudo package. It holds the rules, the roles and their gates, the dictionary shape, and the context builder.
+- `packages/ai` calls the models through Effect's own AI packages. It depends on no other krudo package.
 - The `examples/cart` application must not depend on any krudo package directly — it consumes krudo through the testing layer under `examples/cart/krudo/`.
 
 ---

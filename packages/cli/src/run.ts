@@ -1,16 +1,15 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
-import type { KrudoConfig } from '@krudo/core'
-import { type Command, CliError, err, messageOf, out, runEffect, splitAt, UsageError } from './command.js'
+import { type Command, CliError, err, out, runEffect, splitAt, UsageError } from './command.js'
 import { type EvidenceError, type EvidenceFile, latestFile, openRun, collect } from './evidence.js'
 import { relativeTo, resolveWorkspace, type Workspace } from './workspace.js'
 import { index } from './claims.js'
 import { parseCode } from './codes.js'
 import { type ConfigResult, orchestrate } from './runner.js'
+import { loadKrudoConfig } from './krudoconfig.js'
 
 // Re-export so external consumers can still import ConfigResult from run.
 export type { ConfigResult }
@@ -69,66 +68,22 @@ const exitCode = (
 }
 
 // ---------------------------------------------------------------------------
-// krudo.config.ts loading
+// krudo.config.ts loading (delegated to krudoconfig.ts)
 // ---------------------------------------------------------------------------
 
 /**
- * Loads a `krudo.config.ts` from a package directory.
- * Returns `{ absent: true }` when no config file is found.
- * Throws a `CliError` when a config file exists but cannot be loaded, its
- * default export is the old array format (with a migration message), or the
- * default export is not a valid `KrudoConfig` object — so a broken config is
- * never silently skipped.
+ * Loads a `krudo.config.ts` from a package directory and maps it to a ConfigResult.
+ * Delegates to `loadKrudoConfig`; keeps the same contract as the old `loadConfig`.
  */
 const loadConfig = async (pkgPath: string, root: string): Promise<ConfigResult> => {
-  // Look for compiled JS first (dist/krudo.config.js), then plain JS, then TypeScript.
-  const candidates = [
-    join(pkgPath, 'dist', 'krudo.config.js'),
-    join(pkgPath, 'krudo.config.js'),
-    join(pkgPath, 'krudo.config.ts')
-  ]
-
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) {
-      // Use pathToFileURL so that paths containing '#' or other URL-unsafe characters
-      // are encoded correctly, and the import() specifier is always a valid file URL.
-      const url = pathToFileURL(candidate).href
-      let mod: unknown
-      try {
-        mod = await import(url)
-      } catch (e) {
-        const rel = relativeTo(root, candidate)
-        throw new CliError({ message: `could not load ${rel}: ${messageOf(e)}` })
-      }
-      const cfg = (mod as { default?: unknown }).default
-      const rel = relativeTo(root, candidate)
-
-      // Old array format: fail fast with migration message.
-      if (Array.isArray(cfg)) {
-        err(`krudo: ${rel}: krudo.config.ts uses the old array format.`)
-        err('Migrate to the new object format:')
-        err('  export default defineConfig({')
-        err('    runners: [ /* your existing bindings */ ],')
-        err('  })')
-        err('See https://github.com/validkeys/krudo/issues/5 for the migration guide.')
-        throw new CliError({ message: `${rel}: old array config format is no longer supported` })
-      }
-
-      if (typeof cfg !== 'object' || cfg === null || !('runners' in cfg)) {
-        throw new CliError({
-          message: `could not load ${rel}: default export must be a KrudoConfig object with a 'runners' field`
-        })
-      }
-      const config = cfg as KrudoConfig
-      return {
-        bindings: config.runners,
-        services: config.services ?? [],
-        file: candidate
-      }
-    }
+  const result = await loadKrudoConfig(pkgPath, root)
+  if ('absent' in result) return { absent: true }
+  const { config } = result
+  return {
+    bindings: config.runners,
+    services: config.services ?? [],
+    file: result.file
   }
-
-  return { absent: true }
 }
 
 /** Returns true when the result signals no config file was found. */

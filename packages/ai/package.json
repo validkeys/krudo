@@ -18,12 +18,18 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@effect/ai-amazon-bedrock": "4.2.1",
+    "@effect/ai-anthropic": "4.2.1",
+    "@effect/ai-openai": "4.2.1",
+    "@effect/ai-openai-compat": "4.2.1",
+    "@effect/ai-openrouter": "4.2.1",
     "@napi-rs/keyring": "^2.1.2"
   },
   "peerDependencies": {
     "effect": ">=4.0.0"
   },
   "devDependencies": {
+    "@effect/vitest": "^4.2.1",
     "@types/node": "^26.0.0",
     "effect": "4.2.1",
     "typescript": "7.0.2",
