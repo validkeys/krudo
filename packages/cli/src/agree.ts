@@ -16,7 +16,7 @@ import {
 } from './lock.js'
 import { readClaimSource } from './source.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
-import { read as readBrief, save as saveBrief, type Brief } from './briefstore.js'
+import { read as readBrief, save as saveBrief, type Brief, type Requirement } from './briefstore.js'
 
 // ---------------------------------------------------------------------------
 // howSent: determine the channel the agreement came through
@@ -148,10 +148,14 @@ const runBriefForm = async (
     return runBriefRule(briefId, restArgs, cwd, context)
   }
 
+  if (stateWord === 'proposal') {
+    return runBriefProposal(briefId, restArgs, cwd, context)
+  }
+
   return {
     exit: 2,
     result: { agreed: [], files: [], through: 'terminal' },
-    text: `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"`,
+    text: `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"\n  krudo agree <brief> proposal <n>`,
     diagnostics: [`krudo: unknown state word: ${stateWord}`]
   }
 }
@@ -379,8 +383,164 @@ const runBriefRule = async (
 }
 
 // ---------------------------------------------------------------------------
-// Verb
+// runBriefProposal — `krudo agree <brief> proposal <n>`
 // ---------------------------------------------------------------------------
+
+/** A gap proposal stored on the brief. */
+interface StoredProposal {
+  readonly n: number
+  readonly sentence: string
+  readonly kind: string
+  readonly feature: string
+  readonly why: string
+  readonly status: 'pending' | 'agreed' | 'passed-over'
+}
+
+/** Handles `krudo agree <brief> proposal <n>`. */
+const runBriefProposal = async (
+  briefId: string,
+  rest: ReadonlyArray<string>,
+  cwd: string,
+  context?: VerbContext
+): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+  // The first positional is the number.
+  const nStr = rest[0]
+  const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
+  if (isNaN(n) || n <= 0) {
+    return {
+      exit: 2,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: agree proposal requires a proposal number (e.g. krudo agree ${briefId} proposal 1)`,
+      diagnostics: [`krudo: proposal number required`]
+    }
+  }
+
+  // Find the package.
+  let pkgPath: string | undefined
+  try {
+    const ws = await runEffect(resolveWorkspace({ start: cwd }))
+    pkgPath = ws.packages.find((p) => readBrief(p.path, briefId) !== undefined)?.path ?? ws.packages[0]?.path
+  } catch {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  if (!pkgPath) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  const brief = readBrief(pkgPath, briefId)
+  if (brief === undefined) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  if (brief.state !== 'gap-check') {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: brief ${briefId} is in state "${brief.state}", not "gap-check"`,
+      diagnostics: [`krudo: brief ${briefId} is in state "${brief.state}"`]
+    }
+  }
+
+  const proposals = brief.proposals as ReadonlyArray<StoredProposal>
+  const pendingProposals = proposals.filter((p) => p.status === 'pending')
+  const proposal = proposals.find((p) => p.n === n)
+
+  if (proposal === undefined) {
+    const pendingNums = pendingProposals.map((p) => p.n).join(', ')
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no pending proposal ${n} on brief ${briefId}\n\nPending proposals: ${pendingNums || 'none'}`,
+      diagnostics: [`krudo: no pending proposal ${n}`]
+    }
+  }
+
+  if (proposal.status !== 'pending') {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: proposal ${n} is not pending (status: ${proposal.status})`,
+      diagnostics: [`krudo: proposal ${n} is not pending`]
+    }
+  }
+
+  const through = howSent(context)
+  const ws = await runEffect(resolveWorkspace({ start: cwd }))
+  const briefFilePath = (() => {
+    try {
+      return relative(ws.root, `${pkgPath}/krudo/briefs/${briefId}.json`)
+    } catch {
+      return `${pkgPath}/krudo/briefs/${briefId}.json`
+    }
+  })()
+
+  // The new requirement: name = sentence, outcome = constrained, placement from proposal.
+  const newReq: Requirement = {
+    n: (brief.requirements.length > 0 ? Math.max(...brief.requirements.map((r) => r.n)) : 0) + 1,
+    name: proposal.sentence,
+    outcome: 'constrained',
+    givens: [],
+    placement: {
+      feature: proposal.feature,
+      existing: false,
+      reason: proposal.why
+    },
+    behaviour: 'new',
+    covers: [],
+    agreed: true
+  }
+
+  // Mark the proposal as agreed.
+  const updatedProposals = proposals.map((p) =>
+    p.n === n ? { ...p, status: 'agreed' as const } : p
+  )
+
+  const updatedBrief: Brief = {
+    ...brief,
+    requirements: [...brief.requirements, newReq],
+    proposals: updatedProposals
+  }
+
+  saveBrief(pkgPath, updatedBrief)
+
+  return {
+    exit: 0,
+    result: {
+      agreed: [],
+      files: [briefFilePath],
+      through,
+      brief: briefId,
+      state: 'gap-check',
+      requirement: newReq,
+      report: briefFilePath,
+      next: `Run \`krudo generate ${briefId}\` again when you have agreed all the gaps you want.`
+    } as unknown as AgreeResult,
+    text: [
+      `Proposal ${n} agreed as requirement ${newReq.n}.`,
+      `  sentence: ${proposal.sentence}`,
+      `  feature: ${proposal.feature}`,
+      ``,
+      `Run \`krudo generate ${briefId}\` again when you have agreed all the gaps you want.`
+    ].join('\n'),
+    diagnostics: []
+  }
+}
 
 /**
  * The verb for `krudo agree`.
@@ -620,6 +780,7 @@ Usage:
   krudo agree [--root <dir>] [package]
   krudo agree <brief> requirements
   krudo agree <brief> rule "<rule>" --reason "<why>"
+  krudo agree <brief> proposal <n>
   krudo agree --not-proven <claim> <boundary> --reason <text> --owner <name>
 
 Options:
@@ -638,6 +799,10 @@ Only the user runs it. The next step is: krudo generate <brief>.
 
 The brief rule form narrows one project rule for this brief only. It needs
 a reason. Only the user runs it.
+
+The brief proposal form agrees one gap from the Critic's gap check,
+adding it as a new requirement. Use after \`krudo generate <brief>\` runs the
+gap check. Number the gap from the list the Critic returned.
 
 The --not-proven form writes a record for one boundary of one claim.
 

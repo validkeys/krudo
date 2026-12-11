@@ -9,3 +9,15 @@ export type { RuleOverride, BriefRound, ContextLayers } from './context.js'
 export { buildContext } from './context.js'
 export type { AnalystInput, AnalystRequirement, AnalystQuestion, AnalystOutput } from './roles/analyst.js'
 export { analyst } from './roles/analyst.js'
+export type {
+  CriticRequirement,
+  CriticInput,
+  CriticGap,
+  DisguisedUnitTest,
+  StubbedBoundary,
+  CriticOutput,
+  GapKind
+} from './roles/critic.js'
+export { critic } from './roles/critic.js'
+export type { AuthorRequirement, AuthorInput, AuthorPatterns, AuthorOutput, AuthorFile } from './roles/author.js'
+export { author } from './roles/author.js'

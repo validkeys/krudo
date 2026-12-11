@@ -401,3 +401,105 @@ describe('krudo agree <brief> rule (through agree.main)', () => {
     expect(stderr + _stdout).toContain('--reason')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Brief proposal form — `krudo agree <brief> proposal <n>`
+// ---------------------------------------------------------------------------
+
+describe('krudo agree <brief> proposal <n> (through agree.main)', () => {
+  const makePackageForBrief = (): string => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    return dir
+  }
+
+  /** Creates a brief in gap-check state with two proposals. */
+  const makeGapCheckBrief = async (pkg: string): Promise<string> => {
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = {
+      ...brief,
+      state: 'gap-check' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item appears in the cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ],
+      proposals: [
+        { n: 1, sentence: 'A shopper cannot add more than the stock allows', kind: 'limit-reached', feature: 'Shopping cart', why: 'Stock limit is a business rule', status: 'pending' },
+        { n: 2, sentence: 'A signed-out shopper sees an empty cart', kind: 'empty-state', feature: 'Shopping cart', why: 'Cart is empty when not signed in', status: 'pending' }
+      ]
+    }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  it('agreeing proposal 2 adds one requirement, agreed, with the sentence of the gap, and marks proposal 2 as agreed', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    const exit = await run([briefId, 'proposal', '2', '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const updated = readBriefFn(pkg, briefId)
+    expect(updated).toBeDefined()
+
+    // One new requirement was added for proposal 2
+    const newReq = updated!.requirements.find((r) => r.name === 'A signed-out shopper sees an empty cart')
+    expect(newReq).toBeDefined()
+    expect(newReq!.agreed).toBe(true)
+    expect(newReq!.behaviour).toBe('new')
+
+    // Proposal 2 is now agreed
+    const proposals = updated!.proposals as Array<{ n: number; status: string }>
+    const p2 = proposals.find((p) => p.n === 2)
+    expect(p2?.status).toBe('agreed')
+
+    // Proposal 1 is still pending
+    const p1 = proposals.find((p) => p.n === 1)
+    expect(p1?.status).toBe('pending')
+  })
+
+  it('number 9 exits 1 and lists the available numbers', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+
+    const exit = await run([briefId, 'proposal', '9'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toMatch(/1/)
+    expect(stderr + _stdout).toMatch(/2/)
+  })
+
+  it('agreeing proposal 2 again exits 1 because it is no longer pending', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+
+    // First agree succeeds
+    await run([briefId, 'proposal', '2'], pkg)
+
+    // Second agree of same proposal fails
+    const exit = await run([briefId, 'proposal', '2'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('pending')
+  })
+
+  it('the state is still gap-check after agreeing a proposal', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    await run([briefId, 'proposal', '1'], pkg)
+
+    const updated = readBriefFn(pkg, briefId)
+    expect(updated!.state).toBe('gap-check')
+  })
+})
