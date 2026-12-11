@@ -70,9 +70,7 @@ describe('drift', () => {
 
   it('an agreed claim with status failed gives one against fact', () => {
     const input = makeInput({
-      agreedClaims: [
-        { name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'failed' }
-      ]
+      agreedClaims: [{ name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'failed' }]
     })
     const facts = drift(input)
     const against = facts.filter((f) => f.kind === 'against')
@@ -82,9 +80,7 @@ describe('drift', () => {
 
   it('a claim the brief placed, never run, gives one untouched fact, and an agreed requirement with no claim yet gives none', () => {
     const input = makeInput({
-      agreedClaims: [
-        { name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'never-run' }
-      ]
+      agreedClaims: [{ name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'never-run' }]
     })
     const facts = drift(input)
     const untouched = facts.filter((f) => f.kind === 'untouched')
@@ -109,9 +105,7 @@ describe('drift', () => {
     const input = makeInput({
       changedFiles: ['src/app.ts', 'krudo/CART-R.other-claim.ts'],
       claimFiles: ['krudo/CART-R.add-item.ts', 'krudo/CART-R.other-claim.ts'],
-      agreedClaims: [
-        { name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'failed' }
-      ]
+      agreedClaims: [{ name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'failed' }]
     })
     const facts = drift(input)
     expect(facts.length).toBeGreaterThan(1)

@@ -601,7 +601,7 @@ describe('krudo agree <brief> tests (through agree.main)', () => {
 // ---------------------------------------------------------------------------
 
 describe('krudo agree <brief> change <n>', () => {
-  const { mkdirSync, writeFileSync, readFileSync } = require('node:fs') as typeof import('node:fs')
+  const { mkdirSync, writeFileSync } = require('node:fs') as typeof import('node:fs')
 
   const makePackageWithChange = async (): Promise<{ pkg: string; briefId: string }> => {
     const pkg = scratch()
@@ -635,25 +635,29 @@ describe('krudo agree <brief> change <n>', () => {
     brief = {
       ...brief,
       state: 'frozen',
-      requirements: [{
-        n: 1,
-        name: 'A shopper can add an item',
-        outcome: 'Item appears in the cart',
-        givens: [],
-        placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
-        behaviour: 'new' as const,
-        covers: [],
-        agreed: true
-      }],
-      changeRequests: [{
-        n: 1,
-        status: 'pending',
-        claim: 'TEST-R.add-item',
-        claimName: 'A shopper can add an item',
-        newRequirement: 'A shopper can add an item using the new checkout button',
-        reason: 'Checkout was redesigned',
-        observeTexts: [{ boundary: 'Web', text: `assert.text(page.getByRole('status'), 'Added to cart')` }]
-      }]
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item appears in the cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ],
+      changeRequests: [
+        {
+          n: 1,
+          status: 'pending',
+          claim: 'TEST-R.add-item',
+          claimName: 'A shopper can add an item',
+          newRequirement: 'A shopper can add an item using the new checkout button',
+          reason: 'Checkout was redesigned',
+          observeTexts: [{ boundary: 'Web', text: `assert.text(page.getByRole('status'), 'Added to cart')` }]
+        }
+      ]
     }
     saveBrief(pkg, brief)
     return { pkg, briefId: brief.id }

@@ -194,10 +194,12 @@ export interface Brief {
    * Runs recorded while this brief was open: each with a time and what it showed.
    * Filled by generate.ts (m9-010).
    */
-  readonly runs?: ReadonlyArray<{
-    readonly at: string
-    readonly showed: 'failed' | 'passed' | 'vacuous' | 'did-not-run'
-  }> | undefined
+  readonly runs?:
+    | ReadonlyArray<{
+        readonly at: string
+        readonly showed: 'failed' | 'passed' | 'vacuous' | 'did-not-run'
+      }>
+    | undefined
   /**
    * When krudo done passed for the first time for this brief.
    * Set by done.ts (m9-010).

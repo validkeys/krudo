@@ -675,10 +675,13 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
   it('an edit to any other claim is still a foul', () => {
     const { dir, lock } = makePackage()
     // Add a second claim with no changeApproved.
-    const secondClaimText = CLAIM_TEXT.replace("'I can do it'", "'Another claim'").replace('export const r', 'export const r2')
+    const secondClaimText = CLAIM_TEXT.replace("'I can do it'", "'Another claim'").replace(
+      'export const r',
+      'export const r2'
+    )
     writeFileSync(join(dir, 'krudo', 'r2.ts'), secondClaimText)
     const r2Source = readClaimSource(join(dir, 'krudo', 'r2.ts'), secondClaimText)
-    const r2Src = ('claims' in r2Source && r2Source.claims[0]) ? r2Source.claims[0] : undefined
+    const r2Src = 'claims' in r2Source && r2Source.claims[0] ? r2Source.claims[0] : undefined
     if (!r2Src) return
 
     const r2Fp = fingerprint(
@@ -712,13 +715,20 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
 
     const r2FilePath = join(dir, 'krudo', 'r2.ts')
     const r2ChangedSource = readClaimSource(r2FilePath, changedR2)
-    const r2ChangedSrc = ('claims' in r2ChangedSource && r2ChangedSource.claims[0]) ? r2ChangedSource.claims[0] : r2Src
+    const r2ChangedSrc = 'claims' in r2ChangedSource && r2ChangedSource.claims[0] ? r2ChangedSource.claims[0] : r2Src
 
     const { statSync } = require('node:fs') as typeof import('node:fs')
     const stat = statSync(r2FilePath)
     const input: FoulsInput = {
       claims: [
-        { id: 'r2', code: undefined, name: r2ChangedSrc.name, givens: r2ChangedSrc.givens, executors: r2ChangedSrc.executors.map((e) => e.tag), file: 'krudo/r2.ts' }
+        {
+          id: 'r2',
+          code: undefined,
+          name: r2ChangedSrc.name,
+          givens: r2ChangedSrc.givens,
+          executors: r2ChangedSrc.executors.map((e) => e.tag),
+          file: 'krudo/r2.ts'
+        }
       ],
       sources: new Map([[r2FilePath, r2ChangedSrc]]),
       lock: updatedLock,
@@ -732,7 +742,7 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
   })
 
   it('a round sent by an agent host with no user behind it gives answered-by-builder', () => {
-    const { dir, lock } = makePackage()
+    const { dir: _dir, lock } = makePackage()
     const brief = {
       id: 'b_abc123def456',
       rounds: [
@@ -773,7 +783,7 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
   })
 
   it('a round relayed by the main agent gives no answered-by-builder foul', () => {
-    const { dir, lock } = makePackage()
+    const { dir: _dir, lock } = makePackage()
     const brief = {
       id: 'b_abc123def456',
       rounds: [
@@ -797,7 +807,7 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
   })
 
   it('an agreement through an agent with no question put to the user gives agreed-by-builder', () => {
-    const { dir, lock } = makePackage()
+    const { dir: _dir, lock } = makePackage()
     // Brief where the agreement was made through an agent without elicitation.
     const brief = {
       id: 'b_abc123def456',
@@ -822,7 +832,7 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
   })
 
   it('an agreement through elicitation gives no agreed-by-builder foul', () => {
-    const { dir, lock } = makePackage()
+    const { dir: _dir, lock } = makePackage()
     const brief = {
       id: 'b_abc123def456',
       rounds: [],

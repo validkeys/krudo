@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { reportCard, byHost, formatReportCard, formatByHost, type ReportCard } from '../src/reportcard.js'
+import { reportCard, byHost, formatReportCard } from '../src/reportcard.js'
 import type { Brief } from '../src/briefstore.js'
 import type { Foul } from '../src/guard.js'
 
@@ -14,9 +14,7 @@ const makeBrief = (overrides: Partial<Brief> = {}): Brief => ({
   state: 'frozen',
   text: 'Let a shopper manage their cart',
   rounds: [],
-  questions: [
-    { id: 'q1', text: 'What is the expected state?', why: 'needed', askedAt: '2026-12-11T00:01:00Z' }
-  ],
+  questions: [{ id: 'q1', text: 'What is the expected state?', why: 'needed', askedAt: '2026-12-11T00:01:00Z' }],
   requirements: [
     {
       n: 1,

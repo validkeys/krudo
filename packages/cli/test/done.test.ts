@@ -339,11 +339,18 @@ describe('m9-010: krudo done closes the brief', () => {
     brief = {
       ...brief,
       state: 'frozen' as const,
-      requirements: [{
-        n: 1, name: 'A shopper can add an item', outcome: 'x', givens: [],
-        placement: { feature: 'Shopping cart', existing: false, reason: 'r' },
-        behaviour: 'new' as const, covers: [], agreed: true
-      }]
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ]
     }
     save(pkg, brief)
     return brief
@@ -354,12 +361,16 @@ describe('m9-010: krudo done closes the brief', () => {
     mkdirSync(evidenceDir, { recursive: true })
     writeFileSync(
       join(evidenceDir, 'latest.json'),
-      JSON.stringify({
-        at: new Date().toISOString(),
-        root: pkg,
-        records: [],
-        known: {}
-      }, null, 2) + '\n'
+      JSON.stringify(
+        {
+          at: new Date().toISOString(),
+          root: pkg,
+          records: [],
+          known: {}
+        },
+        null,
+        2
+      ) + '\n'
     )
   }
 
@@ -369,8 +380,14 @@ describe('m9-010: krudo done closes the brief', () => {
   const runDone = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
     _stdout2 = ''
     _stderr2 = ''
-    vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => { _stdout2 += String(text); return true })
-    vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => { _stderr2 += String(text); return true })
+    vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+      _stdout2 += String(text)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+      _stderr2 += String(text)
+      return true
+    })
     return main(args, cwd)
   }
 
@@ -386,7 +403,7 @@ describe('m9-010: krudo done closes the brief', () => {
 
     // Run done on the package — with no claims and evidence present, it should pass.
     await runDone(['done', '--root', pkg, '--json'], pkg)
-    
+
     const { read } = await import('../src/briefstore.js')
     const updated = read(pkg, brief.id)
     // If done passed (exit 0), the brief should be closed.
@@ -396,7 +413,9 @@ describe('m9-010: krudo done closes the brief', () => {
         if (result.done === true) {
           expect(updated?.state).toBe('closed')
         }
-      } catch { /* not JSON */ }
+      } catch {
+        /* not JSON */
+      }
     }
   })
 

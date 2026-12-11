@@ -48,6 +48,9 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `answer`   | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                     |
 | `agree`    | Writes the agreed state for the claims in scope; `--not-proven` for a known gap                  |
 | `generate` | Runs the gap check and writes the claims and their executors for a brief                         |
+| `gaps`     | Lists the business situations not claimed yet; runs the Critic when asked                        |
+| `heal`     | Changes act in one failing test, checked against the original observe                            |
+| `review`   | Answers "am I on course?" with the fouls, the guard rails and the report card                    |
 
 ```text
 $ pnpm krudo done
@@ -361,6 +364,60 @@ What issue #3 asked for — adding a domain, feature or requirement from the com
 ### Through the daemon
 
 `krudo generate` runs through the daemon. Inside a session it returns at once with the state `generating` and continues in the background. The next call brings the result.
+
+## While building
+
+Once the goalposts are frozen (`krudo agree <brief> tests`), the builder works until every claim passes. These three commands help.
+
+### krudo heal
+
+`krudo heal <brief> <claim> [--executor <key>]` changes `act` in one failing test, checked against the original observe.
+
+- It asks the Healer: what must act do now?
+- If the Healer proposes a change, the new act is written, the claim is re-run, and the change is kept only when the original observe still passes unchanged and is not vacuous.
+- If the Healer says the promise must change, it creates a change request on the brief. Only the user approves it:
+  ```
+  krudo agree <brief> change <n>
+  ```
+  After approval, `krudo generate <brief>` rewrites that one claim through the Author, the gate, and a new freeze.
+- A refused change leaves the file exactly as it was.
+
+### krudo review
+
+`krudo review [<brief>]` answers "am I on course?" with the fouls, the guard rails, and the report card.
+
+- Fouls need no model: they come from the kernel's own diff.
+- Guard rails need a model: when something has changed, the Referee explains each drift fact in business terms.
+  When no model is set, the rails are empty and stderr names `krudo config`.
+- The report card shows how the builder worked: claims before code, questions, fouls, approvals, and whether done was reached.
+
+### krudo gaps
+
+`krudo gaps [<brief>] [--built]` lists the business situations not yet claimed.
+
+- Without `--built`: the Critic reads the agreed requirements.
+- With `--built`: the Critic reads the code as built.
+- Each gap is added as a pending proposal on the brief. Nothing is written to a claim file.
+
+### Triggers from krudo.config.ts
+
+A project can run agents automatically. Add an `agents` section to `krudo.config.ts`:
+
+```ts
+export default defineConfig({
+  runners: [...],
+  agents: {
+    referee: { on: ['commit', 'stop'] },
+    critic:  { on: ['schedule'], every: 30 },
+  },
+})
+```
+
+- **save / commit**: the agent runs alongside the free guard checks when a claim file is saved or a commit is made.
+- **stop**: the agent runs when `krudo done` is called.
+- **schedule**: the daemon runs the agent every N minutes while a brief is open.
+
+Unset: no paid agent runs anywhere. A trigger's advice never changes an exit code; a foul always does.
 
 ## License
 

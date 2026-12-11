@@ -114,19 +114,14 @@ export interface Evidence {
 }
 
 /** Keeps only the first five lines of a message. */
-const firstFiveLines = (msg: string): string =>
-  msg.split('\n').slice(0, 5).join('\n')
+const firstFiveLines = (msg: string): string => msg.split('\n').slice(0, 5).join('\n')
 
 /**
  * The evidence for a test's outcome. Runners record one per test when
  * `KRUDO_EVIDENCE` names a directory. Pass an optional `error` message for
  * failed tests; it is kept to its first five lines.
  */
-export const evidence = (
-  test: Test,
-  status: Evidence['status'],
-  error?: string | undefined
-): Evidence => {
+export const evidence = (test: Test, status: Evidence['status'], error?: string | undefined): Evidence => {
   const base: Evidence = {
     id: test.id,
     code: test.code,

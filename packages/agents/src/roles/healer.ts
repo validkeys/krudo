@@ -138,9 +138,7 @@ A refusal:
       // or calls any observe-like function. The word "observe" appearing as a
       // declaration is the signal the instructions warn against.
       if (/\bobserve\s*[=:(]/.test(output.act) || /\bconst\s+observe\b/.test(output.act)) {
-        reasons.push(
-          'The proposed act defines or references "observe". A change to act must not touch the observe.'
-        )
+        reasons.push('The proposed act defines or references "observe". A change to act must not touch the observe.')
       }
     } else {
       // A refusal must name both a new requirement and a reason.

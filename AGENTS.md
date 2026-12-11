@@ -117,6 +117,9 @@ pnpm krudo agree <brief> requirements # agree the requirements list (user only)
 pnpm krudo agree examples/cart   # write the agreed state for the claims
 pnpm krudo agree <brief> tests   # freeze the goalposts (user only)
 pnpm krudo generate <brief>      # run the gap check and write the claims
+pnpm krudo gaps <brief>          # list the business situations not claimed yet
+pnpm krudo heal <brief> <claim>  # change act in one failing test
+pnpm krudo review <brief>        # answer "am I on course?"
 ```
 
 Node 26 (see `.nvmrc`) and pnpm 9 are required.

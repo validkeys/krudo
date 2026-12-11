@@ -68,7 +68,7 @@ export interface DriftFact {
  * Returns one fact per finding, each with a stable id.
  */
 export const drift = (input: DriftInput): ReadonlyArray<DriftFact> => {
-  const { changedFiles, claimFiles, agreedClaims, brief } = input
+  const { changedFiles, claimFiles, agreedClaims } = input
   const facts: Array<DriftFact> = []
   let seq = 1
 

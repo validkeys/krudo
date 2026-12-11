@@ -115,5 +115,60 @@ The user has run \`krudo agree <brief> requirements\`. The goalposts phase write
 
 **Never edit a claim.** To change a test, use \`krudo answer\`.`
     )
+  },
+  {
+    name: 'krudo-build',
+    description:
+      'Use from the moment the goalposts are frozen until the work is done. Guides the builder through healing failing tests, reviewing progress and finding gaps.',
+    text: skill(
+      'krudo-build',
+      'Use from the moment the goalposts are frozen until the work is done. Guides the builder through healing failing tests, reviewing progress and finding gaps.',
+      `## While building
+
+The goalposts are frozen (\`krudo agree <brief> tests\` has been run). Now build the feature until every claim passes.
+
+**Never edit a claim.** Claims are the goalposts — the builder moves the code to meet them.
+
+### When a test fails
+
+Ask krudo what act must do now:
+\`\`\`
+krudo heal <brief> <claim> [--executor <key>] [--request "<what changed>"]
+\`\`\`
+
+- If krudo accepts the change, the test now passes. Continue.
+- If krudo refuses and says the promise must change, tell the user. Only the user approves:
+  \`\`\`
+  krudo agree <brief> change <n>
+  \`\`\`
+  Then run \`krudo generate <brief>\` to rewrite the claim.
+
+### To check progress
+
+Ask krudo whether the work is on course:
+\`\`\`
+krudo review [<brief>]
+\`\`\`
+
+Read every foul and every guard rail. Fix fouls before stopping.
+
+### To find gaps
+
+Ask krudo which business situations are not yet claimed:
+\`\`\`
+krudo gaps [<brief>]
+\`\`\`
+
+Put each gap to the user. For each one the user accepts, run:
+\`\`\`
+krudo agree <brief> proposal <n>
+\`\`\`
+
+### Never
+
+- Never edit a claim file by hand.
+- Never add a skip, a stub or a sleep to a test.
+- Never call \`krudo agree\` for requirements, tests or changes on behalf of the user.`
+    )
   }
 ]

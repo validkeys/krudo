@@ -84,10 +84,7 @@ it('a failing test writes a line whose error holds the failure message', async (
     const { appendFileSync } = await import('node:fs')
     const { join: pathJoin } = await import('node:path')
     const msg = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : undefined
-    appendFileSync(
-      pathJoin(dir, `${process.pid}.jsonl`),
-      JSON.stringify(evidence(t, 'failed', msg)) + '\n'
-    )
+    appendFileSync(pathJoin(dir, `${process.pid}.jsonl`), JSON.stringify(evidence(t, 'failed', msg)) + '\n')
 
     const records = readEvidenceLines(dir)
     expect(records).toHaveLength(1)
@@ -131,10 +128,7 @@ it('a passing test writes a line with no error', async () => {
     const { appendFileSync } = await import('node:fs')
     const { join: pathJoin } = await import('node:path')
     const msg = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : undefined
-    appendFileSync(
-      pathJoin(dir, `${process.pid}.jsonl`),
-      JSON.stringify(evidence(t, 'passed', msg)) + '\n'
-    )
+    appendFileSync(pathJoin(dir, `${process.pid}.jsonl`), JSON.stringify(evidence(t, 'passed', msg)) + '\n')
 
     const records = readEvidenceLines(dir)
     expect(records).toHaveLength(1)

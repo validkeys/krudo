@@ -159,35 +159,6 @@ const makePassedEvidence = (root: string, code = 'TEST-R.add-item'): void => {
   writeFileSync(join(evidenceDir, 'latest.json'), JSON.stringify(latest, null, 2) + '\n')
 }
 
-/** Evidence showing a failed vacuity run (vacuous pass) at Web. */
-const makeVacuousPassEvidence = (root: string, code = 'TEST-R.add-item'): void => {
-  const evidenceDir = join(root, 'krudo', 'evidence')
-  mkdirSync(evidenceDir, { recursive: true })
-  const latest = {
-    at: new Date().toISOString(),
-    root,
-    records: [
-      {
-        id: 'test-pkg.a-shopper-can-add-an-item',
-        code,
-        boundary: 'Web',
-        vacuous: false,
-        status: 'passed'
-      },
-      {
-        id: 'test-pkg.a-shopper-can-add-an-item',
-        code,
-        boundary: 'Web',
-        vacuous: true,
-        status: 'failed' // vacuity run passes = vacuous; here failed means NOT vacuous (the check runs observe alone and it passes vacuously)
-        // Actually: vacuous: true, status: 'failed' means the vacuity check detected it IS vacuous (see done.ts registration())
-      }
-    ],
-    known: { 'test-pkg.a-shopper-can-add-an-item': ['Web'] }
-  }
-  writeFileSync(join(evidenceDir, 'latest.json'), JSON.stringify(latest, null, 2) + '\n')
-}
-
 // ---------------------------------------------------------------------------
 // Fake deps
 // ---------------------------------------------------------------------------
@@ -198,16 +169,17 @@ const makeVacuousPassEvidence = (root: string, code = 'TEST-R.add-item'): void =
  * - 'fail': main run still fails → not accepted
  * - 'vacuous': main run passes, vacuity run fails (IS vacuous) → not accepted
  */
-const makeFakeDeps = (
-  rerunBehaviour: 'pass' | 'fail' | 'vacuous',
-  rerunCallCount?: { count: number }
-) => ({
-  runClaims: async (codes: ReadonlyArray<string>): Promise<ReadonlyArray<{
-    code: string
-    boundary: string
-    passed: boolean
-    vacuous: boolean
-  }>> => {
+const makeFakeDeps = (rerunBehaviour: 'pass' | 'fail' | 'vacuous', rerunCallCount?: { count: number }) => ({
+  runClaims: async (
+    codes: ReadonlyArray<string>
+  ): Promise<
+    ReadonlyArray<{
+      code: string
+      boundary: string
+      passed: boolean
+      vacuous: boolean
+    }>
+  > => {
     if (rerunCallCount) rerunCallCount.count++
     const code = codes[0] ?? 'TEST-R.add-item'
     if (rerunBehaviour === 'pass') {
@@ -216,9 +188,7 @@ const makeFakeDeps = (
         { code, boundary: 'Web', passed: true, vacuous: true }
       ]
     } else if (rerunBehaviour === 'fail') {
-      return [
-        { code, boundary: 'Web', passed: false, vacuous: false }
-      ]
+      return [{ code, boundary: 'Web', passed: false, vacuous: false }]
     } else {
       // vacuous: main passes, vacuity run fails (the check says it IS vacuous)
       return [
@@ -267,11 +237,13 @@ describe('krudo heal', () => {
     makeClaimFile(pkg)
 
     // Replay: the Healer proposes changing the button label.
-    writeReplay(pkg, [{
-      kind: 'change',
-      act: CLAIM_NEW_ACT,
-      reason: 'The button label changed from "Add to basket" to "Add to cart"'
-    }])
+    writeReplay(pkg, [
+      {
+        kind: 'change',
+        act: CLAIM_NEW_ACT,
+        reason: 'The button label changed from "Add to basket" to "Add to cart"'
+      }
+    ])
 
     const exit = await run([brief.id, 'TEST-R.add-item', '--executor', 'Web', '--json'], pkg)
     expect(exit).toBe(0)
@@ -299,11 +271,13 @@ describe('krudo heal', () => {
 
     // Replay: the Healer proposes changing both act AND observe.
     // The gate on HealerChange won't catch this — it's the fingerprint check in heal.ts that does.
-    writeReplay(pkg, [{
-      kind: 'change',
-      act: `${CLAIM_NEW_ACT}\n${CLAIM_OBSERVE} // added observe`,
-      reason: 'Changed both'
-    }])
+    writeReplay(pkg, [
+      {
+        kind: 'change',
+        act: `${CLAIM_NEW_ACT}\n${CLAIM_OBSERVE} // added observe`,
+        reason: 'Changed both'
+      }
+    ])
 
     const exit = await run([brief.id, 'TEST-R.add-item', '--executor', 'Web', '--json'], pkg, makeFakeDeps('pass'))
     expect(exit).toBe(1)
@@ -323,11 +297,13 @@ describe('krudo heal', () => {
     makeFailedEvidence(pkg)
     makeClaimFile(pkg)
 
-    writeReplay(pkg, [{
-      kind: 'change',
-      act: CLAIM_NEW_ACT,
-      reason: 'Changed act but still fails'
-    }])
+    writeReplay(pkg, [
+      {
+        kind: 'change',
+        act: CLAIM_NEW_ACT,
+        reason: 'Changed act but still fails'
+      }
+    ])
 
     const exit = await run([brief.id, 'TEST-R.add-item', '--executor', 'Web', '--json'], pkg, makeFakeDeps('fail'))
     expect(exit).toBe(1)
@@ -347,11 +323,13 @@ describe('krudo heal', () => {
     makeFailedEvidence(pkg)
     makeClaimFile(pkg)
 
-    writeReplay(pkg, [{
-      kind: 'change',
-      act: CLAIM_NEW_ACT,
-      reason: 'Changed act but observe is vacuous'
-    }])
+    writeReplay(pkg, [
+      {
+        kind: 'change',
+        act: CLAIM_NEW_ACT,
+        reason: 'Changed act but observe is vacuous'
+      }
+    ])
 
     const exit = await run([brief.id, 'TEST-R.add-item', '--executor', 'Web', '--json'], pkg, makeFakeDeps('vacuous'))
     expect(exit).toBe(1)
@@ -394,11 +372,13 @@ describe('krudo heal', () => {
     makeClaimFile(pkg)
 
     // Replay: the Healer refuses and states a new requirement.
-    writeReplay(pkg, [{
-      kind: 'refusal',
-      newRequirement: 'A shopper can add an item using the new checkout button',
-      reason: 'The checkout flow has been redesigned; act cannot be fixed without changing the promise'
-    }])
+    writeReplay(pkg, [
+      {
+        kind: 'refusal',
+        newRequirement: 'A shopper can add an item using the new checkout button',
+        reason: 'The checkout flow has been redesigned; act cannot be fixed without changing the promise'
+      }
+    ])
 
     const originalContent = readFileSync(join(pkg, 'krudo', 'TEST-R.add-item.ts'), 'utf8')
 

@@ -98,11 +98,13 @@ export interface LockedClaim extends Fingerprint {
    * change request number, who approved it, and when.
    * Present only after `krudo agree <brief> change <n>`.
    */
-  readonly changeApproved?: {
-    readonly n: number
-    readonly by: string
-    readonly at: string
-  } | undefined
+  readonly changeApproved?:
+    | {
+        readonly n: number
+        readonly by: string
+        readonly at: string
+      }
+    | undefined
 }
 
 /** The contents of `krudo/lock.json`. */

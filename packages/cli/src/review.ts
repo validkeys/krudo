@@ -1,0 +1,499 @@
+import { readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { Effect } from 'effect'
+import { runRole, referee, type RefereeInput } from '@krudo/agents'
+import { type Command, err, UsageError } from './command.js'
+import { emit, type Verb, type VerbResult } from './verb.js'
+import { resolveWorkspace } from './workspace.js'
+import { read as readBrief, save as saveBrief, latest as latestBrief } from './briefstore.js'
+import type { Brief } from './briefstore.js'
+import { readLatest } from './evidence.js'
+import { fouls as computeFouls, type FoulsInput } from './guard.js'
+import { drift, type DriftInput, type DriftFact } from './drift.js'
+import { reportCard, byHost, formatReportCard, formatByHost, type ReportCard } from './reportcard.js'
+import { readClaimSource } from './source.js'
+import { readLock } from './lock.js'
+import { claimFiles, relativeTo } from './workspace.js'
+import { roleContext } from './rolecontext.js'
+import { modelPort } from './roleport.js'
+import { loadKrudoConfig } from './krudoconfig.js'
+
+// ---------------------------------------------------------------------------
+// ReviewDeps — the seam tests inject into
+// ---------------------------------------------------------------------------
+
+/**
+ * The external dependencies makeReview needs.
+ * Tests pass their own; the real command uses the real deps.
+ */
+export interface ReviewDeps {
+  /** Returns the files that changed since the base commit. */
+  readonly gitChanged: (root: string, baseCommit: string | undefined) => ReadonlyArray<string>
+  /** Runs a role with the given input. Tests can pass a scripted one. */
+  readonly runRole?: typeof runRole | undefined
+}
+
+// ---------------------------------------------------------------------------
+// ReviewResult
+// ---------------------------------------------------------------------------
+
+/** One guard rail in the review result. */
+export interface ReviewRail {
+  readonly fact: string
+  readonly advice: string
+  readonly reason: string
+}
+
+/** The JSON result of krudo review. */
+export interface ReviewResult {
+  /** The brief id. */
+  readonly brief: string
+  /** Whether the work is on course. */
+  readonly onCourse: boolean
+  /** Fouls found by the kernel. */
+  readonly fouls: ReadonlyArray<import('./guard.js').Foul>
+  /** Guard rails from the Referee. */
+  readonly rails: ReadonlyArray<ReviewRail>
+  /** Drift facts. */
+  readonly facts: ReadonlyArray<DriftFact>
+  /** The report card for this brief. */
+  readonly reportCard: ReportCard
+  /** The report cards by agent host. */
+  readonly byHost: ReadonlyArray<import('./reportcard.js').HostRow>
+  /** Rule overrides in effect. */
+  readonly ruleOverrides: ReadonlyArray<{ rule: string; reason: string }>
+  /** The path of the brief file, relative to the workspace root. */
+  readonly report: string
+}
+
+// ---------------------------------------------------------------------------
+// makeReview
+// ---------------------------------------------------------------------------
+
+/** Returns an error result. */
+const errResult = (exit: 1 | 2, text: string, brief: string): VerbResult<ReviewResult> => ({
+  exit,
+  result: {
+    brief,
+    onCourse: false,
+    fouls: [],
+    rails: [],
+    facts: [],
+    reportCard: {
+      brief,
+      agentHost: 'unknown',
+      claimsBeforeCode: 'unknown',
+      questions: { asked: 0, rounds: 0, signalled: 0 },
+      fouls: [],
+      approvals: { total: 0, entries: [] },
+      stoppedAtDone: 'unknown'
+    },
+    byHost: [],
+    ruleOverrides: [],
+    report: ''
+  },
+  text,
+  diagnostics: [text]
+})
+
+/**
+ * Builds the `krudo review` command with injected deps.
+ */
+export const makeReview = (deps: ReviewDeps): Command => {
+  const help = `krudo review: answer "am I on course?"
+
+Reads the latest open brief, gathers the fouls and the guard rails, and
+shows the report card. The fouls need no model; the rails need one when
+something has changed.
+
+Usage:
+  krudo review [<brief>] [--json]
+  krudo review --help
+
+Options:
+  --root <path>   Workspace root (resolved from the current directory when absent)
+  --json          Print JSON instead of text
+
+Exit codes:
+  0  On course and no foul
+  1  Off course or a foul
+  2  Usage error
+
+Example:
+  krudo review b_abc123def456
+  (package path is relative to the current directory)`
+
+  const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<ReviewResult>> => {
+    let parsed: { values: { root?: string; json?: boolean }; positionals: string[] }
+    try {
+      parsed = parseArgs({
+        args: [...args],
+        allowPositionals: true,
+        options: {
+          root: { type: 'string' },
+          json: { type: 'boolean' }
+        }
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      throw new UsageError({ message: msg })
+    }
+
+    const briefId = parsed.positionals[0]
+
+    // Resolve workspace.
+    const workspace = await Effect.runPromise(
+      resolveWorkspace({ start: cwd, root: parsed.values.root }).pipe(
+        Effect.mapError((e) => new UsageError({ message: e.message }))
+      )
+    )
+
+    const pkg = workspace.packages[0]
+    if (!pkg) {
+      return errResult(1, 'krudo: no package found', briefId ?? '')
+    }
+    const pkgPath = pkg.path
+
+    // Find the brief.
+    let brief: Brief | undefined
+    if (briefId) {
+      brief = readBrief(pkgPath, briefId)
+      if (!brief) {
+        const msg = `krudo: brief ${briefId} not found — start one with \`krudo brief "<text>"\``
+        err(msg)
+        return errResult(1, msg, briefId)
+      }
+    } else {
+      brief = latestBrief(pkgPath)
+      if (!brief) {
+        const msg = `krudo: no open brief — start one with \`krudo brief "<text>"\``
+        err(msg)
+        return errResult(1, msg, '')
+      }
+    }
+
+    // Load the index.
+    const pkgFiles = await Effect.runPromise(claimFiles(pkgPath).pipe(Effect.mapError((e) => new Error(e.message))))
+
+    // Build fouls input from the claim files.
+    const sources: Map<string, import('./source.js').ClaimSource | undefined> = new Map()
+    const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
+    const claimList: Array<FoulsInput['claims'][0]> = []
+
+    for (const claimFile of pkgFiles) {
+      let text: string
+      try {
+        text = readFileSync(claimFile, 'utf8')
+      } catch {
+        continue
+      }
+      const stat = (() => {
+        try {
+          return statSync(claimFile)
+        } catch {
+          return undefined
+        }
+      })()
+      texts.set(claimFile, { text, mtimeMs: stat?.mtimeMs ?? Date.now() })
+      const sourceResult = readClaimSource(claimFile, text)
+      if (!('error' in sourceResult) && sourceResult.claims.length > 0) {
+        const src = sourceResult.claims[0]!
+        sources.set(claimFile, src)
+        claimList.push({
+          id: src.export,
+          code: undefined,
+          name: src.name,
+          givens: src.givens,
+          executors: src.executors.map((e) => e.tag),
+          file: relativeTo(workspace.root, claimFile)
+        })
+      }
+    }
+
+    const lock = readLock(pkgPath)
+    let agentsText: string | undefined
+    try {
+      agentsText = readFileSync(join(pkgPath, 'krudo', 'AGENTS.md'), 'utf8')
+    } catch {
+      /* absent */
+    }
+
+    const evidenceFile = readLatest(workspace.root)
+    let evidenceAt: number | undefined
+    if (evidenceFile?.at) evidenceAt = new Date(evidenceFile.at).getTime()
+
+    // Compute fouls.
+    const foulsResult = computeFouls({
+      claims: claimList,
+      sources,
+      lock,
+      texts,
+      agentsText,
+      evidenceAt,
+      brief: brief as any
+    })
+
+    // Compute drift facts.
+    const changedFiles = deps.gitChanged(workspace.root, brief.baseCommit)
+
+    // Build agreed claims with status from evidence.
+    const agreedClaims = brief.requirements
+      .filter((r) => r.agreed)
+      .map((r) => {
+        const claimFile =
+          pkgFiles.find((f) =>
+            readClaimSource(f, readFileSync(f, 'utf8') || '')
+              .toString()
+              .includes(r.name)
+          ) ?? ''
+        const records = (evidenceFile?.records ?? []).filter(
+          (rec) => rec.id === r.name || rec.id.endsWith(`.${r.name}`)
+        )
+        const failed = records.some((rec) => rec.status === 'failed' && !rec.vacuous)
+        const vacuous = records.some((rec) => rec.vacuous && rec.status === 'failed')
+        const passed = records.some((rec) => rec.status === 'passed' && !rec.vacuous)
+        const status: 'passed' | 'failed' | 'vacuous' | 'never-run' = failed
+          ? 'failed'
+          : vacuous
+            ? 'vacuous'
+            : passed
+              ? 'passed'
+              : 'never-run'
+        return {
+          name: r.name,
+          claimFile: relativeTo(workspace.root, claimFile),
+          status
+        }
+      })
+
+    const driftInput: DriftInput = {
+      changedFiles,
+      packageDir: pkgPath,
+      claimFiles: pkgFiles.map((f) => relativeTo(workspace.root, f)),
+      agreedClaims,
+      brief
+    }
+    const driftFacts = drift(driftInput)
+
+    // Load ruleOverrides.
+    let ruleOverrides: Array<{ rule: string; reason: string }> = []
+    try {
+      const cfgResult = await loadKrudoConfig(pkgPath, workspace.root)
+      if ('config' in cfgResult && cfgResult.config.ruleOverrides) {
+        ruleOverrides = [...cfgResult.config.ruleOverrides]
+      }
+    } catch {
+      /* no config */
+    }
+
+    // Ask the Referee when something changed or there are facts.
+    let rails: Array<ReviewRail> = []
+    const needsReferee = changedFiles.length > 0 || driftFacts.length > 0
+    let onCourse = foulsResult.fouls.length === 0
+
+    if (needsReferee) {
+      // Try to load the model.
+      const roleRunner = deps.runRole ?? runRole
+      let ctx: Awaited<ReturnType<typeof roleContext>> | undefined
+      try {
+        const minimalIndex = {
+          root: workspace.root,
+          claims: claimList,
+          features: [],
+          errors: [],
+          systems: [],
+          domains: []
+        }
+        ctx = await roleContext(
+          { index: minimalIndex as any, pkgPath, brief, tags: brief.requirements.map((r) => r.placement.feature) },
+          referee
+        )
+      } catch {
+        ctx = undefined
+      }
+
+      if (ctx === undefined) {
+        err(`krudo: no model set for the Referee — run \`krudo config ai:register <provider>\` to enable guard rails`)
+      } else {
+        const refereeInput: RefereeInput = {
+          driftFacts: driftFacts.map((f) => ({ id: f.id, kind: f.kind, sentence: f.sentence })),
+          agreedRequirements: brief.requirements.filter((r) => r.agreed).map((r) => r.name),
+          changedFiles: [...changedFiles],
+          foulsAsText: foulsResult.fouls.map((f) => f.message)
+        }
+        const proposal = await Effect.runPromise(roleRunner(referee, refereeInput, ctx.context, modelPort))
+
+        if (proposal.status === 'proposed' && proposal.output) {
+          const output = proposal.output
+          onCourse = output.onCourse
+
+          // Rails from facts.
+          for (const rail of output.rails) {
+            rails.push({ fact: rail.factId, advice: rail.advice, reason: rail.reason })
+          }
+          // Rails from outside work.
+          for (const work of output.outsideWork) {
+            rails.push({ fact: work.path, advice: work.advice, reason: work.reason })
+          }
+
+          // Approval requests become pending change requests.
+          if (output.approvalRequest) {
+            const changeRequests = Array.isArray(brief.changeRequests) ? [...brief.changeRequests] : []
+            const n = changeRequests.length + 1
+            changeRequests.push({
+              n,
+              status: 'pending',
+              claim: output.approvalRequest.claim,
+              claimName: output.approvalRequest.claim,
+              newRequirement: output.approvalRequest.newRequirement,
+              reason: output.approvalRequest.reason,
+              observeTexts: []
+            })
+            const updatedBrief: Brief = { ...brief, changeRequests }
+            saveBrief(pkgPath, updatedBrief)
+          }
+        } else {
+          // No model available.
+          err(`krudo: no model set for the Referee — run \`krudo config ai:register <provider>\` to enable guard rails`)
+        }
+      }
+    } else {
+      // Nothing changed: on course.
+      onCourse = foulsResult.fouls.length === 0
+    }
+
+    // Compute the report card.
+    const card = reportCard(brief, foulsResult.fouls)
+
+    // Compute byHost.
+    const allBriefs = (() => {
+      try {
+        const { list } = require('./briefstore.js') as typeof import('./briefstore.js')
+        return list(pkgPath)
+      } catch {
+        return [brief]
+      }
+    })()
+    const allCards = allBriefs.map((b) => reportCard(b, [])) as Array<ReportCard & { agentHost: string }>
+    const hostTable = byHost(allCards)
+
+    // Remember fouls in memory.
+    if (foulsResult.fouls.length > 0) {
+      try {
+        const { memoryOf } = await import('./roleport.js')
+        const memory = await memoryOf(workspace.root)
+        for (const foul of foulsResult.fouls) {
+          await memory.remember({
+            kind: 'finding',
+            text: `Foul in brief ${brief.id}: ${foul.message}`,
+            tags: brief.requirements.map((r) => r.placement.feature)
+          })
+        }
+        if (process.env['KRUDO_SESSION'] !== '1') {
+          await memory.close()
+        }
+      } catch {
+        /* memory unavailable */
+      }
+    }
+
+    const isOnCourse = onCourse && foulsResult.fouls.length === 0
+    const textLines: Array<string> = [`Brief ${brief.id}: ${isOnCourse ? 'on course' : 'off course'}`, '']
+    if (foulsResult.fouls.length > 0) {
+      textLines.push('Fouls:')
+      for (const f of foulsResult.fouls) textLines.push(`  ${f.message}`)
+      textLines.push('')
+    }
+    if (rails.length > 0) {
+      textLines.push('Guard rails:')
+      for (const r of rails) textLines.push(`  [${r.fact}] ${r.advice} — ${r.reason}`)
+      textLines.push('')
+    }
+    textLines.push(formatReportCard({ ...card, agentHost: 'unknown' }))
+    if (hostTable.length > 0) {
+      textLines.push('')
+      textLines.push(formatByHost(hostTable))
+    }
+
+    return {
+      exit: isOnCourse ? 0 : 1,
+      result: {
+        brief: brief.id,
+        onCourse: isOnCourse,
+        fouls: foulsResult.fouls,
+        rails,
+        facts: driftFacts,
+        reportCard: card,
+        byHost: hostTable,
+        ruleOverrides,
+        report: `krudo/briefs/${brief.id}.json`
+      },
+      text: textLines.join('\n'),
+      diagnostics: []
+    }
+  }
+
+  const main = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+    try {
+      const result = await run(args, cwd)
+      return emit(result, args.includes('--json'))
+    } catch (e) {
+      if (e instanceof UsageError) {
+        err(`krudo: ${e.message}`)
+        return 2
+      }
+      err(`krudo: ${e instanceof Error ? e.message : String(e)}`)
+      return 1
+    }
+  }
+
+  return {
+    name: 'review',
+    summary: 'Answer "am I on course?" with the fouls, guard rails, and report card',
+    help,
+    main
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The real command
+// ---------------------------------------------------------------------------
+
+import { gitChanged } from './drift.js'
+
+/** The real `krudo review` command. */
+export const reviewVerb: Verb<ReviewResult> = {
+  name: 'review',
+  daemon: 'start',
+  run: async (args, cwd, _context) => {
+    const review = makeReview({ gitChanged, runRole })
+    const exit = await review.main([...args, '--json'], cwd)
+    return {
+      exit: exit as 0 | 1 | 2,
+      result: {
+        brief: '',
+        onCourse: false,
+        fouls: [],
+        rails: [],
+        facts: [],
+        reportCard: {
+          brief: '',
+          agentHost: 'unknown',
+          claimsBeforeCode: 'unknown',
+          questions: { asked: 0, rounds: 0, signalled: 0 },
+          fouls: [],
+          approvals: { total: 0, entries: [] },
+          stoppedAtDone: 'unknown'
+        },
+        byHost: [],
+        ruleOverrides: [],
+        report: ''
+      },
+      text: '',
+      diagnostics: []
+    }
+  }
+}
+
+export const review: Command = makeReview({ gitChanged, runRole })

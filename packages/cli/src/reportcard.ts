@@ -98,7 +98,6 @@ export const reportCard = (brief: Brief, fouls: ReadonlyArray<Foul>): ReportCard
 
   // Questions.
   const rounds = brief.rounds
-  const questionRounds = rounds.filter((r) => r.by === 'agent')
   const answerRounds = rounds.filter((r) => r.by === 'user')
   const signalledRounds = answerRounds.filter((r) => {
     // Relayed rounds are not signalled.
@@ -117,13 +116,15 @@ export const reportCard = (brief: Brief, fouls: ReadonlyArray<Foul>): ReportCard
   }
 
   // Approvals.
-  const agreements = (brief as any).agreements as ReadonlyArray<{
-    type: string
-    by: string
-    at: string
-    through: string
-    elicited?: boolean
-  }> | undefined
+  const agreements = (brief as any).agreements as
+    | ReadonlyArray<{
+        type: string
+        by: string
+        at: string
+        through: string
+        elicited?: boolean
+      }>
+    | undefined
 
   const approvalEntries: Array<ApprovalEntry> = []
   for (const ag of agreements ?? []) {

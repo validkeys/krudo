@@ -12,7 +12,6 @@ import { readLatest } from './evidence.js'
 import { readClaimSource, replaceRange } from './source.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
-import { claimFiles } from './workspace.js'
 
 // ---------------------------------------------------------------------------
 // HealDeps — the seam tests inject into
@@ -120,10 +119,7 @@ const findClaimFiles = (pkgPath: string): ReadonlyArray<string> => {
  *
  * Returns `{ filePath, claimSrc }` or `undefined` when not found.
  */
-const findClaimInFiles = (
-  pkgPath: string,
-  codeOrId: string
-): { filePath: string; claimName: string } | undefined => {
+const findClaimInFiles = (pkgPath: string, codeOrId: string): { filePath: string; claimName: string } | undefined => {
   // First, check if there's a file whose name matches the code (e.g. TEST-R.add-item.ts).
   // This is the common case and avoids parsing all files.
   const krudoDir = join(pkgPath, 'krudo')
@@ -198,12 +194,12 @@ Example:
   krudo heal b_abc123def456 CART-R.add-to-cart --executor Web
   (package path is relative to the current directory)`
 
-  const run = async (
-    args: ReadonlyArray<string>,
-    cwd: string
-  ): Promise<VerbResult<HealResult>> => {
+  const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<HealResult>> => {
     // Parse args.
-    let parsed: { values: { executor?: string; request?: string; root?: string; json?: boolean }; positionals: string[] }
+    let parsed: {
+      values: { executor?: string; request?: string; root?: string; json?: boolean }
+      positionals: string[]
+    }
     try {
       parsed = parseArgs({
         args: [...args],
@@ -279,7 +275,7 @@ Example:
     }
 
     // Pick the executor.
-    const targetBoundary = executorKey ?? (failedRecords[0]?.boundary ?? '')
+    const targetBoundary = executorKey ?? failedRecords[0]?.boundary ?? ''
     const failedRecord = failedRecords.find((r) => r.boundary === targetBoundary) ?? failedRecords[0]!
     const failure = failedRecord.error ?? 'The test failed'
 
@@ -303,7 +299,9 @@ Example:
     }
 
     // Find the claim in the source.
-    const claimSrc = sourceResult.claims.find((c) => c.name === claimName || c.export === claimTarget || c.name === claimTarget)
+    const claimSrc = sourceResult.claims.find(
+      (c) => c.name === claimName || c.export === claimTarget || c.name === claimTarget
+    )
     if (!claimSrc) {
       const msg = `krudo: could not find claim in its source file`
       err(msg)
@@ -313,7 +311,7 @@ Example:
     // Find the executor source.
     const executorSrc = executorKey
       ? claimSrc.executors.find((e) => e.tag === executorKey)
-      : claimSrc.executors.find((e) => e.tag === targetBoundary) ?? claimSrc.executors[0]
+      : (claimSrc.executors.find((e) => e.tag === targetBoundary) ?? claimSrc.executors[0])
     if (!executorSrc) {
       const msg = `krudo: executor "${targetBoundary}" not found in source of "${claimTarget}"`
       err(msg)
@@ -437,8 +435,7 @@ Example:
     const sameName = claimSrc.name === newClaimSrc.name
     const sameGivens = JSON.stringify(claimSrc.givens) === JSON.stringify(newClaimSrc.givens)
     const sameRegs =
-      JSON.stringify(claimSrc.executors.map((e) => e.tag)) ===
-      JSON.stringify(newClaimSrc.executors.map((e) => e.tag))
+      JSON.stringify(claimSrc.executors.map((e) => e.tag)) === JSON.stringify(newClaimSrc.executors.map((e) => e.tag))
 
     if (!sameName || !sameGivens || !sameRegs) {
       const msg = `krudo: the proposed change modified the claim name, givens, or registrations`
@@ -565,7 +562,16 @@ export const healVerb: Verb<HealResult> = {
     const exit = await heal.main([...args, '--json'], cwd)
     return {
       exit: exit as 0 | 1 | 2,
-      result: { brief: '', claim: '', executor: '', accepted: false, diff: { before: '', after: '' }, reason: '', ruleOverrides: [], report: '' },
+      result: {
+        brief: '',
+        claim: '',
+        executor: '',
+        accepted: false,
+        diff: { before: '', after: '' },
+        reason: '',
+        ruleOverrides: [],
+        report: ''
+      },
       text: '',
       diagnostics: []
     }

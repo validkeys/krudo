@@ -13,6 +13,9 @@ import { up } from './up.js'
 import { briefCmd, briefVerb } from './brief.js'
 import { answerCmd, answerVerb } from './answer.js'
 import { makeGenerate, generateVerb } from './generate.js'
+import { gaps, gapsVerb } from './gaps.js'
+import { makeHeal, healVerb } from './heal.js'
+import { review, reviewVerb } from './review.js'
 import { emit, type Verb } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
@@ -20,6 +23,11 @@ import { call, defaultSocket, ensureDaemon } from './daemon.js'
 const generateCmd = makeGenerate({
   runClaims: async () => [],
   lintOf: async () => ({ errors: [], warnings: [] })
+})
+
+/** The real heal command. */
+const healCmd = makeHeal({
+  runClaims: async () => []
 })
 
 /** Every command, in the order the main help lists them. */
@@ -37,7 +45,10 @@ export const commands: ReadonlyArray<Command> = [
   briefCmd,
   answerCmd,
   agree,
-  generateCmd
+  generateCmd,
+  gaps,
+  healCmd,
+  review
 ]
 
 /**
@@ -54,7 +65,10 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [briefVerb.name]: briefVerb,
   [answerVerb.name]: answerVerb,
   [agreeVerb.name]: agreeVerb,
-  [generateVerb.name]: generateVerb
+  [generateVerb.name]: generateVerb,
+  [gapsVerb.name]: gapsVerb,
+  [healVerb.name]: healVerb,
+  [reviewVerb.name]: reviewVerb
 }
 
 const mainHelp = `krudo: the claims a codebase makes, and whether they hold

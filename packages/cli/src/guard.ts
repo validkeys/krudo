@@ -64,24 +64,26 @@ export interface FoulsInput {
    * The open brief, when one is in scope.
    * Used to find answered-by-builder and agreed-by-builder fouls.
    */
-  readonly brief?: {
-    readonly id: string
-    readonly rounds?: ReadonlyArray<{
-      readonly at: string
-      readonly by: string
-      readonly text: string
-      readonly afterMs: number
-      readonly relayedBy?: string | undefined
-      readonly answeredByAgent?: boolean | undefined
-    }>
-    readonly agreements?: ReadonlyArray<{
-      readonly type: string
-      readonly by: string
-      readonly at: string
-      readonly through: string
-      readonly elicited?: boolean | undefined
-    }>
-  } | undefined
+  readonly brief?:
+    | {
+        readonly id: string
+        readonly rounds?: ReadonlyArray<{
+          readonly at: string
+          readonly by: string
+          readonly text: string
+          readonly afterMs: number
+          readonly relayedBy?: string | undefined
+          readonly answeredByAgent?: boolean | undefined
+        }>
+        readonly agreements?: ReadonlyArray<{
+          readonly type: string
+          readonly by: string
+          readonly at: string
+          readonly through: string
+          readonly elicited?: boolean | undefined
+        }>
+      }
+    | undefined
 }
 
 /** What fouls() returns. */

@@ -51,9 +51,7 @@ export const register = (
     describe(feature.name, () => {
       for (const req of requirements) {
         for (const t of plan(req, options)) {
-          it.effect(t.name, () =>
-            Effect.onExit(t.effect, (exit) => record(t, exit))
-          )
+          it.effect(t.name, () => Effect.onExit(t.effect, (exit) => record(t, exit)))
         }
       }
     })

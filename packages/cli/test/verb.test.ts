@@ -8,6 +8,9 @@ import { agreeVerb } from '../src/agree.js'
 import { briefVerb } from '../src/brief.js'
 import { answerVerb } from '../src/answer.js'
 import { generateVerb } from '../src/generate.js'
+import { gapsVerb } from '../src/gaps.js'
+import { healVerb } from '../src/heal.js'
+import { reviewVerb } from '../src/review.js'
 import { verbs } from '../src/index.js'
 
 // ---------------------------------------------------------------------------
@@ -115,8 +118,20 @@ describe('Verb contract', () => {
 // ---------------------------------------------------------------------------
 
 describe('verbs registry', () => {
-  it('the names in verbs are exactly claims, lint, done, guard, brief, answer, agree and generate, in that order', () => {
-    expect(Object.keys(verbs)).toEqual(['claims', 'lint', 'done', 'guard', 'brief', 'answer', 'agree', 'generate'])
+  it('the names in verbs are exactly claims, lint, done, guard, brief, answer, agree, generate, gaps, heal and review, in that order', () => {
+    expect(Object.keys(verbs)).toEqual([
+      'claims',
+      'lint',
+      'done',
+      'guard',
+      'brief',
+      'answer',
+      'agree',
+      'generate',
+      'gaps',
+      'heal',
+      'review'
+    ])
   })
 
   it('verbs.claims is the verb claims.ts exports', () => {
@@ -149,6 +164,18 @@ describe('verbs registry', () => {
 
   it('verbs.generate is the verb generate.ts exports', () => {
     expect(verbs['generate']).toBe(generateVerb)
+  })
+
+  it('verbs.gaps is the verb gaps.ts exports', () => {
+    expect(verbs['gaps']).toBe(gapsVerb)
+  })
+
+  it('verbs.heal is the verb heal.ts exports', () => {
+    expect(verbs['heal']).toBe(healVerb)
+  })
+
+  it('verbs.review is the verb review.ts exports', () => {
+    expect(verbs['review']).toBe(reviewVerb)
   })
 
   it('every name in verbs is the name of a command', () => {

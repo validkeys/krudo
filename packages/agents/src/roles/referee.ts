@@ -183,9 +183,7 @@ Respond with valid JSON:
     // A request for approval that names a claim not agreed.
     if (output.approvalRequest !== undefined) {
       if (!agreedSet.has(output.approvalRequest.claim)) {
-        reasons.push(
-          `approvalRequest names "${output.approvalRequest.claim}" which is not in the agreed requirements.`
-        )
+        reasons.push(`approvalRequest names "${output.approvalRequest.claim}" which is not in the agreed requirements.`)
       }
     }
 

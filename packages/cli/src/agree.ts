@@ -641,9 +641,7 @@ const runBriefChange = async (
     outcome: 'constrained',
     givens: [],
     placement: {
-      feature:
-        brief.requirements.find((r) => r.name === changeRequest.claimName)?.placement.feature ??
-        'Unknown',
+      feature: brief.requirements.find((r) => r.name === changeRequest.claimName)?.placement.feature ?? 'Unknown',
       existing: false,
       reason: changeRequest.reason
     },
