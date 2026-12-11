@@ -385,7 +385,9 @@ const runAuthorPhase = async (
  */
 export const inFlightRegistry = new Map<string, Promise<void>>()
 
-export const makeGenerate = (deps: GenerateDeps): Command => {
+export const makeGenerate = (
+  deps: GenerateDeps
+): { cmd: Command; run: (args: ReadonlyArray<string>, cwd: string) => Promise<VerbResult<GenerateResult>> } => {
   /**
    * Table of in-flight work, by brief id.
    * When a session runs generate async, the work is recorded here so the
@@ -778,7 +780,8 @@ export const makeGenerate = (deps: GenerateDeps): Command => {
       }
     }
   }
-  return cmd
+  // Expose run so the verb can call it directly (without going through main/stdout).
+  return { cmd, run }
 }
 
 // ---------------------------------------------------------------------------
@@ -793,24 +796,15 @@ const realDeps: GenerateDeps = {
 
 /**
  * The generate verb, made with the real deps. Used by the CLI dispatcher.
- * Not registered until m8-010.
  */
 export const generateVerb: Verb<GenerateResult> = {
   name: 'generate',
   daemon: 'start',
   run: async (args, cwd, _context) => {
-    // Bridge to makeGenerate's internal run. We call main() without json and
-    // capture via VerbResult-style logic. The cleaner pattern is used in m8-010.
-    const cmd = makeGenerate(realDeps)
-    const exit = await cmd.main([...args], cwd)
-    // We can't easily get the VerbResult back from main() without refactoring.
-    // For now, return a minimal VerbResult. m8-010 wires this up properly.
-    return {
-      exit: exit as 0 | 1 | 2,
-      result: { brief: '', state: 'requirements', proposals: [], notes: [], ruleOverrides: [], report: '', next: '' },
-      text: '',
-      diagnostics: []
-    }
+    // Call run() directly so the verb returns the full VerbResult to the
+    // daemon and the MCP door, not just an exit code.
+    const { run } = makeGenerate(realDeps)
+    return run([...args], cwd)
   }
 }
 

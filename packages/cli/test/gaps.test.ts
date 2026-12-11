@@ -135,7 +135,7 @@ const capture = (): void => {
 const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
   capture()
   const gaps = makeGaps({})
-  return gaps.main([...args], cwd)
+  return gaps.cmd.main([...args], cwd)
 }
 
 // ---------------------------------------------------------------------------

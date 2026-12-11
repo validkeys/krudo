@@ -222,7 +222,7 @@ const capture = (): void => {
 const run = async (args: ReadonlyArray<string>, cwd: string, deps = makeFakeDeps('pass')): Promise<number> => {
   capture()
   const heal = makeHeal(deps)
-  return heal.main([...args], cwd)
+  return heal.cmd.main([...args], cwd)
 }
 
 // ---------------------------------------------------------------------------

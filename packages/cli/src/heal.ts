@@ -164,7 +164,9 @@ const findClaimInFiles = (pkgPath: string, codeOrId: string): { filePath: string
  * Builds the `krudo heal` command with injected deps.
  * Tests pass their own deps; the real command uses the real runner.
  */
-export const makeHeal = (deps: HealDeps): Command => {
+export const makeHeal = (
+  deps: HealDeps
+): { cmd: Command; run: (args: ReadonlyArray<string>, cwd: string) => Promise<VerbResult<HealResult>> } => {
   const help = `krudo heal: change act in one failing test, checked against the original observe
 
 Reads a failed test from the evidence, asks the Healer what act must do now,
@@ -537,7 +539,11 @@ Example:
     }
   }
 
-  return { name: 'heal', summary: 'Change act in one failing test, checked against the original observe', help, main }
+  // Return both the command and run so the verb calls run directly.
+  return {
+    cmd: { name: 'heal', summary: 'Change act in one failing test, checked against the original observe', help, main },
+    run
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -553,30 +559,17 @@ const realDeps: HealDeps = {
   }
 }
 
-/** The `krudo heal` verb (for the verb registry, registered in m9-014). */
+/** The `krudo heal` verb (for the verb registry). */
 export const healVerb: Verb<HealResult> = {
   name: 'heal',
   daemon: 'start',
   run: async (args, cwd, _context) => {
-    const heal = makeHeal(realDeps)
-    const exit = await heal.main([...args, '--json'], cwd)
-    return {
-      exit: exit as 0 | 1 | 2,
-      result: {
-        brief: '',
-        claim: '',
-        executor: '',
-        accepted: false,
-        diff: { before: '', after: '' },
-        reason: '',
-        ruleOverrides: [],
-        report: ''
-      },
-      text: '',
-      diagnostics: []
-    }
+    // Call run() directly so the verb returns the full VerbResult to the
+    // daemon and the MCP door, not just an exit code.
+    const { run } = makeHeal(realDeps)
+    return run([...args], cwd)
   }
 }
 
 /** `krudo heal`: exported as a Command for the dispatcher. */
-export const heal: Command = makeHeal(realDeps)
+export const heal: Command = makeHeal(realDeps).cmd

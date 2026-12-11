@@ -60,7 +60,9 @@ const errResult = (exit: 1 | 2, text: string, brief: string): VerbResult<GapsRes
   diagnostics: [text]
 })
 
-export const makeGaps = (deps: GapsDeps): Command => {
+export const makeGaps = (
+  deps: GapsDeps
+): { cmd: Command; run: (args: ReadonlyArray<string>, cwd: string) => Promise<VerbResult<GapsResult>> } => {
   const help = `krudo gaps: list the business situations not claimed yet
 
 Runs the Critic on the agreed requirements (or the code as built with --built)
@@ -300,7 +302,11 @@ Example:
     }
   }
 
-  return { name: 'gaps', summary: 'List the business situations not claimed yet', help, main }
+  // Return both the command and run so the verb calls run directly.
+  return {
+    cmd: { name: 'gaps', summary: 'List the business situations not claimed yet', help, main },
+    run
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -311,15 +317,11 @@ export const gapsVerb: Verb<GapsResult> = {
   name: 'gaps',
   daemon: 'start',
   run: async (args, cwd, _context) => {
-    const gaps = makeGaps({ runRole })
-    const exit = await gaps.main([...args, '--json'], cwd)
-    return {
-      exit: exit as 0 | 1 | 2,
-      result: { brief: '', proposals: [], notes: [], ruleOverrides: [], report: '', next: '' },
-      text: '',
-      diagnostics: []
-    }
+    // Call run() directly so the verb returns the full VerbResult to the
+    // daemon and the MCP door, not just an exit code.
+    const { run } = makeGaps({ runRole })
+    return run([...args], cwd)
   }
 }
 
-export const gaps: Command = makeGaps({ runRole })
+export const gaps: Command = makeGaps({ runRole }).cmd

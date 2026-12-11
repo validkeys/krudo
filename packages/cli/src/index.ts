@@ -24,12 +24,12 @@ import { call, defaultSocket, ensureDaemon } from './daemon.js'
 const generateCmd = makeGenerate({
   runClaims: async () => [],
   lintOf: async () => ({ errors: [], warnings: [] })
-})
+}).cmd
 
 /** The real heal command. */
 const healCmd = makeHeal({
   runClaims: async () => []
-})
+}).cmd
 
 /**
  * The verbs the daemon and the MCP door call directly. Each verb takes the

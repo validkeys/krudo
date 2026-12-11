@@ -157,7 +157,7 @@ const capture = (): void => {
 const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
   capture()
   const generate = makeGenerate(makeFakeDeps())
-  return generate.main([...args], cwd)
+  return generate.cmd.main([...args], cwd)
 }
 
 // ---------------------------------------------------------------------------
@@ -504,7 +504,7 @@ describe('krudo generate — gate', () => {
     const generate = makeGenerate(deps)
     const getStdout = () => _stdout
     const getStderr = () => _stderr
-    return { run: generate.main.bind(generate), getStdout, getStderr }
+    return { run: generate.cmd.main.bind(generate.cmd), getStdout, getStderr }
   }
 
   it('a new claim whose real run failed and whose vacuity run passed is accepted (state proposed, exit 0)', async () => {
@@ -743,7 +743,7 @@ describe('krudo generate — async', () => {
     })
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
 
-    const firstCallPromise = generateCmd2.main([briefId, '--json'], pkg)
+    const firstCallPromise = generateCmd2.cmd.main([briefId, '--json'], pkg)
 
     // The first call should resolve quickly with 'generating'
     const firstExit = await firstCallPromise
@@ -766,7 +766,7 @@ describe('krudo generate — async', () => {
       return true
     })
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    const secondExit = await generateCmd2.main([briefId, '--json'], pkg)
+    const secondExit = await generateCmd2.cmd.main([briefId, '--json'], pkg)
     vi.restoreAllMocks()
 
     expect(secondExit).toBe(0)
@@ -800,7 +800,7 @@ describe('krudo generate — async', () => {
       return true
     })
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    const exit = await generateCmd3.main([briefId, '--json', '--wait'], pkg)
+    const exit = await generateCmd3.cmd.main([briefId, '--json', '--wait'], pkg)
     vi.restoreAllMocks()
     delete process.env['KRUDO_SESSION']
     expect(exit).toBe(0)
@@ -865,7 +865,7 @@ describe('krudo generate — async', () => {
       _stderr += String(t)
       return true
     })
-    const exit = await generateCmd4.main([brief.id, '--json'], pkg)
+    const exit = await generateCmd4.cmd.main([brief.id, '--json'], pkg)
     vi.restoreAllMocks()
 
     // Should have restarted and have a diagnostic about it
