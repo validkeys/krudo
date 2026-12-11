@@ -229,6 +229,18 @@ A not-proven record narrows the rule for one claim. A project-wide rule override
 
 **Exit codes:** 0 when the daemon exits cleanly (idle or signal), 1 when another daemon is already listening or the socket cannot be bound.
 
+## Memory
+
+Krudo bundles the reference MCP memory server (`@modelcontextprotocol/server-memory`) and starts it itself — nothing needs configuring. Memory is keyed by the git remote, so all worktrees of one repository share one memory and two separate repositories never see each other's.
+
+**Where the file is:** `~/.config/krudo/memory/<host>/<owner>/<repo>/memory.jsonl` (or the value of `KRUDO_MEMORY_HOME` when it is set). Each repository gets its own file and its own server process.
+
+**Nothing is ever deleted.** The client has no way to remove an entry. What stops being used sinks in rank: recall returns the most-used entries first, then the most recently used, then the newest. A rank sidecar (`memory.jsonl.rank.json`) tracks use counts without touching the memory file itself.
+
+**One file per repository, one process per session.** The spec describes one memory per machine; this is the deliberate difference (decision p10). Two worktrees of one repository share one file through the tool's own write-lock; each session starts its own server process pointed at that file.
+
+The session starts and stops the memory tool with the first role that uses it, in m7.
+
 ## The hooks
 
 `krudo init --hooks` writes three events to `.claude/settings.json` for Claude Code:
