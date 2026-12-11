@@ -72,6 +72,63 @@ export const claudeHooks = (): Record<string, ReadonlyArray<HookGroup>> => ({
   // See packages/cli/src/init.ts where files are written per host.
 })
 
+// ---------------------------------------------------------------------------
+// MCP entry for Claude Code
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns the MCP server entry that krudo writes into `.mcp.json`.
+ *
+ * The entry is named `krudo` and runs `npx --no-install krudo mcp`, which
+ * finds the local krudo binary without a global install. This is what Claude
+ * Code reads to start the MCP server over stdio when it opens the project.
+ */
+export const claudeMcp = (): { mcpServers: Record<string, { command: string; args: string[] }> } => ({
+  mcpServers: {
+    krudo: {
+      command: 'npx',
+      args: ['--no-install', 'krudo', 'mcp']
+    }
+  }
+})
+
+/**
+ * Merges the krudo MCP server entry into an existing `.mcp.json` text.
+ * Pure: returns the new JSON text, or a reason when it cannot proceed.
+ *
+ * - `undefined` → new file with only the krudo server.
+ * - Valid JSON → krudo entry is added or updated; other servers are kept.
+ * - Invalid JSON → returns `{ reason }` and writes nothing.
+ *
+ * Merging twice gives the same text (idempotent).
+ */
+export const mergeMcpConfig = (existing: string | undefined): { text: string } | { reason: string } => {
+  const { mcpServers: krudoServers } = claudeMcp()
+
+  if (existing === undefined) {
+    return { text: JSON.stringify({ mcpServers: krudoServers }, null, 2) + '\n' }
+  }
+
+  let config: Record<string, unknown>
+  try {
+    config = JSON.parse(existing) as Record<string, unknown>
+  } catch {
+    return { reason: 'existing .mcp.json is not valid JSON' }
+  }
+
+  const existingServers =
+    typeof config['mcpServers'] === 'object' && config['mcpServers'] !== null
+      ? (config['mcpServers'] as Record<string, unknown>)
+      : {}
+
+  const merged: Record<string, unknown> = {
+    ...config,
+    mcpServers: { ...existingServers, ...krudoServers }
+  }
+
+  return { text: JSON.stringify(merged, null, 2) + '\n' }
+}
+
 /**
  * Determines whether a hook group was written by krudo.
  * A group is krudo's when every command in it starts with a krudo invocation.

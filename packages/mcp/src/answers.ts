@@ -1,0 +1,303 @@
+/**
+ * Small answers from verbs to MCP callers.
+ *
+ * Pure: takes what a verb returned, gives what the tool's outputSchema wants.
+ * Imports nothing from any krudo package — this module states the shape it
+ * needs and the CLI satisfies it at the door (decision p7).
+ */
+
+// ---------------------------------------------------------------------------
+// VerbAnswer — the shape of what a verb gives
+// ---------------------------------------------------------------------------
+
+/**
+ * The shape of what a verb returns. Stated here so this file needs no krudo
+ * import. The CLI's VerbResult satisfies this shape structurally.
+ */
+export interface VerbAnswer {
+  /** The process exit code: 0 for success, 1 for a non-fatal failure, 2 for a usage error. */
+  readonly exit: 0 | 1 | 2
+  /** The JSON-serialisable result. */
+  readonly result: unknown
+  /** The human-readable text the command printed. */
+  readonly text: string
+  /** Lines for stderr. Not carried to the tool caller. */
+  readonly diagnostics: ReadonlyArray<string>
+}
+
+// ---------------------------------------------------------------------------
+// ToolError — an answer for when the verb would not run
+// ---------------------------------------------------------------------------
+
+/**
+ * An answer for when the verb would not run. Its shape is { error, message, next }.
+ * Always a signal to do something differently, not a crash.
+ */
+export interface ToolError {
+  /** Always true; lets a caller distinguish a ToolError from a successful answer. */
+  readonly error: true
+  /** What went wrong, in business terms. */
+  readonly message: string
+  /** What to do next: a command or a sentence. */
+  readonly next: string
+}
+
+/** No brief with that id is here. The message says so and names `krudo brief`. */
+export const unknownBrief = (briefId: string): ToolError => ({
+  error: true,
+  message: `No brief ${briefId} here. To start a new brief: krudo brief "<text>"`,
+  next: 'krudo brief "<text>"'
+})
+
+/**
+ * Only the user can do this. The message names the command to type in a terminal.
+ * Not the main agent's call.
+ */
+export const needsTheUser = (command: string): ToolError => ({
+  error: true,
+  message: `Only the user can agree. Type this command in a terminal: ${command}`,
+  next: command
+})
+
+/** No model is configured. The message names the command to run. */
+export const notReady = (): ToolError => ({
+  error: true,
+  message: 'No model is configured. Run: krudo config ai:register <provider> <key>',
+  next: 'krudo config ai:register <provider> <key>'
+})
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+/** Pull the first string from result that looks like a report path. */
+const reportFrom = (result: unknown): string => {
+  if (result !== null && typeof result === 'object') {
+    const r = result as Record<string, unknown>
+    if (typeof r['report'] === 'string') return r['report']
+  }
+  return ''
+}
+
+/** Pull a string from result, or empty. */
+const stringFrom = (result: unknown, key: string): string => {
+  if (result !== null && typeof result === 'object') {
+    const r = (result as Record<string, unknown>)[key]
+    if (typeof r === 'string') return r
+  }
+  return ''
+}
+
+/** Pull an array from result, or empty. */
+const arrayFrom = (result: unknown, key: string): ReadonlyArray<unknown> => {
+  if (result !== null && typeof result === 'object') {
+    const r = (result as Record<string, unknown>)[key]
+    if (Array.isArray(r)) return r as ReadonlyArray<unknown>
+  }
+  return []
+}
+
+/** Extract an error message from a usage error VerbAnswer. */
+const usageMessage = (answer: VerbAnswer): string => (answer.text || answer.diagnostics[0]) ?? 'usage error'
+
+// ---------------------------------------------------------------------------
+// Answer types — one per tool
+// ---------------------------------------------------------------------------
+
+export interface ClaimsAnswer {
+  next: string
+  report: string
+  claims?: ReadonlyArray<unknown>
+}
+
+export interface BriefAnswer {
+  next: string
+  report: string
+  brief?: string
+  state?: string
+  requirements?: ReadonlyArray<unknown>
+  openQuestions?: ReadonlyArray<unknown>
+}
+
+export interface AgreeAnswer {
+  next: string
+  report: string
+  brief?: string
+  state?: string
+}
+
+export interface DoneAnswer {
+  next: string
+  report: string
+  done: boolean
+  evidenceAt?: string
+  notDone: ReadonlyArray<string>
+}
+
+export interface ReviewAnswer {
+  next: string
+  report: string
+  brief?: string
+  onCourse?: boolean
+  findings?: ReadonlyArray<string>
+}
+
+export interface GapsAnswer {
+  next: string
+  report: string
+  brief?: string
+  gaps?: ReadonlyArray<unknown>
+}
+
+// ---------------------------------------------------------------------------
+// Answer functions — one per tool
+// ---------------------------------------------------------------------------
+
+/** `claimsAnswer`: the claims and their status. */
+export const claimsAnswer = (answer: VerbAnswer): ClaimsAnswer | ToolError => {
+  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo claims' }
+  return {
+    next: answer.exit === 0 ? 'krudo done' : 'krudo claims --help',
+    report: reportFrom(answer.result),
+    claims: arrayFrom(answer.result, 'claims')
+  }
+}
+
+/** `briefAnswer`: the brief id, state, and first round. */
+export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
+  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo brief "<text>"' }
+  const briefId = stringFrom(answer.result, 'brief')
+  const result: BriefAnswer = {
+    next: briefId ? `krudo answer ${briefId} "<your words>"` : 'krudo brief "<text>"',
+    report: reportFrom(answer.result)
+  }
+  if (briefId) result.brief = briefId
+  const state = stringFrom(answer.result, 'state')
+  if (state) result.state = state
+  // Flatten requirements to {n, name} only — simpler for the builder to consume.
+  const rawReqs = arrayFrom(answer.result, 'requirements')
+  result.requirements = rawReqs.map((r) => {
+    const req = r as Record<string, unknown>
+    return { n: (req['n'] as number) ?? 0, name: (req['name'] as string) ?? '' }
+  })
+  result.openQuestions = arrayFrom(answer.result, 'openQuestions')
+  return result
+}
+
+/** `answerAnswer`: the brief id, state, and updated round. */
+export const answerAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
+  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo answer <brief> "<text>"' }
+  const briefId = stringFrom(answer.result, 'brief')
+  const openQuestions = arrayFrom(answer.result, 'openQuestions')
+  const nextStep =
+    openQuestions.length > 0 ? `krudo answer ${briefId} "<your words>"` : `krudo agree ${briefId} requirements`
+  const result: BriefAnswer = {
+    next: nextStep,
+    report: reportFrom(answer.result)
+  }
+  if (briefId) result.brief = briefId
+  const state = stringFrom(answer.result, 'state')
+  if (state) result.state = state
+  // Flatten requirements to {n, name} only.
+  const rawReqs = arrayFrom(answer.result, 'requirements')
+  result.requirements = rawReqs.map((r) => {
+    const req = r as Record<string, unknown>
+    return { n: (req['n'] as number) ?? 0, name: (req['name'] as string) ?? '' }
+  })
+  result.openQuestions = openQuestions
+  return result
+}
+
+/** `agreeAnswer`: the brief id and new state after agreement. */
+export const agreeAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
+  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo agree <brief> requirements' }
+  const briefId = stringFrom(answer.result, 'brief')
+  const nextStep = stringFrom(answer.result, 'next') || (briefId ? `krudo generate ${briefId}` : 'krudo done')
+  const result: AgreeAnswer = {
+    next: nextStep,
+    report: reportFrom(answer.result)
+  }
+  if (briefId) result.brief = briefId
+  const state = stringFrom(answer.result, 'state')
+  if (state) result.state = state
+  return result
+}
+
+/** `generateAnswer`: the brief id and state. */
+export const generateAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
+  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo generate <brief>' }
+  const briefId = stringFrom(answer.result, 'brief')
+  const result: AgreeAnswer = {
+    next: briefId ? `krudo agree ${briefId} tests` : 'krudo done',
+    report: reportFrom(answer.result)
+  }
+  if (briefId) result.brief = briefId
+  const state = stringFrom(answer.result, 'state')
+  if (state) result.state = state
+  return result
+}
+
+/** `healAnswer`: the brief id and state. */
+export const healAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
+  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo heal <brief> <claim>' }
+  const briefId = stringFrom(answer.result, 'brief')
+  const result: AgreeAnswer = {
+    next: 'krudo done',
+    report: reportFrom(answer.result)
+  }
+  if (briefId) result.brief = briefId
+  const state = stringFrom(answer.result, 'state')
+  if (state) result.state = state
+  return result
+}
+
+/** `reviewAnswer`: whether the work is on course and any findings. */
+export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
+  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo review <brief>' }
+  const briefId = stringFrom(answer.result, 'brief')
+  const onCourse =
+    answer.result !== null && typeof answer.result === 'object'
+      ? (answer.result as Record<string, unknown>)['onCourse'] === true
+      : false
+  const result: ReviewAnswer = {
+    next: onCourse ? 'krudo done' : 'krudo heal <brief> <claim>',
+    report: reportFrom(answer.result),
+    onCourse,
+    findings: arrayFrom(answer.result, 'findings') as ReadonlyArray<string>
+  }
+  if (briefId) result.brief = briefId
+  return result
+}
+
+/** `gapsAnswer`: the gaps the Critic found. */
+export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
+  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo gaps <brief>' }
+  const briefId = stringFrom(answer.result, 'brief')
+  const gaps = arrayFrom(answer.result, 'gaps')
+  const result: GapsAnswer = {
+    next: gaps.length > 0 ? `krudo agree ${briefId} proposal 1` : 'krudo generate <brief>',
+    report: reportFrom(answer.result),
+    gaps
+  }
+  if (briefId) result.brief = briefId
+  return result
+}
+
+/** `doneAnswer`: whether done and the reasons if not. */
+export const doneAnswer = (answer: VerbAnswer): DoneAnswer | ToolError => {
+  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo done' }
+  const done =
+    answer.result !== null && typeof answer.result === 'object'
+      ? (answer.result as Record<string, unknown>)['done'] === true
+      : false
+  const reasons = arrayFrom(answer.result, 'reasons') as ReadonlyArray<string>
+  const evidenceAt = stringFrom(answer.result, 'evidenceAt')
+  const result: DoneAnswer = {
+    next: done ? 'All done!' : 'krudo heal <brief> <claim>',
+    report: reportFrom(answer.result),
+    done,
+    notDone: reasons
+  }
+  if (evidenceAt) result.evidenceAt = evidenceAt
+  return result
+}

@@ -45,6 +45,7 @@
     "@krudo/agents": "workspace:*",
     "@krudo/ai": "workspace:*",
     "@krudo/core": "workspace:*",
+    "@krudo/mcp": "workspace:*",
     "@modelcontextprotocol/client": "2.5.0",
     "@modelcontextprotocol/server-memory": "2.2.3",
     "@oxc-project/types": "0.162.0",

@@ -1,0 +1,40 @@
+{
+  "name": "@krudo/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The second door: nine tools over stdio, into the same krudo commands.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/validkeys/krudo.git",
+    "directory": "packages/mcp"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.5.0",
+    "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "effect": ">=4.0.0"
+  },
+  "devDependencies": {
+    "@effect/vitest": "^4.2.1",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@types/node": "^26.0.0",
+    "effect": "4.2.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

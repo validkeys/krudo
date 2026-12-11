@@ -118,3 +118,20 @@ it('a brief opened on a git repository records its base commit', () => {
     expect(brief.baseCommit === undefined || typeof brief.baseCommit === 'string').toBe(true)
   }
 })
+
+it('a round with relayedBy survives save and read (m10-007)', () => {
+  const pkg = tempPkg()
+  const brief = open(pkg, 'A brief', new Date())
+  const roundWithRelay = {
+    at: new Date().toISOString(),
+    by: 'user' as const,
+    relayedBy: 'agent',
+    text: 'User words relayed by the agent',
+    afterMs: 500
+  }
+  const updated: Brief = { ...brief, rounds: [roundWithRelay] }
+  save(pkg, updated)
+  const loaded = read(pkg, brief.id)
+  expect(loaded?.rounds[0]?.relayedBy).toBe('agent')
+  expect(loaded?.rounds[0]?.by).toBe('user')
+})

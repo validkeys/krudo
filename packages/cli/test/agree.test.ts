@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { agree as agreeCmd } from '../src/agree.js'
+import { agree as agreeCmd, agreeVerb, howSent } from '../src/agree.js'
 import { lockFile, readLock } from '../src/lock.js'
 
 const dirs: Array<string> = []
@@ -724,5 +724,46 @@ describe('krudo agree <brief> change <n>', () => {
     const exit2 = await run([briefId, 'change', '1', '--json'], pkg)
     expect(exit2).toBe(1)
     expect(stderr + _stdout).toContain('no pending')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// m10-008: howSent and channel tests
+// ---------------------------------------------------------------------------
+
+describe('howSent (m10-008)', () => {
+  it('channel agent makes an agreement recorded through agent', () => {
+    const result = howSent({ channel: 'agent' })
+    expect(result).toBe('agent')
+  })
+
+  it('channel agent with agreedBy elicitation makes it recorded through elicitation', () => {
+    const result = howSent({ channel: 'agent', agreedBy: 'elicitation' })
+    expect(result).toBe('elicitation')
+  })
+
+  it('with no context, the environment decides (terminal when no CLAUDECODE)', () => {
+    const saved = process.env['CLAUDECODE']
+    delete process.env['CLAUDECODE']
+    const result = howSent(undefined)
+    if (saved !== undefined) process.env['CLAUDECODE'] = saved
+    expect(result).toBe('terminal')
+  })
+})
+
+describe('agreeVerb with channel context (m10-008)', () => {
+  it('a root agree with channel agent records through agent', async () => {
+    const dir = scratch2()
+    const result = await agreeVerb.run(['--root', dir], dir, { channel: 'agent' })
+    expect(result.exit).toBe(0)
+    const lock = readLock(dir)
+    // Check the lock was written and the entry has through 'agent'
+    expect(lock).toBeDefined()
+    // The agreed record in the lock should have through 'agent'
+    const claims = Object.values(lock!.claims)
+    expect(claims.length).toBeGreaterThan(0)
+    // The agreed field has 'through'
+    const agreed = claims[0]?.agreed as { through?: string } | undefined
+    expect(agreed?.through).toBe('agent')
   })
 })

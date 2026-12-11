@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { briefCmd } from '../src/brief.js'
-import { answerCmd } from '../src/answer.js'
+import { answerCmd, answerVerb } from '../src/answer.js'
 import { read as readBrief } from '../src/briefstore.js'
 import type { BriefResult } from '../src/brief.js'
 
@@ -314,4 +314,47 @@ it('after the decline, krudo/lock.json does not exist', async () => {
 
   const { existsSync } = await import('node:fs')
   expect(existsSync(join(pkg, 'krudo', 'lock.json'))).toBe(false)
+})
+
+// ---------------------------------------------------------------------------
+// m10-007: relayedBy
+// ---------------------------------------------------------------------------
+
+it('a round sent with channel agent is by user with relayedBy agent', async () => {
+  const pkg = makePackage()
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput, updatedAnalystOutput])
+
+  // Open a brief first.
+  await runBrief(['Let a shopper remove an item', '--json'], pkg)
+  const briefResult = JSON.parse(stdout) as BriefResult
+  const briefId = briefResult.brief
+
+  // Run answerVerb.run with channel 'agent'.
+  const result = await answerVerb.run([briefId, 'No, only signed-in shoppers'], pkg, { channel: 'agent' })
+  expect(result.exit).toBe(0)
+
+  const brief = readBrief(pkg, briefId)
+  const userRounds = brief!.rounds.filter((r) => r.by === 'user')
+  expect(userRounds[0]?.relayedBy).toBe('agent')
+  expect(userRounds[0]?.by).toBe('user')
+})
+
+it('a round with no channel is by user with no relayedBy', async () => {
+  const pkg = makePackage()
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput, updatedAnalystOutput])
+
+  await runBrief(['Let a shopper remove an item', '--json'], pkg)
+  const briefResult = JSON.parse(stdout) as BriefResult
+  const briefId = briefResult.brief
+
+  // Run answerVerb.run without a context.
+  const result = await answerVerb.run([briefId, 'No, only signed-in shoppers'], pkg)
+  expect(result.exit).toBe(0)
+
+  const brief = readBrief(pkg, briefId)
+  const userRounds = brief!.rounds.filter((r) => r.by === 'user')
+  expect(userRounds[0]?.relayedBy).toBeUndefined()
+  expect(userRounds[0]?.by).toBe('user')
 })

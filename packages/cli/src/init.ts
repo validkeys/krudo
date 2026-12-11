@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Command, UsageError, err, out, runEffect } from './command.js'
-import { claudeHooks, mergeSettings } from './hooks.js'
+import { claudeHooks, mergeMcpConfig, mergeSettings } from './hooks.js'
 import { POINTER_BEGIN, POINTER_END, pointerBlock, projectRulesTemplate, upsertBlock } from './projectrules.js'
 import { skills } from './skills.js'
 import { relativeTo, resolveWorkspace } from './workspace.js'
@@ -54,11 +54,17 @@ Writes four kinds of file, each path relative to the workspace root:
                   krudo/AGENTS.md and says to read it before writing tests.
                   Created when absent; the block is kept up to date on each run.
 
+  MCP entry       .mcp.json at the root. Adds a "krudo" server entry that runs
+                  "npx --no-install krudo mcp". Other servers already in the
+                  file are kept. Claude Code reads this file to start the MCP
+                  server over stdio.
+
   Hooks           .claude/settings.json (with --hooks). The Claude Code stop
                   hook runs krudo done and blocks Claude when it is not done.
 
 Running again is safe. Skills are updated only when the text changes. Project
-rules are never overwritten. The pointer block is replaced in place.
+rules are never overwritten. The pointer block is replaced in place. The MCP
+entry is added or updated, other servers kept.
 
 Usage:
   krudo init [--root <dir>] [--hooks] [--dry-run] [--json]
@@ -67,7 +73,7 @@ Options:
   --root <dir>   The workspace root. Default: found upward from the current directory
   --hooks        Also write the Claude Code stop hook into .claude/settings.json
   --dry-run      Report what would be written and write nothing
-  --json         Print JSON instead of text: { skills, projectRules, pointer, hooks }
+  --json         Print JSON instead of text: { skills, projectRules, pointer, mcp, hooks }
   -h, --help     Show this help
 
 Exit codes: 0 on success, 1 when a write failed or the hooks could not be merged, 2 for a usage error.
@@ -77,11 +83,13 @@ Example:
   created  .agents/skills/krudo-done/SKILL.md
   created  packages/cart/krudo/AGENTS.md
   created  AGENTS.md
+  created  .mcp.json
 
   $ krudo init --hooks
   skipped  .agents/skills/krudo-done/SKILL.md
   skipped  packages/cart/krudo/AGENTS.md
   skipped  AGENTS.md
+  skipped  .mcp.json
   created  .claude/settings.json
 
 Each package path is relative to the current directory.`,
@@ -171,6 +179,27 @@ Each package path is relative to the current directory.`,
       }
     }
 
+    // --- MCP entry ---
+    const mcpAbs = join(root, '.mcp.json')
+    const mcpRel = relativeTo(root, mcpAbs)
+    let mcpEntry: InitEntry
+    if (dryRun) {
+      mcpEntry = { path: mcpRel, action: existsSync(mcpAbs) ? 'updated' : 'created' }
+    } else {
+      const existingMcp = existsSync(mcpAbs) ? readFileSync(mcpAbs, 'utf8') : undefined
+      const result = mergeMcpConfig(existingMcp)
+      if ('reason' in result) {
+        err(`krudo init: ${result.reason}`)
+        return 1
+      }
+      if (existingMcp !== undefined && result.text === existingMcp) {
+        mcpEntry = { path: mcpRel, action: 'skipped' }
+      } else {
+        writeFileSync(mcpAbs, result.text, 'utf8')
+        mcpEntry = { path: mcpRel, action: existingMcp === undefined ? 'created' : 'updated' }
+      }
+    }
+
     // --- Hooks ---
     let hooksEntry: InitEntry | undefined
     if (hooks) {
@@ -204,6 +233,7 @@ Each package path is relative to the current directory.`,
             skills: skillEntries,
             projectRules: projectRulesEntries,
             pointer: pointerEntry,
+            mcp: mcpEntry,
             hooks: hooksEntry ?? null
           },
           null,
@@ -211,7 +241,7 @@ Each package path is relative to the current directory.`,
         )
       )
     } else {
-      const all: InitEntry[] = [...skillEntries, ...projectRulesEntries, pointerEntry]
+      const all: InitEntry[] = [...skillEntries, ...projectRulesEntries, pointerEntry, mcpEntry]
       if (hooksEntry) all.push(hooksEntry)
       for (const entry of all) {
         out(`${entry.action.padEnd(8)} ${entry.path}`)

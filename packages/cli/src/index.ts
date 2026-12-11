@@ -16,7 +16,8 @@ import { makeGenerate, generateVerb } from './generate.js'
 import { gaps, gapsVerb } from './gaps.js'
 import { makeHeal, healVerb } from './heal.js'
 import { review, reviewVerb } from './review.js'
-import { emit, type Verb } from './verb.js'
+import { makeMcp } from './mcp.js'
+import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
 /** The real generate command and verb (with real deps). */
@@ -29,27 +30,6 @@ const generateCmd = makeGenerate({
 const healCmd = makeHeal({
   runClaims: async () => []
 })
-
-/** Every command, in the order the main help lists them. */
-export const commands: ReadonlyArray<Command> = [
-  claims,
-  codes,
-  scaffold,
-  config,
-  lint,
-  run,
-  done,
-  init,
-  guard,
-  up,
-  briefCmd,
-  answerCmd,
-  agree,
-  generateCmd,
-  gaps,
-  healCmd,
-  review
-]
 
 /**
  * The verbs the daemon and the MCP door call directly. Each verb takes the
@@ -70,6 +50,62 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [healVerb.name]: healVerb,
   [reviewVerb.name]: reviewVerb
 }
+
+/**
+ * Runs a verb by name, returning its VerbResult directly (not an exit code).
+ * Used by the MCP door and the daemon to route a call to the same verb the
+ * CLI runs, with the context the door knows about its caller.
+ *
+ * Returns a VerbResult with exit 2 when the verb is not found.
+ */
+export const runVerbByName = async (
+  name: string,
+  args: ReadonlyArray<string>,
+  cwd: string,
+  context?: VerbContext
+): Promise<{ exit: 0 | 1 | 2; result: unknown; text: string; diagnostics: ReadonlyArray<string> }> => {
+  const verb = verbs[name]
+  if (verb === undefined) {
+    return {
+      exit: 2,
+      result: {},
+      text: `krudo: unknown verb "${name}"`,
+      diagnostics: [`krudo: unknown verb "${name}"`]
+    }
+  }
+  try {
+    return await verb.run(args, cwd, context)
+  } catch (error) {
+    const message = error instanceof UsageError ? error.message : error instanceof Error ? error.message : String(error)
+    const exit = error instanceof UsageError ? 2 : 1
+    return { exit, result: {}, text: `krudo: ${message}`, diagnostics: [`krudo: ${message}`] }
+  }
+}
+
+/** The real mcp command (with injected routing). */
+const mcpCmd = makeMcp(runVerbByName)
+
+/** Every command, in the order the main help lists them. */
+export const commands: ReadonlyArray<Command> = [
+  claims,
+  codes,
+  scaffold,
+  config,
+  lint,
+  run,
+  done,
+  init,
+  guard,
+  up,
+  briefCmd,
+  answerCmd,
+  agree,
+  generateCmd,
+  gaps,
+  healCmd,
+  review,
+  mcpCmd
+]
 
 const mainHelp = `krudo: the claims a codebase makes, and whether they hold
 

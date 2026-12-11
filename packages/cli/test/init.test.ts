@@ -173,3 +173,39 @@ describe('krudo init -- scope', () => {
     expect(existsSync(join(root, 'packages', 'b', 'krudo', 'AGENTS.md'))).toBe(false)
   })
 })
+
+// ---------------------------------------------------------------------------
+// m10-010: krudo init writes .mcp.json
+// ---------------------------------------------------------------------------
+
+describe('krudo init -- MCP entry (m10-010)', () => {
+  it('a first run creates .mcp.json with the krudo entry', async () => {
+    const root = makeWorkspace()
+    const exit = await run(['--root', root], root)
+    expect(exit).toBe(0)
+    const mcpPath = join(root, '.mcp.json')
+    expect(existsSync(mcpPath)).toBe(true)
+    const mcp = JSON.parse(readFileSync(mcpPath, 'utf8')) as { mcpServers: Record<string, unknown> }
+    expect(mcp.mcpServers).toHaveProperty('krudo')
+  })
+
+  it('a second run leaves .mcp.json identical', async () => {
+    const root = makeWorkspace()
+    await run(['--root', root], root)
+    const mcpPath = join(root, '.mcp.json')
+    const after1 = readFileSync(mcpPath, 'utf8')
+    await run(['--root', root], root)
+    const after2 = readFileSync(mcpPath, 'utf8')
+    expect(after2).toBe(after1)
+  })
+
+  it('--dry-run lists .mcp.json and writes nothing', async () => {
+    const root = makeWorkspace()
+    const exit = await run(['--root', root, '--dry-run'], root)
+    expect(exit).toBe(0)
+    // .mcp.json should NOT be written
+    expect(existsSync(join(root, '.mcp.json'))).toBe(false)
+    // Stdout should mention .mcp.json
+    expect(stdout).toContain('.mcp.json')
+  })
+})

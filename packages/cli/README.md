@@ -51,6 +51,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `gaps`     | Lists the business situations not claimed yet; runs the Critic when asked                        |
 | `heal`     | Changes act in one failing test, checked against the original observe                            |
 | `review`   | Answers "am I on course?" with the fouls, the guard rails and the report card                    |
+| `mcp`      | Starts the MCP server over stdio for a harness; nine tools, the five rules as instructions       |
 
 ```text
 $ pnpm krudo done
@@ -418,6 +419,34 @@ export default defineConfig({
 - **schedule**: the daemon runs the agent every N minutes while a brief is open.
 
 Unset: no paid agent runs anywhere. A trigger's advice never changes an exit code; a foul always does.
+
+### krudo mcp
+
+`krudo mcp` starts the MCP server over stdio for a harness (such as Claude Code)
+to call the same nine verbs the CLI runs.
+
+- **How a harness starts it**: `krudo init` writes a `krudo` entry into `.mcp.json`
+  at the workspace root. Claude Code reads that file and starts the server when it
+  opens the project. `npx --no-install krudo mcp` finds the project's own krudo
+  without a global install.
+- **What krudo init wrote**: the entry runs `npx --no-install krudo mcp` and passes
+  the project path as the working directory.
+- **Only the user agrees**: `krudo_agree` puts the question to the client through
+  elicitation (the harness asks the user). A decline or a client that cannot be asked
+  answers with the command to type in a terminal. The main agent never agrees for the
+  user.
+- **generate returns at once**: `krudo_generate` returns the current state immediately.
+  A second call brings the result once the Author has finished.
+- **Nothing listens on a port**: the server speaks JSON-RPC over stdin/stdout only.
+
+The server's instructions are the five rules for builders (Goalposts first; Relay,
+never answer; Never edit a claim; Stay on course; Done is evidence) from the same
+source as the skills.
+
+```sh
+# How a harness starts it (Claude Code reads .mcp.json)
+npx --no-install krudo mcp
+```
 
 ## License
 

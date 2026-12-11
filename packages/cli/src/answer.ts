@@ -65,7 +65,7 @@ export const answerVerb: Verb<BriefResult> = {
   name: 'answer',
   daemon: 'start',
 
-  run: async (args, cwd): Promise<VerbResult<BriefResult>> => {
+  run: async (args, cwd, context?: import('./verb.js').VerbContext): Promise<VerbResult<BriefResult>> => {
     const { values, positionals } = (() => {
       try {
         return parseArgs({
@@ -228,11 +228,15 @@ export const answerVerb: Verb<BriefResult> = {
     const afterMs = Math.max(0, now.getTime() - lastQuestionAt)
 
     // Append a user round.
+    // A round sent with channel 'agent' is the main agent relaying the user's
+    // words: it is recorded as by 'user' with relayedBy 'agent', not as the
+    // agent answering for the user.
     const userRound: Round = {
       at: now.toISOString(),
       by: 'user',
       text: answerText,
-      afterMs
+      afterMs,
+      ...(context?.channel === 'agent' ? { relayedBy: 'agent' } : {})
     }
     const updatedRounds = [...brief.rounds, userRound]
 

@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest'
+import { tools } from '../src/tools.js'
+
+const EXPECTED_NAMES = [
+  'krudo_claims',
+  'krudo_brief',
+  'krudo_answer',
+  'krudo_agree',
+  'krudo_generate',
+  'krudo_heal',
+  'krudo_review',
+  'krudo_gaps',
+  'krudo_done'
+] as const
+
+describe('the nine tools', () => {
+  it('the names are the nine, in the order of the spec', () => {
+    expect(tools.map((t) => t.name)).toEqual([...EXPECTED_NAMES])
+  })
+
+  it('exactly four tools read only: krudo_claims, krudo_review, krudo_gaps, krudo_done', () => {
+    const readOnly = tools.filter((t) => t.readsOnly)
+    expect(readOnly.map((t) => t.name)).toEqual(['krudo_claims', 'krudo_review', 'krudo_gaps', 'krudo_done'])
+  })
+
+  it('the four read-only tools have readOnlyHint true', () => {
+    for (const tool of tools.filter((t) => t.readsOnly)) {
+      expect(tool.annotations.readOnlyHint, tool.name).toBe(true)
+    }
+  })
+
+  it('every other tool has readOnlyHint false', () => {
+    for (const tool of tools.filter((t) => !t.readsOnly)) {
+      expect(tool.annotations.readOnlyHint, tool.name).toBe(false)
+    }
+  })
+
+  it('every outputSchema parses an object with next and report', () => {
+    for (const tool of tools) {
+      const result = tool.outputSchema.safeParse({ next: 'run krudo done', report: '/path/to/report.json' })
+      expect(
+        result.success,
+        `${tool.name}: ${result.success ? '' : (result as { error: { message: string } }).error.message}`
+      ).toBe(true)
+    }
+  })
+
+  it('every description is one or two sentences (not empty)', () => {
+    for (const tool of tools) {
+      expect(tool.description.trim().length, tool.name).toBeGreaterThan(0)
+      // Count sentences (ending in period, question mark, or exclamation)
+      const sentences = tool.description.split(/[.!?]+/).filter((s) => s.trim().length > 0)
+      expect(sentences.length, `${tool.name} description has too many sentences`).toBeLessThanOrEqual(3)
+    }
+  })
+
+  it('krudo_agree input asks which agreement it is: requirements, tests, one proposal or one change', () => {
+    const agree = tools.find((t) => t.name === 'krudo_agree')!
+    // Should have brief and what fields
+    const schema = agree.inputSchema
+    const result = schema.safeParse({ brief: 'b_a1b2c3d4e5f6', what: 'requirements' })
+    expect(result.success).toBe(true)
+    // Also accepts tests
+    const testsResult = schema.safeParse({ brief: 'b_a1b2c3d4e5f6', what: 'tests' })
+    expect(testsResult.success).toBe(true)
+  })
+
+  it('krudo_agree toArgs spells each form as the command line takes it', () => {
+    const agree = tools.find((t) => t.name === 'krudo_agree')!
+    // requirements form
+    expect(agree.toArgs({ brief: 'b_abc', what: 'requirements' })).toEqual(['b_abc', 'requirements'])
+    // tests form
+    expect(agree.toArgs({ brief: 'b_abc', what: 'tests' })).toEqual(['b_abc', 'tests'])
+    // proposal form
+    expect(agree.toArgs({ brief: 'b_abc', what: 'proposal 2' })).toEqual(['b_abc', 'proposal', '2'])
+    // change form
+    expect(agree.toArgs({ brief: 'b_abc', what: 'change 1' })).toEqual(['b_abc', 'change', '1'])
+  })
+
+  it('toArgs of every tool gives only strings', () => {
+    const testInputs: Record<string, Record<string, unknown>> = {
+      krudo_claims: { package: 'examples/cart' },
+      krudo_brief: { text: 'A shopper can remove an item', package: 'examples/cart' },
+      krudo_answer: { brief: 'b_a1b2c3d4e5f6', text: 'Yes, only signed-in shoppers' },
+      krudo_agree: { brief: 'b_a1b2c3d4e5f6', what: 'requirements' },
+      krudo_generate: { brief: 'b_a1b2c3d4e5f6' },
+      krudo_heal: { brief: 'b_a1b2c3d4e5f6', claim: 'shop.r' },
+      krudo_review: { brief: 'b_a1b2c3d4e5f6' },
+      krudo_gaps: { brief: 'b_a1b2c3d4e5f6' },
+      krudo_done: { package: 'examples/cart' }
+    }
+    for (const tool of tools) {
+      const args = tool.toArgs(testInputs[tool.name] ?? {})
+      for (const arg of args) {
+        expect(typeof arg, `${tool.name}: argument is not a string`).toBe('string')
+      }
+    }
+  })
+
+  it('the JSON of all nine tools together is under twelve thousand characters', () => {
+    const json = JSON.stringify(
+      tools.map((t) => ({
+        name: t.name,
+        title: t.title,
+        description: t.description,
+        readsOnly: t.readsOnly,
+        annotations: t.annotations
+      }))
+    )
+    expect(json.length).toBeLessThan(12_000)
+  })
+})

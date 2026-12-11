@@ -1,0 +1,88 @@
+# @krudo/mcp
+
+The second door: nine tools over stdio, into the same krudo commands.
+
+```sh
+pnpm add -D @krudo/mcp
+```
+
+## What it does
+
+A harness whose agent works better with tools than with a shell gets the same
+verbs through this package. `krudo mcp` hands the verbs in; nothing here
+depends on any other krudo package. Transport and schemas only.
+
+## The nine tools
+
+| Tool             | What it does                                    | Reads only |
+| ---------------- | ----------------------------------------------- | ---------- |
+| `krudo_claims`   | List what the product claims                    | ✓          |
+| `krudo_brief`    | Open a brief from the user's words              |            |
+| `krudo_answer`   | Send the user's words back to the Analyst       |            |
+| `krudo_agree`    | The user agrees requirements, tests or a change |            |
+| `krudo_generate` | Write tests from the agreed requirements        |            |
+| `krudo_heal`     | Change act in one failing test                  |            |
+| `krudo_review`   | Am I on course?                                 | ✓          |
+| `krudo_gaps`     | Any gaps?                                       | ✓          |
+| `krudo_done`     | Am I done?                                      | ✓          |
+
+The four that only read (`krudo_claims`, `krudo_review`, `krudo_gaps`,
+`krudo_done`) carry `readOnlyHint: true`. The others say `readOnlyHint: false`.
+`krudo_brief` is not idempotent: each call opens a new brief.
+
+## The instructions
+
+The instructions the client receives after connecting are the five rules for
+builders, from the same source as the skills:
+
+1. **Goalposts first** — Send the brief to krudo before implementing. The user
+   agrees the requirements and the tests. They are the goalposts.
+2. **Relay, never answer** — Put krudo's questions to the user as written, and
+   return the user's words as written.
+3. **Never edit a claim** — To change a test, ask krudo. It changes `act`. A
+   change to the promise goes to the user.
+4. **Stay on course** — Build what was agreed. When the work needs something
+   else, stop and ask the user.
+5. **Done is evidence** — `krudo done` passes, nothing is vacuous, nothing was
+   skipped. Then stop.
+
+## Only the user agrees
+
+`krudo_agree` puts the question to the client through elicitation before
+calling the verb. Only an accept (the user confirmed in the harness) goes on.
+A decline, or a client that cannot be asked, answers `needsTheUser` with the
+command to type in a terminal. The main agent never agrees for the user.
+
+## `krudo_generate` returns at once
+
+`krudo_generate` returns the current state of the brief immediately and does
+not hold the connection open. A second call brings the result once the Author
+has finished.
+
+## Errors that say what to do next
+
+An unknown or expired brief answers with an error that says so and names
+`krudo brief`. A tool that could not run answers with what to do next. No
+error is a silent no-op.
+
+## Nothing listens on a port
+
+The server speaks JSON-RPC over stdin/stdout. No TCP port is opened or bound.
+
+## Usage
+
+`krudo mcp` is started by the harness, not by you. `krudo init` writes the
+MCP entry for Claude Code into `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "krudo": {
+      "command": "npx",
+      "args": ["--no-install", "krudo", "mcp"]
+    }
+  }
+}
+```
+
+Run `krudo init` from the workspace root to write or update this entry.

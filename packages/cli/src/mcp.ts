@@ -1,0 +1,80 @@
+import { type Command, out, UsageError } from './command.js'
+import { renderRules, builderRules } from '@krudo/agents'
+import { serveMcp, tools, type VerbAnswer } from '@krudo/mcp'
+import type { VerbContext } from './verb.js'
+
+/** The function signature that runVerbByName exports from index.ts. */
+export type RunVerbByName = (
+  name: string,
+  args: ReadonlyArray<string>,
+  cwd: string,
+  context?: VerbContext
+) => Promise<VerbAnswer>
+
+/**
+ * Creates the `krudo mcp` command with injected routing.
+ *
+ * The factory pattern avoids a circular dependency between mcp.ts and index.ts.
+ * index.ts passes runVerbByName in; that is the same routing the CLI uses.
+ */
+export const makeMcp = (runVerbByName: RunVerbByName): Command => ({
+  name: 'mcp',
+  summary: 'Start the MCP server over stdio, for a harness to call the same verbs the CLI runs',
+
+  help: `krudo mcp: serve nine krudo tools over stdio for a harness
+
+For a harness (such as Claude Code) to start, over stdio, in the project
+folder. Run from the package you are working in; the working directory is
+relative to the current directory, as it is for every krudo command.
+
+The server reaches the daemon through the same routing as the CLI. Nothing
+listens on a port.
+
+Usage:
+  krudo mcp
+
+Options:
+  -h, --help   Show this help
+
+The instructions the harness receives are the five rules for builders:
+  1. Goalposts first
+  2. Relay, never answer
+  3. Never edit a claim
+  4. Stay on course
+  5. Done is evidence
+
+krudo init writes the MCP entry for Claude Code into .mcp.json.
+
+Exit codes: the process stays running until stdin closes. Exit 0 on clean
+  shutdown, 1 on an unexpected error.
+
+Example:
+  $ krudo mcp
+  (server runs until stdin closes)`,
+
+  main: async (args, _cwd) => {
+    if (args.includes('--help') || args.includes('-h')) {
+      out(makeMcp(runVerbByName).help)
+      return 0
+    }
+    if (args.length > 0 && !args.every((a) => a.startsWith('-'))) {
+      throw new UsageError({ message: 'krudo mcp takes no positional arguments' })
+    }
+
+    // The five rules for builders, one line each.
+    const instructions = renderRules(builderRules)
+
+    // Await the server — it resolves when stdin closes.
+    await serveMcp({
+      instructions,
+      tools,
+      call: async (name, verbArgs, verbCwd, context) => {
+        // Map the tool name to the verb name (strip the krudo_ prefix).
+        const verbName = name.replace(/^krudo_/, '')
+        return runVerbByName(verbName, verbArgs, verbCwd, context)
+      }
+    })
+
+    return 0
+  }
+})

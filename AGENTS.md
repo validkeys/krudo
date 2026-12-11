@@ -26,6 +26,7 @@ krudo/
 │   ├── core/        # @krudo/core — system, domain, feature, requirement, given, executor, plan
 │   ├── vitest/      # @krudo/vitest — registers requirements as vitest tests
 │   ├── playwright/  # @krudo/playwright — registers requirements as Playwright tests
+│   ├── mcp/         # @krudo/mcp — nine tools over stdio; transport and schemas only, no krudo dep
 │   └── cli/         # @krudo/cli — krudo claims, krudo codes, krudo lint, krudo run, krudo done
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
@@ -57,6 +58,7 @@ krudo/
 - `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `codes`, `lint`, `run`, `done`). They share `workspace`, `evidence`, `verb` and `command`.
 - `packages/agents` depends on no other krudo package. It holds the rules, the roles and their gates, the dictionary shape, and the context builder.
 - `packages/ai` calls the models through Effect's own AI packages. It depends on no other krudo package.
+- `packages/mcp` holds transport and schemas only. It depends on no krudo package. `krudo mcp` in `packages/cli` hands the verbs in; that keeps the dependency arrow one way.
 - The `examples/cart` application must not depend on any krudo package directly — it consumes krudo through the testing layer under `examples/cart/krudo/`.
 
 ---
@@ -120,6 +122,7 @@ pnpm krudo generate <brief>      # run the gap check and write the claims
 pnpm krudo gaps <brief>          # list the business situations not claimed yet
 pnpm krudo heal <brief> <claim>  # change act in one failing test
 pnpm krudo review <brief>        # answer "am I on course?"
+pnpm krudo mcp                   # start the MCP server over stdio (for a harness)
 ```
 
 Node 26 (see `.nvmrc`) and pnpm 9 are required.

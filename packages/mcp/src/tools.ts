@@ -1,0 +1,337 @@
+import { z } from 'zod/v4'
+
+/**
+ * One MCP tool. Each tool declares the shape of its answer (rule 3 of the
+ * MCP door): what the builder must act on, in business terms.
+ *
+ * `toArgs` turns what the tool was given into the arguments its verb parses,
+ * in the order the command line takes them. Nothing here knows what a verb
+ * does; it only knows how to spell a command line.
+ */
+export interface Tool {
+  /** The tool name, snake_case, prefixed with krudo_. */
+  readonly name: string
+  /** Short title, displayed in tool lists. */
+  readonly title: string
+  /** One or two sentences: what the tool does, in the words of the spec. */
+  readonly description: string
+  /** The zod schema for the tool's input. */
+  readonly inputSchema: z.ZodObject<z.ZodRawShape>
+  /** The zod schema for the tool's output. Must have `next` and `report`. */
+  readonly outputSchema: z.ZodObject<z.ZodRawShape>
+  /** MCP annotations: readOnlyHint, destructiveHint, idempotentHint. */
+  readonly annotations: {
+    readonly readOnlyHint: boolean
+    readonly destructiveHint?: boolean
+    readonly idempotentHint?: boolean
+    readonly openWorldHint?: boolean
+  }
+  /** True when this tool changes nothing (four of the nine). */
+  readonly readsOnly: boolean
+  /** Turn the tool's typed input into the verb's string arguments. */
+  readonly toArgs: (args: Record<string, unknown>) => ReadonlyArray<string>
+}
+
+// ---------------------------------------------------------------------------
+// Shared output fields — every tool carries `next` and `report`.
+// ---------------------------------------------------------------------------
+
+/** Fields every tool output must have. */
+const baseOutput = {
+  next: z.string().describe('What to do next, as a command or a sentence.'),
+  report: z.string().describe('The path of the full report file.')
+}
+
+// ---------------------------------------------------------------------------
+// The nine tools, in the order of the spec.
+// ---------------------------------------------------------------------------
+
+/** Lists what the product does: what it claims and whether each claim is proven. */
+const krudo_claims: Tool = {
+  name: 'krudo_claims',
+  title: 'What the product claims',
+  description: 'List what the product claims, with their status and any known gaps.',
+  inputSchema: z.object({
+    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    claims: z
+      .array(
+        z.object({
+          id: z.string(),
+          feature: z.string(),
+          name: z.string(),
+          proven: z.boolean()
+        })
+      )
+      .optional()
+      .describe('The claims found in this package.')
+  }),
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  readsOnly: true,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['package'] === 'string' && args['package']) a.push(args['package'])
+    return a
+  }
+}
+
+/** Opens a brief from the user's words. Each call opens a new brief. */
+const krudo_brief: Tool = {
+  name: 'krudo_brief',
+  title: 'Send a brief',
+  description: "Open a new brief from the user's words and get the first round of requirements and open questions.",
+  inputSchema: z.object({
+    text: z.string().describe("The user's brief text."),
+    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The brief id (e.g. b_a1b2c3d4e5f6).'),
+    state: z.string().optional().describe('The brief lifecycle state.'),
+    requirements: z
+      .array(
+        z.object({
+          n: z.number(),
+          name: z.string()
+        })
+      )
+      .optional()
+      .describe('Requirements proposed so far.'),
+    openQuestions: z
+      .array(z.object({ id: z.string(), text: z.string() }))
+      .optional()
+      .describe('Open questions from the Analyst.')
+  }),
+  // Not idempotent: each call opens a new brief.
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  readsOnly: false,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['text'] === 'string') a.push(args['text'])
+    if (typeof args['package'] === 'string' && args['package']) a.push(args['package'])
+    return a
+  }
+}
+
+/** Sends the user's words back to the Analyst, round by round. */
+const krudo_answer: Tool = {
+  name: 'krudo_answer',
+  title: "Answer the Analyst's questions",
+  description: "Send the user's words back to the Analyst and get updated requirements and open questions.",
+  inputSchema: z.object({
+    brief: z.string().describe('The brief id.'),
+    text: z.string().describe("The user's answer text.")
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The brief id.'),
+    state: z.string().optional().describe('The brief lifecycle state.'),
+    requirements: z
+      .array(z.object({ n: z.number(), name: z.string() }))
+      .optional()
+      .describe('Updated requirements.'),
+    openQuestions: z
+      .array(z.object({ id: z.string(), text: z.string() }))
+      .optional()
+      .describe('Remaining open questions.')
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  readsOnly: false,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['brief'] === 'string') a.push(args['brief'])
+    if (typeof args['text'] === 'string') a.push(args['text'])
+    return a
+  }
+}
+
+/**
+ * Records the user's agreement.
+ *
+ * The input says which agreement it is: `requirements`, `tests`,
+ * `proposal <n>`, or `change <n>`. The toArgs maps each form to the
+ * command line the verb parses.
+ */
+const krudo_agree: Tool = {
+  name: 'krudo_agree',
+  title: 'The user agrees',
+  description: 'Record that the user has agreed the requirements, tests, a proposal, or a change to a claim.',
+  inputSchema: z.object({
+    brief: z.string().describe('The brief id.'),
+    what: z
+      .enum(['requirements', 'tests'])
+      .or(
+        z
+          .string()
+          .regex(/^proposal \d+$/)
+          .describe('proposal <n>')
+      )
+      .or(
+        z
+          .string()
+          .regex(/^change \d+$/)
+          .describe('change <n>')
+      )
+      .describe('Which agreement this is: requirements | tests | proposal <n> | change <n>. Only the user agrees.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The brief id.'),
+    state: z.string().optional().describe('The brief lifecycle state after agreement.')
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  readsOnly: false,
+  toArgs: (args) => {
+    const a: string[] = []
+    const brief = typeof args['brief'] === 'string' ? args['brief'] : ''
+    const what = typeof args['what'] === 'string' ? args['what'] : ''
+    a.push(brief)
+    // "proposal 2" -> ['b_...', 'proposal', '2']
+    // "change 1"   -> ['b_...', 'change', '1']
+    // "requirements" -> ['b_...', 'requirements']
+    // "tests"        -> ['b_...', 'tests']
+    for (const part of what.split(' ')) a.push(part)
+    return a
+  }
+}
+
+/** Writes the tests from the agreed requirements. */
+const krudo_generate: Tool = {
+  name: 'krudo_generate',
+  title: 'Write tests from agreed requirements',
+  description:
+    'Run the gap check and then write the claims and their executors from the agreed requirements. Returns the state at once.',
+  inputSchema: z.object({
+    brief: z.string().describe('The brief id.'),
+    wait: z
+      .boolean()
+      .optional()
+      .describe('When true, wait for the generation to complete before returning. Default: false.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The brief id.'),
+    state: z.string().optional().describe('The brief lifecycle state.')
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  readsOnly: false,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['brief'] === 'string') a.push(args['brief'])
+    if (args['wait'] === true) a.push('--wait')
+    return a
+  }
+}
+
+/** Changes act in one failing test. */
+const krudo_heal: Tool = {
+  name: 'krudo_heal',
+  title: 'Change act in one failing test',
+  description: 'Ask the Healer to change act in one failing test, without changing the promise.',
+  inputSchema: z.object({
+    brief: z.string().describe('The brief id.'),
+    claim: z.string().describe('The claim id whose test is failing.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The brief id.'),
+    state: z.string().optional().describe('The brief lifecycle state.')
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  readsOnly: false,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['brief'] === 'string') a.push(args['brief'])
+    if (typeof args['claim'] === 'string') a.push(args['claim'])
+    return a
+  }
+}
+
+/** Asks whether the work is on course. */
+const krudo_review: Tool = {
+  name: 'krudo_review',
+  title: 'Am I on course?',
+  description: 'Ask the Referee whether the work so far follows the rules and matches the agreed requirements.',
+  inputSchema: z.object({
+    brief: z.string().describe('The brief id.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The brief id.'),
+    onCourse: z.boolean().optional().describe('Whether the work is on course.'),
+    findings: z.array(z.string()).optional().describe('Any findings that need attention.')
+  }),
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
+  readsOnly: true,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['brief'] === 'string') a.push(args['brief'])
+    return a
+  }
+}
+
+/** Lists the business situations not yet claimed. */
+const krudo_gaps: Tool = {
+  name: 'krudo_gaps',
+  title: 'Any gaps?',
+  description: 'List the business situations in this area that the codebase does not yet claim to handle.',
+  inputSchema: z.object({
+    brief: z.string().describe('The brief id.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The brief id.'),
+    gaps: z
+      .array(z.object({ n: z.number(), sentence: z.string(), feature: z.string() }))
+      .optional()
+      .describe('The gaps the Critic found.')
+  }),
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
+  readsOnly: true,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['brief'] === 'string') a.push(args['brief'])
+    return a
+  }
+}
+
+/** Checks whether every claim passes. */
+const krudo_done: Tool = {
+  name: 'krudo_done',
+  title: 'Am I done?',
+  description: 'Check whether every claim passes at every boundary it is registered for, and no claim is vacuous.',
+  inputSchema: z.object({
+    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    done: z.boolean().optional().describe('Whether every claim passes.'),
+    evidenceAt: z.string().optional().describe('When the evidence was recorded.'),
+    notDone: z
+      .array(z.string())
+      .optional()
+      .describe('One line per claim that is not done, with why. Empty when done is true.')
+  }),
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
+  readsOnly: true,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['package'] === 'string' && args['package']) a.push(args['package'])
+    return a
+  }
+}
+
+/** The nine MCP tools, in the order of the spec. */
+export const tools: ReadonlyArray<Tool> = [
+  krudo_claims,
+  krudo_brief,
+  krudo_answer,
+  krudo_agree,
+  krudo_generate,
+  krudo_heal,
+  krudo_review,
+  krudo_gaps,
+  krudo_done
+]

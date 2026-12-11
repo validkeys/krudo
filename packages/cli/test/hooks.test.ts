@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { claudeHooks, mergeSettings } from '../src/hooks.js'
+import { claudeHooks, mergeSettings, mergeMcpConfig } from '../src/hooks.js'
 
 describe('claudeHooks', () => {
   it('has Stop with a command that names krudo done', () => {
@@ -128,5 +128,43 @@ describe('claudeHooks m3-008', () => {
     // Merging twice gives the same text.
     const result2 = mergeSettings(text, claudeHooks())
     expect((result2 as { text: string }).text).toBe(text)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// m10-010: claudeMcp and mergeMcpConfig
+// ---------------------------------------------------------------------------
+
+describe('mergeMcpConfig (m10-010)', () => {
+  it('on no file gives a settings file with only krudo', () => {
+    const result = mergeMcpConfig(undefined)
+    expect(result).not.toHaveProperty('reason')
+    const text = (result as { text: string }).text
+    const parsed = JSON.parse(text) as { mcpServers: Record<string, unknown> }
+    expect(parsed.mcpServers).toHaveProperty('krudo')
+    expect(Object.keys(parsed.mcpServers)).toHaveLength(1)
+  })
+
+  it('a server that is already there is kept and krudo is added', () => {
+    const existing = JSON.stringify({ mcpServers: { playground: { command: 'node', args: ['server.mjs'] } } })
+    const result = mergeMcpConfig(existing)
+    expect(result).not.toHaveProperty('reason')
+    const text = (result as { text: string }).text
+    const parsed = JSON.parse(text) as { mcpServers: Record<string, unknown> }
+    expect(parsed.mcpServers).toHaveProperty('playground')
+    expect(parsed.mcpServers).toHaveProperty('krudo')
+  })
+
+  it('merging twice gives the same text', () => {
+    const result1 = mergeMcpConfig(undefined)
+    const text1 = (result1 as { text: string }).text
+    const result2 = mergeMcpConfig(text1)
+    const text2 = (result2 as { text: string }).text
+    expect(text2).toBe(text1)
+  })
+
+  it('a file that is not JSON gives a reason', () => {
+    const result = mergeMcpConfig('not json at all')
+    expect(result).toHaveProperty('reason')
   })
 })
