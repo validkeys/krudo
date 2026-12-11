@@ -43,7 +43,7 @@ export const init: Command = {
 Writes four kinds of file, each path relative to the workspace root:
 
   Skills          .agents/skills/<name>/SKILL.md
-                  One file per skill krudo ships (today: krudo-done).
+                  Four skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build.
                   Owned by krudo — updated when the text changes.
 
   Project rules   krudo/AGENTS.md in each package in scope that has a krudo
@@ -81,12 +81,18 @@ Exit codes: 0 on success, 1 when a write failed or the hooks could not be merged
 Example:
   $ krudo init
   created  .agents/skills/krudo-done/SKILL.md
+  created  .agents/skills/krudo-brief/SKILL.md
+  created  .agents/skills/krudo-goalposts/SKILL.md
+  created  .agents/skills/krudo-build/SKILL.md
   created  packages/cart/krudo/AGENTS.md
   created  AGENTS.md
   created  .mcp.json
 
   $ krudo init --hooks
   skipped  .agents/skills/krudo-done/SKILL.md
+  skipped  .agents/skills/krudo-brief/SKILL.md
+  skipped  .agents/skills/krudo-goalposts/SKILL.md
+  skipped  .agents/skills/krudo-build/SKILL.md
   skipped  packages/cart/krudo/AGENTS.md
   skipped  AGENTS.md
   skipped  .mcp.json
