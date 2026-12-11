@@ -2,38 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { main } from '../src/index.js'
 
 // ---------------------------------------------------------------------------
-// In-memory credential store (shared between both mocks)
+// In-memory credential store
 // ---------------------------------------------------------------------------
 const keychainStore = new Map<string, string>()
 let configStore: { model?: string; decisionModel?: string } = {}
 
 // ---------------------------------------------------------------------------
-// Mock @krudo/ai — provides all exports used by config.ts
+// Mock @krudo/ai — borrow pure functions from the real module; replace only
+// the I/O-bound ones (config file and keychain) with in-memory equivalents.
 // ---------------------------------------------------------------------------
-vi.mock('@krudo/ai', () => {
-  const PROVIDERS = {
-    anthropic: { displayName: 'Anthropic', keysUrl: 'https://console.anthropic.com/settings/keys' },
-    openai: { displayName: 'OpenAI', keysUrl: 'https://platform.openai.com/api-keys' },
-    openrouter: { displayName: 'OpenRouter', keysUrl: 'https://openrouter.ai/settings/keys' },
-    'amazon-bedrock': {
-      displayName: 'Amazon Bedrock',
-      keysUrl: 'https://console.aws.amazon.com/iam/home#/security_credentials'
-    },
-    google: { displayName: 'Google AI', keysUrl: 'https://aistudio.google.com/app/apikey' }
-  } as const
-
-  const isProvider = (v: string): boolean => Object.keys(PROVIDERS).includes(v)
-
-  const parseModelId = (value: string): { provider: string; modelId: string } | undefined => {
-    const slash = value.indexOf('/')
-    if (slash === -1) return undefined
-    return { provider: value.slice(0, slash), modelId: value.slice(slash + 1) }
-  }
-
+vi.mock('@krudo/ai', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@krudo/ai')>()
   return {
-    PROVIDERS,
-    isProvider,
-    parseModelId,
+    ...actual,
     readConfig: () => configStore,
     writeConfig: (cfg: { model?: string; decisionModel?: string }) => {
       configStore = { ...cfg }
@@ -49,6 +30,31 @@ vi.mock('@krudo/ai', () => {
     }
   }
 })
+
+// @napi-rs/keyring is a transitive dependency of the real @krudo/ai; mock it
+// so the native binary is never loaded even if importOriginal triggers it.
+vi.mock('@napi-rs/keyring', () => ({
+  Entry: class {
+    constructor(
+      private readonly _service: string,
+      private readonly _account: string
+    ) {}
+    private key() {
+      return `${this._service}:${this._account}`
+    }
+    getPassword() {
+      return keychainStore.get(this.key()) ?? null
+    }
+    setPassword(value: string) {
+      keychainStore.set(this.key(), value)
+    }
+    deletePassword() {
+      if (!keychainStore.has(this.key())) return false
+      keychainStore.delete(this.key())
+      return true
+    }
+  }
+}))
 
 // ---------------------------------------------------------------------------
 // Test infrastructure (same as scaffold.test.ts)
@@ -118,17 +124,21 @@ describe('config', () => {
     expect(configStore.model).toBe('anthropic/claude-sonnet-4-5')
   })
 
+  it('ai:decision-model sets the decision model in config', async () => {
+    expect(await run(['config', 'ai:decision-model', 'openrouter/openai/o3-mini'], dir)).toBe(0)
+    expect(stdout).toContain('Decision model set')
+    expect(configStore.decisionModel).toBe('openrouter/openai/o3-mini')
+  })
+
   it('ai:show --json emits a parseable object', async () => {
     // Set a model first via the mocked config
     await run(['config', 'ai:model', 'openai/gpt-4o'], dir)
-    // Run show with --json
     expect(await run(['config', 'ai:show', '--json'], dir)).toBe(0)
     const result = JSON.parse(stdout) as { model?: string; decisionModel?: string; credentials: Record<string, string> }
     expect(result.model).toBe('openai/gpt-4o')
   })
 
   it('ai:unregister removes the credential and exits 0', async () => {
-    // Seed a credential directly in the in-memory store
     keychainStore.set('krudo:openai', 'sk-test-openai-5678')
     expect(await run(['config', 'ai:unregister', 'openai'], dir)).toBe(0)
     expect(stdout).toContain('removed from keychain')

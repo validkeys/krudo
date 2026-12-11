@@ -41,31 +41,22 @@ const aiRegister = async (provider: string): Promise<number> => {
   return 0
 }
 
-/** ai:model — validates format, writes the default model to config. */
-const aiModel = (value: string): number => {
-  const parsed = parseModelId(value)
-  if (!parsed) {
-    err(`krudo: model must be in the format provider/model-id (e.g. anthropic/claude-sonnet-4-5)`)
+/** Shared implementation for ai:model and ai:decision-model. */
+const setModel = (field: 'model' | 'decisionModel', label: string, value: string): number => {
+  if (!parseModelId(value)) {
+    err(`krudo: ${label} must be in the format provider/model-id (e.g. anthropic/claude-sonnet-4-5)`)
     return 2
   }
-  const config = readConfig()
-  writeConfig({ ...config, model: value })
-  out(`Default model set to ${value}`)
+  writeConfig({ ...readConfig(), [field]: value })
+  out(`${field === 'model' ? 'Default model' : 'Decision model'} set to ${value}`)
   return 0
 }
 
+/** ai:model — validates format, writes the default model to config. */
+const aiModel = (value: string): number => setModel('model', 'model', value)
+
 /** ai:decision-model — validates format, writes the decision model to config. */
-const aiDecisionModel = (value: string): number => {
-  const parsed = parseModelId(value)
-  if (!parsed) {
-    err(`krudo: decision-model must be in the format provider/model-id (e.g. openrouter/openai/o3-mini)`)
-    return 2
-  }
-  const config = readConfig()
-  writeConfig({ ...config, decisionModel: value })
-  out(`Decision model set to ${value}`)
-  return 0
-}
+const aiDecisionModel = (value: string): number => setModel('decisionModel', 'decision-model', value)
 
 /** Redacts an API key to show only the last 4 characters. */
 const redact = (key: string): string => `...${key.slice(-4)}`
@@ -88,6 +79,7 @@ const aiShow = async (json: boolean): Promise<number> => {
     if (Object.keys(credentials).length === 0) {
       out('credentials:    (none registered)')
     } else {
+      out('credentials:')
       for (const [provider, redacted] of Object.entries(credentials)) {
         out(`  ${provider}: ${redacted}`)
       }
@@ -161,6 +153,7 @@ Examples:
   $ krudo config ai:show
   model:          anthropic/claude-sonnet-4-5
   decision-model: (not set)
+  credentials:
     anthropic: ...1234`,
   main: async (args, _cwd) => {
     const parsed = parse(args)
