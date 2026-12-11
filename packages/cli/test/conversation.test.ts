@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BriefResult } from '../src/brief.js'
-import type { AgreeResult, BriefRequirementsAgreeResult } from '../src/agree.js'
+import type { BriefRequirementsAgreeResult } from '../src/agree.js'
 import type { GenerateResult } from '../src/generate.js'
 import type { GapsResult } from '../src/gaps.js'
 import type { ReviewResult } from '../src/review.js'
@@ -45,10 +45,7 @@ beforeAll(() => {
 
   // Create krudo/ directory and AGENTS.md.
   mkdirSync(join(pkg, 'krudo'), { recursive: true })
-  writeFileSync(
-    join(pkg, 'krudo', 'AGENTS.md'),
-    `# How this project tests\n\n## Boundaries\n\nOne executor: domain.\n`
-  )
+  writeFileSync(join(pkg, 'krudo', 'AGENTS.md'), `# How this project tests\n\n## Boundaries\n\nOne executor: domain.\n`)
 
   // Create a minimal initial claim that the package comes with.
   // This is what `krudo agree` (brief-less) will freeze.
