@@ -1,0 +1,157 @@
+import { Schema } from 'effect'
+import type { Role } from '../role.js'
+
+// ---------------------------------------------------------------------------
+// HealerInput
+// ---------------------------------------------------------------------------
+
+/**
+ * What the Healer is given.
+ *
+ * The Healer reads the failing test's claim, the executor that failed, the
+ * failure message the runner reported, the current act text, the observe it
+ * must leave unchanged, and the builder's request when there is one.
+ */
+export interface HealerInput {
+  /** The claim being healed: its name and the names of its givens. */
+  readonly claim: { readonly name: string; readonly givens: ReadonlyArray<string> }
+  /** The executor whose test failed: its key and the text of its handle. */
+  readonly executor: { readonly key: string; readonly handle: string }
+  /** The failure message the runner reported, kept to its first five lines. */
+  readonly failure: string
+  /** The current text of act, as it appears in the claim file. */
+  readonly currentAct: string
+  /**
+   * The observe text, as it appears in the claim file.
+   * The Healer must leave it byte for byte as it is.
+   */
+  readonly observe: string
+  /**
+   * The builder's optional request: a sentence saying what changed in the
+   * code or the product to cause this failure.
+   */
+  readonly builderRequest?: string | undefined
+}
+
+// ---------------------------------------------------------------------------
+// Output schemas
+// ---------------------------------------------------------------------------
+
+/**
+ * A proposed change to act.
+ *
+ * The Healer returns this when act can be fixed without changing the promise.
+ */
+export const HealerChange = Schema.Struct({
+  kind: Schema.Literal('change'),
+  /** The new act text, replacing the old one in the claim file. */
+  act: Schema.String,
+  /** Why this change makes the test pass. */
+  reason: Schema.NonEmptyString
+})
+export type HealerChange = typeof HealerChange.Type
+
+/**
+ * A refusal: the fix requires changing the promise.
+ *
+ * The Healer returns this when act cannot be fixed without touching observe
+ * or the claim's intent. The new requirement and reason go to the user.
+ */
+export const HealerRefusal = Schema.Struct({
+  kind: Schema.Literal('refusal'),
+  /** The new requirement that this fix needs. Sent to the user for approval. */
+  newRequirement: Schema.String,
+  /** Why the fix needs the promise to change. */
+  reason: Schema.String
+})
+export type HealerRefusal = typeof HealerRefusal.Type
+
+/** The full output the Healer returns: either a change to act or a refusal. */
+export const HealerOutput = Schema.Union([HealerChange, HealerRefusal])
+export type HealerOutput = typeof HealerOutput.Type
+
+// ---------------------------------------------------------------------------
+// healer — the Role
+// ---------------------------------------------------------------------------
+
+/**
+ * The Healer role.
+ *
+ * Given a failing test, the Healer proposes either a change to act (the
+ * mechanics) or a refusal (the fix needs the promise to change, and that
+ * goes to the user). It never touches observe, the claim, its givens, or
+ * its registrations.
+ */
+export const healer: Role<HealerInput, HealerOutput> = {
+  name: 'healer',
+  kind: 'routine',
+
+  instructions: `You are the Healer for a software project using krudo.
+
+A test is failing. The claim states a business promise. act drives the product
+through its boundary; observe checks that the promise was kept.
+
+Your job: propose what act must do now for the test to pass. Only act can change.
+Never change observe, the claim name, its givens, or its registrations.
+
+Rules:
+- Change act only. The business promise (observe) stays exactly as it is.
+- Never add a wait, a sleep or a retry to hide a failure. If the product is
+  simply slow, that is a product defect, not a test defect.
+- If the fix requires the promise to change — if observe itself must be
+  rewritten to reflect a new intent — refuse and state the new requirement
+  and the reason. That goes to the user, who is the only one who can change
+  the promise.
+- A change that leaves act identical to the original is not a change.
+
+Respond with valid JSON matching one of these two shapes:
+
+A change:
+{
+  "kind": "change",
+  "act": "<the new act text>",
+  "reason": "<why this makes the test pass>"
+}
+
+A refusal:
+{
+  "kind": "refusal",
+  "newRequirement": "<the new requirement the fix needs>",
+  "reason": "<why the promise must change>"
+}`,
+
+  schema: HealerOutput,
+
+  gate: (output: HealerOutput, input: HealerInput): ReadonlyArray<string> => {
+    const reasons: Array<string> = []
+
+    if (output.kind === 'change') {
+      // A change must actually change act.
+      if (!output.act.trim()) {
+        reasons.push('The proposed act is empty.')
+      } else if (output.act === input.currentAct) {
+        reasons.push('The proposed act is identical to the original; nothing changed.')
+      }
+
+      // A change must not define an observe.
+      // We check whether the act text introduces an observe variable/assignment,
+      // or calls any observe-like function. The word "observe" appearing as a
+      // declaration is the signal the instructions warn against.
+      if (/\bobserve\s*[=:(]/.test(output.act) || /\bconst\s+observe\b/.test(output.act)) {
+        reasons.push(
+          'The proposed act defines or references "observe". A change to act must not touch the observe.'
+        )
+      }
+    } else {
+      // A refusal must name both a new requirement and a reason.
+      if (!output.newRequirement.trim()) {
+        reasons.push('A refusal must name the new requirement that the fix needs.')
+      }
+      if (!output.reason.trim()) {
+        reasons.push('A refusal must give a reason why the promise must change.')
+      }
+    }
+
+    return reasons
+  }
+}

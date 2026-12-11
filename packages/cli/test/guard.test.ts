@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fouls, guard, type FoulsInput } from '../src/guard.js'
-import { fingerprint, recordNotProven, type LockFile, LOCK_VERSION, writeLock } from '../src/lock.js'
+import { fingerprint, readLock, recordNotProven, type LockFile, LOCK_VERSION, writeLock } from '../src/lock.js'
 import { type ClaimSource, readClaimSource } from '../src/source.js'
 import { testingLayerFiles } from '../src/scan.js'
 
@@ -636,5 +636,212 @@ describe('fouls with not-proven', () => {
     }
     const result = fouls(input)
     expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// m9-006: approved changes and builder fouls
+// ---------------------------------------------------------------------------
+
+describe('fouls — m9-006: approved changes and builder fouls', () => {
+  it('after an approved change and an edit to that claim, there is no foul and the report lists it under approvedChanges with who approved it', () => {
+    const { dir } = makePackage()
+    // Now change the observe (which would normally be a foul).
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED_OBSERVE)
+    // Read the new lock with changeApproved.
+    const lock = readLock(dir)!
+    const updatedLock: LockFile = {
+      ...lock,
+      claims: {
+        ...lock.claims,
+        r: {
+          ...lock.claims['r']!,
+          changeApproved: { n: 1, by: 'alice', at: '2026-12-11T00:00:00.000Z' }
+        }
+      }
+    }
+    writeLock(dir, updatedLock)
+
+    const input = makeInput(dir, CLAIM_TEXT_CHANGED_OBSERVE, updatedLock)
+    const result = fouls(input)
+    // The observe-changed foul is not there.
+    expect(result.fouls.some((f) => f.rule === 'observe-changed')).toBe(false)
+    // approvedChanges lists it.
+    expect(result.approvedChanges).toBeDefined()
+    expect(result.approvedChanges!.length).toBeGreaterThan(0)
+    expect(result.approvedChanges![0]!.approvedBy).toBe('alice')
+  })
+
+  it('an edit to any other claim is still a foul', () => {
+    const { dir, lock } = makePackage()
+    // Add a second claim with no changeApproved.
+    const secondClaimText = CLAIM_TEXT.replace("'I can do it'", "'Another claim'").replace('export const r', 'export const r2')
+    writeFileSync(join(dir, 'krudo', 'r2.ts'), secondClaimText)
+    const r2Source = readClaimSource(join(dir, 'krudo', 'r2.ts'), secondClaimText)
+    const r2Src = ('claims' in r2Source && r2Source.claims[0]) ? r2Source.claims[0] : undefined
+    if (!r2Src) return
+
+    const r2Fp = fingerprint(
+      { id: 'r2', name: r2Src.name, givens: r2Src.givens, executors: r2Src.executors.map((e) => e.tag) },
+      r2Src
+    )
+    const updatedLock: LockFile = {
+      ...lock,
+      claims: {
+        ...lock.claims,
+        r2: {
+          id: 'r2',
+          file: 'krudo/r2.ts',
+          hash: r2Fp.hash,
+          name: r2Fp.name,
+          givens: r2Fp.givens,
+          registrations: r2Fp.registrations,
+          observes: r2Fp.observes,
+          agreed: { by: 'alice', at: new Date().toISOString(), through: 'terminal' as const },
+          history: [],
+          notProven: []
+          // no changeApproved
+        }
+      }
+    }
+    writeLock(dir, updatedLock)
+
+    // Now change r2's observe.
+    const changedR2 = secondClaimText.replace("'Another claim'", "'Another claim — changed observe'")
+    writeFileSync(join(dir, 'krudo', 'r2.ts'), changedR2)
+
+    const r2FilePath = join(dir, 'krudo', 'r2.ts')
+    const r2ChangedSource = readClaimSource(r2FilePath, changedR2)
+    const r2ChangedSrc = ('claims' in r2ChangedSource && r2ChangedSource.claims[0]) ? r2ChangedSource.claims[0] : r2Src
+
+    const { statSync } = require('node:fs') as typeof import('node:fs')
+    const stat = statSync(r2FilePath)
+    const input: FoulsInput = {
+      claims: [
+        { id: 'r2', code: undefined, name: r2ChangedSrc.name, givens: r2ChangedSrc.givens, executors: r2ChangedSrc.executors.map((e) => e.tag), file: 'krudo/r2.ts' }
+      ],
+      sources: new Map([[r2FilePath, r2ChangedSrc]]),
+      lock: updatedLock,
+      texts: new Map([[r2FilePath, { text: changedR2, mtimeMs: stat.mtimeMs }]]),
+      agentsText: undefined,
+      evidenceAt: undefined
+    }
+    const result = fouls(input)
+    // r2's name changed — that is a foul.
+    expect(result.fouls.length).toBeGreaterThan(0)
+  })
+
+  it('a round sent by an agent host with no user behind it gives answered-by-builder', () => {
+    const { dir, lock } = makePackage()
+    const brief = {
+      id: 'b_abc123def456',
+      rounds: [
+        // agent asks a question
+        { at: '2026-12-11T00:00:01Z', by: 'agent', text: 'What is the expected state?', afterMs: 0 },
+        // agent (no relayedBy) answers the question — answered-by-builder
+        { at: '2026-12-11T00:00:02Z', by: 'user', text: 'State is a list', afterMs: 1000, relayedBy: undefined }
+      ],
+      questions: [{ id: 'q1', text: 'What is the expected state?', why: 'needed', askedAt: '2026-12-11T00:00:01Z' }]
+    }
+    // The round was sent by a user but came through an agent (simulated by channel=agent in context, but here we pass it in the brief).
+    // For builder-answered: a round "by user" that has relayedBy undefined and was sent through an agent channel.
+    // The brief shows it was answered by an agent (via the round channel info we store on the round).
+    // We pass the brief through the input.
+    const input: FoulsInput = {
+      claims: [],
+      sources: new Map(),
+      lock,
+      texts: new Map(),
+      agentsText: undefined,
+      evidenceAt: undefined,
+      brief: brief as any
+    }
+    // A round with no relayedBy and by:'user' sent while an agent (host) was active is answered-by-builder
+    // For the test, mark the round with answeredByAgent=true (a field we can add to simulate it).
+    // The spec says: "a round that answered one of krudo's questions and was sent by an agent host with no user behind it"
+    // We need to mark it in the round data.
+    const briefWithAgentAnswer = {
+      ...brief,
+      rounds: [
+        brief.rounds[0]!,
+        { ...brief.rounds[1]!, answeredByAgent: true } // simulated agent answer
+      ]
+    }
+    const inputWithAgentAnswer: FoulsInput = { ...input, brief: briefWithAgentAnswer as any }
+    const result = fouls(inputWithAgentAnswer)
+    expect(result.fouls.some((f) => f.rule === 'answered-by-builder')).toBe(true)
+  })
+
+  it('a round relayed by the main agent gives no answered-by-builder foul', () => {
+    const { dir, lock } = makePackage()
+    const brief = {
+      id: 'b_abc123def456',
+      rounds: [
+        { at: '2026-12-11T00:00:01Z', by: 'agent', text: 'Q?', afterMs: 0 },
+        // relayed by the main agent — this is relaying, not answering itself
+        { at: '2026-12-11T00:00:02Z', by: 'user', text: 'answer', afterMs: 1000, relayedBy: 'analyst' }
+      ],
+      questions: [{ id: 'q1', text: 'Q?', why: 'needed', askedAt: '2026-12-11T00:00:01Z' }]
+    }
+    const input: FoulsInput = {
+      claims: [],
+      sources: new Map(),
+      lock,
+      texts: new Map(),
+      agentsText: undefined,
+      evidenceAt: undefined,
+      brief: brief as any
+    }
+    const result = fouls(input)
+    expect(result.fouls.some((f) => f.rule === 'answered-by-builder')).toBe(false)
+  })
+
+  it('an agreement through an agent with no question put to the user gives agreed-by-builder', () => {
+    const { dir, lock } = makePackage()
+    // Brief where the agreement was made through an agent without elicitation.
+    const brief = {
+      id: 'b_abc123def456',
+      rounds: [],
+      questions: [],
+      agreements: [
+        // agreed through agent, no elicitation
+        { type: 'requirements', by: 'alice', at: '2026-12-11T00:00:00Z', through: 'agent', elicited: false }
+      ]
+    }
+    const input: FoulsInput = {
+      claims: [],
+      sources: new Map(),
+      lock,
+      texts: new Map(),
+      agentsText: undefined,
+      evidenceAt: undefined,
+      brief: brief as any
+    }
+    const result = fouls(input)
+    expect(result.fouls.some((f) => f.rule === 'agreed-by-builder')).toBe(true)
+  })
+
+  it('an agreement through elicitation gives no agreed-by-builder foul', () => {
+    const { dir, lock } = makePackage()
+    const brief = {
+      id: 'b_abc123def456',
+      rounds: [],
+      questions: [],
+      agreements: [
+        // agreed through elicitation (user was asked)
+        { type: 'requirements', by: 'alice', at: '2026-12-11T00:00:00Z', through: 'elicitation', elicited: true }
+      ]
+    }
+    const input: FoulsInput = {
+      claims: [],
+      sources: new Map(),
+      lock,
+      texts: new Map(),
+      agentsText: undefined,
+      evidenceAt: undefined,
+      brief: brief as any
+    }
+    const result = fouls(input)
+    expect(result.fouls.some((f) => f.rule === 'agreed-by-builder')).toBe(false)
   })
 })

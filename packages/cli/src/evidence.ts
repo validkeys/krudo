@@ -34,7 +34,9 @@ const isEvidence = (value: unknown): value is Evidence =>
   value !== null &&
   typeof (value as Evidence).id === 'string' &&
   typeof (value as Evidence).boundary === 'string' &&
-  typeof (value as Evidence).status === 'string'
+  typeof (value as Evidence).status === 'string' &&
+  // error is optional: accept it when present if it is a string
+  ((value as Evidence).error === undefined || typeof (value as Evidence).error === 'string')
 
 /** The latest run's evidence, or undefined when there is none or it cannot be read. */
 export const readLatest = (root: string): EvidenceFile | undefined => {

@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -109,6 +110,12 @@ export interface Round {
    * Zero for the opening round.
    */
   readonly afterMs: number
+  /**
+   * When a round was answered by an agent host with no user behind it
+   * (the agent typed the answer, not a human), this is true.
+   * Absent or false when a human answered.
+   */
+  readonly answeredByAgent?: boolean | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -177,6 +184,30 @@ export interface Brief {
   readonly applied: ReadonlyArray<string>
   /** Project rules narrowed for this brief only, by the user. */
   readonly ruleOverrides: ReadonlyArray<RuleNarrowing>
+  /**
+   * The git commit HEAD named when the brief was opened.
+   * Used by drift.ts to find what changed since the work started.
+   * Absent when there is no git repository.
+   */
+  readonly baseCommit?: string | undefined
+  /**
+   * Runs recorded while this brief was open: each with a time and what it showed.
+   * Filled by generate.ts (m9-010).
+   */
+  readonly runs?: ReadonlyArray<{
+    readonly at: string
+    readonly showed: 'failed' | 'passed' | 'vacuous' | 'did-not-run'
+  }> | undefined
+  /**
+   * When krudo done passed for the first time for this brief.
+   * Set by done.ts (m9-010).
+   */
+  readonly donePassedAt?: string | undefined
+  /**
+   * When this brief was closed (a passing krudo done filed the report card).
+   * Set by done.ts (m9-010).
+   */
+  readonly closedAt?: string | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -223,6 +254,15 @@ export const open = (pkgPath: string, text: string, now: Date): Brief => {
     packageName = pkgPath
   }
 
+  // Record the git HEAD at the time the brief is opened, so drift.ts can
+  // find what changed since the work started.
+  let baseCommit: string | undefined
+  try {
+    baseCommit = execSync('git rev-parse HEAD', { cwd: pkgPath, encoding: 'utf8' }).trim() || undefined
+  } catch {
+    baseCommit = undefined
+  }
+
   return {
     id: generateId(),
     package: packageName,
@@ -236,7 +276,8 @@ export const open = (pkgPath: string, text: string, now: Date): Brief => {
     proposals: [],
     changeRequests: [],
     applied: [],
-    ruleOverrides: []
+    ruleOverrides: [],
+    baseCommit
   }
 }
 

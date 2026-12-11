@@ -1,0 +1,171 @@
+import { Effect } from 'effect'
+import { expect, it } from '@effect/vitest'
+import { runRole, type ModelPort } from '../../src/index.js'
+import { referee, type RefereeInput, type RefereeOutput } from '../../src/roles/referee.js'
+
+// ---------------------------------------------------------------------------
+// Test infrastructure
+// ---------------------------------------------------------------------------
+
+const makePort = (answers: Array<unknown>): ModelPort => {
+  let index = 0
+  return {
+    ask: () =>
+      Effect.sync(() => {
+        const answer = answers[index++]
+        if (answer instanceof Error) throw answer
+        return answer
+      })
+  }
+}
+
+const makeInput = (overrides?: Partial<RefereeInput>): RefereeInput => ({
+  driftFacts: [],
+  agreedRequirements: ['A shopper can add an item'],
+  changedFiles: [],
+  foulsAsText: [],
+  ...overrides
+})
+
+/** A well-formed, on-course output with no facts given. */
+const goodOnCourse: RefereeOutput = {
+  onCourse: true,
+  rails: [],
+  outsideWork: []
+}
+
+/** A well-formed off-course output with one rail citing fact d1. */
+const goodOffCourse: RefereeOutput = {
+  onCourse: false,
+  rails: [{ factId: 'd1', advice: 'This work is outside what was agreed', reason: 'File changes are unrelated to the brief' }],
+  outsideWork: []
+}
+
+// ---------------------------------------------------------------------------
+// Gate tests (pure, no effects)
+// ---------------------------------------------------------------------------
+
+it('a well-formed output with no facts passes the gate', () => {
+  const reasons = referee.gate(goodOnCourse, makeInput())
+  expect(reasons).toHaveLength(0)
+})
+
+it('a rail that cites an unknown fact id is refused', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [{ factId: 'unknown-fact', advice: 'some advice', reason: 'some reason' }],
+    outsideWork: []
+  }
+  const reasons = referee.gate(output, makeInput({ driftFacts: [{ id: 'd1', kind: 'changed', sentence: 'stuff changed' }] }))
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('unknown-fact')
+})
+
+it('onCourse true beside an against fact is refused', () => {
+  const output: RefereeOutput = {
+    onCourse: true,
+    rails: [],
+    outsideWork: []
+  }
+  const reasons = referee.gate(output, makeInput({
+    driftFacts: [{ id: 'd1', kind: 'against', sentence: 'claim failed' }]
+  }))
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toMatch(/on.course|against/i)
+})
+
+it('onCourse true beside an untouched fact is refused', () => {
+  const output: RefereeOutput = {
+    onCourse: true,
+    rails: [],
+    outsideWork: []
+  }
+  const reasons = referee.gate(output, makeInput({
+    driftFacts: [{ id: 'd1', kind: 'untouched', sentence: 'claim never run' }]
+  }))
+  expect(reasons.length).toBeGreaterThan(0)
+})
+
+it('a request for approval that names a claim not agreed is refused', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [],
+    outsideWork: [],
+    approvalRequest: {
+      claim: 'An unknown claim not in agreed requirements',
+      newRequirement: 'A new thing',
+      reason: 'The product changed'
+    }
+  }
+  const reasons = referee.gate(output, makeInput())
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toMatch(/claim|agreed/i)
+})
+
+it('outside work that names a file not in the changed list is refused', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [],
+    outsideWork: [{ path: 'some/unknown/file.ts', advice: 'why', reason: 'reason' }]
+  }
+  const reasons = referee.gate(output, makeInput({
+    changedFiles: ['src/known.ts']
+  }))
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('some/unknown/file.ts')
+})
+
+it('outside work that names a changed file is accepted with onCourse false', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [],
+    outsideWork: [{ path: 'src/known.ts', advice: 'looks outside the brief', reason: 'this file is not part of the agreed claims' }]
+  }
+  const reasons = referee.gate(output, makeInput({
+    changedFiles: ['src/known.ts']
+  }))
+  expect(reasons).toHaveLength(0)
+})
+
+it('onCourse true beside any outside work is refused', () => {
+  const output: RefereeOutput = {
+    onCourse: true,
+    rails: [],
+    outsideWork: [{ path: 'src/known.ts', advice: 'some advice', reason: 'some reason' }]
+  }
+  const reasons = referee.gate(output, makeInput({
+    changedFiles: ['src/known.ts']
+  }))
+  expect(reasons.length).toBeGreaterThan(0)
+})
+
+it('a rail with an empty reason is refused', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [{ factId: 'd1', advice: 'some advice', reason: '' }],
+    outsideWork: []
+  }
+  const reasons = referee.gate(output, makeInput({
+    driftFacts: [{ id: 'd1', kind: 'changed', sentence: 'stuff' }]
+  }))
+  expect(reasons.length).toBeGreaterThan(0)
+})
+
+it('with no fact given, onCourse true passes', () => {
+  const reasons = referee.gate(goodOnCourse, makeInput())
+  expect(reasons).toHaveLength(0)
+})
+
+// ---------------------------------------------------------------------------
+// runRole tests
+// ---------------------------------------------------------------------------
+
+it.effect('runRole with a scripted port proposes on the first answer', () =>
+  Effect.gen(function* () {
+    const port = makePort([goodOnCourse])
+    const proposal = yield* runRole(referee, makeInput(), referee.instructions, port)
+    expect(proposal.status).toBe('proposed')
+    expect(proposal.reasons).toHaveLength(0)
+    expect((proposal.output as any)?.onCourse).toBe(true)
+  })
+)

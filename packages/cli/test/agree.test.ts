@@ -595,3 +595,130 @@ describe('krudo agree <brief> tests (through agree.main)', () => {
     expect(stderr + _stdout).toContain('proposed')
   })
 })
+
+// ---------------------------------------------------------------------------
+// m9-005: krudo agree <brief> change <n>
+// ---------------------------------------------------------------------------
+
+describe('krudo agree <brief> change <n>', () => {
+  const { mkdirSync, writeFileSync, readFileSync } = require('node:fs') as typeof import('node:fs')
+
+  const makePackageWithChange = async (): Promise<{ pkg: string; briefId: string }> => {
+    const pkg = scratch()
+    writeFileSync(join(pkg, 'package.json'), '{ "name": "@test/pkg", "type": "module" }')
+    mkdirSync(join(pkg, 'krudo'), { recursive: true })
+    mkdirSync(join(pkg, 'krudo', 'briefs'), { recursive: true })
+
+    // Write a lock entry for the claim.
+    const { writeLock, LOCK_VERSION } = await import('../src/lock.js')
+    writeLock(pkg, {
+      version: LOCK_VERSION,
+      claims: {
+        'TEST-R.add-item': {
+          id: 'addItem',
+          file: 'krudo/TEST-R.add-item.ts',
+          hash: 'abc123',
+          name: 'A shopper can add an item',
+          givens: [],
+          registrations: ['Web'],
+          observes: [{ boundary: 'Web', hash: 'obs1', text: `assert.text(page.getByRole('status'), 'Added to cart')` }],
+          agreed: { by: 'alice', at: new Date().toISOString(), through: 'terminal' as const },
+          history: [],
+          notProven: []
+        }
+      }
+    })
+
+    // Open a frozen brief with a pending change request.
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'Let a shopper manage their cart', new Date())
+    brief = {
+      ...brief,
+      state: 'frozen',
+      requirements: [{
+        n: 1,
+        name: 'A shopper can add an item',
+        outcome: 'Item appears in the cart',
+        givens: [],
+        placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+        behaviour: 'new' as const,
+        covers: [],
+        agreed: true
+      }],
+      changeRequests: [{
+        n: 1,
+        status: 'pending',
+        claim: 'TEST-R.add-item',
+        claimName: 'A shopper can add an item',
+        newRequirement: 'A shopper can add an item using the new checkout button',
+        reason: 'Checkout was redesigned',
+        observeTexts: [{ boundary: 'Web', text: `assert.text(page.getByRole('status'), 'Added to cart')` }]
+      }]
+    }
+    saveBrief(pkg, brief)
+    return { pkg, briefId: brief.id }
+  }
+
+  it('`krudo agree <id> change 1 --json` exits 0 and shows the old observe texts beside the new requirement', async () => {
+    const { pkg, briefId } = await makePackageWithChange()
+    const exit = await run([briefId, 'change', '1', '--json'], pkg)
+    expect(exit).toBe(0)
+    const result = JSON.parse(_stdout)
+    expect(result.changeRequest).toBeDefined()
+    expect(result.changeRequest.newRequirement).toContain('new checkout button')
+    expect(result.observeTexts).toBeDefined()
+    expect(result.observeTexts[0].text).toContain('Added to cart')
+  })
+
+  it('the change request is marked agreed and the brief is back in state agreed', async () => {
+    const { pkg, briefId } = await makePackageWithChange()
+    await run([briefId, 'change', '1', '--json'], pkg)
+
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+    const updated = readBriefFn(pkg, briefId)
+    expect(updated).toBeDefined()
+    // The state is back to agreed so generate can run.
+    expect(updated!.state).toBe('agreed')
+    // The change request is marked agreed.
+    const changeRequests = updated!.changeRequests as Array<{ status: string }>
+    expect(changeRequests[0]!.status).toBe('agreed')
+  })
+
+  it('the lock entry for that claim carries the approval: the number, who and when', async () => {
+    const { pkg, briefId } = await makePackageWithChange()
+    await run([briefId, 'change', '1', '--json'], pkg)
+
+    const { readLock } = await import('../src/lock.js')
+    const lock = readLock(pkg)
+    expect(lock).toBeDefined()
+    const entry = lock!.claims['TEST-R.add-item']
+    expect(entry).toBeDefined()
+    expect((entry as any).changeApproved).toBeDefined()
+    expect((entry as any).changeApproved.n).toBe(1)
+    expect(typeof (entry as any).changeApproved.by).toBe('string')
+    expect(typeof (entry as any).changeApproved.at).toBe('string')
+  })
+
+  it('the brief is back in state agreed with the requirement marked with the claim it rewrites', async () => {
+    const { pkg, briefId } = await makePackageWithChange()
+    await run([briefId, 'change', '1', '--json'], pkg)
+
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+    const updated = readBriefFn(pkg, briefId)
+    expect(updated!.state).toBe('agreed')
+    // A new requirement was added from the change request.
+    const reqs = updated!.requirements
+    const changeReq = reqs.find((r) => r.name.includes('new checkout button'))
+    expect(changeReq).toBeDefined()
+  })
+
+  it('a number that is not pending exits 1 and lists the pending ones', async () => {
+    const { pkg, briefId } = await makePackageWithChange()
+    // First, agree it so it is no longer pending.
+    await run([briefId, 'change', '1', '--json'], pkg)
+    // Now try to agree it again.
+    const exit2 = await run([briefId, 'change', '1', '--json'], pkg)
+    expect(exit2).toBe(1)
+    expect(stderr + _stdout).toContain('no pending')
+  })
+})

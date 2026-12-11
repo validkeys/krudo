@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { it } from '@effect/vitest'
 import { describe } from 'vitest'
-import { Exit, Effect } from 'effect'
+import { Exit, Effect, Cause } from 'effect'
 import {
   type Evidence,
   evidence,
@@ -18,12 +18,15 @@ export { VacuousPass, type RegisterOptions, type Feature, type Requirement } fro
 const evidenceDir = process.env.KRUDO_EVIDENCE
 
 // Evidence is best effort: a test must never fail because a record could not be written.
-const record = (test: Test, status: Evidence['status']): Effect.Effect<void> =>
-  evidenceDir === undefined
-    ? Effect.void
-    : Effect.try(() =>
-        appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(test, status)) + '\n')
-      ).pipe(Effect.ignore)
+const record = (test: Test, exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> => {
+  if (evidenceDir === undefined) return Effect.void
+  const status: Evidence['status'] = Exit.isSuccess(exit) ? 'passed' : 'failed'
+  // Keep the failure's message so the Healer can read it.
+  const error = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : undefined
+  return Effect.try(() =>
+    appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(test, status, error)) + '\n')
+  ).pipe(Effect.ignore)
+}
 
 /**
  * Registers a feature's requirements as `it.effect` tests, nested inside
@@ -49,7 +52,7 @@ export const register = (
       for (const req of requirements) {
         for (const t of plan(req, options)) {
           it.effect(t.name, () =>
-            Effect.onExit(t.effect, (exit) => record(t, Exit.isSuccess(exit) ? 'passed' : 'failed'))
+            Effect.onExit(t.effect, (exit) => record(t, exit))
           )
         }
       }

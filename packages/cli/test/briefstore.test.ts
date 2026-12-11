@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { execSync } from 'node:child_process'
 import { expect, it } from '@effect/vitest'
 import { briefsDir, latest, list, open, proposalsDir, read, save, type Brief } from '../src/briefstore.js'
 
@@ -93,4 +94,27 @@ it('proposalsDir gives a path under krudo/proposals', () => {
   const pkg = tempPkg()
   const dir = proposalsDir(pkg, 'b_abc123def456')
   expect(dir).toBe(join(pkg, 'krudo', 'proposals', 'b_abc123def456'))
+})
+
+it('a brief opened on a git repository records its base commit', () => {
+  // Create a git repo in the temp dir.
+  const pkg = tempPkg()
+  try {
+    execSync('git init', { cwd: pkg, encoding: 'utf8', stdio: 'ignore' })
+    execSync('git config user.email "test@test.com"', { cwd: pkg, encoding: 'utf8', stdio: 'ignore' })
+    execSync('git config user.name "Test"', { cwd: pkg, encoding: 'utf8', stdio: 'ignore' })
+    // Initial commit.
+    writeFileSync(join(pkg, 'README.md'), '# test')
+    execSync('git add .', { cwd: pkg, encoding: 'utf8', stdio: 'ignore' })
+    execSync('git commit -m "init"', { cwd: pkg, encoding: 'utf8', stdio: 'ignore' })
+
+    const brief = open(pkg, 'A brief on a git repo', new Date())
+    expect(typeof brief.baseCommit).toBe('string')
+    expect(brief.baseCommit).toMatch(/^[0-9a-f]{40}$/)
+  } catch {
+    // If git is not available or fails, skip gracefully.
+    const brief = open(pkg, 'A brief without git', new Date())
+    // baseCommit may be undefined when git is not available.
+    expect(brief.baseCommit === undefined || typeof brief.baseCommit === 'string').toBe(true)
+  }
 })

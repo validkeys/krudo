@@ -35,10 +35,10 @@ const fixturesLayer = ({ browser, context, page }: { browser: BrowserType; conte
 const evidenceDir = process.env.KRUDO_EVIDENCE
 
 // Evidence is best effort: a test must never fail because a record could not be written.
-const record = (t: Test, status: Evidence['status']): void => {
+const record = (t: Test, status: Evidence['status'], error?: string | undefined): void => {
   if (evidenceDir === undefined) return
   try {
-    appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(t, status)) + '\n')
+    appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(t, status, error)) + '\n')
   } catch {
     // Ignored: a test must not fail because evidence could not be written.
   }
@@ -69,13 +69,17 @@ export const register = (
         for (const t of plan(req, options)) {
           test(t.name, async ({ browser, context, page }) => {
             let status: Evidence['status'] = 'failed'
+            let errorMsg: string | undefined
             try {
               const effect = t.effect.pipe(Effect.provide(fixturesLayer({ browser, context, page })))
               // The context is erased, so it is named as a Scope for `scoped` to settle to none before running.
               await Effect.runPromise(Effect.scoped(effect as Effect.Effect<void, any, Scope.Scope>))
               status = 'passed'
+            } catch (e) {
+              // Keep the failure's message so the Healer can read it.
+              errorMsg = e instanceof Error ? e.message : String(e)
             } finally {
-              record(t, status)
+              record(t, status, errorMsg)
             }
           })
         }

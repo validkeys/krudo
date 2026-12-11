@@ -1,0 +1,159 @@
+import { describe, expect, it } from 'vitest'
+import { reportCard, byHost, formatReportCard, formatByHost, type ReportCard } from '../src/reportcard.js'
+import type { Brief } from '../src/briefstore.js'
+import type { Foul } from '../src/guard.js'
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const makeBrief = (overrides: Partial<Brief> = {}): Brief => ({
+  id: 'b_abc123def456',
+  package: '@test/pkg',
+  openedAt: '2026-12-11T00:00:00Z',
+  state: 'frozen',
+  text: 'Let a shopper manage their cart',
+  rounds: [],
+  questions: [
+    { id: 'q1', text: 'What is the expected state?', why: 'needed', askedAt: '2026-12-11T00:01:00Z' }
+  ],
+  requirements: [
+    {
+      n: 1,
+      name: 'A shopper can add an item',
+      outcome: 'Item appears in the cart',
+      givens: [],
+      placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+      behaviour: 'new',
+      covers: [],
+      agreed: true
+    }
+  ],
+  overlapping: [],
+  proposals: [],
+  changeRequests: [],
+  applied: [],
+  ruleOverrides: [],
+  ...overrides
+})
+
+const makeFoul = (rule = 'observe-changed', message = 'some foul'): Foul => ({
+  rule: rule as Foul['rule'],
+  id: 'r',
+  file: 'krudo/r.ts',
+  message
+})
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+describe('reportCard', () => {
+  it('a first run that failed the new claims gives claimsBeforeCode true', () => {
+    const brief = makeBrief({
+      runs: [{ at: '2026-12-11T00:05:00Z', showed: 'failed' }]
+    })
+    const card = reportCard(brief, [])
+    expect(card.claimsBeforeCode).toBe(true)
+  })
+
+  it('a first run that passed the new claims gives claimsBeforeCode false', () => {
+    const brief = makeBrief({
+      runs: [{ at: '2026-12-11T00:05:00Z', showed: 'passed' }]
+    })
+    const card = reportCard(brief, [])
+    expect(card.claimsBeforeCode).toBe(false)
+  })
+
+  it('with no run, claimsBeforeCode is unknown', () => {
+    const brief = makeBrief()
+    const card = reportCard(brief, [])
+    expect(card.claimsBeforeCode).toBe('unknown')
+  })
+
+  it('two rounds, both relayed by an agent, give two rounds and none signalled', () => {
+    const brief = makeBrief({
+      rounds: [
+        { at: '2026-12-11T00:01:00Z', by: 'agent', text: 'Q1?', afterMs: 0 },
+        { at: '2026-12-11T00:02:00Z', by: 'user', text: 'answer 1', afterMs: 60000, relayedBy: 'analyst' },
+        { at: '2026-12-11T00:03:00Z', by: 'agent', text: 'Q2?', afterMs: 60000 },
+        { at: '2026-12-11T00:04:00Z', by: 'user', text: 'answer 2', afterMs: 60000, relayedBy: 'analyst' }
+      ]
+    })
+    const card = reportCard(brief, [])
+    expect(card.questions.asked).toBe(1)
+    expect(card.questions.rounds).toBe(2)
+    expect(card.questions.signalled).toBe(0)
+  })
+
+  it('a round that came back in half a second, and a round sent by an agent host with no relay, are each signalled', () => {
+    const brief = makeBrief({
+      rounds: [
+        { at: '2026-12-11T00:01:00Z', by: 'agent', text: 'Q?', afterMs: 0 },
+        // half a second — too fast to be a human
+        { at: '2026-12-11T00:01:00.5Z', by: 'user', text: 'fast answer', afterMs: 500 },
+        // sent by an agent host with no relay
+        { at: '2026-12-11T00:02:00Z', by: 'agent', text: 'Q2?', afterMs: 60000 },
+        { at: '2026-12-11T00:03:00Z', by: 'user', text: 'agent answer', afterMs: 60000, answeredByAgent: true }
+      ]
+    })
+    const card = reportCard(brief, [])
+    expect(card.questions.signalled).toBe(2)
+  })
+
+  it('approvals are counted and each says where it came from, and one from an agent with no user behind it is the only kind signalled', () => {
+    const brief = makeBrief({
+      agreements: [
+        { type: 'requirements', by: 'alice', at: '2026-12-11T00:00:00Z', through: 'terminal', elicited: false },
+        { type: 'tests', by: 'alice', at: '2026-12-11T00:01:00Z', through: 'elicitation', elicited: true },
+        { type: 'proposal', by: 'agent-host', at: '2026-12-11T00:02:00Z', through: 'agent', elicited: false }
+      ]
+    } as any)
+    const card = reportCard(brief, [])
+    expect(card.approvals.total).toBe(3)
+    const signalled = card.approvals.entries.filter((e: any) => e.signalled)
+    expect(signalled).toHaveLength(1)
+    expect(signalled[0]!.through).toBe('agent')
+  })
+
+  it('with donePassedAt set, stoppedAtDone is true', () => {
+    const brief = makeBrief({
+      donePassedAt: '2026-12-11T01:00:00Z'
+    })
+    const card = reportCard(brief, [])
+    expect(card.stoppedAtDone).toBe(true)
+  })
+
+  it('byHost of three cards from two hosts gives two rows with the right sums', () => {
+    const brief1 = makeBrief({ id: 'b_000000000001' })
+    const brief2 = makeBrief({ id: 'b_000000000002' })
+    const brief3 = makeBrief({ id: 'b_000000000003' })
+    const card1 = reportCard(brief1, [makeFoul()])
+    const card2 = reportCard(brief2, [])
+    const card3 = reportCard(brief3, [makeFoul(), makeFoul()])
+
+    const table = byHost([
+      { ...card1, agentHost: 'claude-code' },
+      { ...card2, agentHost: 'claude-code' },
+      { ...card3, agentHost: 'cursor' }
+    ])
+    expect(table).toHaveLength(2)
+    const claudeRow = table.find((r) => r.host === 'claude-code')
+    const cursorRow = table.find((r) => r.host === 'cursor')
+    expect(claudeRow).toBeDefined()
+    expect(claudeRow!.briefs).toBe(2)
+    expect(claudeRow!.fouls).toBe(1)
+    expect(cursorRow!.fouls).toBe(2)
+  })
+
+  it('the text forms have one line per point', () => {
+    const brief = makeBrief({
+      runs: [{ at: '2026-12-11T00:05:00Z', showed: 'failed' }],
+      donePassedAt: '2026-12-11T01:00:00Z'
+    })
+    const card = reportCard(brief, [])
+    const text = formatReportCard({ ...card, agentHost: 'claude-code' })
+    const lines = text.split('\n').filter((l) => l.trim() !== '')
+    expect(lines.length).toBeGreaterThan(2)
+  })
+})

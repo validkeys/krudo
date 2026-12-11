@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest'
+import { drift, type DriftInput } from '../src/drift.js'
+import type { Brief } from '../src/briefstore.js'
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** A minimal Brief stub for drift tests. */
+const makeBrief = (overrides: Partial<Brief> = {}): Brief => ({
+  id: 'b_abc123def456',
+  package: '@test/pkg',
+  openedAt: '2026-12-11T00:00:00Z',
+  state: 'frozen',
+  text: 'Let a shopper manage their cart',
+  rounds: [],
+  questions: [],
+  requirements: [
+    {
+      n: 1,
+      name: 'A shopper can add an item',
+      outcome: 'Item appears in the cart',
+      givens: [],
+      placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+      behaviour: 'new',
+      covers: [],
+      agreed: true
+    }
+  ],
+  overlapping: [],
+  proposals: [],
+  changeRequests: [],
+  applied: ['krudo/CART-R.add-item.ts'],
+  ruleOverrides: [],
+  baseCommit: 'abc123',
+  ...overrides
+})
+
+/** A minimal DriftInput. */
+const makeInput = (overrides: Partial<DriftInput> = {}): DriftInput => ({
+  changedFiles: [],
+  packageDir: '/test/pkg',
+  claimFiles: ['krudo/CART-R.add-item.ts'],
+  agreedClaims: [
+    {
+      name: 'A shopper can add an item',
+      claimFile: 'krudo/CART-R.add-item.ts',
+      status: 'passed'
+    }
+  ],
+  brief: makeBrief(),
+  ...overrides
+})
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+describe('drift', () => {
+  it('a changed claim file outside the brief gives one outside fact naming it', () => {
+    const input = makeInput({
+      changedFiles: ['krudo/CART-R.other-claim.ts'],
+      claimFiles: ['krudo/CART-R.add-item.ts', 'krudo/CART-R.other-claim.ts']
+    })
+    const facts = drift(input)
+    const outside = facts.filter((f) => f.kind === 'outside')
+    expect(outside).toHaveLength(1)
+    expect(outside[0]!.sentence).toContain('CART-R.other-claim.ts')
+  })
+
+  it('an agreed claim with status failed gives one against fact', () => {
+    const input = makeInput({
+      agreedClaims: [
+        { name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'failed' }
+      ]
+    })
+    const facts = drift(input)
+    const against = facts.filter((f) => f.kind === 'against')
+    expect(against).toHaveLength(1)
+    expect(against[0]!.sentence).toContain('A shopper can add an item')
+  })
+
+  it('a claim the brief placed, never run, gives one untouched fact, and an agreed requirement with no claim yet gives none', () => {
+    const input = makeInput({
+      agreedClaims: [
+        { name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'never-run' }
+      ]
+    })
+    const facts = drift(input)
+    const untouched = facts.filter((f) => f.kind === 'untouched')
+    expect(untouched).toHaveLength(1)
+    expect(untouched[0]!.sentence).toContain('A shopper can add an item')
+  })
+
+  it('with nothing wrong there are no facts of kinds outside/against/untouched, but changed files are listed', () => {
+    const input = makeInput({
+      changedFiles: ['src/app.ts']
+    })
+    const facts = drift(input)
+    expect(facts.filter((f) => f.kind === 'outside')).toHaveLength(0)
+    expect(facts.filter((f) => f.kind === 'against')).toHaveLength(0)
+    expect(facts.filter((f) => f.kind === 'untouched')).toHaveLength(0)
+    // The changed fact lists the file.
+    const changed = facts.filter((f) => f.kind === 'changed')
+    expect(changed).toHaveLength(1)
+  })
+
+  it('each fact has an id of the form d1, d2, ...', () => {
+    const input = makeInput({
+      changedFiles: ['src/app.ts', 'krudo/CART-R.other-claim.ts'],
+      claimFiles: ['krudo/CART-R.add-item.ts', 'krudo/CART-R.other-claim.ts'],
+      agreedClaims: [
+        { name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'failed' }
+      ]
+    })
+    const facts = drift(input)
+    expect(facts.length).toBeGreaterThan(1)
+    for (let i = 0; i < facts.length; i++) {
+      expect(facts[i]!.id).toBe(`d${i + 1}`)
+    }
+  })
+
+  it('a file under src is in the changed list, gives one changed fact, and no other kind', () => {
+    const input = makeInput({
+      changedFiles: ['src/checkout.ts']
+    })
+    const facts = drift(input)
+    expect(facts.filter((f) => f.kind === 'outside')).toHaveLength(0)
+    expect(facts.filter((f) => f.kind === 'against')).toHaveLength(0)
+    expect(facts.filter((f) => f.kind === 'untouched')).toHaveLength(0)
+    const changed = facts.filter((f) => f.kind === 'changed')
+    expect(changed).toHaveLength(1)
+    expect(changed[0]!.sentence).toContain('src/checkout.ts')
+  })
+})

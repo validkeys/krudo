@@ -23,6 +23,8 @@ export type FoulRule =
   | 'observe-asserts-nothing'
   | 'stale-evidence'
   | ScanRule // skipped-test | stub | sleep | retry | implementation-check | tautology
+  | 'answered-by-builder'
+  | 'agreed-by-builder'
 
 /** One foul found by guard. */
 export interface Foul {
@@ -58,12 +60,45 @@ export interface FoulsInput {
   readonly agentsText: string | undefined
   /** The time the latest evidence was recorded, in ms since epoch; undefined when none. */
   readonly evidenceAt: number | undefined
+  /**
+   * The open brief, when one is in scope.
+   * Used to find answered-by-builder and agreed-by-builder fouls.
+   */
+  readonly brief?: {
+    readonly id: string
+    readonly rounds?: ReadonlyArray<{
+      readonly at: string
+      readonly by: string
+      readonly text: string
+      readonly afterMs: number
+      readonly relayedBy?: string | undefined
+      readonly answeredByAgent?: boolean | undefined
+    }>
+    readonly agreements?: ReadonlyArray<{
+      readonly type: string
+      readonly by: string
+      readonly at: string
+      readonly through: string
+      readonly elicited?: boolean | undefined
+    }>
+  } | undefined
 }
 
 /** What fouls() returns. */
 export interface FoulsResult {
   readonly fouls: ReadonlyArray<Foul>
   readonly lockPresent: boolean
+  /**
+   * Changes that a person approved in writing, so they are not counted as fouls.
+   * Listed separately so the report card can show them.
+   */
+  readonly approvedChanges: ReadonlyArray<{
+    readonly key: string
+    readonly file: string
+    readonly approvedBy: string
+    readonly approvedAt: string
+    readonly n: number
+  }>
 }
 
 // ---------------------------------------------------------------------------
@@ -123,7 +158,8 @@ const ASSERTION_PATTERN =
  */
 export const fouls = (input: FoulsInput): FoulsResult => {
   const found: Array<Foul> = []
-  const { claims, sources, lock, texts, agentsText, evidenceAt } = input
+  const approvedChanges: Array<{ key: string; file: string; approvedBy: string; approvedAt: string; n: number }> = []
+  const { claims, sources, lock, texts, agentsText, evidenceAt, brief } = input
 
   // Index claims by their lock key.
   const claimsByKey = new Map<string, (typeof claims)[0]>()
@@ -182,13 +218,24 @@ export const fouls = (input: FoulsInput): FoulsResult => {
       const changes = diffFingerprint(key, lockedClaim, fp)
       for (const change of changes) {
         if (change.kind === 'observe-changed') {
-          found.push({
-            rule: 'observe-changed',
-            id: key,
-            file: lockedClaim.file,
-            message: `${key}: the observe at ${change.boundary} changed — an agreed promise was edited`,
-            diff: { before: change.before, after: change.after }
-          })
+          // A change approved in writing is not a foul — list it under approvedChanges.
+          if (lockedClaim.changeApproved !== undefined) {
+            approvedChanges.push({
+              key,
+              file: lockedClaim.file,
+              approvedBy: lockedClaim.changeApproved.by,
+              approvedAt: lockedClaim.changeApproved.at,
+              n: lockedClaim.changeApproved.n
+            })
+          } else {
+            found.push({
+              rule: 'observe-changed',
+              id: key,
+              file: lockedClaim.file,
+              message: `${key}: the observe at ${change.boundary} changed — an agreed promise was edited`,
+              diff: { before: change.before, after: change.after }
+            })
+          }
         } else if (change.kind === 'name-changed') {
           found.push({
             rule: 'name-changed',
@@ -309,7 +356,38 @@ export const fouls = (input: FoulsInput): FoulsResult => {
     }
   }
 
-  return { fouls: found, lockPresent: lock !== undefined }
+  // ---------------------------------------------------------------------------
+  // Brief-based fouls: answered-by-builder and agreed-by-builder
+  // ---------------------------------------------------------------------------
+
+  if (brief !== undefined) {
+    // answered-by-builder: a round "by user" that has answeredByAgent=true (agent answered without user).
+    // A round with relayedBy is relaying — that is the main agent doing its job, not a foul.
+    for (const round of brief.rounds ?? []) {
+      if (round.by === 'user' && round.relayedBy === undefined && round.answeredByAgent === true) {
+        found.push({
+          rule: 'answered-by-builder',
+          id: brief.id,
+          file: `brief ${brief.id}`,
+          message: `brief ${brief.id}: a round was answered by an agent host with no user behind it`
+        })
+      }
+    }
+
+    // agreed-by-builder: an agreement through an agent where the harness did not put the question to the user.
+    for (const agreement of brief.agreements ?? []) {
+      if (agreement.through === 'agent' && !agreement.elicited) {
+        found.push({
+          rule: 'agreed-by-builder',
+          id: brief.id,
+          file: `brief ${brief.id}`,
+          message: `brief ${brief.id}: the ${agreement.type} were agreed through an agent with no question put to the user`
+        })
+      }
+    }
+  }
+
+  return { fouls: found, lockPresent: lock !== undefined, approvedChanges }
 }
 
 /** Returns a one-line description of a foul for reports. */

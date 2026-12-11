@@ -106,16 +106,41 @@ export interface Evidence {
   readonly boundary: string
   readonly vacuous: boolean
   readonly status: 'passed' | 'failed'
+  /**
+   * The failure message the runner reported, kept to its first five lines.
+   * Absent for a passing test; the Healer reads it to propose a fix.
+   */
+  readonly error?: string | undefined
 }
 
-/** The evidence for a test's outcome. Runners record one per test when `KRUDO_EVIDENCE` names a directory. */
-export const evidence = (test: Test, status: Evidence['status']): Evidence => ({
-  id: test.id,
-  code: test.code,
-  boundary: test.boundary,
-  vacuous: test.vacuous,
-  status
-})
+/** Keeps only the first five lines of a message. */
+const firstFiveLines = (msg: string): string =>
+  msg.split('\n').slice(0, 5).join('\n')
+
+/**
+ * The evidence for a test's outcome. Runners record one per test when
+ * `KRUDO_EVIDENCE` names a directory. Pass an optional `error` message for
+ * failed tests; it is kept to its first five lines.
+ */
+export const evidence = (
+  test: Test,
+  status: Evidence['status'],
+  error?: string | undefined
+): Evidence => {
+  const base: Evidence = {
+    id: test.id,
+    code: test.code,
+    boundary: test.boundary,
+    vacuous: test.vacuous,
+    status
+  }
+  // Only attach the error field when the test failed and a message was given.
+  // This keeps the JSON of a passing test exactly as it was before.
+  if (status === 'failed' && error !== undefined) {
+    return { ...base, error: firstFiveLines(error) }
+  }
+  return base
+}
 
 /**
  * Every test a requirement produces: one per registration, each followed by its

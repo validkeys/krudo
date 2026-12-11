@@ -325,13 +325,24 @@ const runAuthorPhase = async (
   // Gate passed: record the brief run time.
   const gateNotesAll: Array<string> = [...gateNotes, ...authorOutput.notes]
 
+  // Record this gate run on the brief: what it showed (failed/passed/vacuous).
+  const gateRanAt = new Date().toISOString()
+  const gateShowed: 'failed' | 'passed' | 'vacuous' | 'did-not-run' = (() => {
+    if (evidence.length === 0) return 'did-not-run'
+    if (evidence.some((e) => !e.vacuous && !e.passed)) return 'failed'
+    if (evidence.some((e) => e.vacuous && !e.passed)) return 'vacuous'
+    return 'passed'
+  })()
+  const updatedRuns = [...((brief as any).runs ?? []), { at: gateRanAt, showed: gateShowed }]
+
   // Record the applied list on the brief.
   const appliedPaths = applied.filter((e) => e.action !== 'exists').map((e) => e.path)
 
   const proposedBrief: Brief = {
     ...brief,
     state: 'proposed',
-    applied: appliedPaths
+    applied: appliedPaths,
+    runs: updatedRuns
   }
   saveBrief(pkgPath, proposedBrief)
 

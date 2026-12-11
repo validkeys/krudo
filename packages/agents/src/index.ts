@@ -21,3 +21,7 @@ export type {
 export { critic } from './roles/critic.js'
 export type { AuthorRequirement, AuthorInput, AuthorPatterns, AuthorOutput, AuthorFile } from './roles/author.js'
 export { author } from './roles/author.js'
+export type { HealerInput, HealerChange, HealerRefusal, HealerOutput } from './roles/healer.js'
+export { healer } from './roles/healer.js'
+export type { RefereeInput, Rail, OutsideWork, ApprovalRequest, RefereeOutput } from './roles/referee.js'
+export { referee } from './roles/referee.js'

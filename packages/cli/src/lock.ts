@@ -93,6 +93,16 @@ export interface LockedClaim extends Fingerprint {
   readonly history: ReadonlyArray<{ readonly hash: string; readonly agreed: AgreeRecord }>
   /** Boundaries that are knowingly not proven, with reasons. */
   readonly notProven: ReadonlyArray<NotProvenRecord>
+  /**
+   * When a change to the promise was approved in writing, this records the
+   * change request number, who approved it, and when.
+   * Present only after `krudo agree <brief> change <n>`.
+   */
+  readonly changeApproved?: {
+    readonly n: number
+    readonly by: string
+    readonly at: string
+  } | undefined
 }
 
 /** The contents of `krudo/lock.json`. */
@@ -382,5 +392,25 @@ export const recordNotProven = (lock: LockFile, key: string, record: NotProvenRe
   return {
     ...lock,
     claims: { ...lock.claims, [key]: { ...existing, notProven } }
+  }
+}
+
+/**
+ * Records a change approval on a lock entry.
+ * Pure — returns the updated lock without writing it.
+ *
+ * Called by `krudo agree <brief> change <n>` when the user approves a
+ * promise change. The approval is then in writing on the agreed state itself.
+ */
+export const recordChangeApproved = (
+  lock: LockFile,
+  key: string,
+  record: { readonly n: number; readonly by: string; readonly at: string }
+): LockFile => {
+  const existing = lock.claims[key]
+  if (!existing) return lock
+  return {
+    ...lock,
+    claims: { ...lock.claims, [key]: { ...existing, changeApproved: record } }
   }
 }

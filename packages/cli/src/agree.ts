@@ -11,6 +11,7 @@ import {
   fingerprint,
   lockFile,
   readLock,
+  recordChangeApproved,
   recordNotProven,
   writeLock
 } from './lock.js'
@@ -156,10 +157,14 @@ const runBriefForm = async (
     return runBriefTests(briefId, restArgs, cwd, context)
   }
 
+  if (stateWord === 'change') {
+    return runBriefChange(briefId, restArgs, cwd, context)
+  }
+
   return {
     exit: 2,
     result: { agreed: [], files: [], through: 'terminal' },
-    text: `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"\n  krudo agree <brief> proposal <n>\n  krudo agree <brief> tests`,
+    text: `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"\n  krudo agree <brief> proposal <n>\n  krudo agree <brief> tests\n  krudo agree <brief> change <n>`,
     diagnostics: [`krudo: unknown state word: ${stateWord}`]
   }
 }
@@ -526,6 +531,169 @@ const runBriefTests = async (
       ``,
       `Next: krudo done`
     ].join('\n'),
+    diagnostics: []
+  }
+}
+
+// ---------------------------------------------------------------------------
+// runBriefChange — `krudo agree <brief> change <n>`
+// ---------------------------------------------------------------------------
+
+/** A change request stored on the brief. */
+interface StoredChangeRequest {
+  readonly n: number
+  readonly status: 'pending' | 'agreed'
+  readonly claim: string
+  readonly claimName: string
+  readonly newRequirement: string
+  readonly reason: string
+  readonly observeTexts: ReadonlyArray<{ readonly boundary: string; readonly text: string }>
+}
+
+/** Handles `krudo agree <brief> change <n>`. */
+const runBriefChange = async (
+  briefId: string,
+  rest: ReadonlyArray<string>,
+  cwd: string,
+  context?: VerbContext
+): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+  const nStr = rest[0]
+  const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
+  if (isNaN(n) || n <= 0) {
+    return {
+      exit: 2,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: agree change requires a change request number (e.g. krudo agree ${briefId} change 1)`,
+      diagnostics: [`krudo: change request number required`]
+    }
+  }
+
+  // Find the package.
+  let pkgPath: string | undefined
+  let wsRoot: string | undefined
+  try {
+    const ws = await runEffect(resolveWorkspace({ start: cwd }))
+    pkgPath = ws.packages.find((p) => readBrief(p.path, briefId) !== undefined)?.path ?? ws.packages[0]?.path
+    wsRoot = ws.root
+  } catch {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  if (!pkgPath) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  const brief = readBrief(pkgPath, briefId)
+  if (brief === undefined) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no brief ${briefId} here`,
+      diagnostics: [`krudo: no brief ${briefId} here`]
+    }
+  }
+
+  const changeRequests = (brief.changeRequests ?? []) as ReadonlyArray<StoredChangeRequest>
+  const pendingRequests = changeRequests.filter((r) => r.status === 'pending')
+  const changeRequest = changeRequests.find((r) => r.n === n)
+
+  if (changeRequest === undefined || changeRequest.status !== 'pending') {
+    const pendingNums = pendingRequests.map((r) => r.n).join(', ')
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: `krudo: no pending change request ${n} on brief ${briefId}\n\nPending requests: ${pendingNums || 'none'}`,
+      diagnostics: [`krudo: no pending change request ${n}; pending: ${pendingNums || 'none'}`]
+    }
+  }
+
+  const through = howSent(context)
+  const at = process.env['KRUDO_AGREE_AT'] ?? new Date().toISOString()
+  const by = readBy(cwd)
+
+  // Record the approval on the lock entry for the claim.
+  const lock = readLock(pkgPath)
+  if (lock !== undefined) {
+    const updatedLock = recordChangeApproved(lock, changeRequest.claim, { n, by, at })
+    writeLock(pkgPath, updatedLock)
+  }
+
+  // Mark the change request as agreed.
+  const updatedChangeRequests = changeRequests.map((r) =>
+    r.n === n ? { ...r, status: 'agreed' as const, agreedBy: by, agreedAt: at, agreedThrough: through } : r
+  )
+
+  // Add the new requirement from the change request to the brief.
+  const maxN = brief.requirements.length > 0 ? Math.max(...brief.requirements.map((r) => r.n)) : 0
+  const newReq: Requirement = {
+    n: maxN + 1,
+    name: changeRequest.newRequirement,
+    outcome: 'constrained',
+    givens: [],
+    placement: {
+      feature:
+        brief.requirements.find((r) => r.name === changeRequest.claimName)?.placement.feature ??
+        'Unknown',
+      existing: false,
+      reason: changeRequest.reason
+    },
+    behaviour: 'new',
+    covers: [changeRequest.claim],
+    agreed: true
+  }
+
+  // The brief goes back to agreed so generate can run with the updated requirement.
+  const updatedBrief: Brief = {
+    ...brief,
+    state: 'agreed',
+    changeRequests: updatedChangeRequests,
+    requirements: [...brief.requirements, newReq]
+  }
+
+  const briefFilePath = saveBrief(pkgPath, updatedBrief)
+  const briefFileRelative = wsRoot ? relative(wsRoot, briefFilePath) : briefFilePath
+
+  // Build the display text: show the old observe texts beside the new requirement.
+  const observeLines = changeRequest.observeTexts.map((o) => `  ${o.boundary}: ${o.text}`).join('\n')
+  const displayText = [
+    `Change request ${n} approved for brief ${briefId}.`,
+    ``,
+    `Claim: ${changeRequest.claimName}`,
+    `New requirement: ${changeRequest.newRequirement}`,
+    `Reason: ${changeRequest.reason}`,
+    ``,
+    `Original observes:`,
+    observeLines,
+    ``,
+    `Agreed by: ${by} (${through})`,
+    ``,
+    `Next: krudo generate ${briefId}`
+  ].join('\n')
+
+  return {
+    exit: 0,
+    result: {
+      agreed: [],
+      files: [briefFileRelative],
+      through,
+      brief: briefId,
+      state: 'agreed',
+      changeRequest,
+      observeTexts: changeRequest.observeTexts,
+      report: briefFileRelative,
+      next: `krudo generate ${briefId}`
+    } as unknown as AgreeResult,
+    text: displayText,
     diagnostics: []
   }
 }
@@ -924,6 +1092,7 @@ Usage:
   krudo agree <brief> rule "<rule>" --reason "<why>"
   krudo agree <brief> proposal <n>
   krudo agree <brief> tests
+  krudo agree <brief> change <n>
   krudo agree --not-proven <claim> <boundary> --reason <text> --owner <name>
 
 Options:

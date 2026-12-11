@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Evidence } from '@krudo/core'
 import { type Command, parse, runEffect, UsageError } from './command.js'
 import { index, type AuditableClaim, type LoadError } from './claims.js'
@@ -6,6 +8,8 @@ import { resolveWorkspace } from './workspace.js'
 import { emit, type Verb } from './verb.js'
 import type { Foul } from './guard.js'
 import { loadKrudoConfig } from './krudoconfig.js'
+import { list as listBriefs, save as saveBrief, briefsDir } from './briefstore.js'
+import { reportCard, formatReportCard } from './reportcard.js'
 
 export type Status = 'passed' | 'failed' | 'vacuous'
 
@@ -182,6 +186,46 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
     // Load failures always go to stderr, in both text and json mode.
     // (In json mode this is a new addition; krudo claims already behaved this way.)
     const diagnostics = indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`)
+
+    // Close the brief when done passes for a package with exactly one open frozen brief.
+    if (verdict.done) {
+      for (const pkg of workspace.packages) {
+        const openBriefs = listBriefs(pkg.path).filter((b) => b.state === 'frozen')
+        if (openBriefs.length === 1) {
+          const brief = openBriefs[0]!
+          const now = new Date().toISOString()
+          const closedBrief = { ...brief, state: 'closed' as const, donePassedAt: now, closedAt: now }
+          saveBrief(pkg.path, closedBrief)
+
+          // Write the report card beside the brief.
+          const card = reportCard(closedBrief, judged.fouls)
+          const cardPath = join(briefsDir(pkg.path), `${brief.id}.card.json`)
+          writeFileSync(cardPath, JSON.stringify(card, null, 2) + '\n', 'utf8')
+
+          // Remember the closed brief in memory.
+          try {
+            const { memoryOf } = await import('./roleport.js')
+            const memory = await memoryOf(workspace.root)
+            await memory.remember({
+              kind: 'report-card',
+              text: `Report card for brief ${brief.id}: ${formatReportCard({ ...card, agentHost: 'unknown' })}`,
+              tags: brief.requirements.map((r) => r.placement.feature)
+            })
+            await memory.remember({
+              kind: 'fact',
+              text: `Brief ${brief.id} closed. Requirements: ${brief.requirements.map((r) => r.name).join('; ')}. Fouls: ${judged.fouls.length}`,
+              tags: brief.requirements.map((r) => r.placement.feature)
+            })
+            if (process.env['KRUDO_SESSION'] !== '1') {
+              await memory.close()
+            }
+          } catch {
+            // Memory unavailable: skip silently.
+          }
+        }
+      }
+    }
+
     return {
       exit: verdict.done ? 0 : 1,
       result: toObject(verdict),

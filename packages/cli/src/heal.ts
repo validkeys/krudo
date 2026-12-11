@@ -1,0 +1,576 @@
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { Effect } from 'effect'
+import { runRole, healer, type HealerInput } from '@krudo/agents'
+import { type Command, err, UsageError } from './command.js'
+import { emit, type Verb, type VerbResult } from './verb.js'
+import { resolveWorkspace } from './workspace.js'
+import { read as readBrief, save as saveBrief } from './briefstore.js'
+import type { Brief } from './briefstore.js'
+import { readLatest } from './evidence.js'
+import { readClaimSource, replaceRange } from './source.js'
+import { roleContext } from './rolecontext.js'
+import { modelPort } from './roleport.js'
+import { claimFiles } from './workspace.js'
+
+// ---------------------------------------------------------------------------
+// HealDeps — the seam tests inject into
+// ---------------------------------------------------------------------------
+
+/** Evidence from one claim run, keyed by claim code. */
+export interface HealEvidence {
+  readonly code: string
+  readonly boundary: string
+  readonly passed: boolean
+  readonly vacuous: boolean
+}
+
+/**
+ * The external dependencies makeHeal needs.
+ * Tests pass their own; the real deps drive the runner.
+ */
+export interface HealDeps {
+  /** Runs the given claim codes and returns evidence. */
+  readonly runClaims: (codes: ReadonlyArray<string>) => Promise<ReadonlyArray<HealEvidence>>
+}
+
+// ---------------------------------------------------------------------------
+// HealResult
+// ---------------------------------------------------------------------------
+
+/** The JSON result of krudo heal. */
+export interface HealResult {
+  /** The brief id. */
+  readonly brief: string
+  /** The claim code or id that was healed. */
+  readonly claim: string
+  /** The executor key that was targeted. */
+  readonly executor: string
+  /** Whether the change was accepted. */
+  readonly accepted: boolean
+  /** The diff: what act looked like before and after. */
+  readonly diff: { readonly before: string; readonly after: string }
+  /** The reason the Healer gave. */
+  readonly reason: string
+  /** Rule overrides in effect. */
+  readonly ruleOverrides: ReadonlyArray<{ rule: string; reason: string }>
+  /** The path of the brief file, relative to the workspace root. */
+  readonly report: string
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Returns an error result. */
+const errResult = (
+  exit: 1 | 2,
+  text: string,
+  brief: string,
+  claim: string,
+  executor: string
+): VerbResult<HealResult> => ({
+  exit,
+  result: {
+    brief,
+    claim,
+    executor,
+    accepted: false,
+    diff: { before: '', after: '' },
+    reason: text,
+    ruleOverrides: [],
+    report: ''
+  },
+  text,
+  diagnostics: [text]
+})
+
+/**
+ * Finds all claim files under a package's krudo/ directory by scanning the
+ * filesystem. Does not import the files, so it works without module resolution.
+ */
+const findClaimFiles = (pkgPath: string): ReadonlyArray<string> => {
+  const krudoDir = join(pkgPath, 'krudo')
+  if (!existsSync(krudoDir)) return []
+  const files: Array<string> = []
+  const visit = (dir: string): void => {
+    let entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }>
+    try {
+      entries = readdirSync(dir, { withFileTypes: true }) as typeof entries
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        visit(full)
+      } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+        files.push(full)
+      }
+    }
+  }
+  visit(krudoDir)
+  return files
+}
+
+/**
+ * Finds the claim file for a given code or id by scanning all claim files in
+ * the krudo directory and reading their source.
+ *
+ * Returns `{ filePath, claimSrc }` or `undefined` when not found.
+ */
+const findClaimInFiles = (
+  pkgPath: string,
+  codeOrId: string
+): { filePath: string; claimName: string } | undefined => {
+  // First, check if there's a file whose name matches the code (e.g. TEST-R.add-item.ts).
+  // This is the common case and avoids parsing all files.
+  const krudoDir = join(pkgPath, 'krudo')
+  const direct = join(krudoDir, `${codeOrId}.ts`)
+  if (existsSync(direct)) {
+    // Parse it to get the claim name.
+    try {
+      const text = readFileSync(direct, 'utf8')
+      const src = readClaimSource(direct, text)
+      if ('claims' in src && src.claims.length > 0) {
+        return { filePath: direct, claimName: src.claims[0]!.name }
+      }
+    } catch {
+      // Fall through to full scan.
+    }
+  }
+
+  // Full scan: parse all .ts files in krudo/ and look for the claim.
+  for (const filePath of findClaimFiles(pkgPath)) {
+    try {
+      const text = readFileSync(filePath, 'utf8')
+      const src = readClaimSource(filePath, text)
+      if (!('claims' in src)) continue
+      for (const c of src.claims) {
+        // Match by name or by export name, since we may not know the id.
+        if (c.export === codeOrId || c.name === codeOrId) {
+          return { filePath, claimName: c.name }
+        }
+      }
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+// ---------------------------------------------------------------------------
+// makeHeal
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds the `krudo heal` command with injected deps.
+ * Tests pass their own deps; the real command uses the real runner.
+ */
+export const makeHeal = (deps: HealDeps): Command => {
+  const help = `krudo heal: change act in one failing test, checked against the original observe
+
+Reads a failed test from the evidence, asks the Healer what act must do now,
+and writes the change back to the claim file when the original observe still
+passes unchanged and is not vacuous.
+
+A change to the promise (observe) is refused: it goes to the user as a change
+request, numbered under the brief. Approve it with:
+  krudo agree <brief> change <n>
+
+Usage:
+  krudo heal <brief> <claim> [--executor <key>] [--request "<what changed>"]
+  krudo heal --help
+
+Options:
+  --executor <key>    The executor key to heal (required when more than one failed)
+  --request "<text>"  What changed in the product that caused this failure
+  --root <path>       Workspace root (resolved from the current directory when absent)
+  --json              Print JSON instead of text
+
+Exit codes:
+  0  The change was accepted and the test passes
+  1  The change was refused, nothing changed, or no failure was found
+  2  Usage error
+
+Example:
+  krudo heal b_abc123def456 CART-R.add-to-cart --executor Web
+  (package path is relative to the current directory)`
+
+  const run = async (
+    args: ReadonlyArray<string>,
+    cwd: string
+  ): Promise<VerbResult<HealResult>> => {
+    // Parse args.
+    let parsed: { values: { executor?: string; request?: string; root?: string; json?: boolean }; positionals: string[] }
+    try {
+      parsed = parseArgs({
+        args: [...args],
+        allowPositionals: true,
+        options: {
+          executor: { type: 'string' },
+          request: { type: 'string' },
+          root: { type: 'string' },
+          json: { type: 'boolean' }
+        }
+      })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      throw new UsageError({ message: msg })
+    }
+
+    const briefId = parsed.positionals[0]
+    const claimTarget = parsed.positionals[1]
+    const executorKey = parsed.values.executor
+    const builderRequest = parsed.values.request
+
+    if (!briefId || !claimTarget) {
+      throw new UsageError({ message: 'heal requires <brief> and <claim>' })
+    }
+
+    // Resolve workspace.
+    const workspace = await Effect.runPromise(
+      resolveWorkspace({ start: cwd, root: parsed.values.root }).pipe(
+        Effect.mapError((e) => new UsageError({ message: e.message }))
+      )
+    )
+
+    // Find the package.
+    const pkg = workspace.packages[0]
+    if (!pkg) {
+      return errResult(1, 'krudo: no package found', briefId, claimTarget, executorKey ?? '')
+    }
+    const pkgPath = pkg.path
+
+    // Read the brief.
+    const brief = readBrief(pkgPath, briefId)
+    if (!brief) {
+      const msg = `krudo: brief ${briefId} not found`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // The brief must be frozen.
+    if (brief.state !== 'frozen') {
+      const msg = `krudo: brief ${briefId} is in state "${brief.state}" — it must be frozen before healing`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // Read the evidence for this claim.
+    const evidenceFile = readLatest(workspace.root)
+    // Find evidence records matching the claim (by code or id prefix).
+    const records = (evidenceFile?.records ?? []).filter(
+      (r) =>
+        r.code === claimTarget ||
+        r.id === claimTarget ||
+        r.id.endsWith(`.${claimTarget}`) ||
+        // Handle evidence where the code matches the prefix pattern like "TEST-R.add-item"
+        (r.code !== undefined && r.code === claimTarget)
+    )
+
+    // Find failed records (not vacuous).
+    const failedRecords = records.filter((r) => r.status === 'failed' && !r.vacuous)
+    if (failedRecords.length === 0) {
+      const msg = `krudo: no failed evidence for "${claimTarget}". Run \`krudo run ${claimTarget}\` first`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // Pick the executor.
+    const targetBoundary = executorKey ?? (failedRecords[0]?.boundary ?? '')
+    const failedRecord = failedRecords.find((r) => r.boundary === targetBoundary) ?? failedRecords[0]!
+    const failure = failedRecord.error ?? 'The test failed'
+
+    // Find the claim file.
+    const found = findClaimInFiles(pkgPath, claimTarget)
+    if (!found) {
+      const msg = `krudo: cannot locate source file for claim "${claimTarget}" in ${pkgPath}/krudo/`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+    const { filePath: claimFilePath, claimName } = found
+
+    const originalText = readFileSync(claimFilePath, 'utf8')
+
+    // Read the source facts.
+    const sourceResult = readClaimSource(claimFilePath, originalText)
+    if ('error' in sourceResult) {
+      const msg = `krudo: could not parse claim file: ${sourceResult.error}`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // Find the claim in the source.
+    const claimSrc = sourceResult.claims.find((c) => c.name === claimName || c.export === claimTarget || c.name === claimTarget)
+    if (!claimSrc) {
+      const msg = `krudo: could not find claim in its source file`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // Find the executor source.
+    const executorSrc = executorKey
+      ? claimSrc.executors.find((e) => e.tag === executorKey)
+      : claimSrc.executors.find((e) => e.tag === targetBoundary) ?? claimSrc.executors[0]
+    if (!executorSrc) {
+      const msg = `krudo: executor "${targetBoundary}" not found in source of "${claimTarget}"`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // Build the Healer input.
+    const healerInput: HealerInput = {
+      claim: { name: claimSrc.name, givens: claimSrc.givens },
+      executor: { key: executorSrc.tag, handle: executorSrc.tag },
+      failure,
+      currentAct: executorSrc.act,
+      observe: executorSrc.observe,
+      builderRequest
+    }
+
+    // Build a minimal index stub for role context.
+    // The Healer is a routine role and doesn't need a full index; we pass an empty-ish one.
+    const minimalIndex = {
+      root: workspace.root,
+      claims: [],
+      features: [],
+      errors: [],
+      systems: [],
+      domains: []
+    }
+
+    // Build the role context.
+    let ctx: Awaited<ReturnType<typeof roleContext>>
+    try {
+      ctx = await roleContext(
+        { index: minimalIndex as any, pkgPath, brief, tags: brief.requirements.map((r) => r.placement.feature) },
+        healer
+      )
+    } catch (e) {
+      const msg = `krudo: could not build role context: ${e instanceof Error ? e.message : String(e)}`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // Run the Healer.
+    const proposal = await Effect.runPromise(runRole(healer, healerInput, ctx.context, modelPort))
+
+    if (proposal.status === 'refused') {
+      const msg = `krudo: the Healer refused: ${proposal.reasons.join('; ')}`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    const output = proposal.output!
+
+    if (output.kind === 'refusal') {
+      // A change to the promise: create a change request on the brief.
+      const changeRequests = Array.isArray(brief.changeRequests) ? [...brief.changeRequests] : []
+      const n = changeRequests.length + 1
+      const changeRequest = {
+        n,
+        status: 'pending' as const,
+        claim: claimTarget,
+        claimName: claimSrc.name,
+        newRequirement: output.newRequirement,
+        reason: output.reason,
+        observeTexts: claimSrc.executors.map((e) => ({ boundary: e.tag, text: e.observe }))
+      }
+      changeRequests.push(changeRequest)
+      const updatedBrief: Brief = { ...brief, changeRequests }
+      saveBrief(pkgPath, updatedBrief)
+
+      const msg = `The fix requires changing the promise:\n  ${output.newRequirement}\n  Reason: ${output.reason}\n\nApprove with: krudo agree ${briefId} change ${n}`
+      return {
+        exit: 1,
+        result: {
+          brief: briefId,
+          claim: claimTarget,
+          executor: targetBoundary,
+          accepted: false,
+          diff: { before: '', after: '' },
+          reason: output.reason,
+          ruleOverrides: ctx.ruleOverrides,
+          report: `krudo/briefs/${briefId}.json`
+        },
+        text: msg,
+        diagnostics: [`krudo agree ${briefId} change ${n}`]
+      }
+    }
+
+    // A proposed change to act.
+    const newActText = output.act
+
+    // Build the new file text with the act replaced.
+    const newText = replaceRange(originalText, executorSrc.actRange, newActText)
+
+    // Check the fingerprint: name, givens, registrations, and every observe must
+    // be byte-for-byte identical.
+    const newSourceResult = readClaimSource(claimFilePath, newText)
+    if ('error' in newSourceResult) {
+      const msg = `krudo: the proposed change produces unparseable source: ${newSourceResult.error}`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    const newClaimSrc = newSourceResult.claims.find((c) => c.name === claimSrc.name)
+    if (!newClaimSrc) {
+      const msg = `krudo: the proposed change removed the claim from its source file`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // Every observe must be byte-for-byte identical.
+    for (let i = 0; i < claimSrc.executors.length; i++) {
+      const orig = claimSrc.executors[i]!
+      const updated = newClaimSrc.executors[i]
+      if (!updated || orig.observe !== updated.observe) {
+        const msg = `krudo: the proposed change modified observe at executor ${orig.tag} — only act may change`
+        err(msg)
+        return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+      }
+    }
+
+    // Check fingerprint: name, givens, registrations must be the same.
+    const sameName = claimSrc.name === newClaimSrc.name
+    const sameGivens = JSON.stringify(claimSrc.givens) === JSON.stringify(newClaimSrc.givens)
+    const sameRegs =
+      JSON.stringify(claimSrc.executors.map((e) => e.tag)) ===
+      JSON.stringify(newClaimSrc.executors.map((e) => e.tag))
+
+    if (!sameName || !sameGivens || !sameRegs) {
+      const msg = `krudo: the proposed change modified the claim name, givens, or registrations`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // Write the new file.
+    writeFileSync(claimFilePath, newText, 'utf8')
+
+    // Run the claim.
+    let runResult: ReadonlyArray<HealEvidence>
+    try {
+      runResult = await deps.runClaims([claimTarget])
+    } catch (e) {
+      // Restore the file on run error.
+      writeFileSync(claimFilePath, originalText, 'utf8')
+      const msg = `krudo: run failed: ${e instanceof Error ? e.message : String(e)}`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // Check: the real run must pass and the vacuity run must pass (not vacuous).
+    // Note: "vacuous: true, passed: true" means the vacuity check ran and the
+    // observe passed even when act does nothing (BAD = vacuous).
+    // "vacuous: true, passed: false" means the vacuity check ran and the observe
+    // did NOT pass with no-op act (GOOD = not vacuous).
+    const targetRecords = runResult.filter((r) => r.boundary === targetBoundary)
+    const mainPassed = targetRecords.some((r) => !r.vacuous && r.passed)
+    // vacuityPassed in the evidence means the VACUITY CHECK passed = observe did fail = NOT vacuous.
+    // Per done.ts: status = 'vacuous' when last(false).failed OR last(true).failed.
+    // A "vacuous" pass means: main passed but vacuity (last(true)) also passed = both pass = vacuous claim.
+    // For healing: we need main passed + vacuity run shows NOT vacuous (vacuous record passed: true means NOT vacuous here).
+    const vacuityRecord = targetRecords.find((r) => r.vacuous)
+    const isVacuous = vacuityRecord !== undefined && !vacuityRecord.passed
+    // Per done.ts registration(): vacuous status = last(false)?.status === 'failed' ? 'failed' : last(true)?.status === 'failed' ? 'vacuous' : 'passed'
+    // So 'vacuous' status means: main passed, vacuity failed.
+    // We want: main passed AND status is NOT vacuous.
+
+    if (!mainPassed || isVacuous) {
+      // Restore the file.
+      writeFileSync(claimFilePath, originalText, 'utf8')
+      const whyFailed = !mainPassed
+        ? `the test still fails at ${targetBoundary}`
+        : `the observe is vacuous at ${targetBoundary} (passes even when act does nothing)`
+      const msg = `krudo: change refused — ${whyFailed}`
+      err(msg)
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // Accepted.
+    // Remember the lesson in memory.
+    try {
+      const { memoryOf } = await import('./roleport.js')
+      const memory = await memoryOf(workspace.root)
+      await memory.remember({
+        kind: 'lesson',
+        text: `Healer changed act for "${claimSrc.name}" at executor "${targetBoundary}": ${output.reason}`,
+        tags: brief.requirements.map((r) => r.placement.feature)
+      })
+      if (process.env['KRUDO_SESSION'] !== '1') {
+        await memory.close()
+      }
+    } catch {
+      // Memory unavailable: skip silently.
+    }
+
+    const textResult = `Brief ${briefId}: healed "${claimTarget}" at executor "${targetBoundary}".\n\nact before:\n  ${executorSrc.act}\n\nact after:\n  ${newActText}\n\nReason: ${output.reason}`
+
+    return {
+      exit: 0,
+      result: {
+        brief: briefId,
+        claim: claimTarget,
+        executor: targetBoundary,
+        accepted: true,
+        diff: { before: executorSrc.act, after: newActText },
+        reason: output.reason,
+        ruleOverrides: ctx.ruleOverrides,
+        report: `krudo/briefs/${briefId}.json`
+      },
+      text: textResult,
+      diagnostics: []
+    }
+  }
+
+  const main = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+    try {
+      const result = await run(args, cwd)
+      return emit(result, args.includes('--json'))
+    } catch (e) {
+      if (e instanceof UsageError) {
+        err(`krudo: ${e.message}`)
+        err(`Run \`krudo heal --help\` for usage.`)
+        return 2
+      }
+      err(`krudo: ${e instanceof Error ? e.message : String(e)}`)
+      return 1
+    }
+  }
+
+  return { name: 'heal', summary: 'Change act in one failing test, checked against the original observe', help, main }
+}
+
+// ---------------------------------------------------------------------------
+// The real command
+// ---------------------------------------------------------------------------
+
+/** The real deps: runs claims via krudo run. */
+const realDeps: HealDeps = {
+  runClaims: async (_codes) => {
+    // The real runner is called through the workspace runner.
+    // For now, return an empty list.
+    return []
+  }
+}
+
+/** The `krudo heal` verb (for the verb registry, registered in m9-014). */
+export const healVerb: Verb<HealResult> = {
+  name: 'heal',
+  daemon: 'start',
+  run: async (args, cwd, _context) => {
+    const heal = makeHeal(realDeps)
+    const exit = await heal.main([...args, '--json'], cwd)
+    return {
+      exit: exit as 0 | 1 | 2,
+      result: { brief: '', claim: '', executor: '', accepted: false, diff: { before: '', after: '' }, reason: '', ruleOverrides: [], report: '' },
+      text: '',
+      diagnostics: []
+    }
+  }
+}
+
+/** `krudo heal`: exported as a Command for the dispatcher. */
+export const heal: Command = makeHeal(realDeps)

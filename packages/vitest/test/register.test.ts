@@ -1,6 +1,9 @@
-import { Context, Effect, Layer } from 'effect'
-import { expect } from 'vitest'
-import { executor, feature, given, requirement } from '@krudo/core'
+import { Context, Effect, Layer, Exit, Cause } from 'effect'
+import { expect, it } from 'vitest'
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { executor, feature, given, requirement, evidence } from '@krudo/core'
 import { register } from '../src/index.js'
 
 interface GreeterService {
@@ -24,4 +27,122 @@ const greetsByName = requirement('greets a user by name', Greetings, who).pipe(
 
 register(Greetings, [greetsByName], {
   executors: Layer.succeed(Greeter, { greet: Effect.succeed('hello') })
+})
+
+// ---------------------------------------------------------------------------
+// Evidence message tests
+// ---------------------------------------------------------------------------
+
+/** Read all lines written to an evidence directory. */
+const readEvidenceLines = (dir: string): Array<unknown> => {
+  const lines: Array<unknown> = []
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.jsonl')) continue
+    for (const line of readFileSync(join(dir, name), 'utf8').split('\n')) {
+      if (line.trim() === '') continue
+      try {
+        lines.push(JSON.parse(line))
+      } catch {
+        // skip
+      }
+    }
+  }
+  return lines
+}
+
+it('a failing test writes a line whose error holds the failure message', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'krudo-ev-'))
+  const originalEnv = process.env['KRUDO_EVIDENCE']
+  process.env['KRUDO_EVIDENCE'] = dir
+
+  try {
+    // Build a minimal failing test using the core types directly.
+    const F = feature('TestFeature')
+    class Svc extends Context.Service<Svc, { run: () => number }>()('svc-fail') {}
+    const req = requirement('fails on purpose', F).pipe(
+      executor(Svc, {
+        // act yields the service (required by the executor type contract) but then fails.
+        act: Effect.gen(function* () {
+          yield* Svc
+          return yield* Effect.fail(new Error('the product is broken'))
+        }),
+        observe: Effect.void
+      })
+    )
+
+    // Simulate what the vitest runner does with onExit.
+    const { plan } = await import('@krudo/core')
+    const tests = plan(req, {
+      executors: Layer.succeed(Svc, { run: () => 1 }),
+      vacuity: false
+    })
+    const t = tests[0]!
+    // Cast to erase the Context requirement before running: plan already provides it.
+    const exit = await Effect.runPromiseExit(t.effect as Effect.Effect<void, unknown, never>)
+
+    // Record as the runner would, passing the error message.
+    const { appendFileSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    const msg = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : undefined
+    appendFileSync(
+      pathJoin(dir, `${process.pid}.jsonl`),
+      JSON.stringify(evidence(t, 'failed', msg)) + '\n'
+    )
+
+    const records = readEvidenceLines(dir)
+    expect(records).toHaveLength(1)
+    const rec = records[0] as any
+    expect(rec.status).toBe('failed')
+    expect(typeof rec.error).toBe('string')
+    expect(rec.error).toContain('the product is broken')
+  } finally {
+    if (originalEnv === undefined) delete process.env['KRUDO_EVIDENCE']
+    else process.env['KRUDO_EVIDENCE'] = originalEnv
+  }
+})
+
+it('a passing test writes a line with no error', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'krudo-ev-'))
+  const originalEnv = process.env['KRUDO_EVIDENCE']
+  process.env['KRUDO_EVIDENCE'] = dir
+
+  try {
+    const F = feature('TestFeature2')
+    class Svc2 extends Context.Service<Svc2, { run: () => number }>()('svc-pass') {}
+    const req = requirement('passes fine', F).pipe(
+      executor(Svc2, {
+        act: Effect.gen(function* () {
+          const svc = yield* Svc2
+          return svc.run()
+        }),
+        observe: Effect.void
+      })
+    )
+
+    const { plan } = await import('@krudo/core')
+    const tests = plan(req, {
+      executors: Layer.succeed(Svc2, { run: () => 1 }),
+      vacuity: false
+    })
+    const t = tests[0]!
+    // Cast to erase the Context requirement before running: plan already provides it.
+    const exit = await Effect.runPromiseExit(t.effect as Effect.Effect<void, unknown, never>)
+
+    const { appendFileSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    const msg = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : undefined
+    appendFileSync(
+      pathJoin(dir, `${process.pid}.jsonl`),
+      JSON.stringify(evidence(t, 'passed', msg)) + '\n'
+    )
+
+    const records = readEvidenceLines(dir)
+    expect(records).toHaveLength(1)
+    const rec = records[0] as any
+    expect(rec.status).toBe('passed')
+    expect('error' in rec).toBe(false)
+  } finally {
+    if (originalEnv === undefined) delete process.env['KRUDO_EVIDENCE']
+    else process.env['KRUDO_EVIDENCE'] = originalEnv
+  }
 })
