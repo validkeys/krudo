@@ -366,10 +366,10 @@ Example:
     // Compute the report card.
     const card = reportCard(brief, foulsResult.fouls)
 
-    // Compute byHost.
-    const allBriefs = (() => {
+    // Compute byHost. Use dynamic import — require() is not available in ESM.
+    const allBriefs = await (async () => {
       try {
-        const { list } = require('./briefstore.js') as typeof import('./briefstore.js')
+        const { list } = await import('./briefstore.js')
         return list(pkgPath)
       } catch {
         return [brief]
