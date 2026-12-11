@@ -75,6 +75,11 @@ pnpm krudo claims                 # the claims, read from the claim files
 pnpm krudo lint examples/cart     # check the claims for completeness
 pnpm krudo run examples/cart      # the example's tests, with evidence on
 pnpm krudo done examples/cart     # are the example's claims done?
+pnpm krudo brief "Let a shopper remove an item"  # open a brief and get requirements
+pnpm krudo answer <brief> "<your answer>"        # answer the Analyst's questions
+pnpm krudo agree <brief> requirements            # agree the requirements list
+pnpm krudo generate <brief>                      # run the gap check and write the claims
+pnpm krudo done examples/cart                    # check whether the new claim holds
 ```
 
 ## Contributing

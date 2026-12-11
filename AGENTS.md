@@ -24,10 +24,14 @@ Agent and contributor guidelines for the krudo monorepo.
 krudo/
 ├── packages/
 │   ├── core/        # @krudo/core — system, domain, feature, requirement, given, executor, plan
+│   ├── ai/          # @krudo/ai — model calls through Effect's AI packages; OS keychain credentials
+│   ├── agents/      # @krudo/agents — the rules, the roles and their gates; no krudo dep
 │   ├── vitest/      # @krudo/vitest — registers requirements as vitest tests
 │   ├── playwright/  # @krudo/playwright — registers requirements as Playwright tests
 │   ├── mcp/         # @krudo/mcp — nine tools over stdio; transport and schemas only, no krudo dep
-│   └── cli/         # @krudo/cli — krudo claims, krudo codes, krudo lint, krudo run, krudo done
+│   └── cli/         # @krudo/cli — eighteen commands: claims, codes, scaffold, config, lint, run,
+│                    #              done, init, guard, up, brief, answer, agree, generate, gaps,
+│                    #              heal, review, mcp
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
 └── scripts/         # Dev tooling
@@ -55,7 +59,7 @@ krudo/
 
 - `packages/core` has no runner dependencies. It reads the filesystem in one place only, `contextFromFile`, to load a node's context file. It is the only source of `system`, `domain`, `feature`, `requirement`, `given`, `executor`, and `plan` types. `packages/core` never calls a model.
 - `packages/vitest` and `packages/playwright` depend on `@krudo/core` only. Runner-specific wiring stays in these packages.
-- `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `codes`, `lint`, `run`, `done`). They share `workspace`, `evidence`, `verb` and `command`.
+- `packages/cli` depends on `@krudo/core`, `@krudo/agents`, `@krudo/ai`, and `@krudo/mcp`. Commands live in `src/`: one file per command. They share `workspace`, `evidence`, `verb` and `command`.
 - `packages/agents` depends on no other krudo package. It holds the rules, the roles and their gates, the dictionary shape, and the context builder.
 - `packages/ai` calls the models through Effect's own AI packages. It depends on no other krudo package.
 - `packages/mcp` holds transport and schemas only. It depends on no krudo package. `krudo mcp` in `packages/cli` hands the verbs in; that keeps the dependency arrow one way.
@@ -72,6 +76,9 @@ krudo/
 - **Commits:** Conventional commits — `feat:`, `fix:`, `test:`, `refactor:`, `chore:`, `docs:`.
 - **Layout (CONTRIBUTING.md):**
   - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `context.ts`, `plan.ts`, `slug.ts`, `config.ts`; `index.ts` is the public surface.
+  - `packages/ai/src` — AI provider configuration and OS keychain credential management.
+  - `packages/agents/src` — the rules, the roles and their gates; `index.ts` is the public surface.
+  - `packages/mcp/src` — nine tools with names, asks and answer shapes; `server.ts` serves them over stdio.
   - `packages/vitest`, `packages/playwright` — one `register` each.
   - `packages/cli/src` — one file per command; they share `workspace`, `evidence`, `verb` and `command`; results to stdout, diagnostics to stderr.
   - `examples/cart/src` — application code (no krudo dependency).
