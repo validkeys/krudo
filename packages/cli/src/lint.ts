@@ -1,8 +1,9 @@
 import { basename } from 'node:path'
-import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
+import { type Command, parse, runEffect, UsageError } from './command.js'
 import { type AuditableClaim, type FeatureExport, index, type SystemExport, type DomainExport } from './claims.js'
 import { parseCode } from './codes.js'
 import { resolveWorkspace } from './workspace.js'
+import { emit, type Verb } from './verb.js'
 
 /** A structural completeness rule, as it is named in output. */
 export type Rule =
@@ -306,6 +307,30 @@ export const format = (report: Report): string => {
   return blocks.length === 0 ? summary : `${blocks.join('\n\n')}\n\n${summary}`
 }
 
+/**
+ * The verb for `krudo lint`. The daemon and the MCP door call this directly;
+ * the CLI calls it and passes the result to `emit`.
+ */
+export const lintVerb: Verb<Report> = {
+  name: 'lint',
+  run: async (args, cwd) => {
+    const parsed = parse(args)
+    if (parsed.positionals.length > 1) throw new UsageError({ message: 'lint takes at most one package' })
+    const workspace = await runEffect(
+      resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
+    )
+    const indexed = await runEffect(index(workspace))
+    const report = assess(indexed)
+    const diagnostics = indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`)
+    return {
+      exit: report.errors === 0 && indexed.errors.length === 0 ? 0 : 1,
+      result: report,
+      text: format(report),
+      diagnostics
+    }
+  }
+}
+
 /** `krudo lint`: what is incomplete about the claims. */
 export const lint: Command = {
   name: 'lint',
@@ -358,14 +383,7 @@ Example:
   1 warning, 0 errors`,
   main: async (args, cwd) => {
     const parsed = parse(args)
-    if (parsed.positionals.length > 1) throw new UsageError({ message: 'lint takes at most one package' })
-    const workspace = await runEffect(
-      resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
-    )
-    const indexed = await runEffect(index(workspace))
-    const report = assess(indexed)
-    for (const error of indexed.errors) err(`krudo: could not load ${error.file}: ${error.message}`)
-    out(parsed.json ? JSON.stringify(report, null, 2) : format(report))
-    return report.errors === 0 && indexed.errors.length === 0 ? 0 : 1
+    const result = await lintVerb.run(args, cwd)
+    return emit(result, parsed.json)
   }
 }

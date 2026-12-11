@@ -14,7 +14,8 @@ import {
   type Given,
   requirementPath
 } from '@krudo/core'
-import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
+import { type Command, parse, runEffect, UsageError } from './command.js'
+import { emit, type Verb } from './verb.js'
 import {
   claimFiles,
   relativeTo,
@@ -481,6 +482,29 @@ export const format = (indexed: Index): string => {
   return lines.join('\n')
 }
 
+/**
+ * The verb for `krudo claims`. The daemon and the MCP door call this directly;
+ * the CLI calls it and passes the result to `emit`.
+ */
+export const claimsVerb: Verb<Index> = {
+  name: 'claims',
+  run: async (args, cwd) => {
+    const parsed = parse(args)
+    if (parsed.positionals.length > 1) throw new UsageError({ message: 'claims takes at most one package' })
+    const workspace = await runEffect(
+      resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
+    )
+    const indexed = await runEffect(index(workspace))
+    const diagnostics = indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`)
+    return {
+      exit: indexed.errors.length === 0 ? 0 : 1,
+      result: indexed,
+      text: format(indexed),
+      diagnostics
+    }
+  }
+}
+
 /** `krudo claims`: what the workspace says its software does. */
 export const claims: Command = {
   name: 'claims',
@@ -528,13 +552,7 @@ Example:
   }`,
   main: async (args, cwd) => {
     const parsed = parse(args)
-    if (parsed.positionals.length > 1) throw new UsageError({ message: 'claims takes at most one package' })
-    const workspace = await runEffect(
-      resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
-    )
-    const indexed = await runEffect(index(workspace))
-    for (const error of indexed.errors) err(`krudo: could not load ${error.file}: ${error.message}`)
-    out(parsed.json ? JSON.stringify(indexed, null, 2) : format(indexed))
-    return indexed.errors.length === 0 ? 0 : 1
+    const result = await claimsVerb.run(args, cwd)
+    return emit(result, parsed.json)
   }
 }

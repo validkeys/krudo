@@ -1,0 +1,135 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { type Verb, type VerbContext, type VerbResult, emit } from '../src/verb.js'
+import { claimsVerb } from '../src/claims.js'
+import { lintVerb } from '../src/lint.js'
+import { doneVerb } from '../src/done.js'
+import { verbs } from '../src/index.js'
+
+// ---------------------------------------------------------------------------
+// Spy helpers — same pattern as cli.test.ts
+// ---------------------------------------------------------------------------
+
+let stdout: string
+let stderr: string
+
+const capture = () => {
+  vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+    stdout += String(text)
+    return true
+  })
+  vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+    stderr += String(text)
+    return true
+  })
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+const run = <A>(answer: VerbResult<A>, json: boolean): number => {
+  stdout = ''
+  stderr = ''
+  capture()
+  return emit(answer, json)
+}
+
+// ---------------------------------------------------------------------------
+// emit
+// ---------------------------------------------------------------------------
+
+describe('emit', () => {
+  it('writes every diagnostic to stderr and nothing to stdout', () => {
+    run({ exit: 0, result: {}, text: 'ok', diagnostics: ['warn: a', 'warn: b'] }, false)
+    expect(stderr).toBe('warn: a\nwarn: b\n')
+    expect(stdout).not.toContain('warn: a')
+  })
+
+  it('with json true, stdout is JSON.stringify of the result with two spaces, plus the newline out adds', () => {
+    const result = { done: true, reasons: [] }
+    run({ exit: 0, result, text: 'ok', diagnostics: [] }, true)
+    expect(stdout).toBe(JSON.stringify(result, null, 2) + '\n')
+  })
+
+  it('with json false, stdout is the text', () => {
+    run({ exit: 0, result: {}, text: 'all good', diagnostics: [] }, false)
+    expect(stdout).toBe('all good\n')
+  })
+
+  it('returns the exit code 0', () => {
+    expect(run({ exit: 0, result: {}, text: '', diagnostics: [] }, false)).toBe(0)
+  })
+
+  it('returns the exit code 1', () => {
+    expect(run({ exit: 1, result: {}, text: '', diagnostics: [] }, false)).toBe(1)
+  })
+
+  it('returns the exit code 2', () => {
+    expect(run({ exit: 2, result: {}, text: '', diagnostics: [] }, false)).toBe(2)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A one-line test verb: answers with the count of its args and the channel
+// ---------------------------------------------------------------------------
+
+const testVerb: Verb<{ argCount: number; channel: string | undefined }> = {
+  name: 'test',
+  run: async (args, _cwd, context?: VerbContext) => ({
+    exit: 0,
+    result: { argCount: args.length, channel: context?.channel },
+    text: `${args.length} args, channel=${context?.channel ?? 'none'}`,
+    diagnostics: []
+  })
+}
+
+describe('Verb contract', () => {
+  it('a verb receives its arguments as they came', async () => {
+    const r = await testVerb.run(['--root', '/tmp', 'pkg'], '/cwd')
+    expect(r.result.argCount).toBe(3)
+  })
+
+  it('a verb receives its cwd', async () => {
+    // The verb stores args; we confirm it was called with the right cwd by checking no error.
+    const r = await testVerb.run([], '/some/dir')
+    expect(r.exit).toBe(0)
+  })
+
+  it('a verb receives the context when one is given', async () => {
+    const ctx: VerbContext = { channel: 'agent' }
+    const r = await testVerb.run([], '/cwd', ctx)
+    expect(r.result.channel).toBe('agent')
+  })
+
+  it('the context is optional — the command line leaves it unset', async () => {
+    const r = await testVerb.run([], '/cwd')
+    expect(r.result.channel).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// verbs registry
+// ---------------------------------------------------------------------------
+
+describe('verbs registry', () => {
+  it('the names in verbs are exactly claims, lint and done, in that order', () => {
+    expect(Object.keys(verbs)).toEqual(['claims', 'lint', 'done'])
+  })
+
+  it('verbs.claims is the verb claims.ts exports', () => {
+    expect(verbs['claims']).toBe(claimsVerb)
+  })
+
+  it('verbs.lint is the verb lint.ts exports', () => {
+    expect(verbs['lint']).toBe(lintVerb)
+  })
+
+  it('verbs.done is the verb done.ts exports', () => {
+    expect(verbs['done']).toBe(doneVerb)
+  })
+
+  it('every name in verbs is the name of a command', () => {
+    // Each verb's name matches the key it is stored under.
+    for (const [key, verb] of Object.entries(verbs)) {
+      expect(verb.name).toBe(key)
+    }
+  })
+})

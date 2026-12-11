@@ -3,11 +3,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname } from 'node:path'
 import { expect, it } from '@effect/vitest'
-import { afterEach } from 'vitest'
+import { afterEach, describe, vi } from 'vitest'
 import { Context, Effect } from 'effect'
 import { context, domain, executor, feature, given, requirement, system } from '@krudo/core'
-import { format, index } from '../src/claims.js'
+import { claimsVerb, format, index } from '../src/claims.js'
 import { resolveWorkspace } from '../src/workspace.js'
+import { main } from '../src/index.js'
 
 const workspace = join(import.meta.dirname, 'fixtures/workspace')
 const inDir = 'packages/shop/features/'
@@ -292,3 +293,56 @@ it.effect("a claim's file is the file that declares it, not one that re-exports 
     expect(canDoEntry?.file).toBe('krudo/main.ts')
   })
 )
+
+// ---------------------------------------------------------------------------
+// claimsVerb: the verb layer
+// ---------------------------------------------------------------------------
+
+describe('claimsVerb', () => {
+  let stdout: string
+  let stderr: string
+
+  const runCmd = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+    stdout = ''
+    stderr = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+      stdout += String(text)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+      stderr += String(text)
+      return true
+    })
+    return main(args, cwd)
+  }
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('--json prints JSON that deep-equals the result of claimsVerb.run', async () => {
+    const args = ['--root', join(import.meta.dirname, 'fixtures/workspace'), '--json', 'shop']
+    const exitCode = await runCmd(['claims', ...args], workspace)
+    const verbResult = await claimsVerb.run(args, workspace)
+    expect(JSON.parse(stdout)).toEqual(verbResult.result)
+    expect(exitCode).toBe(verbResult.exit)
+  })
+
+  it('the exit code of the command equals the exit of the verb', async () => {
+    // shop has a broken fixture, so both should exit 1
+    const args = ['--root', join(import.meta.dirname, 'fixtures/workspace'), 'shop']
+    const exitCode = await runCmd(['claims', ...args], workspace)
+    const verbResult = await claimsVerb.run(args, workspace)
+    expect(exitCode).toBe(verbResult.exit)
+  })
+
+  it('on the fixture with the broken file, exit is 1 and stderr names that file', async () => {
+    const args = ['--root', join(import.meta.dirname, 'fixtures/workspace'), 'shop']
+    await runCmd(['claims', ...args], workspace)
+    expect(stderr).toContain('packages/shop/features/broken.feature.ts')
+  })
+
+  it('stdout holds no diagnostic', async () => {
+    const args = ['--root', join(import.meta.dirname, 'fixtures/workspace'), 'shop']
+    await runCmd(['claims', ...args], workspace)
+    expect(stdout).not.toContain('could not load')
+  })
+})

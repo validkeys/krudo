@@ -1,9 +1,15 @@
+import { join } from 'node:path'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
+import { afterEach, describe, vi } from 'vitest'
 import type { Evidence } from '@krudo/core'
 import { type Claim } from '../src/claims.js'
-import { format, judge, toJson, type Verdict } from '../src/done.js'
+import { doneVerb, format, judge, toJson, toObject, type Verdict } from '../src/done.js'
 import { type EvidenceFile, knownKey } from '../src/evidence.js'
+import { main } from '../src/index.js'
+
+const fixtures = join(import.meta.dirname, 'fixtures')
+const workspace = join(fixtures, 'workspace')
 
 const claim = (name: string, dir = 'packages/shop'): Claim => ({
   id: `${dir.replace('packages/', '')}.${name
@@ -172,3 +178,60 @@ it.effect('text names the system and the domain on the line of the claim', () =>
     expect(lines[claimLineIdx - 1]).toBe('')
   })
 )
+
+// ---------------------------------------------------------------------------
+// toObject and doneVerb: the verb layer
+// ---------------------------------------------------------------------------
+
+it.effect('toObject of a verdict parses back to what toJson printed for it', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge([a], run([record(a.id, 'api', 'passed')]))
+    // toJson produces JSON.stringify(toObject(v), null, 2)
+    expect(JSON.parse(toJson(v))).toEqual(toObject(v))
+  })
+)
+
+describe('doneVerb', () => {
+  let stdout: string
+  // stderr is captured by the spy but not asserted in this describe block
+  let _stderr: string
+
+  const runCmd = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+    stdout = ''
+    _stderr = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+      stdout += String(text)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+      _stderr += String(text)
+      return true
+    })
+    return main(args, cwd)
+  }
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('--json prints JSON that deep-equals the result of doneVerb.run', async () => {
+    const args = ['--root', join(fixtures, 'workspace'), '--json', 'shop']
+    const exitCode = await runCmd(['done', ...args], workspace)
+    const verbResult = await doneVerb.run(args, workspace)
+    expect(JSON.parse(stdout)).toEqual(verbResult.result)
+    expect(exitCode).toBe(verbResult.exit)
+  })
+
+  it('with no evidence, exit is 1 and stdout holds the reason', async () => {
+    const args = ['--root', join(fixtures, 'workspace'), 'shop']
+    await runCmd(['done', ...args], workspace)
+    // The workspace fixture has no evidence file, so done is false
+    expect(stdout).toContain('there is no evidence yet')
+  })
+
+  it('the command exits with the exit of the verb', async () => {
+    const args = ['--root', join(fixtures, 'workspace'), 'shop']
+    const exitCode = await runCmd(['done', ...args], workspace)
+    const verbResult = await doneVerb.run(args, workspace)
+    expect(exitCode).toBe(verbResult.exit)
+  })
+})

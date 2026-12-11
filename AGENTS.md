@@ -54,7 +54,7 @@ krudo/
 
 - `packages/core` has no runner dependencies. It reads the filesystem in one place only, `contextFromFile`, to load a node's context file. It is the only source of `system`, `domain`, `feature`, `requirement`, `given`, `executor`, and `plan` types.
 - `packages/vitest` and `packages/playwright` depend on `@krudo/core` only. Runner-specific wiring stays in these packages.
-- `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `codes`, `lint`, `run`, `done`).
+- `packages/cli` depends on `@krudo/core`. Commands live in `src/`: one file per command (`claims`, `codes`, `lint`, `run`, `done`). They share `workspace`, `evidence`, `verb` and `command`.
 - The `examples/cart` application must not depend on any krudo package directly — it consumes krudo through the testing layer under `examples/cart/krudo/`.
 
 ---
@@ -69,7 +69,7 @@ krudo/
 - **Layout (CONTRIBUTING.md):**
   - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `context.ts`, `plan.ts`, `slug.ts`, `config.ts`; `index.ts` is the public surface.
   - `packages/vitest`, `packages/playwright` — one `register` each.
-  - `packages/cli/src` — one file per command; results to stdout, diagnostics to stderr.
+  - `packages/cli/src` — one file per command; they share `workspace`, `evidence`, `verb` and `command`; results to stdout, diagnostics to stderr.
   - `examples/cart/src` — application code (no krudo dependency).
   - `examples/cart/krudo` — claims (one file per requirement), executors, `env.ts`, and `index.ts`.
   - `examples/cart/krudo.config.ts` — binds executors to runners.

@@ -13,7 +13,7 @@ import {
   type SystemExport
 } from '../src/claims.js'
 import { main } from '../src/index.js'
-import { assess, format, type Report } from '../src/lint.js'
+import { assess, format, lintVerb, type Report } from '../src/lint.js'
 import { resolveWorkspace } from '../src/workspace.js'
 
 const fixtures = join(import.meta.dirname, 'fixtures')
@@ -568,4 +568,63 @@ describe('missing-application-declaration rule', () => {
       expect(rule).toBeUndefined()
     })
   )
+})
+
+// ---------------------------------------------------------------------------
+// lintVerb: the verb layer
+// ---------------------------------------------------------------------------
+
+describe('lintVerb', () => {
+  let stdout: string
+  // stderr is captured by the spy but not asserted in this describe block
+  let _stderr: string
+
+  const runCmd = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+    stdout = ''
+    _stderr = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+      stdout += String(text)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+      _stderr += String(text)
+      return true
+    })
+    return main(args, cwd)
+  }
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('--json prints JSON that deep-equals the result of lintVerb.run', async () => {
+    const args = ['--root', join(fixtures, 'duplicates'), '--json']
+    const exitCode = await runCmd(['lint', ...args], workspace)
+    const verbResult = await lintVerb.run(args, workspace)
+    expect(JSON.parse(stdout)).toEqual(verbResult.result)
+    expect(exitCode).toBe(verbResult.exit)
+  })
+
+  it('the command exits with the exit of the verb', async () => {
+    // duplicates fixture has an error — both should exit 1
+    const args = ['--root', join(fixtures, 'duplicates')]
+    const exitCode = await runCmd(['lint', ...args], workspace)
+    const verbResult = await lintVerb.run(args, workspace)
+    expect(exitCode).toBe(verbResult.exit)
+    expect(exitCode).toBe(1)
+  })
+
+  it('a warning alone still exits 0', async () => {
+    const args = ['--root', join(fixtures, 'single')]
+    const exitCode = await runCmd(['lint', ...args], workspace)
+    const verbResult = await lintVerb.run(args, workspace)
+    expect(exitCode).toBe(0)
+    expect(verbResult.exit).toBe(0)
+  })
+
+  it('an error exits 1 and the reason is in the result', async () => {
+    const args = ['--root', join(fixtures, 'duplicates'), '--json']
+    await runCmd(['lint', ...args], workspace)
+    const verbResult = await lintVerb.run(args, workspace)
+    expect(verbResult.exit).toBe(1)
+    expect(verbResult.result.errors).toBeGreaterThan(0)
+  })
 })

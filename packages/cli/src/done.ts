@@ -1,8 +1,9 @@
 import type { Evidence } from '@krudo/core'
-import { type Command, err, out, parse, runEffect, UsageError } from './command.js'
+import { type Command, parse, runEffect, UsageError } from './command.js'
 import { index, type AuditableClaim, type LoadError } from './claims.js'
 import { type EvidenceFile, knownKey, readLatest } from './evidence.js'
 import { resolveWorkspace } from './workspace.js'
+import { emit, type Verb } from './verb.js'
 
 export type Status = 'passed' | 'failed' | 'vacuous'
 
@@ -116,21 +117,51 @@ export const format = (verdict: Verdict): string => {
   return lines.join('\n')
 }
 
+/** The flattened object that `krudo done --json` prints: each claim next to its registrations. */
+export const toObject = (verdict: Verdict) => ({
+  done: verdict.done,
+  evidenceAt: verdict.evidenceAt,
+  claims: verdict.claims.map(({ claim, registrations, notRun }) => ({ ...claim, registrations, notRun })),
+  stale: verdict.stale,
+  reasons: verdict.reasons
+})
+
 /** The verdict as JSON: each claim flattened next to its registrations. */
-export const toJson = (verdict: Verdict): string =>
-  JSON.stringify(
-    {
-      done: verdict.done,
-      evidenceAt: verdict.evidenceAt,
-      claims: verdict.claims.map(({ claim, registrations, notRun }) => ({ ...claim, registrations, notRun })),
-      stale: verdict.stale,
-      reasons: verdict.reasons
-    },
-    null,
-    2
-  )
+export const toJson = (verdict: Verdict): string => JSON.stringify(toObject(verdict), null, 2)
 
 const loadFailure = (error: LoadError): string => `could not load ${error.file}: ${error.message}`
+
+/**
+ * The verb for `krudo done`. The daemon and the MCP door call this directly;
+ * the CLI calls it and passes the result to `emit`.
+ */
+export const doneVerb: Verb<ReturnType<typeof toObject>> = {
+  name: 'done',
+  run: async (args, cwd) => {
+    const parsed = parse(args)
+    if (parsed.positionals.length > 1) throw new UsageError({ message: 'done takes at most one package' })
+    const workspace = await runEffect(
+      resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
+    )
+    const indexed = await runEffect(index(workspace))
+    // A claim in a file that did not load cannot be judged, so the workspace is not done.
+    const judged = judge(indexed.claims, readLatest(workspace.root))
+    const verdict: Verdict = {
+      ...judged,
+      done: judged.done && indexed.errors.length === 0,
+      reasons: [...indexed.errors.map(loadFailure), ...judged.reasons]
+    }
+    // Load failures always go to stderr, in both text and json mode.
+    // (In json mode this is a new addition; krudo claims already behaved this way.)
+    const diagnostics = indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`)
+    return {
+      exit: verdict.done ? 0 : 1,
+      result: toObject(verdict),
+      text: format(verdict),
+      diagnostics
+    }
+  }
+}
 
 /** `krudo done`: whether the claims hold, in business terms. */
 export const done: Command = {
@@ -154,6 +185,7 @@ Options:
 
 Scope: from inside a package, that package; anywhere else, every package.
 Exit codes: 0 when done, 1 when not, 2 for a usage error.
+With --json, unloadable files are also named on stderr.
 
 Example:
   $ krudo done
@@ -168,22 +200,7 @@ Example:
     shopping-cart.i-must-be-signed-in-to-add-a-product (examples/cart) still passes at browser when act does nothing`,
   main: async (args, cwd) => {
     const parsed = parse(args)
-    if (parsed.positionals.length > 1) throw new UsageError({ message: 'done takes at most one package' })
-    const workspace = await runEffect(
-      resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
-    )
-    const indexed = await runEffect(index(workspace))
-    // A claim in a file that did not load cannot be judged, so the workspace is not done.
-    const judged = judge(indexed.claims, readLatest(workspace.root))
-    const verdict: Verdict = {
-      ...judged,
-      done: judged.done && indexed.errors.length === 0,
-      reasons: [...indexed.errors.map(loadFailure), ...judged.reasons]
-    }
-    if (!parsed.json) {
-      for (const error of indexed.errors) err(`krudo: could not load ${error.file}: ${error.message}`)
-    }
-    out(parsed.json ? toJson(verdict) : format(verdict))
-    return verdict.done ? 0 : 1
+    const result = await doneVerb.run(args, cwd)
+    return emit(result, parsed.json)
   }
 }
