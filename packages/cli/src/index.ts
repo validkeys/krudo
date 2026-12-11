@@ -9,10 +9,24 @@ import { init } from './init.js'
 import { lint, lintVerb } from './lint.js'
 import { run } from './run.js'
 import { scaffold } from './scaffold.js'
-import { type Verb } from './verb.js'
+import { up } from './up.js'
+import { emit, type Verb } from './verb.js'
+import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
 /** Every command, in the order the main help lists them. */
-export const commands: ReadonlyArray<Command> = [claims, codes, scaffold, config, lint, run, done, init, guard, agree]
+export const commands: ReadonlyArray<Command> = [
+  claims,
+  codes,
+  scaffold,
+  config,
+  lint,
+  run,
+  done,
+  init,
+  guard,
+  up,
+  agree
+]
 
 /**
  * The verbs the daemon and the MCP door call directly. Each verb takes the
@@ -43,6 +57,127 @@ Options, for every command:
 
 Scope: from inside a package, that package; anywhere else, every package.
 Exit codes: 0 when all is well, 1 when something needs attention, 2 for a usage error.`
+
+// ---------------------------------------------------------------------------
+// Routing policy helpers
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns true when daemon routing is disabled in the current environment.
+ * Routing is off when any of these is set: KRUDO_DAEMON=off, CI, VITEST,
+ * or KRUDO_SESSION. This prevents CI from starting a daemon, prevents a
+ * session from routing back into the daemon, and keeps tests isolated.
+ */
+const daemonOff = (): boolean =>
+  process.env['KRUDO_DAEMON'] === 'off' ||
+  process.env['CI'] !== undefined ||
+  process.env['VITEST'] !== undefined ||
+  process.env['KRUDO_SESSION'] !== undefined
+
+/**
+ * Routes one verb call. Applies the verb's `daemon` policy, consulting the
+ * environment to decide whether to use the daemon, start one, or run in process.
+ *
+ * Returns the process exit code.
+ *
+ * Policy:
+ * - `off` environment (CI, VITEST, KRUDO_DAEMON=off, KRUDO_SESSION): always in-process.
+ * - `prefer`: try the daemon socket; fall back to in-process when it doesn't answer in 300 ms.
+ * - `start`: ensure the daemon is running (start it when missing), then use it;
+ *   on failure, log a diagnostic to stderr and run in-process.
+ * - absent/undefined: in-process only.
+ */
+export const route = async (name: string, args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+  const verb = verbs[name]
+  if (verb === undefined) {
+    // Unknown verb — let the dispatcher handle it.
+    return runInProcess(name, args, cwd)
+  }
+
+  const policy = verb.daemon ?? 'prefer'
+  const socket = defaultSocket()
+
+  if (daemonOff() || policy === undefined) {
+    return runInProcess(name, args, cwd)
+  }
+
+  if (policy === 'prefer') {
+    // Try the daemon; fall back to in-process when it doesn't answer.
+    try {
+      const response = await call(
+        { id: Date.now(), verb: name, args: [...args], cwd },
+        { socket, connectTimeoutMs: 300 }
+      )
+      return emitResponse(response)
+    } catch {
+      // Daemon not available — run in process.
+      return runInProcess(name, args, cwd)
+    }
+  }
+
+  if (policy === 'start') {
+    // Start the daemon if necessary.
+    const krudoBin = process.argv[1] ?? 'krudo'
+    const ready = await ensureDaemon({ socket, krudoBin })
+    if (!ready) {
+      err(`krudo: could not start daemon; running ${name} in process`)
+    }
+    if (ready) {
+      try {
+        const response = await call({ id: Date.now(), verb: name, args: [...args], cwd }, { socket })
+        return emitResponse(response)
+      } catch (error) {
+        err(`krudo: daemon call failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return runInProcess(name, args, cwd)
+  }
+
+  return runInProcess(name, args, cwd)
+}
+
+/** Runs a verb in this process and returns the exit code. */
+const runInProcess = async (name: string, args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+  const verb = verbs[name]
+  if (verb === undefined) return 2 // Should not happen; dispatcher catches unknown commands.
+  try {
+    const result = await verb.run(args, cwd)
+    // Parse --json from the args to decide how to emit.
+    const isJson = args.includes('--json')
+    return emit(result, isJson)
+  } catch (error) {
+    if (error instanceof UsageError) {
+      err(`krudo: ${error.message}`)
+      return 2
+    }
+    err(`krudo: ${error instanceof Error ? error.message : String(error)}`)
+    return 1
+  }
+}
+
+/** Emits a Response (from the daemon or a session) and returns its exit code. */
+const emitResponse = (response: {
+  exit: 0 | 1 | 2
+  result: unknown
+  text: string
+  diagnostics: ReadonlyArray<string>
+}): number => {
+  for (const line of response.diagnostics) err(line)
+  // We always have both json and text; check if the original args had --json.
+  // Since we're in emitResponse, the caller already chose whether to pass --json.
+  // We'll emit as JSON if result is non-trivial, text otherwise.
+  // The simplest: emit text (which is what the verb wrote); if empty, emit JSON.
+  if (response.text !== '') {
+    out(response.text)
+  } else {
+    out(JSON.stringify(response.result, null, 2))
+  }
+  return response.exit
+}
+
+// ---------------------------------------------------------------------------
+// main
+// ---------------------------------------------------------------------------
 
 /** The CLI's entry: routes to a command and resolves to the process exit code. */
 export const main = async (argv: ReadonlyArray<string>, cwd: string = process.cwd()): Promise<number> => {

@@ -43,6 +43,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `done`     | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open |
 | `init`     | Installs the skills, scaffolds project rules and writes agent hooks                              |
 | `guard`    | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                 |
+| `up`       | Runs the daemon in the foreground, or hosts a session for one project with `--session`           |
 | `agree`    | Writes the agreed state for the claims in scope; `--not-proven` for a known gap                  |
 
 ```text
@@ -206,6 +207,27 @@ krudo agree --not-proven CART-R.add-to-cart Web --reason "browser tests not writ
 The boundary is then not a reason `krudo done` is false, and `krudo claims` says so. `krudo guard` lists the agreement with its reason and owner.
 
 A not-proven record narrows the rule for one claim. A project-wide rule override goes in `krudo.config.ts`.
+
+## krudo up
+
+`krudo up` runs the daemon in the foreground. The daemon is a doorman: it keeps one session per project warm (claim files stay imported), routes requests to the right session, and closes idle ones.
+
+**Socket:** `~/.config/krudo/daemon.sock`, or the value of `KRUDO_SOCKET`. Only your user can open it (the socket is mode 0600 and its parent directory is 0700).
+
+**Self-start:** the first krudo command that uses the daemon (agent verbs) starts one automatically in the background when no socket is there. CI never starts one (`CI` is set). Set `KRUDO_DAEMON=off` to disable routing through the daemon entirely.
+
+**Idle exit:** the daemon exits thirty seconds after its last session closed. A project with no active requests idles out its session after fifteen minutes.
+
+**Per-project binary:** when a project has its own `@krudo/cli` in `node_modules`, that binary hosts the session. A project on another krudo version runs its own sessions.
+
+**Concurrency:** each session works two requests at a time. One busy project does not hold up another.
+
+**Environment variables:**
+
+- `KRUDO_SOCKET` — Override the socket path (default: `~/.config/krudo/daemon.sock`)
+- `KRUDO_DAEMON=off` — Disable daemon routing; nothing starts or contacts one
+
+**Exit codes:** 0 when the daemon exits cleanly (idle or signal), 1 when another daemon is already listening or the socket cannot be bound.
 
 ## The hooks
 

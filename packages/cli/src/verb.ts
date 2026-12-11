@@ -57,6 +57,14 @@ export interface Verb<R> {
    * the working directory; `context` is supplied by non-CLI callers.
    */
   readonly run: (args: ReadonlyArray<string>, cwd: string, context?: VerbContext) => Promise<VerbResult<R>>
+  /**
+   * How to route this verb through the daemon.
+   * - `'prefer'` (default): use the daemon when its socket is there; fall back
+   *   to in-process when it is not answering.
+   * - `'start'`: start the daemon when it is not running, then use it.
+   * - Absent or `undefined`: run in process only, never through the daemon.
+   */
+  readonly daemon?: 'prefer' | 'start' | undefined
 }
 
 /**

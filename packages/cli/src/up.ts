@@ -1,0 +1,127 @@
+import { parseArgs } from 'node:util'
+import { resolve, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Command } from './command.js'
+import { UsageError } from './command.js'
+import { runSession } from './session.js'
+import { serve, defaultSocket } from './daemon.js'
+
+/** The `krudo up` command — runs the daemon or hosts a session. */
+export const up: Command = {
+  name: 'up',
+  summary: 'Run the daemon in the foreground, or host a session for one project',
+
+  help: `krudo up: run the daemon in the foreground
+
+The daemon keeps one session per project warm so claim files stay imported,
+and it starts sessions on demand. It binds a socket in ~/.config/krudo/ that
+only your user can open (mode 0600). The first krudo command that needs it
+starts one automatically in the background. It exits when no session has been
+active for thirty seconds.
+
+CI never starts one (CI is set) and KRUDO_DAEMON=off disables routing through it.
+Set KRUDO_SOCKET to a path to override the default socket location.
+
+Usage:
+  krudo up [--root <dir>]
+
+Options:
+  --root <dir>   The workspace root. Default: found upward from the current directory
+  -h, --help     Show what this command does
+
+Internals:
+  --session <dir>   Host one session for the project at <dir> over stdio.
+                    This flag is not for typing; the daemon starts sessions this way.
+                    <dir> is a path relative to the current directory.
+
+Exit codes: 0 when the daemon or session exits cleanly, 1 when another daemon is
+already listening or the socket cannot be bound, 2 for a usage error.
+
+Example:
+  $ krudo up
+  [starts the daemon on ~/.config/krudo/daemon.sock, logs events to stderr]`,
+
+  main: async (args, cwd) => {
+    const { values } = (() => {
+      try {
+        return parseArgs({
+          args: [...args],
+          allowPositionals: false,
+          options: {
+            root: { type: 'string' },
+            json: { type: 'boolean' },
+            help: { type: 'boolean', short: 'h' },
+            session: { type: 'string' }
+          }
+        })
+      } catch (e) {
+        throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+      }
+    })()
+
+    const sessionDir = values.session as string | undefined
+
+    if (sessionDir !== undefined) {
+      // --session <dir>: host one session for that folder over stdio.
+      const root = resolve(cwd, sessionDir)
+      await runSession({
+        root,
+        input: process.stdin,
+        output: process.stdout,
+        log: (line) => process.stderr.write(line + '\n')
+      })
+      return 0
+    }
+
+    // No --session: run the daemon in the foreground.
+    // The binary to use for sessions is this process's own script.
+    const krudoBin = process.argv[1] ?? join(dirname(fileURLToPath(import.meta.url)), '../bin/krudo.mjs')
+    const socket = defaultSocket()
+    const log = (line: string): void => {
+      process.stderr.write(`[${new Date().toISOString()}] ${line}\n`)
+    }
+
+    // Register signal handlers before binding so we always clean up.
+    let daemonHandle: Awaited<ReturnType<typeof serve>> | undefined
+    let cleanedUp = false
+
+    const shutdown = (): void => {
+      if (cleanedUp) return
+      cleanedUp = true
+      if (daemonHandle !== undefined) {
+        const h = daemonHandle
+        daemonHandle = undefined
+        h.close().then(
+          () => process.exit(0),
+          () => process.exit(0)
+        )
+      } else {
+        process.exit(0)
+      }
+    }
+
+    process.on('SIGINT', shutdown)
+    process.on('SIGTERM', shutdown)
+
+    try {
+      daemonHandle = await serve({
+        socket,
+        krudoBin,
+        log
+      })
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      process.stderr.write(`krudo: ${msg}\n`)
+      return 1
+    }
+
+    // The daemon is running. Wait until it exits (via idle or a signal).
+    await daemonHandle.done
+
+    // Clean up signal handlers now that the daemon has closed.
+    process.off('SIGINT', shutdown)
+    process.off('SIGTERM', shutdown)
+
+    return 0
+  }
+}

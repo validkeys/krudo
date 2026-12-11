@@ -108,6 +108,7 @@ pnpm krudo run examples/cart     # run the example's tests
 pnpm krudo done examples/cart    # check which claims are satisfied
 pnpm krudo init                  # install skills, scaffold project rules, configure hooks
 pnpm krudo guard examples/cart   # check the agreed state and scan for cheating
+pnpm krudo up                    # run the daemon in the foreground
 pnpm krudo agree examples/cart   # write the agreed state for the claims
 ```
 
