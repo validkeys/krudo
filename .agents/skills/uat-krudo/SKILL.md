@@ -2,7 +2,7 @@
 name: uat-krudo
 description: 'Fully autonomous UAT and enhancement loop for krudo. Infers the workflow path from context, spawns a blind opencode --auto subagent in a Herdr pane, scores the run against a mechanical rubric, identifies the krudo artifacts responsible for each failure, proposes and applies fixes, then reruns — up to 3 iterations. No user interaction required. Use when asked to UAT krudo, test the install, validate the agentic workflow, or run the enhancement loop.'
 author: Kyle Davis
-version: 3.1.0
+version: 3.1.1
 ---
 
 # uat-krudo
@@ -74,10 +74,14 @@ Record `UAT_PATH` as either `new-project` or `existing-project`.
 
 ### New-project path
 
-Create a bare temporary directory with krudo installed in it, the way a developer who just ran `npm install` has it. Do **not** write an `opencode.json` and do **not** run `krudo init` — SUBAGENT must discover krudo and run init to get the MCP server registered. That is the install test.
+Put everything for the run in one work folder with a neutral name. `/tmp` may hold krudo leftovers from other sessions, and an agent that lists it should find nothing that tells it about krudo.
+
+Create a bare project inside it with krudo installed, the way a developer who just ran `npm install` has it. Do **not** write an `opencode.json` and do **not** run `krudo init` — SUBAGENT must discover krudo and run init to get the MCP server registered. That is the install test.
 
 ```bash
-PROJECT_DIR="/tmp/krudo-uat-$(date +%s)"
+WORK="/tmp/uat-$(date +%s)"
+mkdir -p "$WORK"
+PROJECT_DIR="$WORK/project"
 mkdir -p "$PROJECT_DIR"
 
 cat > "$PROJECT_DIR/package.json" << 'EOF'
@@ -96,7 +100,7 @@ BRIEF="Build a shopping cart. A shopper can add items, remove items, and proceed
 Install krudo into it. krudo is not on npm yet, so pack each package from this checkout and install the tarballs the way npm would:
 
 ```bash
-PACKS="/tmp/krudo-uat-packs-$(date +%s)"
+PACKS="$WORK/packs"
 mkdir -p "$PACKS"
 for package in core agents ai mcp cli; do
   pnpm --dir "$KRUDO_ROOT/packages/$package" pack --pack-destination "$PACKS" > /dev/null
@@ -125,6 +129,13 @@ git -C "$PROJECT_DIR" commit -q -m "init"
 ```
 
 ### Existing-project path
+
+The prompt file still needs a work folder:
+
+```bash
+WORK="/tmp/uat-$(date +%s)"
+mkdir -p "$WORK"
+```
 
 ```bash
 TARGET_DIR="$KRUDO_ROOT/examples/cart"
@@ -156,7 +167,7 @@ Explore what tools and structure are available. Understand what is required befo
 Write the prompt to a temp file for passing to `opencode run`:
 
 ```bash
-PROMPT_FILE="/tmp/krudo-uat-prompt-${RUN_N}.txt"
+PROMPT_FILE="$WORK/prompt-${RUN_N}.txt"
 cat > "$PROMPT_FILE" << 'ENDOFPROMPT'
 You are a developer starting work on a project.
 
@@ -204,6 +215,12 @@ herdr pane wait-output "$SUBAGENT_PANE" \
 ```
 
 600 seconds (10 minutes). If this times out, read whatever output exists and proceed to scoring — do not hang PRIMARY.
+
+That pattern can match a line in the agent's own output. So confirm before scoring: read the last lines of the pane, and when the last one is not the shell prompt, wait again.
+
+```bash
+herdr pane read "$SUBAGENT_PANE" --source recent-unwrapped --lines 3
+```
 
 ### 5d. Capture the full output
 
@@ -351,7 +368,7 @@ If any criterion never reached Pass after 3 runs, flag it explicitly: "Still fai
 - **Apply only the smallest fix** that could address the failure. Do not refactor; do not change behaviour.
 - **Typecheck after every fix.** Revert and note if it fails.
 - **The existing-project path runs in the real `examples/cart`.** After scoring, look at `git -C "$KRUDO_ROOT" status --short` and put back everything SUBAGENT changed there, so the repository is left as it was. Say what was put back.
-- **Clean up** (new-project path only): after the final report, delete `PROJECT_DIR` and `PACKS`:
+- **Clean up**: after the final report, delete the work folder. On the new-project path it holds the scratch project and the packs it points at:
   ```bash
-  rm -rf "$PROJECT_DIR" "$PACKS"
+  rm -rf "$WORK"
   ```
