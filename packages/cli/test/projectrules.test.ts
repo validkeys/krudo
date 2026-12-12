@@ -115,6 +115,12 @@ describe('pointerBlock', () => {
     expect(block).toContain('krudo done')
   })
 
+  it('says how to check work in progress', () => {
+    const block = pointerBlock([])
+    expect(block).toContain('krudo review')
+    expect(block).toContain('open brief')
+  })
+
   it('names no MCP tool, because each host names them differently', () => {
     const block = pointerBlock([])
     expect(block).not.toMatch(/krudo_[a-z]/)

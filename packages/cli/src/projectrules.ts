@@ -61,8 +61,8 @@ export const POINTER_END = '<!-- krudo:pointer:end -->'
 
 /**
  * Returns the managed block for the root AGENTS.md (and for CLAUDE.md, when
- * the project has one): a short note on what krudo is and where to start,
- * then one line per krudo/AGENTS.md path.
+ * the project has one): a short note on what krudo is, where to start, and how
+ * to check work in progress, then one line per krudo/AGENTS.md path.
  *
  * The note stays short on purpose. The rules live in the skills and in the
  * MCP server instructions, and MCP tools are named differently by each host,
@@ -80,7 +80,9 @@ export const pointerBlock = (paths: ReadonlyArray<string>): string => {
 
 krudo is how this project tests: the user agrees the requirements, krudo writes the claims, and \`krudo done\` says when they hold.
 
-Start every piece of work with \`krudo brief "<text>"\` and write no code until the user has agreed the requirements and the tests. The \`krudo-brief\` skill has the steps.${projectRules}
+Start every piece of work with \`krudo brief "<text>"\` and write no code until the user has agreed the requirements and the tests. The \`krudo-brief\` skill has the steps.
+
+To check work in progress, ask krudo: \`krudo review\` says whether it is on course, \`krudo done\` whether it is finished. \`krudo review\` and \`krudo gaps\` answer for an open brief.${projectRules}
 
 ${POINTER_END}`
 }

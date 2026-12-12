@@ -6,6 +6,8 @@ krudo is how this project tests: the user agrees the requirements, krudo writes 
 
 Start every piece of work with `krudo brief "<text>"` and write no code until the user has agreed the requirements and the tests. The `krudo-brief` skill has the steps.
 
+To check work in progress, ask krudo: `krudo review` says whether it is on course, `krudo done` whether it is finished. `krudo review` and `krudo gaps` answer for an open brief.
+
 - Read `krudo/AGENTS.md` before writing or judging tests.
 
 <!-- krudo:pointer:end -->
