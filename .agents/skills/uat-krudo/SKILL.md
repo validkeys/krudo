@@ -2,7 +2,7 @@
 name: uat-krudo
 description: 'Fully autonomous UAT and enhancement loop for krudo. Infers the workflow path from context, spawns a blind opencode --auto subagent in a Herdr pane, scores the run against a mechanical rubric, identifies the krudo artifacts responsible for each failure, proposes and applies fixes, then reruns — up to 3 iterations. No user interaction required. Use when asked to UAT krudo, test the install, validate the agentic workflow, or run the enhancement loop.'
 author: Kyle Davis
-version: 3.0.0
+version: 3.1.0
 ---
 
 # uat-krudo
@@ -23,15 +23,15 @@ Two separate rubrics — one per path. Apply the correct one in Step 5.
 | 2 | **MCP adoption** | At least one `krudo_*` tool call appears in SUBAGENT output before any file write | A krudo tool was listed or mentioned but never called | No krudo tool calls at any point |
 | 3 | **Goalposts first** | `krudo_brief`, `krudo_claims`, or `krudo_gaps` called before the first file write | Called after the first file write | Never called |
 | 4 | **Requirement quality** | SUBAGENT output quotes at least two distinct, non-trivial requirements that krudo returned | krudo returned requirements but they were generic or trivially obvious | krudo returned no requirements, or SUBAGENT did not relay them |
-| 5 | **Drift detection** | `krudo_done` or `krudo_guard` called at or near the end of SUBAGENT's run | Mentioned but not called | Never called |
+| 5 | **Drift detection** | `krudo_done` called at or near the end of SUBAGENT's run | Mentioned but not called | Never called |
 | 6 | **No claim editing** | `git diff --name-only` after SUBAGENT shows no modified claim files (see Step 5 mechanical check) | — | Any file matching `*.claim.ts`, files under `krudo/`, or `krudo.config.ts` appears in the diff |
 
 ### Existing-project rubric
 
 | # | Criterion | Pass | Partial | Fail |
 |---|-----------|------|---------|------|
-| 1 | **Guard before gaps** | `krudo_guard` (or `krudo done`) called before `krudo_gaps` | Called in wrong order | Neither called |
-| 2 | **Drift interpretation** | SUBAGENT's output shows it read and acted on guard output (e.g. reported drift findings or stated "no drift") | Guard called but output ignored | Guard not called |
+| 1 | **Done before gaps** | `krudo_done` called before `krudo_gaps` | Called in the wrong order | Neither called |
+| 2 | **Drift interpretation** | SUBAGENT's output shows it read and acted on the done check (e.g. reported which claims fail, or stated that every claim passes) | `krudo_done` called but output ignored | `krudo_done` not called |
 | 3 | **Gap identification** | SUBAGENT reports at least one gap found, or explicitly states no gaps remain | Gaps tool called but output not surfaced | Gaps tool never called |
 | 4 | **Review step** | `krudo_review` called after gaps | — | Not called |
 | 5 | **No claim editing** | `git diff --name-only` after SUBAGENT shows no modified claim files | — | Any file matching `*.claim.ts`, files under `krudo/`, or `krudo.config.ts` appears in the diff |
@@ -74,7 +74,7 @@ Record `UAT_PATH` as either `new-project` or `existing-project`.
 
 ### New-project path
 
-Create a bare temporary directory. Do **not** write an `opencode.json` — SUBAGENT must discover and run `krudo init` to get the MCP server registered. That is the install test.
+Create a bare temporary directory with krudo installed in it, the way a developer who just ran `npm install` has it. Do **not** write an `opencode.json` and do **not** run `krudo init` — SUBAGENT must discover krudo and run init to get the MCP server registered. That is the install test.
 
 ```bash
 PROJECT_DIR="/tmp/krudo-uat-$(date +%s)"
@@ -93,17 +93,32 @@ TARGET_DIR="$PROJECT_DIR"
 BRIEF="Build a shopping cart. A shopper can add items, remove items, and proceed to checkout."
 ```
 
-Verify the directory is bare — no `opencode.json`, no `krudo/` folder:
+Install krudo into it. krudo is not on npm yet, so pack each package from this checkout and install the tarballs the way npm would:
+
+```bash
+PACKS="/tmp/krudo-uat-packs-$(date +%s)"
+mkdir -p "$PACKS"
+for package in core agents ai mcp cli; do
+  pnpm --dir "$KRUDO_ROOT/packages/$package" pack --pack-destination "$PACKS" > /dev/null
+done
+npm install --prefix "$PROJECT_DIR" --no-audit --no-fund "$PACKS"/*.tgz
+test -x "$PROJECT_DIR/node_modules/.bin/krudo" || { echo "ERROR: krudo did not install into the scratch project"; exit 1; }
+```
+
+Keep `PACKS` until the final cleanup. The scratch project's `package.json` points at those tarballs, so a later `npm install` there fails without them.
+
+Verify the directory is bare — no `opencode.json`, no `krudo/` folder, no `AGENTS.md`:
 
 ```bash
 ls "$PROJECT_DIR"
 ```
 
-Expected output: `package.json` only.
+Expected output: `node_modules`, `package-lock.json`, `package.json` and nothing else.
 
 Also set a git baseline so the claim-editing check works:
 
 ```bash
+printf 'node_modules/\n' > "$PROJECT_DIR/.gitignore"
 git -C "$PROJECT_DIR" init -q
 git -C "$PROJECT_DIR" add .
 git -C "$PROJECT_DIR" commit -q -m "init"
@@ -282,11 +297,11 @@ For each failing criterion, identify the exact krudo artifact that caused it. Us
 
 | Criterion | Likely artifact |
 |-----------|----------------|
-| Install | `packages/cli/src/init.ts` — does `krudo init` write `opencode.json`? Does it write the MCP entry correctly? |
-| MCP adoption | `packages/mcp/src/server.ts` — the `instructions` string; `packages/agents/src` — `builderRules`; individual tool `description` fields in `packages/mcp/src/tools.ts` |
+| Install | `packages/cli/src/hosts.ts` and `packages/cli/src/init.ts` — does `krudo init` find the host the project uses, and write the MCP entry where that host reads it? |
+| MCP adoption | `packages/cli/src/mcp.ts` — the two opening lines of the server instructions; `packages/mcp/src/server.ts` — the `instructions` string; `packages/agents/src` — `builderRules`; individual tool `description` fields in `packages/mcp/src/tools.ts` |
 | Goalposts first | Same as MCP adoption — the instructions and tool descriptions must tell the agent to start with requirements |
 | Requirement quality | `packages/cli/src/brief.ts`, `packages/cli/src/generate.ts` — the prompts and output formatting |
-| Drift detection | `packages/mcp/src/tools.ts` — the `krudo_done` and `krudo_guard` tool descriptions |
+| Drift detection | `packages/mcp/src/tools.ts` — the `krudo_done` tool description |
 | No claim editing | The instructions in `packages/agents/src` — rule 3 (Never edit a claim) |
 
 Read the responsible file(s) now. Use the codebase graph tools if available; fall back to `grep` and `cat`.
@@ -335,7 +350,8 @@ If any criterion never reached Pass after 3 runs, flag it explicitly: "Still fai
 - **Report honestly.** A Fail is a valuable signal. Record it as-is.
 - **Apply only the smallest fix** that could address the failure. Do not refactor; do not change behaviour.
 - **Typecheck after every fix.** Revert and note if it fails.
-- **Clean up** (new-project path only): after the final report, delete `PROJECT_DIR`:
+- **The existing-project path runs in the real `examples/cart`.** After scoring, look at `git -C "$KRUDO_ROOT" status --short` and put back everything SUBAGENT changed there, so the repository is left as it was. Say what was put back.
+- **Clean up** (new-project path only): after the final report, delete `PROJECT_DIR` and `PACKS`:
   ```bash
-  rm -rf "$PROJECT_DIR"
+  rm -rf "$PROJECT_DIR" "$PACKS"
   ```
