@@ -31,7 +31,7 @@ export interface CallContext {
  * it only knows how to call one and format its answer.
  */
 export interface ServeOptions {
-  /** The instructions shown to the client after connect: the five rules for builders. */
+  /** The instructions shown to the client after connect: what the server is for, and how to start. */
   readonly instructions: string
   /** The nine tools, in the order of the spec. */
   readonly tools: ReadonlyArray<Tool>

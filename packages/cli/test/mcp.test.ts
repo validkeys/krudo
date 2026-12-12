@@ -180,6 +180,20 @@ describe('krudo mcp through the real binary', () => {
     }
   }, 30_000)
 
+  it('the instructions say what krudo is and where to start, before the rules', async () => {
+    const pkg = makePackage()
+    const { client, stop } = await startMcpServer(pkg)
+    try {
+      const instructions = client.getInstructions() ?? ''
+      expect(instructions).toContain('krudo is how this project tests')
+      const start = instructions.indexOf('krudo_brief')
+      expect(start).toBeGreaterThan(-1)
+      expect(start).toBeLessThan(instructions.indexOf('Goalposts first'))
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
   it('krudo_claims answers the claims of that package', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)

@@ -36,14 +36,18 @@ Usage:
 Options:
   -h, --help   Show this help
 
-The instructions the harness receives are the five rules for builders:
+The instructions the harness receives open with two lines on what krudo is
+and where to start, then the five rules for builders:
   1. Goalposts first
   2. Relay, never answer
   3. Never edit a claim
   4. Stay on course
   5. Done is evidence
 
-krudo init writes the MCP entry for Claude Code into .mcp.json.
+krudo init writes the MCP entry into the config of each agent host the
+project already uses: .mcp.json for Claude Code, opencode.json for opencode,
+.pi/mcp.json for Pi, .cursor/mcp.json for Cursor, .gemini/settings.json for
+Gemini CLI.
 
 Exit codes: the process stays running until stdin closes. Exit 0 on clean
   shutdown, 1 on an unexpected error.
@@ -61,8 +65,14 @@ Example:
       throw new UsageError({ message: 'krudo mcp takes no positional arguments' })
     }
 
-    // The five rules for builders, one line each.
-    const instructions = renderRules(builderRules)
+    // Two lines on what krudo is and where to start, then the five rules, one
+    // line each. The rules assume the builder already knows what krudo is,
+    // and a host lists tools by name alone.
+    const instructions = [
+      'krudo is how this project tests: the user agrees the requirements, krudo writes the claims, and krudo_done says when they hold.',
+      'Start every piece of work with krudo_brief before writing any code, and wait for the user to agree the requirements and the tests.',
+      renderRules(builderRules)
+    ].join('\n')
 
     // Await the server — it resolves when stdin closes.
     await serveMcp({

@@ -1,13 +1,17 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Command, UsageError, err, out, runEffect } from './command.js'
-import { claudeHooks, mergeMcpConfig, mergeSettings } from './hooks.js'
+import { claudeHooks, mergeSettings } from './hooks.js'
+import { detectHosts, hostByName, hostNames, type HostName } from './hosts.js'
 import { POINTER_BEGIN, POINTER_END, pointerBlock, projectRulesTemplate, upsertBlock } from './projectrules.js'
 import { skills } from './skills.js'
 import { relativeTo, resolveWorkspace } from './workspace.js'
 
-/** The action taken for one file written (or not written) by init. */
-type InitAction = 'created' | 'skipped' | 'updated'
+/**
+ * The action taken for one file written (or not written) by init.
+ * `manual` marks a host file krudo cannot write; it prints the entry instead.
+ */
+type InitAction = 'created' | 'skipped' | 'updated' | 'manual'
 
 interface InitEntry {
   readonly path: string
@@ -40,40 +44,56 @@ export const init: Command = {
   summary: 'Install the skills and scaffold project rules for each agent host',
   help: `krudo init: install the skills, scaffold project rules, and configure agent hooks
 
-Writes four kinds of file, each path relative to the workspace root:
+Writes five kinds of file, each path relative to the workspace root:
 
   Skills          .agents/skills/<name>/SKILL.md
                   Four skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build.
+                  Every agent host that looks in .agents/skills reads them.
                   Owned by krudo — updated when the text changes.
 
   Project rules   krudo/AGENTS.md in each package in scope that has a krudo
                   folder or a krudo.config.ts. Written once and never touched
                   again, so the project can fill in its own content.
 
-  Pointer         Root AGENTS.md, with a managed block that lists every
+  krudo note      AGENTS.md at the root, with a managed block that says what
+                  krudo is and where to start, then lists every
                   krudo/AGENTS.md and says to read it before writing tests.
+                  CLAUDE.md gets the same block when the project has one,
+                  because Claude Code reads AGENTS.md only when there is none.
                   Created when absent; the block is kept up to date on each run.
 
-  MCP entry       .mcp.json at the root. Adds a "krudo" server entry that runs
-                  "npx --no-install krudo mcp". Other servers already in the
-                  file are kept. Claude Code reads this file to start the MCP
-                  server over stdio.
+  MCP entry       One file per agent host the project already uses:
+                    Claude Code   .mcp.json
+                    opencode      opencode.json
+                    Pi            .pi/mcp.json
+                    Cursor        .cursor/mcp.json
+                    Gemini CLI    .gemini/settings.json
+                  Each gets a "krudo" server that runs "npx --no-install
+                  krudo mcp". Other servers in the file are kept.
+                  A host counts as present when the project has one of its
+                  files, or when krudo init runs inside it. When none is
+                  found, Claude Code is written. Codex keeps its servers in
+                  TOML, so krudo prints the entry for it and writes nothing.
 
   Hooks           .claude/settings.json (with --hooks). The Claude Code stop
                   hook runs krudo done and blocks Claude when it is not done.
 
 Running again is safe. Skills are updated only when the text changes. Project
-rules are never overwritten. The pointer block is replaced in place. The MCP
+rules are never overwritten. The krudo note is replaced in place. Each MCP
 entry is added or updated, other servers kept.
 
 Usage:
-  krudo init [--root <dir>] [--hooks] [--dry-run] [--json]
+  krudo init [--root <dir>] [--agent <host>[,<host>...]] [--hooks] [--dry-run] [--json]
 
 Options:
-  --root <dir>   The workspace root. Default: found upward from the current directory
+  --root <dir>    The workspace root. Default: found upward from the current directory
+  --agent <host>  Write the MCP entry for these hosts and no others:
+                  ${hostNames()}
+                  Repeat the flag or separate names with commas.
   --hooks        Also write the Claude Code stop hook into .claude/settings.json
   --dry-run      Report what would be written and write nothing
-  --json         Print JSON instead of text: { skills, projectRules, pointer, mcp, hooks }
+  --json         Print JSON instead of text:
+                  { skills, projectRules, pointer, claudeMd, mcp, agentHosts, hooks }
   -h, --help     Show this help
 
 Exit codes: 0 on success, 1 when a write failed or the hooks could not be merged, 2 for a usage error.
@@ -107,6 +127,7 @@ Each package path is relative to the current directory.`,
     let hooks = false
     let dryRun = false
     let json = false
+    const forced: HostName[] = []
 
     for (let i = 0; i < args.length; i++) {
       const arg = args[i]!
@@ -116,6 +137,17 @@ Each package path is relative to the current directory.`,
         dryRun = true
       } else if (arg === '--json') {
         json = true
+      } else if (arg === '--agent') {
+        const value = args[++i]
+        if (!value) throw new UsageError({ message: '--agent requires a value' })
+        // Several flags or one comma-separated list both name several hosts.
+        for (const name of value.split(',').map((part) => part.trim())) {
+          const host = hostByName(name)
+          if (host === undefined) {
+            throw new UsageError({ message: `unknown agent host "${name}"; known hosts: ${hostNames()}` })
+          }
+          forced.push(host.name)
+        }
       } else if (arg === '--root') {
         rootArg = args[++i]
         if (!rootArg) throw new UsageError({ message: '--root requires a value' })
@@ -185,25 +217,57 @@ Each package path is relative to the current directory.`,
       }
     }
 
-    // --- MCP entry ---
-    const mcpAbs = join(root, '.mcp.json')
-    const mcpRel = relativeTo(root, mcpAbs)
-    let mcpEntry: InitEntry
-    if (dryRun) {
-      mcpEntry = { path: mcpRel, action: existsSync(mcpAbs) ? 'updated' : 'created' }
-    } else {
-      const existingMcp = existsSync(mcpAbs) ? readFileSync(mcpAbs, 'utf8') : undefined
-      const result = mergeMcpConfig(existingMcp)
+    // --- CLAUDE.md ---
+    // Claude Code reads AGENTS.md only where there is no CLAUDE.md, so a
+    // project that has one needs the same block there. When one is a link to
+    // the other, the write above already reached it.
+    const claudeAbs = join(root, 'CLAUDE.md')
+    const claudeRel = relativeTo(root, claudeAbs)
+    let claudeEntry: InitEntry | undefined
+    const sameFile =
+      existsSync(pointerAbs) && existsSync(claudeAbs) && realpathSync(pointerAbs) === realpathSync(claudeAbs)
+    if (existsSync(claudeAbs) && !sameFile) {
+      const existing = readFileSync(claudeAbs, 'utf8')
+      const updated = upsertBlock(existing, block)
+      const action: InitAction = updated === existing ? 'skipped' : 'updated'
+      if (!dryRun && action !== 'skipped') writeFileSync(claudeAbs, updated, 'utf8')
+      claudeEntry = { path: claudeRel, action }
+    }
+
+    // --- MCP entry, one per agent host ---
+    // `--agent` names the hosts. Otherwise krudo writes for every host the
+    // project already uses, and for Claude Code when it cannot tell.
+    const detected = detectHosts(root)
+    const selected: ReadonlyArray<HostName> =
+      forced.length > 0 ? forced : detected.length > 0 ? detected : ['claude-code']
+    const mcpEntries: InitEntry[] = []
+    const failures: string[] = []
+    for (const name of selected) {
+      const host = hostByName(name)!
+      if (host.mcpFile === undefined) {
+        const manual = host.manual!
+        mcpEntries.push({ path: manual.path, action: 'manual' })
+        err(`krudo init: ${manual.note}`)
+        continue
+      }
+      const { path: abs, merge } = host.mcpFile(root)
+      const rel = relativeTo(root, abs)
+      const existing = existsSync(abs) ? readFileSync(abs, 'utf8') : undefined
+      const result = merge(existing)
       if ('reason' in result) {
-        err(`krudo init: ${result.reason}`)
-        return 1
+        failures.push(result.reason)
+        continue
       }
-      if (existingMcp !== undefined && result.text === existingMcp) {
-        mcpEntry = { path: mcpRel, action: 'skipped' }
-      } else {
-        writeFileSync(mcpAbs, result.text, 'utf8')
-        mcpEntry = { path: mcpRel, action: existingMcp === undefined ? 'created' : 'updated' }
+      const action: InitAction = existing === undefined ? 'created' : result.text === existing ? 'skipped' : 'updated'
+      if (!dryRun && action !== 'skipped') {
+        mkdirSync(abs.slice(0, abs.lastIndexOf('/')), { recursive: true })
+        writeFileSync(abs, result.text, 'utf8')
       }
+      mcpEntries.push({ path: rel, action })
+    }
+    if (failures.length > 0) {
+      for (const failure of failures) err(`krudo init: ${failure}`)
+      return 1
     }
 
     // --- Hooks ---
@@ -239,7 +303,11 @@ Each package path is relative to the current directory.`,
             skills: skillEntries,
             projectRules: projectRulesEntries,
             pointer: pointerEntry,
-            mcp: mcpEntry,
+            claudeMd: claudeEntry ?? null,
+            // The Claude Code entry on its own, for callers written before krudo
+            // wrote for more than one host.
+            mcp: mcpEntries.find((entry) => entry.path === '.mcp.json') ?? null,
+            agentHosts: mcpEntries,
             hooks: hooksEntry ?? null
           },
           null,
@@ -247,7 +315,9 @@ Each package path is relative to the current directory.`,
         )
       )
     } else {
-      const all: InitEntry[] = [...skillEntries, ...projectRulesEntries, pointerEntry, mcpEntry]
+      const all: InitEntry[] = [...skillEntries, ...projectRulesEntries, pointerEntry]
+      if (claudeEntry) all.push(claudeEntry)
+      all.push(...mcpEntries)
       if (hooksEntry) all.push(hooksEntry)
       for (const entry of all) {
         out(`${entry.action.padEnd(8)} ${entry.path}`)

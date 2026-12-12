@@ -1,8 +1,18 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { init } from '../src/init.js'
+import { POINTER_BEGIN } from '../src/projectrules.js'
 
 let stdout: string
 let stderr: string
@@ -45,11 +55,28 @@ const makeWorkspace = (): string => {
   return root
 }
 
-const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+/** The variables that tell init which agent host it runs inside. */
+const HOST_ENV = ['CLAUDECODE', 'OPENCODE', 'PI_CODING_AGENT'] as const
+
+/**
+ * Runs init with no agent host in the environment, so a test never depends on
+ * the harness the test suite itself runs in. `env` names the hosts to pretend.
+ */
+const run = async (args: ReadonlyArray<string>, cwd: string, env: Record<string, string> = {}): Promise<number> => {
   stdout = ''
   stderr = ''
   capture()
-  return init.main(args, cwd)
+  const saved = HOST_ENV.map((key) => [key, process.env[key]] as const)
+  for (const key of HOST_ENV) delete process.env[key]
+  Object.assign(process.env, env)
+  try {
+    return await init.main(args, cwd)
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
 }
 
 describe('krudo init (first run)', () => {
@@ -67,6 +94,16 @@ describe('krudo init (first run)', () => {
     expect(existsSync(join(root, 'AGENTS.md'))).toBe(true)
     const rootAgents = readFileSync(join(root, 'AGENTS.md'), 'utf8')
     expect(rootAgents).toContain('krudo/AGENTS.md')
+    // The note says what krudo is and where to start
+    expect(rootAgents).toContain('krudo brief')
+  })
+
+  it('a project with no agent host gets the Claude Code entry', async () => {
+    const root = makeWorkspace()
+    const exit = await run(['--root', root], root)
+    expect(exit).toBe(0)
+    expect(existsSync(join(root, '.mcp.json'))).toBe(true)
+    expect(existsSync(join(root, 'opencode.json'))).toBe(false)
   })
 })
 
@@ -106,11 +143,20 @@ describe('krudo init --json', () => {
       skills: Array<{ path: string; action: string }>
       projectRules: Array<{ path: string; action: string }>
       pointer: { path: string; action: string }
+      claudeMd: null
+      mcp: { path: string; action: string }
+      agentHosts: Array<{ path: string; action: string }>
       hooks: undefined
     }
     expect(result).toHaveProperty('skills')
     expect(result).toHaveProperty('projectRules')
     expect(result).toHaveProperty('pointer')
+    expect(result).toHaveProperty('agentHosts')
+    // A project with no CLAUDE.md gets no entry for it
+    expect(result.claudeMd).toBeNull()
+    expect(result.agentHosts).toEqual([{ path: '.mcp.json', action: 'created' }])
+    // The older key still names the Claude Code entry
+    expect(result.mcp).toEqual({ path: '.mcp.json', action: 'created' })
     // No --hooks flag, so hooks is not in the output (or is null/undefined)
     expect(result.hooks == null).toBe(true)
     expect(result.skills.every((s: { path: string }) => typeof s.path === 'string')).toBe(true)
@@ -207,5 +253,134 @@ describe('krudo init -- MCP entry (m10-010)', () => {
     expect(existsSync(join(root, '.mcp.json'))).toBe(false)
     // Stdout should mention .mcp.json
     expect(stdout).toContain('.mcp.json')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// krudo init in a project that already has an agent host
+// ---------------------------------------------------------------------------
+
+describe('krudo init -- agent hosts', () => {
+  it('a project with opencode.json gets the krudo server there and nowhere else', async () => {
+    const root = makeWorkspace()
+    const existing = {
+      mcp: { servers: { context7: { type: 'remote', url: 'https://mcp.context7.com/mcp' } } }
+    }
+    writeFileSync(join(root, 'opencode.json'), JSON.stringify(existing, null, 2))
+    const exit = await run(['--root', root], root)
+    expect(exit).toBe(0)
+    const config = JSON.parse(readFileSync(join(root, 'opencode.json'), 'utf8')) as {
+      mcp: { servers: Record<string, unknown> }
+    }
+    expect(config.mcp.servers).toHaveProperty('context7')
+    expect(config.mcp.servers.krudo).toEqual({ type: 'local', command: ['npx', '--no-install', 'krudo', 'mcp'] })
+    expect(existsSync(join(root, '.mcp.json'))).toBe(false)
+    expect(stdout).toContain('updated  opencode.json')
+  })
+
+  it('a project with several hosts gets an entry in each', async () => {
+    const root = makeWorkspace()
+    mkdirSync(join(root, '.pi'))
+    mkdirSync(join(root, '.cursor'))
+    writeFileSync(join(root, 'CLAUDE.md'), '# Rules\n\nKeep it small.\n')
+    const exit = await run(['--root', root], root)
+    expect(exit).toBe(0)
+    const serversOf = (file: string): Record<string, unknown> =>
+      (JSON.parse(readFileSync(join(root, file), 'utf8')) as { mcpServers: Record<string, unknown> }).mcpServers
+    expect(serversOf('.mcp.json')).toHaveProperty('krudo')
+    expect(serversOf('.pi/mcp.json')).toHaveProperty('krudo')
+    expect(serversOf('.cursor/mcp.json')).toHaveProperty('krudo')
+    expect(existsSync(join(root, 'opencode.json'))).toBe(false)
+  })
+
+  it('a second run leaves every host file identical', async () => {
+    const root = makeWorkspace()
+    mkdirSync(join(root, '.pi'))
+    mkdirSync(join(root, '.opencode'))
+    writeFileSync(join(root, '.opencode', 'opencode.json'), '{ "model": "some/model" }\n')
+    await run(['--root', root], root)
+    const files = ['.opencode/opencode.json', '.pi/mcp.json']
+    const before = files.map((file) => readFileSync(join(root, file), 'utf8'))
+    stdout = ''
+    const exit = await run(['--root', root], root)
+    expect(exit).toBe(0)
+    expect(files.map((file) => readFileSync(join(root, file), 'utf8'))).toEqual(before)
+    expect(stdout).not.toContain('created')
+  })
+
+  it('a project with a CLAUDE.md gets the krudo note there, around its own text', async () => {
+    const root = makeWorkspace()
+    writeFileSync(join(root, 'CLAUDE.md'), '# Rules\n\nKeep it small.\n')
+    const exit = await run(['--root', root], root)
+    expect(exit).toBe(0)
+    const claude = readFileSync(join(root, 'CLAUDE.md'), 'utf8')
+    expect(claude.startsWith('# Rules\n\nKeep it small.\n')).toBe(true)
+    expect(claude).toContain(POINTER_BEGIN)
+    expect(claude).toContain('krudo brief')
+    expect(stdout).toContain('updated  CLAUDE.md')
+  })
+
+  it('a CLAUDE.md that links to AGENTS.md is not written twice', async () => {
+    const root = makeWorkspace()
+    await run(['--root', root], root)
+    symlinkSync(join(root, 'AGENTS.md'), join(root, 'CLAUDE.md'))
+    const exit = await run(['--root', root], root)
+    expect(exit).toBe(0)
+    expect(stdout).not.toContain('CLAUDE.md')
+  })
+
+  it('run inside a host, the entry goes to that host', async () => {
+    const root = makeWorkspace()
+    const exit = await run(['--root', root], root, { OPENCODE: '1' })
+    expect(exit).toBe(0)
+    expect(existsSync(join(root, 'opencode.json'))).toBe(true)
+    expect(existsSync(join(root, '.mcp.json'))).toBe(false)
+  })
+
+  it('--agent names the hosts and no others are written', async () => {
+    const root = makeWorkspace()
+    // .cursor is on disk, but the flag decides
+    mkdirSync(join(root, '.cursor'))
+    const exit = await run(['--root', root, '--agent', 'opencode,pi'], root)
+    expect(exit).toBe(0)
+    expect(existsSync(join(root, 'opencode.json'))).toBe(true)
+    expect(existsSync(join(root, '.pi', 'mcp.json'))).toBe(true)
+    expect(existsSync(join(root, '.cursor', 'mcp.json'))).toBe(false)
+    expect(existsSync(join(root, '.mcp.json'))).toBe(false)
+  })
+
+  it('--agent with an unknown host is a usage error and writes nothing', async () => {
+    const root = makeWorkspace()
+    await expect(run(['--root', root, '--agent', 'windsurf'], root)).rejects.toThrow('unknown agent host "windsurf"')
+    expect(existsSync(join(root, 'AGENTS.md'))).toBe(false)
+  })
+
+  it('a host that keeps its servers in TOML is reported and not written', async () => {
+    const root = makeWorkspace()
+    mkdirSync(join(root, '.codex'))
+    const exit = await run(['--root', root, '--json'], root)
+    expect(exit).toBe(0)
+    const result = JSON.parse(stdout) as { agentHosts: Array<{ path: string; action: string }> }
+    expect(result.agentHosts).toEqual([{ path: '~/.codex/config.toml', action: 'manual' }])
+    expect(stderr).toContain('[mcp_servers.krudo]')
+  })
+
+  it('a host file that is not JSON gives exit 1 and leaves the other hosts written', async () => {
+    const root = makeWorkspace()
+    mkdirSync(join(root, '.pi'))
+    writeFileSync(join(root, '.pi', 'mcp.json'), 'not json at all')
+    const exit = await run(['--root', root, '--agent', 'pi,opencode'], root)
+    expect(exit).toBe(1)
+    expect(stderr).toContain('existing .pi/mcp.json is not valid JSON')
+    expect(existsSync(join(root, 'opencode.json'))).toBe(true)
+  })
+
+  it('--dry-run lists the host file and writes nothing', async () => {
+    const root = makeWorkspace()
+    mkdirSync(join(root, '.pi'))
+    const exit = await run(['--root', root, '--dry-run'], root)
+    expect(exit).toBe(0)
+    expect(existsSync(join(root, '.pi', 'mcp.json'))).toBe(false)
+    expect(stdout).toContain('.pi/mcp.json')
   })
 })

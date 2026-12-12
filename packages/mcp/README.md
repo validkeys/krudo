@@ -32,8 +32,16 @@ The four that only read (`krudo_claims`, `krudo_review`, `krudo_gaps`,
 
 ## The instructions
 
-The instructions the client receives after connecting are the five rules for
-builders, from the same source as the skills:
+The instructions the client receives after connecting open with two lines on
+what krudo is and where to start, so that an agent who has never seen krudo
+knows to begin with a brief:
+
+```text
+krudo is how this project tests: the user agrees the requirements, krudo writes the claims, and krudo_done says when they hold.
+Start every piece of work with krudo_brief before writing any code, and wait for the user to agree the requirements and the tests.
+```
+
+Then come the five rules for builders, from the same source as the skills:
 
 1. **Goalposts first** — Send the brief to krudo before implementing. The user
    agrees the requirements and the tests. They are the goalposts.
@@ -72,7 +80,8 @@ The server speaks JSON-RPC over stdin/stdout. No TCP port is opened or bound.
 ## Usage
 
 `krudo mcp` is started by the harness, not by you. `krudo init` writes the
-MCP entry for Claude Code into `.mcp.json`:
+MCP entry into the config of each agent host the project already uses. For
+Claude Code that is `.mcp.json`:
 
 ```json
 {
@@ -85,4 +94,8 @@ MCP entry for Claude Code into `.mcp.json`:
 }
 ```
 
-Run `krudo init` from the workspace root to write or update this entry.
+The same server goes into `opencode.json` for opencode, `.pi/mcp.json` for Pi,
+`.cursor/mcp.json` for Cursor and `.gemini/settings.json` for Gemini CLI. Codex
+keeps its servers in TOML, so `krudo init` prints the entry for it instead.
+
+Run `krudo init` from the workspace root to write or update these entries.

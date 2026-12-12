@@ -425,10 +425,12 @@ Unset: no paid agent runs anywhere. A trigger's advice never changes an exit cod
 `krudo mcp` starts the MCP server over stdio for a harness (such as Claude Code)
 to call the same nine verbs the CLI runs.
 
-- **How a harness starts it**: `krudo init` writes a `krudo` entry into `.mcp.json`
-  at the workspace root. Claude Code reads that file and starts the server when it
-  opens the project. `npx --no-install krudo mcp` finds the project's own krudo
-  without a global install.
+- **How a harness starts it**: `krudo init` writes a `krudo` entry into the
+  config of each agent host the project already uses: `.mcp.json` for Claude
+  Code, `opencode.json` for opencode, `.pi/mcp.json` for Pi, `.cursor/mcp.json`
+  for Cursor and `.gemini/settings.json` for Gemini CLI. Each host reads its own
+  file and starts the server when it opens the project. `npx --no-install krudo
+mcp` finds the project's own krudo without a global install.
 - **What krudo init wrote**: the entry runs `npx --no-install krudo mcp` and passes
   the project path as the working directory.
 - **Only the user agrees**: `krudo_agree` puts the question to the client through
@@ -439,7 +441,9 @@ to call the same nine verbs the CLI runs.
   A second call brings the result once the Author has finished.
 - **Nothing listens on a port**: the server speaks JSON-RPC over stdin/stdout only.
 
-The server's instructions are the five rules for builders (Goalposts first; Relay,
+The server's instructions open with two lines on what krudo is and where to
+start (begin with a brief, and wait for the user to agree), then the five rules
+for builders (Goalposts first; Relay,
 never answer; Never edit a claim; Stay on course; Done is evidence) from the same
 source as the skills.
 

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { builderRules, renderRules } from '@krudo/agents'
 import {
   PROJECT_RULES_SECTIONS,
   projectRulesTemplate,
@@ -95,5 +96,32 @@ describe('pointerBlock', () => {
     const block = pointerBlock(['some/path.md'])
     expect(block).toContain(POINTER_BEGIN)
     expect(block).toContain(POINTER_END)
+  })
+
+  it('says what krudo is and where to start', () => {
+    const block = pointerBlock([])
+    expect(block).toContain('krudo brief')
+    expect(block).toContain('krudo-brief')
+    expect(block).toContain('krudo done')
+  })
+
+  it('names no MCP tool, because each host names them differently', () => {
+    const block = pointerBlock([])
+    expect(block).not.toMatch(/krudo_[a-z]/)
+  })
+
+  it('does not copy the builder rules, which live in the skills and the server instructions', () => {
+    const block = pointerBlock([])
+    expect(block).not.toContain(renderRules(builderRules))
+  })
+
+  it('omits the path section when no paths are given', () => {
+    const block = pointerBlock([])
+    expect(block).not.toContain('before writing or judging tests')
+  })
+
+  it('includes the path section when paths are given', () => {
+    const block = pointerBlock(['packages/a/krudo/AGENTS.md'])
+    expect(block).toContain('before writing or judging tests')
   })
 })

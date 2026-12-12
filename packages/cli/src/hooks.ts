@@ -77,8 +77,11 @@ export const claudeHooks = (): Record<string, ReadonlyArray<HookGroup>> => ({
 })
 
 // ---------------------------------------------------------------------------
-// MCP entry for Claude Code
+// MCP entries for agent hosts
 // ---------------------------------------------------------------------------
+
+/** How a host starts the krudo MCP server: the project's own bin, over stdio. */
+const KRUDO_MCP_COMMAND = ['npx', '--no-install', 'krudo', 'mcp'] as const
 
 /**
  * Returns the MCP server entry that krudo writes into `.mcp.json`.
@@ -90,23 +93,31 @@ export const claudeHooks = (): Record<string, ReadonlyArray<HookGroup>> => ({
 export const claudeMcp = (): { mcpServers: Record<string, { command: string; args: string[] }> } => ({
   mcpServers: {
     krudo: {
-      command: 'npx',
-      args: ['--no-install', 'krudo', 'mcp']
+      command: KRUDO_MCP_COMMAND[0],
+      args: KRUDO_MCP_COMMAND.slice(1)
     }
   }
 })
 
 /**
- * Merges the krudo MCP server entry into an existing `.mcp.json` text.
+ * Merges the krudo MCP server entry into the text of a file that keeps its
+ * servers under `mcpServers`: the `.mcp.json` of Claude Code, the `.pi/mcp.json`
+ * of Pi, the `.cursor/mcp.json` of Cursor and the `.gemini/settings.json` of
+ * Gemini CLI.
  * Pure: returns the new JSON text, or a reason when it cannot proceed.
  *
  * - `undefined` → new file with only the krudo server.
- * - Valid JSON → krudo entry is added or updated; other servers are kept.
+ * - Valid JSON → krudo entry is added or updated; other servers and keys are kept.
  * - Invalid JSON → returns `{ reason }` and writes nothing.
+ *
+ * `fileName` names the file in the reason.
  *
  * Merging twice gives the same text (idempotent).
  */
-export const mergeMcpConfig = (existing: string | undefined): { text: string } | { reason: string } => {
+export const mergeMcpConfig = (
+  existing: string | undefined,
+  fileName = '.mcp.json'
+): { text: string } | { reason: string } => {
   const { mcpServers: krudoServers } = claudeMcp()
 
   if (existing === undefined) {
@@ -117,7 +128,7 @@ export const mergeMcpConfig = (existing: string | undefined): { text: string } |
   try {
     config = JSON.parse(existing) as Record<string, unknown>
   } catch {
-    return { reason: 'existing .mcp.json is not valid JSON' }
+    return { reason: `existing ${fileName} is not valid JSON` }
   }
 
   const existingServers =
@@ -128,6 +139,58 @@ export const mergeMcpConfig = (existing: string | undefined): { text: string } |
   const merged: Record<string, unknown> = {
     ...config,
     mcpServers: { ...existingServers, ...krudoServers }
+  }
+
+  return { text: JSON.stringify(merged, null, 2) + '\n' }
+}
+
+/**
+ * Returns the MCP server entry that krudo writes into `opencode.json`.
+ *
+ * opencode keeps local servers under `mcp.servers` and takes the command as
+ * one array. It does not read `.mcp.json`.
+ */
+export const opencodeMcp = (): {
+  mcp: { servers: Record<string, { type: 'local'; command: ReadonlyArray<string> }> }
+} => ({
+  mcp: {
+    servers: { krudo: { type: 'local', command: KRUDO_MCP_COMMAND } }
+  }
+})
+
+/**
+ * Merges the krudo MCP server entry into an existing `opencode.json` text.
+ * Pure: returns the new JSON text, or a reason when it cannot proceed.
+ *
+ * - `undefined` → new file with only the krudo server.
+ * - Valid JSON → krudo entry is added or updated under `mcp.servers`; every
+ *   other setting and server is kept.
+ * - Invalid JSON → returns `{ reason }` and writes nothing.
+ *
+ * Merging twice gives the same text (idempotent).
+ */
+export const mergeOpenCodeConfig = (existing: string | undefined): { text: string } | { reason: string } => {
+  const { mcp: krudoMcp } = opencodeMcp()
+
+  if (existing === undefined) {
+    return { text: JSON.stringify({ mcp: krudoMcp }, null, 2) + '\n' }
+  }
+
+  let config: Record<string, unknown>
+  try {
+    config = JSON.parse(existing) as Record<string, unknown>
+  } catch {
+    return { reason: 'existing opencode.json is not valid JSON' }
+  }
+
+  const mcp =
+    typeof config['mcp'] === 'object' && config['mcp'] !== null ? (config['mcp'] as Record<string, unknown>) : {}
+  const servers =
+    typeof mcp['servers'] === 'object' && mcp['servers'] !== null ? (mcp['servers'] as Record<string, unknown>) : {}
+
+  const merged: Record<string, unknown> = {
+    ...config,
+    mcp: { ...mcp, servers: { ...servers, ...krudoMcp.servers } }
   }
 
   return { text: JSON.stringify(merged, null, 2) + '\n' }

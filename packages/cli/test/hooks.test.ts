@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { claudeHooks, mergeSettings, mergeMcpConfig } from '../src/hooks.js'
+import { claudeHooks, mergeMcpConfig, mergeOpenCodeConfig, mergeSettings } from '../src/hooks.js'
 
 describe('claudeHooks', () => {
   it('has Stop with a command that names krudo done', () => {
@@ -167,6 +167,54 @@ describe('mergeMcpConfig (m10-010)', () => {
 
   it('a file that is not JSON gives a reason', () => {
     const result = mergeMcpConfig('not json at all')
+    expect(result).toHaveProperty('reason')
+  })
+
+  it('names the file in the reason, for the hosts that share the mcpServers shape', () => {
+    const result = mergeMcpConfig('not json at all', '.pi/mcp.json')
+    expect(result).toEqual({ reason: 'existing .pi/mcp.json is not valid JSON' })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// MCP entry for opencode
+// ---------------------------------------------------------------------------
+
+describe('mergeOpenCodeConfig', () => {
+  it('on no file gives a config with only the krudo server', () => {
+    const result = mergeOpenCodeConfig(undefined)
+    expect(result).not.toHaveProperty('reason')
+    const parsed = JSON.parse((result as { text: string }).text) as { mcp: { servers: Record<string, unknown> } }
+    expect(parsed.mcp.servers).toEqual({
+      krudo: { type: 'local', command: ['npx', '--no-install', 'krudo', 'mcp'] }
+    })
+  })
+
+  it('keeps the other settings and servers', () => {
+    const existing = JSON.stringify({
+      model: 'some/model',
+      mcp: { timeout: { startup: 1000 }, servers: { context7: { type: 'remote', url: 'https://example.com/mcp' } } }
+    })
+    const result = mergeOpenCodeConfig(existing)
+    expect(result).not.toHaveProperty('reason')
+    const parsed = JSON.parse((result as { text: string }).text) as {
+      model: string
+      mcp: { timeout: unknown; servers: Record<string, unknown> }
+    }
+    expect(parsed.model).toBe('some/model')
+    expect(parsed.mcp.timeout).toEqual({ startup: 1000 })
+    expect(parsed.mcp.servers).toHaveProperty('context7')
+    expect(parsed.mcp.servers).toHaveProperty('krudo')
+  })
+
+  it('merging twice gives the same text', () => {
+    const text1 = (mergeOpenCodeConfig(undefined) as { text: string }).text
+    const text2 = (mergeOpenCodeConfig(text1) as { text: string }).text
+    expect(text2).toBe(text1)
+  })
+
+  it('a file that is not JSON gives a reason', () => {
+    const result = mergeOpenCodeConfig('not json at all')
     expect(result).toHaveProperty('reason')
   })
 })

@@ -60,17 +60,27 @@ export const POINTER_BEGIN = '<!-- krudo:pointer:begin -->'
 export const POINTER_END = '<!-- krudo:pointer:end -->'
 
 /**
- * Returns the managed pointer block for the given krudo/AGENTS.md paths.
+ * Returns the managed block for the root AGENTS.md (and for CLAUDE.md, when
+ * the project has one): a short note on what krudo is and where to start,
+ * then one line per krudo/AGENTS.md path.
+ *
+ * The note stays short on purpose. The rules live in the skills and in the
+ * MCP server instructions, and MCP tools are named differently by each host,
+ * so neither is repeated here.
+ *
  * The block is wrapped in HTML comment markers so it is invisible in Markdown
  * renderers while still being machine-replaceable on the next run.
  */
 export const pointerBlock = (paths: ReadonlyArray<string>): string => {
   const pathLines = paths.map((p) => `- Read \`${p}\` before writing or judging tests.`).join('\n')
+  const projectRules = paths.length > 0 ? `\n\n${pathLines}` : ''
   return `${POINTER_BEGIN}
 
 ## krudo
 
-${pathLines}
+krudo is how this project tests: the user agrees the requirements, krudo writes the claims, and \`krudo done\` says when they hold.
+
+Start every piece of work with \`krudo brief "<text>"\` and write no code until the user has agreed the requirements and the tests. The \`krudo-brief\` skill has the steps.${projectRules}
 
 ${POINTER_END}`
 }
