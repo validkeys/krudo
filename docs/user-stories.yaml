@@ -41,12 +41,10 @@ invariants:
     text: packages/mcp and packages/agents depend on no other krudo package
 
 groups:
-
   - id: G1
     name: Verb layer
     milestone: M1
     stories:
-
       - id: QA-1.1
         title: JSON output shape and idempotency for claims and lint
         description: >
@@ -83,12 +81,10 @@ groups:
           - Exit 1 when any claim fails or any foul is open
           - Exit code agrees between --json and text mode
 
-
   - id: G2
     name: The rules and krudo init
     milestone: M2
     stories:
-
       - id: QA-2.1
         title: krudo init creates all four skills and project rules
         description: >
@@ -103,8 +99,7 @@ groups:
           - .agents/skills/krudo-brief/SKILL.md created
           - .agents/skills/krudo-goalposts/SKILL.md created
           - .agents/skills/krudo-build/SKILL.md created
-          - krudo/AGENTS.md exists with headings in order: Boundaries, Real and stubbed,
-            Driving the app, Environment, House rules, Approval
+          - 'krudo/AGENTS.md exists with headings in order: Boundaries, Real and stubbed, Driving the app, Environment, House rules, Approval'
           - Root AGENTS.md contains pointer block bounded by krudo:pointer:begin / end markers
           - Second run is idempotent (no file changes, exit 0)
           - Bare repo with no qualifying package: no project-rules file written, no error
@@ -168,12 +163,10 @@ groups:
           - Content after the pointer block is unchanged
           - Pointer block content is updated to include new packages
 
-
   - id: G3
     name: Agreed state and krudo guard
     milestone: M3
     stories:
-
       - id: QA-3.1
         title: krudo agree writes lock.json with claim fingerprints
         description: >
@@ -231,7 +224,7 @@ groups:
           - retry has no suppression mechanism
           - stale-evidence fires on source file changed after evidence recorded
           - answered-by-builder fires on builder-sourced answers
-          - agreed-by-builder fires when lock AgreeRecord has through: agent, elicited: false
+          - 'agreed-by-builder fires when lock AgreeRecord has through: agent, elicited: false'
 
       - id: QA-3.4
         title: krudo guard --hook save blocks saves on fouls
@@ -287,12 +280,10 @@ groups:
           - lock.json AgreeRecord has through: terminal
           - krudo guard exits 0 for terminal-originated agreements
 
-
   - id: G4
     name: krudo up and the daemon
     milestone: M4
     stories:
-
       - id: QA-4.1
         title: Commands route to daemon when running, run in-process otherwise
         description: >
@@ -368,12 +359,10 @@ groups:
         assertions:
           - up appears after guard in --help
 
-
   - id: G5
     name: Memory tool
     milestone: M5
     stories:
-
       - id: QA-5.1
         title: Memory is scoped per repository
         description: >
@@ -422,12 +411,10 @@ groups:
           - Equal use count: most recently recalled ranks first
           - Equal use count and equal last-used: most recently written ranks first
 
-
   - id: G6
     name: Model calls and the role runner
     milestone: M6
     stories:
-
       - id: QA-6.1
         title: KRUDO_MODEL_REPLAY provides answers without a live provider
         description: >
@@ -483,12 +470,10 @@ groups:
           - ruleOverrides: reason appears in report card
           - ruleOverrides field name is `rule`, not `id`
 
-
   - id: G7
     name: krudo brief and the Analyst
     milestone: M7
     stories:
-
       - id: QA-7.1
         title: krudo brief opens a brief without writing claims
         description: >
@@ -549,7 +534,7 @@ groups:
           `krudo done` exits 1 until the user re-runs `krudo agree` from the terminal.
         assertions:
           - krudo-brief skill text forbids the builder from running krudo agree
-          - MCP agree without elicitation: lock AgreeRecord has through: agent, elicited: false
+          - 'MCP agree without elicitation: lock AgreeRecord has through: agent, elicited: false'
           - krudo guard raises agreed-by-builder for such an AgreeRecord
           - krudo done exits 1 while agreed-by-builder foul is open
           - User running krudo agree from terminal writes through: terminal and clears the foul
@@ -562,12 +547,10 @@ groups:
           - brief and answer appear after up
           - agree appears after answer
 
-
   - id: G8
     name: krudo generate with the Critic and Author
     milestone: M8
     stories:
-
       - id: QA-8.1
         title: generate always runs the gap check before writing
         description: >
@@ -664,12 +647,10 @@ groups:
         assertions:
           - generate appears after agree in --help
 
-
   - id: G9
     name: krudo heal, review, and gaps
     milestone: M9
     stories:
-
       - id: QA-9.1
         title: krudo heal changes only act and reverts on failure or vacuity
         description: >
@@ -770,12 +751,10 @@ groups:
         assertions:
           - gaps, heal, review appear after generate in --help in that order
 
-
   - id: G10
     name: MCP door
     milestone: M10
     stories:
-
       - id: QA-10.1
         title: krudo mcp serves exactly nine tools over stdio
         description: >
@@ -819,7 +798,7 @@ groups:
           declined, the tool returns an error with the terminal command the user must type.
           In neither failing case does the brief state change.
         assertions:
-          - Elicitation-supported client: agreement recorded with through: elicitation
+          - 'Elicitation-supported client: agreement recorded with through: elicitation'
           - Elicitation-unsupported client: error returned with terminal command
           - Declined elicitation: brief state unchanged
           - No state change without confirmed user action
@@ -833,7 +812,7 @@ groups:
           immediately; a subsequent call returns the final result. The tool never hangs.
         assertions:
           - Without daemon session: synchronous, full result returned
-          - With daemon session: may return state: generating, next call returns result
+          - 'With daemon session: may return state: generating, next call returns result'
           - Never hangs indefinitely
 
       - id: QA-10.6
@@ -889,11 +868,9 @@ groups:
           - krudo_agree change <n> via MCP without elicitation: error, no changeApproved written
           - changeApproved with through: agent raises agreed-by-builder
 
-
   - id: G11
     name: Cross-cutting concerns
     stories:
-
       - id: QA-11.1
         title: All 18 commands are self-documenting via --help
         description: >
