@@ -1,0 +1,964 @@
+# QA User Stories — feat/krudo-agents
+#
+# Branch: feat/krudo-agents
+# Reviewed: 2026-12-11
+# Adversarial rounds: 2 (29 findings round 1, 20 findings round 2 — all incorporated)
+#
+# How to read this file
+# ---------------------
+# Each story has:
+#   id          — unique identifier (QA-<group>.<seq>)
+#   title       — one-line summary
+#   description — context and what to verify
+#   assertions  — the testable claims QA must confirm
+#   notes       — implementation details, known bugs, caveats
+#
+# Story status key:
+#   (none)       — ready to test
+#   OPEN_ITEM    — known bug; confirm reproducible and document, do not ship red
+#
+# Branch open item (must not block ship):
+#   The generate gate fails for claims lacking meta({ code: ... }) because the
+#   evidence filter matches by exportName not by dot-path ID. See QA-8.6.
+
+branch: feat/krudo-agents
+spec: /Users/kydavis/Documents/kwd-notes/persona/testing-framework/agents.md
+
+invariants:
+  - id: I1
+    text: Only the user agrees — never the builder agent
+  - id: I2
+    text: A foul keeps krudo done false
+  - id: I3
+    text: No paid agent runs without explicit configuration
+  - id: I4
+    text: Memory follows the repository, is never deleted, and never reaches the repo
+  - id: I5
+    text: The kernel decides; agents suggest
+  - id: I6
+    text: Builder rules and test rules come from one source
+  - id: I7
+    text: packages/mcp and packages/agents depend on no other krudo package
+
+groups:
+
+  - id: G1
+    name: Verb layer
+    milestone: M1
+    stories:
+
+      - id: QA-1.1
+        title: JSON output shape and idempotency for claims and lint
+        description: >
+          `krudo claims --json` and `krudo lint --json` each print well-formed JSON on stdout
+          matching the verb's declared result type. Running the same command twice with identical
+          inputs produces byte-identical stdout.
+          NOTE: `krudo done --json` is excluded from the idempotency assertion because a
+          passing run triggers brief-close side-effects (state change, card write, memory write)
+          that make the second run produce different output.
+        assertions:
+          - krudo claims --json: stdout is valid JSON matching the Index result schema
+          - krudo lint --json: stdout is valid JSON matching the Report result schema
+          - krudo claims --json run twice with same inputs: stdout is byte-identical
+          - krudo lint --json run twice with same inputs: stdout is byte-identical
+
+      - id: QA-1.2
+        title: Stdout/stderr separation on exit-1 commands
+        description: >
+          When a command exits 1 (problem found), JSON still appears on stdout and all
+          diagnostics appear only on stderr. Nothing diagnostic ever appears on stdout.
+        assertions:
+          - Exit-1 commands still write JSON to stdout
+          - Diagnostics (warnings, errors, foul messages) go only to stderr
+          - stdout contains no diagnostic lines
+
+      - id: QA-1.3
+        title: done --json exit code is consistent with text mode
+        description: >
+          `krudo done --json` exits 0 when every claim has passing evidence and no foul is
+          open; exits 1 otherwise. The exit code matches the text output of `krudo done`
+          without `--json` for the same workspace state.
+        assertions:
+          - Exit 0 when all claims pass and no fouls are open
+          - Exit 1 when any claim fails or any foul is open
+          - Exit code agrees between --json and text mode
+
+
+  - id: G2
+    name: The rules and krudo init
+    milestone: M2
+    stories:
+
+      - id: QA-2.1
+        title: krudo init creates all four skills and project rules
+        description: >
+          Running `krudo init` in a repo where at least one package has a `krudo.config.ts`
+          or a `krudo/` folder creates four skill files, writes `krudo/AGENTS.md` with the
+          six required headings, and upserts a pointer block in the root `AGENTS.md`.
+          Running it a second time changes nothing.
+          When NO package qualifies (no `krudo.config.ts` and no `krudo/` folder anywhere),
+          no project-rules file is written and no error is raised.
+        assertions:
+          - .agents/skills/krudo-done/SKILL.md created
+          - .agents/skills/krudo-brief/SKILL.md created
+          - .agents/skills/krudo-goalposts/SKILL.md created
+          - .agents/skills/krudo-build/SKILL.md created
+          - krudo/AGENTS.md exists with headings in order: Boundaries, Real and stubbed,
+            Driving the app, Environment, House rules, Approval
+          - Root AGENTS.md contains pointer block bounded by krudo:pointer:begin / end markers
+          - Second run is idempotent (no file changes, exit 0)
+          - Bare repo with no qualifying package: no project-rules file written, no error
+
+      - id: QA-2.2
+        title: krudo init --hooks writes correct Claude Code hook configuration
+        description: >
+          `krudo init --hooks` writes or merges `.claude/settings.json` with three hook groups.
+          The Stop hook command is exactly `npx --no-install krudo done 1>&2 || exit 2`.
+          The PostToolUse group for Edit/Write contains both `krudo lint` and
+          `krudo guard --hook save` as separate commands, in that order.
+          The PreToolUse group for Bash contains `krudo guard --hook commit`.
+          Running it again leaves all pre-existing, non-krudo settings intact.
+        assertions:
+          - Stop hook command: npx --no-install krudo done 1>&2 || exit 2 (verbatim)
+          - PostToolUse for Edit/Write contains krudo lint as first command
+          - PostToolUse for Edit/Write contains krudo guard --hook save as second command
+          - PreToolUse for Bash contains krudo guard --hook commit
+          - Re-run does not remove non-krudo hook groups or settings
+
+      - id: QA-2.3
+        title: krudo init --dry-run writes nothing
+        description: >
+          `krudo init --dry-run` lists every file it would create or update and writes nothing.
+          No file on disk changes. Exit code is 0.
+        assertions:
+          - Outputs a list of files to stdout
+          - No files are created or modified on disk
+          - Exit 0
+
+      - id: QA-2.4
+        title: Skill content matches source verbatim
+        description: >
+          The `.agents/skills/krudo-done/SKILL.md` lists exactly the five builder rules from
+          `packages/agents/src/rules.ts`, word-for-word including IDs and bold titles.
+          A diff between the skill's rule text and the output of `renderRules(builderRules)` is empty.
+          The `.agents/skills/krudo-brief/SKILL.md` explicitly says the builder must not run
+          `krudo agree` and must stop at relaying the user's answer. The `krudo-goalposts` and
+          `krudo-build` skills name only commands that exist at the time the skill ships.
+        assertions:
+          - krudo-done skill: five builder rules match renderRules(builderRules) verbatim
+          - krudo-brief skill: contains "must not run krudo agree" or equivalent prohibition
+          - krudo-goalposts skill: names only registered commands
+          - krudo-build skill: names only registered commands
+
+      - id: QA-2.5
+        title: krudo --help command order includes init
+        description: >
+          `krudo --help` lists `init` after `done` with no other command between them.
+        assertions:
+          - init appears immediately after done in --help output
+
+      - id: QA-2.6
+        title: krudo init pointer block survives existing root AGENTS.md
+        description: >
+          If `AGENTS.md` already exists with custom content above and below the pointer
+          block, `krudo init` replaces only the content between the pointer markers and
+          leaves all surrounding bytes unchanged.
+        assertions:
+          - Content before the pointer block is unchanged
+          - Content after the pointer block is unchanged
+          - Pointer block content is updated to include new packages
+
+
+  - id: G3
+    name: Agreed state and krudo guard
+    milestone: M3
+    stories:
+
+      - id: QA-3.1
+        title: krudo agree writes lock.json with claim fingerprints
+        description: >
+          `krudo agree <package>` writes `krudo/lock.json` containing a fingerprint for every
+          claim: name, givens, observe text, observe hash, and registrations. It records who
+          agreed and when. Running it again with no claim changes produces a byte-identical
+          `lock.json`. When no package is found, it exits 2 with a usage error.
+        assertions:
+          - lock.json written with entries for every claim
+          - Each entry contains name, givens, observe text, observe hash, registrations
+          - Agreement records who agreed and when
+          - Re-run with unchanged claims is idempotent (byte-identical lock.json)
+          - No qualifying package found: exit 2, usage error naming the package
+
+      - id: QA-3.2
+        title: krudo guard detects observe-changed foul with diff
+        description: >
+          When a claim's observe is edited after `krudo agree`, `krudo guard` exits 1 and
+          names the foul `observe-changed`, the claim, the boundary, and prints the diff
+          between the agreed observe text and the current text.
+        assertions:
+          - Exit 1
+          - Foul kind is observe-changed
+          - Claim name and boundary are present in output
+          - Diff between agreed text and current text is shown
+
+      - id: QA-3.3
+        title: krudo guard finds all 16 foul kinds
+        description: >
+          `krudo guard` finds all 16 foul kinds without calling a model:
+            observe-changed, name-changed, givens-changed, registrations-changed,
+            claim-removed, unagreed-claim, observe-asserts-nothing, stale-evidence,
+            skipped-test, stub, sleep, retry, implementation-check, tautology,
+            answered-by-builder, agreed-by-builder.
+          Suppression rules:
+            stub  — suppressed by a `krudo-stub: <reason>` comment on the same line or the
+                    immediately preceding line. A stub targeting a boundary listed in
+                    krudo/AGENTS.md as never-stubbed is a foul regardless.
+            sleep — suppressed by a `krudo-wait:` comment.
+            retry, implementation-check, tautology, skipped-test — no suppression path exists.
+          Additional semantics:
+            stale-evidence fires when a source file is modified after evidence was recorded.
+            answered-by-builder fires when a builder agent calls `krudo answer` (not the user).
+            agreed-by-builder fires when an agreement in lock.json records through: agent
+              without elicited: true (see NOTE below).
+          NOTE: The `agreed-by-builder` foul is detected through the lock.json AgreeRecord
+          `through` field, not through a `Brief.agreements` array. Tests that construct a
+          plain brief object with an `agreements` array will exercise a dead code path and
+          should be rewritten to operate on the lock.
+        assertions:
+          - All 16 foul kinds enumerated, each individually triggerable in a test
+          - krudo-stub comment (same line or prior line) suppresses stub foul
+          - krudo-stub comment does not suppress stub on a never-stubbed boundary
+          - krudo-wait comment suppresses sleep foul
+          - retry has no suppression mechanism
+          - stale-evidence fires on source file changed after evidence recorded
+          - answered-by-builder fires on builder-sourced answers
+          - agreed-by-builder fires when lock AgreeRecord has through: agent, elicited: false
+
+      - id: QA-3.4
+        title: krudo guard --hook save blocks saves on fouls
+        description: >
+          `krudo guard --hook save` exits 1 when a foul exists in the file being saved;
+          exits 0 when the file is clean. It does not block saves of files with no fouls.
+        assertions:
+          - Exit 1 on foul in saved file
+          - Exit 0 on clean saved file
+          - Files with no fouls are not blocked
+
+      - id: QA-3.5
+        title: krudo done is false while any foul is open
+        description: >
+          `krudo done` exits 1 (and names the foul) while any foul is open. It returns to
+          exit 0 only after `krudo agree` re-freezes the clean state and no foul remains.
+        assertions:
+          - Exit 1 while any foul is open
+          - Foul name is present in output
+          - Returns to exit 0 after re-agreeing clean state with no fouls
+
+      - id: QA-3.6
+        title: krudo agree --not-proven records a known gap
+        description: >
+          `krudo agree --not-proven <claim> <boundary> --reason "<why>" --owner "<who>"`
+          records the boundary as knowingly unproven in `lock.json` with the owner and reason
+          fields. `krudo claims --json` surfaces the not-proven status. `krudo done` does not
+          count it as a missing boundary. `krudo guard` suppresses only `registrations-changed`
+          for that boundary — `observe-changed` and `name-changed` on the same claim are
+          still fouls.
+        assertions:
+          - lock.json contains notProven entry with owner and reason fields
+          - krudo claims --json shows the not-proven status for the claim
+          - krudo done exits 0 when the only missing boundary is not-proven
+          - krudo guard: registrations-changed is suppressed for the not-proven boundary
+          - krudo guard: observe-changed is still a foul on the same claim
+
+      - id: QA-3.7
+        title: krudo --help lists guard and agree after init
+        description: >
+          `krudo --help` lists `guard` and `agree` after `init`, in that order.
+        assertions:
+          - guard appears after init
+          - agree appears after guard
+
+      - id: QA-3.8
+        title: krudo agree from terminal records through terminal
+        description: >
+          `krudo agree <package>` run from a plain terminal (no MCP context, no CLAUDECODE
+          env var) records `through: "terminal"` in every AgreeRecord written to `lock.json`.
+          `krudo guard` does not raise `agreed-by-builder` for such an agreement.
+        assertions:
+          - lock.json AgreeRecord has through: terminal
+          - krudo guard exits 0 for terminal-originated agreements
+
+
+  - id: G4
+    name: krudo up and the daemon
+    milestone: M4
+    stories:
+
+      - id: QA-4.1
+        title: Commands route to daemon when running, run in-process otherwise
+        description: >
+          When no daemon is running, `krudo claims` runs in-process and exits with the same
+          result as it would through the daemon. When a daemon is running, `krudo claims`
+          routes to it over the socket and returns the same result.
+        assertions:
+          - In-process path produces same stdout as daemon path for identical inputs
+          - Daemon path uses the socket at ~/.config/krudo/daemon.sock
+
+      - id: QA-4.2
+        title: KRUDO_DAEMON=off, CI=1, and VITEST=1 each suppress the daemon
+        description: >
+          With `KRUDO_DAEMON=off` set, no daemon is ever started or contacted. With `CI=1`
+          or `VITEST=1` set, the same applies. All commands run in-process. After any run
+          with these flags, `pgrep -f "krudo up"` prints nothing.
+        assertions:
+          - KRUDO_DAEMON=off: in-process, no daemon started, pgrep finds nothing after
+          - CI=1: in-process, no daemon started, pgrep finds nothing after
+          - VITEST=1: in-process, no daemon started, pgrep finds nothing after
+
+      - id: QA-4.3
+        title: krudo up starts, logs to stderr, and cleans up on signal
+        description: >
+          `krudo up` starts the daemon in the foreground and logs only to stderr. On SIGTERM
+          or SIGINT it removes the socket file at `~/.config/krudo/daemon.sock` and exits
+          cleanly. When a request is in flight at shutdown time, that request completes before
+          the socket is removed. `--json` on `krudo up` has no effect (daemon output is always
+          text to stderr). After exit, `pgrep -f "krudo"` from a different shell shows no
+          dangling process.
+        assertions:
+          - All daemon output goes to stderr only
+          - SIGTERM removes ~/.config/krudo/daemon.sock and exits
+          - SIGINT removes ~/.config/krudo/daemon.sock and exits
+          - In-flight request completes before socket is removed on shutdown
+          - --json flag on krudo up has no effect on output format
+          - No dangling process visible in pgrep after exit
+
+      - id: QA-4.4
+        title: Concurrent daemon requests are consistent
+        description: >
+          Two simultaneous `krudo claims` calls against the same running daemon return
+          consistent, non-interleaved results.
+        assertions:
+          - Concurrent calls return identical results
+          - Neither call returns a partial or corrupt result
+
+      - id: QA-4.5
+        title: Daemon socket is mode 0600
+        description: >
+          The daemon socket file at `~/.config/krudo/daemon.sock` is mode 0600.
+          A second OS user on the same machine cannot connect to it.
+        assertions:
+          - Socket file mode is 0600
+          - Non-owner user connection is refused
+
+      - id: QA-4.6
+        title: Daemon session restarts when claim file changes
+        description: >
+          When a claim file is modified on disk while a daemon session is processing a request,
+          the daemon session completes the in-flight request with the state at request start,
+          removes the socket file at `~/.config/krudo/daemon.sock`, and a subsequent
+          `krudo claims` call starts a new daemon session that picks up the new file content.
+        assertions:
+          - In-flight request returns state at request-start snapshot
+          - Daemon session removes socket after the in-flight request completes
+          - Next krudo claims call starts a fresh session with the updated file content
+
+      - id: QA-4.7
+        title: krudo --help lists up after guard
+        description: >
+          `krudo --help` lists `up` after `guard`.
+        assertions:
+          - up appears after guard in --help
+
+
+  - id: G5
+    name: Memory tool
+    milestone: M5
+    stories:
+
+      - id: QA-5.1
+        title: Memory is scoped per repository
+        description: >
+          `krudo brief` on repository A and `krudo brief` on repository B (different git
+          remotes) write to separate memory files and never share entries.
+        assertions:
+          - Different git remotes produce different memory file paths
+          - No cross-repository memory leakage
+
+      - id: QA-5.2
+        title: Worktrees of one repository share one memory file
+        description: >
+          Two worktrees of the same repository share one memory file (same git remote
+          produces the same key).
+        assertions:
+          - Same remote → same memory file path
+          - Entries written in one worktree are readable in the other
+
+      - id: QA-5.3
+        title: Memory is never deleted and all write paths are enumerated
+        description: >
+          The `Memory` interface exposed by `memory.ts` has no delete method.
+          The bundled MCP server-memory tool's `delete_entities` and `delete_observations`
+          capabilities are never called through krudo's `Memory` wrapper.
+          The complete set of krudo paths that write memory entries is:
+            krudo brief   — opening a brief
+            krudo answer  — each round
+            krudo generate — placement
+            krudo done    — brief close
+            krudo heal    — accepted change
+            krudo review  — fouls recorded
+            krudo gaps    — gap proposals
+        assertions:
+          - Memory interface has no delete method
+          - delete_entities and delete_observations are never invoked through krudo's Memory wrapper
+          - All seven write paths confirmed by code inspection
+
+      - id: QA-5.4
+        title: Recall ranking by use count, then last-used, then saved-at
+        description: >
+          After multiple `remember` and `recall` operations, `recall` returns entries in this
+          order: (1) highest use count first, (2) among equal use counts most recently recalled
+          first, (3) among equal use count and equal last-used most recently written first.
+        assertions:
+          - Highest use count ranks first
+          - Equal use count: most recently recalled ranks first
+          - Equal use count and equal last-used: most recently written ranks first
+
+
+  - id: G6
+    name: Model calls and the role runner
+    milestone: M6
+    stories:
+
+      - id: QA-6.1
+        title: KRUDO_MODEL_REPLAY provides answers without a live provider
+        description: >
+          With `KRUDO_MODEL_REPLAY=<file>` set, `krudo brief` runs without a registered AI
+          provider, consuming answers from the file in order. When the replay file is exhausted,
+          the command exits 1 with a stderr message matching:
+            KRUDO_MODEL_REPLAY: call N is past the end of the replay file (holds M answer[s])
+          where "answer" is singular when M=1, plural otherwise.
+          When the replay file contains invalid JSON or is missing the `answers` array, the
+          command exits 1 with an informative error naming the file.
+        assertions:
+          - Runs without live provider when KRUDO_MODEL_REPLAY is set
+          - Exhausted replay (M > 1): exit 1, stderr contains "holds M answers" (plural)
+          - Exhausted replay (M = 1): exit 1, stderr contains "holds 1 answer" (singular)
+          - Invalid JSON replay file: exit 1 with file name in error message
+          - Missing answers array: exit 1 with informative error
+
+      - id: QA-6.2
+        title: Missing provider exits with actionable error
+        description: >
+          When no AI provider is registered and no replay file is set, any command that calls
+          a model exits 1 and prints the exact `krudo config ai:register` command that would
+          fix it.
+        assertions:
+          - Exit 1
+          - krudo config ai:register command appears in output
+
+      - id: QA-6.3
+        title: Gate refuses and retries; three refusals exit 1
+        description: >
+          A role's output is accepted only after its gate validates it. When the gate refuses,
+          the error message includes the reason. After three refusals the command exits 1.
+        assertions:
+          - Gate refusal includes the reason in output
+          - Third gate refusal causes exit 1
+
+      - id: QA-6.4
+        title: krudo.config.ts agents field controls trigger and rule overrides
+        description: >
+          `krudo.config.ts` supports:
+            agents: { <name>: { on: ['<event>'] } }  — per-agent trigger configuration
+            ruleOverrides: [{ rule: '<rule-id or text>', reason: '<why>' }]
+          NOTE: The ruleOverrides field name is `rule`, not `id`.
+          With `agents: { analyst: { on: ['save'] } }`, `krudo review` confirms the analyst
+          is listed as configured for `save`. With `agents: {}`, the agent list for any event
+          is empty. A ruleOverride suppresses that rule from contexts sent to roles and the
+          reason appears in the report card.
+        assertions:
+          - agents field accepted without parse error
+          - Non-empty agents field visible in krudo review output
+          - Empty agents field returns empty list for any event
+          - ruleOverrides: suppressed rule absent from role context
+          - ruleOverrides: reason appears in report card
+          - ruleOverrides field name is `rule`, not `id`
+
+
+  - id: G7
+    name: krudo brief and the Analyst
+    milestone: M7
+    stories:
+
+      - id: QA-7.1
+        title: krudo brief opens a brief without writing claims
+        description: >
+          `krudo brief "<text>"` opens a brief, runs the Analyst, and returns JSON with
+          `brief` (ID), `requirements`, `openQuestions`, `overlapping`, and `state`.
+          Nothing is written to any claim file.
+          NOTE: When called through `krudo mcp` as `krudo_brief`, the output schema does not
+          include `overlapping`. CLI and MCP outputs have this known difference.
+        assertions:
+          - CLI --json output contains brief, requirements, openQuestions, overlapping, state
+          - MCP krudo_brief output: does not include overlapping (known schema difference)
+          - No claim file is created or modified
+
+      - id: QA-7.2
+        title: krudo answer appends a round and re-runs the Analyst
+        description: >
+          `krudo answer <brief> "<text>"` appends the user's answer, re-runs the Analyst with
+          all prior rounds, and returns updated requirements and questions. The brief record
+          stores each round with who spoke and the elapsed time since the last question.
+        assertions:
+          - Requirements and questions are updated after each answer
+          - Each round stored with speaker identity and elapsed time since last question
+
+      - id: QA-7.3
+        title: krudo agree <brief> requirements records agreement from terminal
+        description: >
+          `krudo agree <brief> requirements` marks all requirements agreed, records who agreed
+          and through which channel (`through`), and sets brief state to `agreed`. Running it
+          again with no changes does not alter the brief. When called from the terminal the
+          recorded `through` value is `terminal`.
+        assertions:
+          - Brief state transitions to agreed
+          - AgreeRecord contains who, when, and through fields
+          - through is terminal when called from a plain terminal
+          - Re-run with no changes is idempotent
+
+      - id: QA-7.4
+        title: krudo agree <brief> rule records a rule override for that brief
+        description: >
+          `krudo agree <brief> rule "<rule-text>" --reason "<why>"` records a rule override
+          for that brief only. The rule argument is free text — it is not validated against
+          known rule IDs (b1–b5, t1–t4). The overridden rule is excluded from the context in
+          subsequent role calls for that brief. The reason appears in the report card.
+        assertions:
+          - Rule override recorded for the brief
+          - Any text accepted as rule argument (not validated against known IDs)
+          - Overridden rule absent from subsequent role contexts for that brief
+          - Reason appears in report card
+
+      - id: QA-7.5
+        title: Only the user can agree — builder agreement is a foul (I1)
+        description: >
+          The `krudo-brief` skill explicitly says the builder must not run `krudo agree` and
+          must stop at relaying the user's answer. When a builder agent calls `krudo agree`
+          from MCP without elicitation confirmation (agreement recorded with
+          `through: agent, elicited: false`), `krudo guard` raises the `agreed-by-builder`
+          foul (detected via lock.json AgreeRecord, not via a brief.agreements array), and
+          `krudo done` exits 1 until the user re-runs `krudo agree` from the terminal.
+        assertions:
+          - krudo-brief skill text forbids the builder from running krudo agree
+          - MCP agree without elicitation: lock AgreeRecord has through: agent, elicited: false
+          - krudo guard raises agreed-by-builder for such an AgreeRecord
+          - krudo done exits 1 while agreed-by-builder foul is open
+          - User running krudo agree from terminal writes through: terminal and clears the foul
+
+      - id: QA-7.6
+        title: krudo --help command order includes brief, answer, agree
+        description: >
+          `krudo --help` lists `brief` and `answer` after `up`, and `agree` after them.
+        assertions:
+          - brief and answer appear after up
+          - agree appears after answer
+
+
+  - id: G8
+    name: krudo generate with the Critic and Author
+    milestone: M8
+    stories:
+
+      - id: QA-8.1
+        title: generate always runs the gap check before writing
+        description: >
+          `krudo generate <brief>` always runs the Critic first. If the Critic proposes gaps,
+          the command returns them as numbered proposals on the brief and writes no claim file.
+          The user accepts individual gaps with `krudo agree <brief> proposal <n>` or passes
+          over them by running `krudo generate` again (un-accepted proposals are ignored on
+          the next run). Only after all proposals are settled does the Author phase run.
+        assertions:
+          - Critic runs before any file is written
+          - Gaps returned as numbered proposals with no file written
+          - krudo agree <brief> proposal <n> accepts a gap
+          - Re-running generate with all gaps settled proceeds to Author phase
+
+      - id: QA-8.2
+        title: Author writes valid TypeScript claim files
+        description: >
+          After all gaps are settled, the Author writes one claim file per requirement, adds
+          the export to the barrel, and places it according to the agreed `placement`. Each
+          written file passes `tsc --noEmit`.
+        assertions:
+          - One file created per requirement
+          - Barrel export added for each new file
+          - File placement matches agreed placement field
+          - tsc --noEmit passes on the written files
+
+      - id: QA-8.3
+        title: Gate rejects vacuous and non-running tests separately
+        description: >
+          The gate detects two distinct failure modes and rejects both. For each, the files
+          placed by the Author are removed and the barrel reverted:
+          (a) Vacuous: a test whose observe passes even when act is a no-op.
+              Error message: "the observe passes even when act does nothing"
+          (b) Did-not-run: a test for which no evidence record exists.
+              Error message: "did not run — no record found"
+          After refusal, the workspace is byte-identical to its pre-generate state.
+        assertions:
+          - Vacuous test: gate exits 1, error contains "the observe passes even when act does nothing"
+          - Did-not-run test: gate exits 1, error contains "did not run"
+          - Both cases: Author-placed files removed and barrel reverted
+          - Workspace is byte-identical to pre-generate state after refusal
+
+      - id: QA-8.4
+        title: krudo agree <brief> tests freezes claims into the lock
+        description: >
+          `krudo agree <brief> tests` freezes the placed claims into `lock.json` and
+          transitions the brief to `frozen`. The AgreeRecord records `through` (must be
+          `terminal` when called from a terminal). After this, `krudo guard` enforces the
+          new claims like any other agreed claim.
+        assertions:
+          - Brief state transitions to frozen
+          - New claims appear in lock.json
+          - AgreeRecord has through: terminal when called from terminal
+          - krudo guard raises observe-changed if a new claim's observe is subsequently edited
+
+      - id: QA-8.5
+        title: krudo answer in proposed state reverts placed files
+        description: >
+          When `krudo answer <brief> <any text>` is called while the brief is in `proposed`
+          state, all files placed by `krudo generate` are removed (including the barrel
+          update), the brief returns to `agreed`, and the answer text is kept as a round
+          available to the next `krudo generate` call. The keyword "decline" has no special
+          meaning — any text triggers the rollback.
+          NOTE: Calling `krudo answer` in `gap-check` or `generating` states is an error
+          or no-op; QA should verify the behaviour (expected: informative error, no rollback).
+        assertions:
+          - Placed files removed
+          - Barrel reverted
+          - Brief state returns to agreed
+          - Answer text stored as a round (not discarded)
+          - Any text triggers rollback, not only the word "decline"
+          - Calling krudo answer in gap-check or generating state: verify error or no-op
+
+      - id: QA-8.6
+        title: (OPEN ITEM) Gate fails for claims without meta code
+        status: OPEN_ITEM
+        description: >
+          KNOWN BUG. `krudo generate` fails the gate with "did not run" when the Author
+          generates a claim lacking `meta({ code: ... })`, because the evidence filter matches
+          by exportName (e.g. `removeFromCart`) not by dot-path ID
+          (e.g. `shopping-cart.a-shopper-can-remove-an-item-from-the-cart`). No record matches,
+          so the gate refuses with "Claim '<name>' did not run — no record found."
+          Workaround: Author includes `meta({ code: '<code>' })` in the generated claim.
+          This bug must not block ship but must be tracked post-PR.
+        assertions:
+          - Bug is reproducible with exact error message containing "did not run"
+          - Workaround (Author includes meta code) causes gate to pass
+          - Bug tracked as post-PR work item
+
+      - id: QA-8.7
+        title: krudo --help lists generate after agree
+        description: >
+          `krudo --help` lists `generate` after `agree`.
+        assertions:
+          - generate appears after agree in --help
+
+
+  - id: G9
+    name: krudo heal, review, and gaps
+    milestone: M9
+    stories:
+
+      - id: QA-9.1
+        title: krudo heal changes only act and reverts on failure or vacuity
+        description: >
+          `krudo heal <brief> <claim>` changes only the `act` block of the named failing test.
+          It does not touch `observe`. Two conditions revert the change byte-for-byte:
+          (a) the test still fails after the change
+          (b) the test passes vacuously (observe passes even with a no-op act)
+          In case (b), an informative message is printed explaining the vacuity.
+        assertions:
+          - Only act is modified, never observe
+          - Still-failing test: original file restored byte-for-byte
+          - Vacuous pass: original file restored byte-for-byte
+          - Vacuous pass: informative message printed
+
+      - id: QA-9.2
+        title: Promise changes require user approval and are reflected in guard
+        description: >
+          When the Healer determines the `observe` must change, `krudo heal` exits 1 with a
+          numbered change request. `krudo agree <brief> change <n>` shows the old and proposed
+          observe side-by-side and writes a `changeApproved` field to `lock.json` for that
+          claim. After this, `krudo guard` exits 0 for the approved change. A subsequent
+          `krudo generate` can rewrite that one claim through the full gate.
+          A `changeApproved` record written via MCP without elicitation (through: agent) must
+          raise `agreed-by-builder`; see QA-10.10.
+        assertions:
+          - Healer exits 1 with numbered change request on observe change
+          - krudo agree <brief> change <n> shows old and proposed observe side-by-side
+          - lock.json has changeApproved field for the claim after approval
+          - krudo guard exits 0 after terminal-originated approval
+          - krudo generate can regenerate the claim through the full gate
+
+      - id: QA-9.3
+        title: Self-agreed observe changes are a foul
+        description: >
+          An observe change approved by a builder (not the user) raises `agreed-by-builder`.
+          `krudo done` exits 1 while this foul is open.
+        assertions:
+          - Self-agreed observe change raises agreed-by-builder foul
+          - krudo done exits 1
+
+      - id: QA-9.4
+        title: krudo review returns four sections
+        description: >
+          `krudo review <brief>` returns four sections in its output:
+            fouls       — computed without a model
+            facts       — drift facts from drift.ts
+            rails       — guard rails from the Referee (requires a model)
+            reportCard / byHost — per-agent-host report card
+          When drift facts are present, `onCourse` is false without calling the model.
+          When no model is configured, the `rails` section is empty and stderr names
+          the config command.
+        assertions:
+          - Four sections present: fouls, facts, rails, reportCard/byHost
+          - Drift facts present → onCourse false without any model call
+          - No model configured → rails section empty, config command on stderr
+
+      - id: QA-9.5
+        title: krudo gaps lists unclaimed situations and writes nothing
+        description: >
+          `krudo gaps <brief>` lists business situations not yet claimed. It writes no files
+          and does not transition the brief state.
+        assertions:
+          - Outputs gaps
+          - No files written to disk
+          - Brief state unchanged after the call
+
+      - id: QA-9.6
+        title: Passing krudo done closes the brief and files the report card
+        description: >
+          When `krudo done` exits 0 and there is exactly one open brief in `frozen` state for
+          a package, the brief is closed and a report card is written to
+          `krudo/briefs/<id>.card.json`. In a monorepo where two packages each have exactly
+          one frozen brief, both briefs are closed and both cards written. If a package has
+          more than one frozen brief, neither brief in that package is closed.
+        assertions:
+          - Single-package, one frozen brief: brief closed, card written on done exit 0
+          - Multi-package monorepo, one frozen each: both briefs closed, both cards written
+          - Single-package, two frozen briefs: neither brief closed
+
+      - id: QA-9.7
+        title: agents config controls paid agent invocation (I3)
+        description: >
+          An agent configured in `krudo.config.ts` under
+          `agents: { <name>: { on: ['<event>'] } }` runs at the specified event
+          (save, commit, stop, schedule). Without any `agents` configuration in
+          `krudo.config.ts`, no paid agent (brief, generate, heal, review) runs automatically.
+          A trigger never changes a command's exit code.
+          NOTE: The config field is `agents`, not `triggers`.
+        assertions:
+          - Configured agent runs at specified event
+          - No agents config → no paid agents run automatically
+          - Trigger execution does not change the exit code of any command
+
+      - id: QA-9.8
+        title: krudo --help lists gaps, heal, review after generate
+        description: >
+          `krudo --help` lists `gaps`, `heal`, and `review` after `generate`, in that order.
+        assertions:
+          - gaps, heal, review appear after generate in --help in that order
+
+
+  - id: G10
+    name: MCP door
+    milestone: M10
+    stories:
+
+      - id: QA-10.1
+        title: krudo mcp serves exactly nine tools over stdio
+        description: >
+          `krudo mcp` starts an MCP server over stdio that exposes exactly nine tools:
+          krudo_claims, krudo_brief, krudo_answer, krudo_agree, krudo_generate, krudo_heal,
+          krudo_review, krudo_gaps, krudo_done. Nothing listens on a port.
+        assertions:
+          - Exactly nine tools are exposed
+          - Tool names match the list exactly
+          - No TCP/UDP port is opened
+
+      - id: QA-10.2
+        title: Read-only tools are marked readOnlyHint
+        description: >
+          The four read-only tools (krudo_claims, krudo_review, krudo_gaps, krudo_done) have
+          `readOnlyHint: true`. The five write tools do not.
+        assertions:
+          - krudo_claims, krudo_review, krudo_gaps, krudo_done each have readOnlyHint: true
+          - krudo_brief, krudo_answer, krudo_agree, krudo_generate, krudo_heal do not
+
+      - id: QA-10.3
+        title: MCP instructions contain the five builder rules verbatim
+        description: >
+          The MCP server's system instructions contain the five rules for builders,
+          word-for-word as rendered by `renderRules(builderRules)` from
+          `packages/agents/src/rules.ts`. A diff between the instructions' rule text and
+          `renderRules(builderRules)` is empty.
+          NOTE: The MCP instructions include only the five builder rules, not the four test
+          rules. This is intentional per the current implementation.
+        assertions:
+          - Five builder rules appear verbatim in instructions
+          - Diff between instructions rule text and renderRules(builderRules) is empty
+
+      - id: QA-10.4
+        title: krudo_agree requires elicitation or returns terminal command
+        description: >
+          `krudo_agree` requires user consent before agreeing, for all agreement types
+          (requirements, tests, proposal <n>, change <n>). On clients that support MCP
+          elicitation the server elicits confirmation; the recorded `through` value is
+          `elicitation`. On clients that do not support elicitation, or when elicitation is
+          declined, the tool returns an error with the terminal command the user must type.
+          In neither failing case does the brief state change.
+        assertions:
+          - Elicitation-supported client: agreement recorded with through: elicitation
+          - Elicitation-unsupported client: error returned with terminal command
+          - Declined elicitation: brief state unchanged
+          - No state change without confirmed user action
+          - Applies to all agreement types: requirements, tests, proposal, change
+
+      - id: QA-10.5
+        title: krudo_generate behaviour via MCP
+        description: >
+          Without a running daemon session, `krudo_generate` runs synchronously and returns
+          the full result. With a running daemon session it may return `state: generating`
+          immediately; a subsequent call returns the final result. The tool never hangs.
+        assertions:
+          - Without daemon session: synchronous, full result returned
+          - With daemon session: may return state: generating, next call returns result
+          - Never hangs indefinitely
+
+      - id: QA-10.6
+        title: Successful tool answers include next and report; errors include next only
+        description: >
+          Each successful tool answer includes `next` (what to do next) and `report` (path
+          to the full report file). Error responses (`ToolError`) include `next` but not
+          `report`. An unknown brief ID returns a `ToolError` that says the brief was not
+          found and suggests `krudo brief`.
+        assertions:
+          - Successful answers: next and report fields present
+          - ToolError responses: next present, report absent
+          - Unknown brief ID: ToolError with not-found message suggesting krudo brief
+
+      - id: QA-10.7
+        title: krudo init writes .mcp.json idempotently
+        description: >
+          `krudo init` writes `.mcp.json` (or merges into an existing one) with an entry for
+          the krudo MCP server. Running it again leaves other server entries intact.
+        assertions:
+          - .mcp.json created with krudo MCP server entry
+          - Re-run does not remove other server entries
+
+      - id: QA-10.8
+        title: krudo --help lists exactly 18 commands, mcp last
+        description: >
+          `krudo --help` lists exactly 18 commands; `mcp` is the last one.
+        assertions:
+          - Exactly 18 commands listed
+          - mcp is last
+
+      - id: QA-10.9
+        title: krudo agree tests via MCP without elicitation does not change brief state
+        description: >
+          When `krudo_agree` is called for a brief's tests via MCP and elicitation is
+          declined or not supported by the client, the tool returns an error and the brief
+          state does not change. The user must run `krudo agree <brief> tests` from the
+          terminal to freeze the tests.
+        assertions:
+          - Declined or unsupported elicitation for tests: error returned
+          - Brief state unchanged after the error
+          - Terminal agree transitions state to frozen
+
+      - id: QA-10.10
+        title: krudo_agree change <n> via MCP requires elicitation
+        description: >
+          `krudo_agree what: "change <n>"` via MCP (a promise-change approval) is gated by
+          elicitation like all other agreement types. Without elicitation, the tool returns
+          an error and no `changeApproved` record is written. If a `changeApproved` record is
+          written with `through: agent` (non-elicited), `krudo guard` raises
+          `agreed-by-builder`.
+        assertions:
+          - krudo_agree change <n> via MCP without elicitation: error, no changeApproved written
+          - changeApproved with through: agent raises agreed-by-builder
+
+
+  - id: G11
+    name: Cross-cutting concerns
+    stories:
+
+      - id: QA-11.1
+        title: All 18 commands are self-documenting via --help
+        description: >
+          All 18 commands respond to `--help` with exit 0 and print Usage, Options,
+          Exit codes, Example, and "relative to the current directory". Each help text is
+          sufficient to work from without reading a skill.
+        assertions:
+          - All 18 commands exit 0 on --help
+          - Each help contains Usage, Options, Exit codes, Example sections
+          - Each help contains the phrase "relative to the current directory"
+
+      - id: QA-11.2
+        title: packages/mcp has no production krudo dependencies
+        description: >
+          `packages/mcp` lists no `@krudo/*` package in `dependencies` or `peerDependencies`.
+          Test-only devDependencies are permitted.
+        assertions:
+          - No @krudo/* in dependencies
+          - No @krudo/* in peerDependencies
+
+      - id: QA-11.3
+        title: packages/agents has no production krudo dependencies
+        description: >
+          `packages/agents` lists no `@krudo/*` package in `dependencies` or `peerDependencies`.
+          Test-only devDependencies are permitted.
+        assertions:
+          - No @krudo/* in dependencies
+          - No @krudo/* in peerDependencies
+
+      - id: QA-11.4
+        title: Full test suite passes with no live model, daemon, or network
+        description: >
+          Running `pnpm check` from a clean checkout of the branch exits 0. Every test file
+          that exercises a role command sets `KRUDO_MODEL_REPLAY` before the first role call,
+          and each uses a unique replay path (or deletes the `.cursor` file) so replay
+          advances from index 0 each run. A test that calls a role without `KRUDO_MODEL_REPLAY`
+          exits 1 with a "no model registered" error rather than hanging or making a network call.
+        assertions:
+          - pnpm check exits 0
+          - Role-calling tests set KRUDO_MODEL_REPLAY before first role call
+          - Each test uses a unique replay path or cleans up the .cursor file
+          - Missing KRUDO_MODEL_REPLAY: exit 1 with no-model error, not a network hang
+
+      - id: QA-11.5
+        title: --root flag is accepted by all commands
+        description: >
+          The `--root <dir>` flag is accepted by every command and resolves relative to the
+          current working directory.
+        assertions:
+          - All 18 commands accept --root without error
+          - Relative path given to --root resolves from cwd
+
+      - id: QA-11.6
+        title: Full conversation is deterministic with a replay file
+        description: >
+          With `KRUDO_DAEMON=off` and `KRUDO_MODEL_REPLAY` set to a suitably populated file,
+          running the full conversation sequence:
+            brief → answer → agree requirements → generate → agree tests → done
+          produces consistent, deterministic results. The conversation test at
+          `packages/cli/test/conversation.test.ts` exercises this sequence through the real
+          binary.
+        assertions:
+          - Sequence completes without error given a valid replay file
+          - conversation.test.ts passes (confirmed by pnpm check)
+
+# End of user-stories.yaml
+# Total stories: 56 (QA-1.1 through QA-11.6)
+# Open items: 1 (QA-8.6 — generate gate evidence filter)
