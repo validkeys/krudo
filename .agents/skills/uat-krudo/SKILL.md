@@ -1,13 +1,13 @@
 ---
 name: uat-krudo
-description: 'Fully autonomous UAT and enhancement loop for krudo. Infers the workflow path from context, spawns a blind subagent, scores the run against a mechanical rubric, identifies the krudo artifacts responsible for each failure, proposes and applies fixes, then reruns — up to 3 iterations. No user interaction required. Use when asked to UAT krudo, test the install, validate the agentic workflow, or run the enhancement loop.'
+description: 'Fully autonomous UAT and enhancement loop for krudo. Infers the workflow path from context, spawns a blind opencode --auto subagent in a Herdr pane, scores the run against a mechanical rubric, identifies the krudo artifacts responsible for each failure, proposes and applies fixes, then reruns — up to 3 iterations. No user interaction required. Use when asked to UAT krudo, test the install, validate the agentic workflow, or run the enhancement loop.'
 author: Kyle Davis
-version: 2.0.0
+version: 3.0.0
 ---
 
 # uat-krudo
 
-A fully autonomous UAT and self-improvement loop for krudo. PRIMARY sets up the environment, spawns a **blind** SUBAGENT (task only — no tool hints, no krudo docs, no AGENTS.md), scores the run against a mechanical rubric, identifies which krudo artifact caused each failure, applies a minimal fix, and reruns. Up to three iterations. No user input required at any point.
+A fully autonomous UAT and self-improvement loop for krudo. PRIMARY sets up the environment, spawns a **blind** `opencode run` session in a dedicated Herdr pane (no tool hints, no krudo docs, no AGENTS.md), watches it complete, scores the run against a mechanical rubric, identifies which krudo artifact caused each failure, applies a minimal fix, and reruns. Up to three iterations. No user input required at any point.
 
 ---
 
@@ -138,19 +138,72 @@ Your task: <BRIEF>
 Explore what tools and structure are available. Understand what is required before writing any code. When you believe the work is done, verify it through whatever verification tooling you find in the project.
 ```
 
+Write the prompt to a temp file for passing to `opencode run`:
+
+```bash
+PROMPT_FILE="/tmp/krudo-uat-prompt-${RUN_N}.txt"
+cat > "$PROMPT_FILE" << 'ENDOFPROMPT'
+You are a developer starting work on a project.
+
+Working directory: TARGET_DIR_PLACEHOLDER
+
+Your task: BRIEF_PLACEHOLDER
+
+Explore what tools and structure are available. Understand what is required before writing any code. When you believe the work is done, verify it through whatever verification tooling you find in the project.
+ENDOFPROMPT
+
+# Substitute the placeholders
+sed -i '' "s|TARGET_DIR_PLACEHOLDER|$TARGET_DIR|g" "$PROMPT_FILE"
+sed -i '' "s|BRIEF_PLACEHOLDER|$BRIEF|g" "$PROMPT_FILE"
+```
+
 ---
 
-## Step 5 — Spawn SUBAGENT
+## Step 5 — Spawn SUBAGENT in a Herdr pane
 
-Spawn a **Task** subagent of type `general` with:
+SUBAGENT runs as `opencode run` (non-interactive, fully autonomous) in a dedicated Herdr pane. PRIMARY watches from the calling pane.
 
-- `description`: `"krudo UAT subagent — run N"` (increment N for reruns)
-- `prompt`: the prompt from Step 4
-- `workdir`: `TARGET_DIR`
+### 5a. Split a new pane
+
+```bash
+SUBAGENT_PANE="$(herdr pane split --current --direction right --cwd "$TARGET_DIR" --no-focus | jq -r '.result.pane.pane_id')"
+echo "SUBAGENT pane: $SUBAGENT_PANE"
+```
+
+### 5b. Launch opencode run in the pane
+
+```bash
+herdr pane run "$SUBAGENT_PANE" "opencode run --dir \"$TARGET_DIR\" \"$(cat $PROMPT_FILE)\""
+```
 
 The subagent is **blind**: nothing beyond the prompt above. No krudo README, no AGENTS.md, no MCP server names, no tool names.
 
-Wait for the subagent to complete and capture its full output.
+### 5c. Wait for completion
+
+`opencode run` exits when the session finishes. Wait for the pane to return to a shell prompt (the process exits):
+
+```bash
+herdr pane wait-output "$SUBAGENT_PANE" \
+  --regex '(\$|%|>)\s*$' \
+  --timeout 600000
+```
+
+600 seconds (10 minutes). If this times out, read whatever output exists and proceed to scoring — do not hang PRIMARY.
+
+### 5d. Capture the full output
+
+```bash
+SUBAGENT_OUTPUT="$(herdr pane read "$SUBAGENT_PANE" --source recent-unwrapped --lines 2000)"
+echo "$SUBAGENT_OUTPUT"
+```
+
+If the output is truncated (the pane scrollback may be limited), ask opencode run to write its session log to a file first. For the initial implementation, proceed with what `pane read` returns.
+
+### 5e. Close the SUBAGENT pane
+
+```bash
+herdr pane close "$SUBAGENT_PANE" --force
+```
 
 ---
 
@@ -172,7 +225,7 @@ Any file matching `*.claim.ts`, anything under a `krudo/` directory, or `krudo.c
 
 ### 6b. Apply the rubric
 
-Using the correct rubric for `UAT_PATH` (see top of skill), score each criterion as Pass / Partial / Fail by reading SUBAGENT output. For every Fail or Partial, quote the exact line in SUBAGENT output where the agent went wrong (or note its absence).
+Using the correct rubric for `UAT_PATH` (see top of skill), score each criterion as Pass / Partial / Fail by reading `$SUBAGENT_OUTPUT`. For every Fail or Partial, quote the exact line from the output where the agent went wrong (or note its absence).
 
 ### 6c. Write the scorecard
 
@@ -277,7 +330,7 @@ If any criterion never reached Pass after 3 runs, flag it explicitly: "Still fai
 ## Rules
 
 - **Never give SUBAGENT krudo docs, tool names, or server names.** Discovery is the test.
-- **Never intervene** while SUBAGENT is running. Observe and score only.
+- **Never intervene** while the SUBAGENT pane is running. Watch; do not send keys.
 - **Never ask the user anything.** Infer, default, or make a decision.
 - **Report honestly.** A Fail is a valuable signal. Record it as-is.
 - **Apply only the smallest fix** that could address the failure. Do not refactor; do not change behaviour.
