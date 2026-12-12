@@ -10,7 +10,23 @@ It is a devDependency of the repo it serves, because it loads that repo's own fe
 
 ## Getting started
 
-Run `krudo scaffold` once from inside a fresh package to generate the krudo folder structure:
+1. Run `krudo init` once from the repository root. It registers the krudo tools with the
+   agent host the project uses, installs the `krudo-*` skills, and puts a short note into
+   `AGENTS.md`.
+2. Bring the work to krudo before writing any code:
+
+   ```sh
+   pnpm krudo brief "Let a shopper remove an item from the cart"
+   ```
+
+   krudo proposes requirements and asks questions. Answer them with
+   `krudo answer <brief> "<the user's words>"`. Only the user agrees the requirements and
+   the tests. `krudo generate <brief>` then writes the claims. The `krudo-brief` and
+   `krudo-goalposts` skills have each step.
+
+3. Build until `krudo done` passes.
+
+`krudo scaffold` creates the folder structure for a fresh package:
 
 ```sh
 pnpm krudo scaffold
@@ -32,26 +48,26 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 
 ## Commands
 
-| Command    | What it does                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------------ |
-| `claims`   | Lists every claim: the feature, its givens and its file                                          |
-| `codes`    | Assigns frozen codes to requirements and features that have none                                 |
-| `scaffold` | Generates the krudo folder structure for a fresh package                                         |
-| `config`   | Manages krudo configuration and AI provider credentials (keychain + models)                      |
-| `lint`     | Checks the claims for completeness: outcomes, context, executors, duplicates                     |
-| `run`      | Runs the tests with evidence on, into `krudo/evidence/latest.json`                               |
-| `done`     | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open |
-| `init`     | Installs the skills, scaffolds project rules and writes agent hooks                              |
-| `guard`    | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                 |
-| `up`       | Runs the daemon in the foreground, or hosts a session for one project with `--session`           |
-| `brief`    | Opens a brief and runs the Analyst to propose requirements, questions and placements             |
-| `answer`   | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                     |
-| `agree`    | Writes the agreed state for the claims in scope; `--not-proven` for a known gap                  |
-| `generate` | Runs the gap check and writes the claims and their executors for a brief                         |
-| `gaps`     | Lists the business situations not claimed yet; runs the Critic when asked                        |
-| `heal`     | Changes act in one failing test, checked against the original observe                            |
-| `review`   | Answers "am I on course?" with the fouls, the guard rails and the report card                    |
-| `mcp`      | Starts the MCP server over stdio for a harness; nine tools, the five rules as instructions       |
+| Command    | What it does                                                                                                                             |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `claims`   | Lists every claim: the feature, its givens and its file                                                                                  |
+| `codes`    | Assigns frozen codes to requirements and features that have none                                                                         |
+| `scaffold` | Generates the krudo folder structure for a fresh package                                                                                 |
+| `config`   | Manages krudo configuration and AI provider credentials (keychain + models)                                                              |
+| `lint`     | Checks the claims for completeness: outcomes, context, executors, duplicates                                                             |
+| `run`      | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                       |
+| `done`     | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open                                         |
+| `init`     | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host                                 |
+| `guard`    | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                                         |
+| `up`       | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                   |
+| `brief`    | Opens a brief and runs the Analyst to propose requirements, questions and placements                                                     |
+| `answer`   | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                             |
+| `agree`    | Writes the agreed state for the claims in scope; `--not-proven` for a known gap                                                          |
+| `generate` | Runs the gap check and writes the claims and their executors for a brief                                                                 |
+| `gaps`     | Lists the business situations not claimed yet; runs the Critic when asked                                                                |
+| `heal`     | Changes act in one failing test, checked against the original observe                                                                    |
+| `review`   | Answers "am I on course?" with the fouls, the guard rails and the report card                                                            |
+| `mcp`      | Starts the MCP server over stdio for a harness; nine tools, with instructions that say what krudo is, where to start, and the five rules |
 
 ```text
 $ pnpm krudo done

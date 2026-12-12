@@ -109,6 +109,11 @@ export const commands: ReadonlyArray<Command> = [
 
 const mainHelp = `krudo: the claims a codebase makes, and whether they hold
 
+Start here:
+  krudo init                      once per repository, so the agent gets the krudo tools
+  krudo brief "<what you want>"   before any code; the user agrees the requirements
+  krudo generate <brief>          writes the claims; then build until krudo done passes
+
 Usage:
   krudo <command> [options]
 
