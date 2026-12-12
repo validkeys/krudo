@@ -333,7 +333,8 @@ describe('krudo init -- agent hosts', () => {
     const root = makeWorkspace()
     const exit = await run(['--root', root], root, { OPENCODE: '1' })
     expect(exit).toBe(0)
-    expect(existsSync(join(root, 'opencode.json'))).toBe(true)
+    const config = readFileSync(join(root, 'opencode.json'), 'utf8')
+    expect(config).toContain('"$schema": "https://opencode.ai/config.json"')
     expect(existsSync(join(root, '.mcp.json'))).toBe(false)
   })
 

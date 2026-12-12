@@ -48,10 +48,20 @@ describe('projectRulesTemplate', () => {
 })
 
 describe('upsertBlock', () => {
-  it('with no existing file gives the block alone', () => {
+  it('with no existing file gives the block alone, ending in a newline', () => {
     const block = '<!-- krudo:begin -->\npointer\n<!-- krudo:end -->'
     const result = upsertBlock(undefined, block)
-    expect(result).toBe(block)
+    expect(result).toBe(`${block}\n`)
+  })
+
+  it('a block appended to a file ends the file with a newline', () => {
+    const block = `${POINTER_BEGIN}\npointer\n${POINTER_END}`
+    expect(upsertBlock('# My AGENTS\n\nSome content.', block)).toBe(`# My AGENTS\n\nSome content.\n\n${block}\n`)
+  })
+
+  it('a block that ends the file without a newline gets one', () => {
+    const block = `${POINTER_BEGIN}\npointer\n${POINTER_END}`
+    expect(upsertBlock(`# My AGENTS\n\n${block}`, block)).toBe(`# My AGENTS\n\n${block}\n`)
   })
 
   it('upsertBlock twice gives the same text', () => {

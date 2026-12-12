@@ -174,6 +174,11 @@ describe('mergeMcpConfig (m10-010)', () => {
     const result = mergeMcpConfig('not json at all', '.pi/mcp.json')
     expect(result).toEqual({ reason: 'existing .pi/mcp.json is not valid JSON' })
   })
+
+  it('a short array is written on one line, as a formatter keeps it', () => {
+    const text = (mergeMcpConfig(undefined) as { text: string }).text
+    expect(text).toContain('"args": ["--no-install", "krudo", "mcp"]')
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -181,13 +186,22 @@ describe('mergeMcpConfig (m10-010)', () => {
 // ---------------------------------------------------------------------------
 
 describe('mergeOpenCodeConfig', () => {
-  it('on no file gives a config with only the krudo server', () => {
+  it('on no file gives the opencode schema and only the krudo server', () => {
     const result = mergeOpenCodeConfig(undefined)
     expect(result).not.toHaveProperty('reason')
-    const parsed = JSON.parse((result as { text: string }).text) as { mcp: { servers: Record<string, unknown> } }
+    const text = (result as { text: string }).text
+    const parsed = JSON.parse(text) as { $schema: string; mcp: { servers: Record<string, unknown> } }
+    expect(parsed.$schema).toBe('https://opencode.ai/config.json')
     expect(parsed.mcp.servers).toEqual({
       krudo: { type: 'local', command: ['npx', '--no-install', 'krudo', 'mcp'] }
     })
+    expect(text).toContain('"$schema": "https://opencode.ai/config.json"')
+  })
+
+  it('leaves a file without the schema line to opencode, which adds it itself', () => {
+    const result = mergeOpenCodeConfig('{ "model": "some/model" }\n')
+    const parsed = JSON.parse((result as { text: string }).text) as Record<string, unknown>
+    expect(parsed).not.toHaveProperty('$schema')
   })
 
   it('keeps the other settings and servers', () => {
@@ -205,6 +219,11 @@ describe('mergeOpenCodeConfig', () => {
     expect(parsed.mcp.timeout).toEqual({ startup: 1000 })
     expect(parsed.mcp.servers).toHaveProperty('context7')
     expect(parsed.mcp.servers).toHaveProperty('krudo')
+  })
+
+  it('a short array is written on one line, as a formatter keeps it', () => {
+    const text = (mergeOpenCodeConfig(undefined) as { text: string }).text
+    expect(text).toContain('"command": ["npx", "--no-install", "krudo", "mcp"]')
   })
 
   it('merging twice gives the same text', () => {

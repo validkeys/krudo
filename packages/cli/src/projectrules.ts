@@ -93,17 +93,20 @@ ${POINTER_END}`
  * - When the markers are present, everything between them (inclusive) is replaced.
  * - When the markers are absent, the block is appended, separated by a blank line.
  * - Every byte outside the markers is left untouched.
+ * - A file that ends with the block ends with a newline, so a formatter keeps it.
  */
 export const upsertBlock = (existing: string | undefined, block: string): string => {
-  if (existing === undefined) return block
+  if (existing === undefined) return `${block}\n`
   const begin = existing.indexOf(POINTER_BEGIN)
   const end = existing.indexOf(POINTER_END)
   if (begin === -1 || end === -1) {
     // Markers not present: append, ensuring a single blank line before the block.
-    return existing.trimEnd() + '\n\n' + block
+    return existing.trimEnd() + '\n\n' + block + '\n'
   }
   // Replace everything from the opening marker to the end of the closing marker line.
   const afterEnd = existing.indexOf('\n', end + POINTER_END.length)
-  const tail = afterEnd === -1 ? '' : existing.slice(afterEnd)
+  // A file that ends with the block gets its final newline, including one
+  // written before krudo added it.
+  const tail = afterEnd === -1 ? '\n' : existing.slice(afterEnd)
   return existing.slice(0, begin) + block + tail
 }

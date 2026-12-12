@@ -84,6 +84,31 @@ export const claudeHooks = (): Record<string, ReadonlyArray<HookGroup>> => ({
 const KRUDO_MCP_COMMAND = ['npx', '--no-install', 'krudo', 'mcp'] as const
 
 /**
+ * Writes the small config files below the way Prettier keeps them: two-space
+ * indent, and an array of short plain values on one line. init writes into
+ * files a project keeps under a formatter, so its text has to survive one
+ * unchanged.
+ */
+const toJson = (value: unknown, indent = ''): string => {
+  const inner = `${indent}  `
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]'
+    const items = value.map((item) => toJson(item, inner))
+    const flat = `[${items.join(', ')}]`
+    const plain = value.every((item) => item === null || ['string', 'number', 'boolean'].includes(typeof item))
+    return plain && inner.length + flat.length <= 80
+      ? flat
+      : `[\n${items.map((item) => inner + item).join(',\n')}\n${indent}]`
+  }
+  if (typeof value === 'object' && value !== null) {
+    const entries = Object.entries(value as Record<string, unknown>)
+    if (entries.length === 0) return '{}'
+    return `{\n${entries.map(([key, item]) => `${inner}${JSON.stringify(key)}: ${toJson(item, inner)}`).join(',\n')}\n${indent}}`
+  }
+  return JSON.stringify(value)
+}
+
+/**
  * Returns the MCP server entry that krudo writes into `.mcp.json`.
  *
  * The entry is named `krudo` and runs `npx --no-install krudo mcp`, which
@@ -121,7 +146,7 @@ export const mergeMcpConfig = (
   const { mcpServers: krudoServers } = claudeMcp()
 
   if (existing === undefined) {
-    return { text: JSON.stringify({ mcpServers: krudoServers }, null, 2) + '\n' }
+    return { text: toJson({ mcpServers: krudoServers }) + '\n' }
   }
 
   let config: Record<string, unknown>
@@ -141,7 +166,7 @@ export const mergeMcpConfig = (
     mcpServers: { ...existingServers, ...krudoServers }
   }
 
-  return { text: JSON.stringify(merged, null, 2) + '\n' }
+  return { text: toJson(merged) + '\n' }
 }
 
 /**
@@ -158,6 +183,9 @@ export const opencodeMcp = (): {
   }
 })
 
+/** The schema line opencode writes at the top of its own config file. */
+const OPENCODE_SCHEMA = 'https://opencode.ai/config.json'
+
 /**
  * Merges the krudo MCP server entry into an existing `opencode.json` text.
  * Pure: returns the new JSON text, or a reason when it cannot proceed.
@@ -173,7 +201,9 @@ export const mergeOpenCodeConfig = (existing: string | undefined): { text: strin
   const { mcp: krudoMcp } = opencodeMcp()
 
   if (existing === undefined) {
-    return { text: JSON.stringify({ mcp: krudoMcp }, null, 2) + '\n' }
+    // opencode adds this line itself the first time it runs. Write it now so
+    // the file does not change under the project afterwards.
+    return { text: toJson({ $schema: OPENCODE_SCHEMA, mcp: krudoMcp }) + '\n' }
   }
 
   let config: Record<string, unknown>
@@ -193,7 +223,7 @@ export const mergeOpenCodeConfig = (existing: string | undefined): { text: strin
     mcp: { ...mcp, servers: { ...servers, ...krudoMcp.servers } }
   }
 
-  return { text: JSON.stringify(merged, null, 2) + '\n' }
+  return { text: toJson(merged) + '\n' }
 }
 
 /**
