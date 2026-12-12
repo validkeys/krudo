@@ -163,6 +163,66 @@ groups:
           - Content after the pointer block is unchanged
           - Pointer block content is updated to include new packages
 
+      - id: QA-2.7
+        title: krudo init writes the MCP entry for each agent host the project already uses
+        description: >
+          A project that already has an agent host gets the krudo MCP server in that
+          host's own config: `.mcp.json` for Claude Code, `opencode.json` for opencode,
+          `.pi/mcp.json` for Pi, `.cursor/mcp.json` for Cursor and
+          `.gemini/settings.json` for Gemini CLI. A host counts as present when the
+          project has one of its files or when the command runs inside it. Other servers
+          and settings in each file are kept. When no host is found, Claude Code is
+          written, as before.
+        assertions:
+          - 'Project with an opencode.json: krudo added under mcp.servers, other settings kept, no .mcp.json written'
+          - 'Project with .pi, .cursor and a CLAUDE.md: an entry in each of .mcp.json, .pi/mcp.json and .cursor/mcp.json'
+          - 'Run inside a host: the entry goes to that host'
+          - Second run leaves every host file byte-identical
+          - 'A host file that is not JSON: exit 1 names the file, and the other hosts are still written'
+
+      - id: QA-2.8
+        title: krudo init --agent names the hosts to write
+        description: >
+          `--agent <host>[,<host>...]` writes the MCP entry for the named hosts and no
+          others, whether or not they are in the project. An unknown name is a usage
+          error and nothing is written. Codex is a known host that init does not write,
+          because it keeps its servers in TOML. init reports it as manual, prints the
+          lines to add, and exits 0.
+        assertions:
+          - '--agent opencode,pi in a project with a .cursor folder: opencode.json and .pi/mcp.json written, .cursor/mcp.json not'
+          - 'Unknown host: exit 2 names the known hosts, and no file is written'
+          - 'codex: listed as manual with the TOML lines on stderr, nothing written'
+
+      - id: QA-2.9
+        title: The krudo note in AGENTS.md, and in CLAUDE.md when the project has one
+        description: >
+          The managed block in the root `AGENTS.md` says what krudo is and that every
+          piece of work starts with `krudo brief` before any code, then lists every
+          `krudo/AGENTS.md`. It names no MCP tool and does not copy the builder rules.
+          When the project has a `CLAUDE.md` that is a different file, the same block is
+          upserted there, because Claude Code reads `AGENTS.md` only when there is no
+          `CLAUDE.md`. A `CLAUDE.md` that links to `AGENTS.md` is left alone.
+        assertions:
+          - Root AGENTS.md says what krudo is and names krudo brief and the krudo-brief skill
+          - The block names no krudo_ tool and does not contain renderRules(builderRules)
+          - 'Existing CLAUDE.md: the block is present and the bytes outside the markers are unchanged'
+          - CLAUDE.md linked to AGENTS.md is not written twice
+
+      - id: QA-2.10
+        title: Every file krudo init writes is left unchanged by a formatter
+        description: >
+          Projects keep these files under a formatter, so init writes them the way
+          Prettier keeps them. A short array in JSON stays on one line. A file that
+          ends with the krudo note ends with a newline. A new `opencode.json` carries
+          the schema line that opencode adds itself on its first run. As a result,
+          `prettier --check` passes on everything init wrote, and a later init run
+          reports each file as skipped.
+        assertions:
+          - New .mcp.json, opencode.json, .pi/mcp.json, .cursor/mcp.json, .gemini/settings.json and .claude/settings.json each pass prettier --check
+          - A new AGENTS.md and a new krudo/AGENTS.md pass prettier --check
+          - A new opencode.json starts with the opencode schema line
+          - A second init run reports every file as skipped
+
   - id: G3
     name: Agreed state and krudo guard
     milestone: M3
@@ -776,15 +836,19 @@ groups:
           - krudo_brief, krudo_answer, krudo_agree, krudo_generate, krudo_heal do not
 
       - id: QA-10.3
-        title: MCP instructions contain the five builder rules verbatim
+        title: MCP instructions say what krudo is and where to start, then the five builder rules verbatim
         description: >
-          The MCP server's system instructions contain the five rules for builders,
-          word-for-word as rendered by `renderRules(builderRules)` from
+          The MCP server's system instructions open with two lines: what krudo is, and
+          that every piece of work starts with `krudo_brief` before any code and waits
+          for the user to agree the requirements and the tests. Then come the five rules
+          for builders, word-for-word as rendered by `renderRules(builderRules)` from
           `packages/agents/src/rules.ts`. A diff between the instructions' rule text and
           `renderRules(builderRules)` is empty.
-          NOTE: The MCP instructions include only the five builder rules, not the four test
-          rules. This is intentional per the current implementation.
+          NOTE: Besides those two lines, the MCP instructions include only the five
+          builder rules, not the four test rules. This is intentional per the current
+          implementation.
         assertions:
+          - Two lines on what krudo is and where to start come before the rules
           - Five builder rules appear verbatim in instructions
           - Diff between instructions rule text and renderRules(builderRules) is empty
 
