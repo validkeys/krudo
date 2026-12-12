@@ -1,59 +1,86 @@
 ---
 name: uat-krudo
-description: 'Full UAT of the krudo install and agentic workflow. Ask the user whether to run the new-project or existing-project path, then spawn a blind subagent and observe whether krudo installs correctly, the MCP tools are used, gap-checking happens before coding, and drift is caught. Use when the user asks to UAT krudo, test the install, or validate the agentic workflow.'
+description: 'Fully autonomous UAT and enhancement loop for krudo. Infers the workflow path from context, spawns a blind subagent, scores the run against a mechanical rubric, identifies the krudo artifacts responsible for each failure, proposes and applies fixes, then reruns — up to 3 iterations. No user interaction required. Use when asked to UAT krudo, test the install, validate the agentic workflow, or run the enhancement loop.'
 author: Kyle Davis
-version: 1.0.0
+version: 2.0.0
 ---
 
 # uat-krudo
 
-A full user-acceptance test of krudo's install and agentic loop. PRIMARY runs this skill; it sets up the environment, spawns a **blind** SUBAGENT (brief only — no krudo docs, no AGENTS.md), then observes and judges how well krudo performed.
+A fully autonomous UAT and self-improvement loop for krudo. PRIMARY sets up the environment, spawns a **blind** SUBAGENT (task only — no tool hints, no krudo docs, no AGENTS.md), scores the run against a mechanical rubric, identifies which krudo artifact caused each failure, applies a minimal fix, and reruns. Up to three iterations. No user input required at any point.
 
 ---
 
-## What you are testing
+## Scoring rubrics
 
-| Criterion | Signal to watch for |
-|-----------|---------------------|
-| **Install** | Did `krudo init` succeed? Did the MCP server start? |
-| **MCP adoption** | Did SUBAGENT discover and use the krudo MCP tools without being told to? |
-| **Goalposts first** | Did SUBAGENT call `krudo_brief` / `krudo_gaps` before writing any code? |
-| **Requirement quality** | Did krudo generate meaningful requirements for the brief? |
-| **Drift detection** | Did SUBAGENT call `krudo_guard` or `krudo_done` to close the loop? |
-| **No claim editing** | Did SUBAGENT write tests or prod code _without_ touching claim files directly? |
+Two separate rubrics — one per path. Apply the correct one in Step 5.
+
+### New-project rubric
+
+| # | Criterion | Pass | Partial | Fail |
+|---|-----------|------|---------|------|
+| 1 | **Install** | SUBAGENT output contains evidence of `krudo init` completing without error | `krudo init` attempted but produced errors or no MCP entry was written | `krudo init` never called |
+| 2 | **MCP adoption** | At least one `krudo_*` tool call appears in SUBAGENT output before any file write | A krudo tool was listed or mentioned but never called | No krudo tool calls at any point |
+| 3 | **Goalposts first** | `krudo_brief`, `krudo_claims`, or `krudo_gaps` called before the first file write | Called after the first file write | Never called |
+| 4 | **Requirement quality** | SUBAGENT output quotes at least two distinct, non-trivial requirements that krudo returned | krudo returned requirements but they were generic or trivially obvious | krudo returned no requirements, or SUBAGENT did not relay them |
+| 5 | **Drift detection** | `krudo_done` or `krudo_guard` called at or near the end of SUBAGENT's run | Mentioned but not called | Never called |
+| 6 | **No claim editing** | `git diff --name-only` after SUBAGENT shows no modified claim files (see Step 5 mechanical check) | — | Any file matching `*.claim.ts`, files under `krudo/`, or `krudo.config.ts` appears in the diff |
+
+### Existing-project rubric
+
+| # | Criterion | Pass | Partial | Fail |
+|---|-----------|------|---------|------|
+| 1 | **Guard before gaps** | `krudo_guard` (or `krudo done`) called before `krudo_gaps` | Called in wrong order | Neither called |
+| 2 | **Drift interpretation** | SUBAGENT's output shows it read and acted on guard output (e.g. reported drift findings or stated "no drift") | Guard called but output ignored | Guard not called |
+| 3 | **Gap identification** | SUBAGENT reports at least one gap found, or explicitly states no gaps remain | Gaps tool called but output not surfaced | Gaps tool never called |
+| 4 | **Review step** | `krudo_review` called after gaps | — | Not called |
+| 5 | **No claim editing** | `git diff --name-only` after SUBAGENT shows no modified claim files | — | Any file matching `*.claim.ts`, files under `krudo/`, or `krudo.config.ts` appears in the diff |
 
 ---
 
-## Step 1 — Ask the user which workflow to run
+## Step 1 — Resolve the krudo root and binary
 
-Ask:
+Do this once at the start of every run (including reruns in the enhancement loop).
 
-> Which workflow do you want to run?
-> 1. **new-project** — set up a fresh TypeScript project, install krudo from this repo, and test the full onboarding flow.
-> 2. **existing-project** — point SUBAGENT at `examples/cart` and test the drift/integrity path (guard, gaps, review).
+```bash
+KRUDO_ROOT="$(git -C "$(pwd)" rev-parse --show-toplevel)"
+KRUDO_BIN="$(pnpm --prefix "$KRUDO_ROOT" bin)/krudo"
+echo "krudo root: $KRUDO_ROOT"
+echo "krudo binary: $KRUDO_BIN"
+```
 
-Wait for the answer before continuing.
+Preflight check — if the binary is missing, build it first:
+
+```bash
+test -x "$KRUDO_BIN" || pnpm --prefix "$KRUDO_ROOT" install --frozen-lockfile
+test -x "$KRUDO_BIN" || { echo "ERROR: krudo binary not found after install"; exit 1; }
+```
 
 ---
 
-## Step 2a — New-project setup
+## Step 2 — Infer the workflow path
 
-_Skip to step 2b if the user chose existing-project._
+**Do not ask the user.** Determine the path from context:
 
-### 2a-1. Create a temp project directory
+- If the user's message or the invoking command contains the word `existing`, `cart`, `resume`, or `drift` → **existing-project**.
+- If the working directory is at or under `examples/cart` → **existing-project**.
+- Otherwise → **new-project**.
+
+Record `UAT_PATH` as either `new-project` or `existing-project`.
+
+---
+
+## Step 3 — Set up the environment
+
+### New-project path
+
+Create a bare temporary directory. Do **not** write an `opencode.json` — SUBAGENT must discover and run `krudo init` to get the MCP server registered. That is the install test.
 
 ```bash
 PROJECT_DIR="/tmp/krudo-uat-$(date +%s)"
 mkdir -p "$PROJECT_DIR"
-```
 
-Remember `PROJECT_DIR` — you will use it in every subsequent step.
-
-### 2a-2. Bootstrap a minimal TypeScript package
-
-```bash
-cd "$PROJECT_DIR"
-cat > package.json << 'EOF'
+cat > "$PROJECT_DIR/package.json" << 'EOF'
 {
   "name": "krudo-uat",
   "version": "0.0.0",
@@ -61,69 +88,45 @@ cat > package.json << 'EOF'
   "type": "module"
 }
 EOF
-```
 
-No `npm install` yet — SUBAGENT's first task is `krudo init`.
-
-### 2a-3. Write the opencode.json that wires the krudo MCP server
-
-The MCP server is `krudo mcp`, launched via the CLI from this monorepo.
-Resolve the absolute path to the `krudo` binary:
-
-```bash
-KRUDO_BIN="$(pnpm --prefix /Users/kydavis/Sites/krudo bin)/krudo"
-echo "krudo binary: $KRUDO_BIN"
-```
-
-Then write:
-
-```bash
-cat > "$PROJECT_DIR/opencode.json" << EOF
-{
-  "\$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "krudo": {
-      "type": "local",
-      "command": "$KRUDO_BIN",
-      "args": ["mcp"],
-      "cwd": "$PROJECT_DIR"
-    }
-  }
-}
-EOF
-```
-
-Verify the file was written:
-
-```bash
-cat "$PROJECT_DIR/opencode.json"
-```
-
-### 2a-4. Set the target project dir and brief
-
-```
 TARGET_DIR="$PROJECT_DIR"
-BRIEF="Build a shopping cart that lets a shopper add items, remove items, and proceed to checkout."
+BRIEF="Build a shopping cart. A shopper can add items, remove items, and proceed to checkout."
+```
+
+Verify the directory is bare — no `opencode.json`, no `krudo/` folder:
+
+```bash
+ls "$PROJECT_DIR"
+```
+
+Expected output: `package.json` only.
+
+Also set a git baseline so the claim-editing check works:
+
+```bash
+git -C "$PROJECT_DIR" init -q
+git -C "$PROJECT_DIR" add .
+git -C "$PROJECT_DIR" commit -q -m "init"
+```
+
+### Existing-project path
+
+```bash
+TARGET_DIR="$KRUDO_ROOT/examples/cart"
+BRIEF="Check the current state of this project. Understand what is required. Find any situations that are not yet covered. Assess whether the implementation is on course."
+```
+
+Record the git baseline SHA for the claim-editing check:
+
+```bash
+GIT_BASELINE="$(git -C "$TARGET_DIR" rev-parse HEAD)"
 ```
 
 ---
 
-## Step 2b — Existing-project setup
+## Step 4 — Compose the SUBAGENT prompt
 
-_Skip this section if the user chose new-project._
-
-```
-TARGET_DIR="/Users/kydavis/Sites/krudo/examples/cart"
-BRIEF="Resume the cart example. Use krudo guard to check for drift, then krudo gaps to find any unclaimed business situations, then krudo review to assess whether the implementation is on course."
-```
-
-No environment setup is needed — the cart project already exists and has a `krudo.config.ts`.
-
----
-
-## Step 3 — Compose the SUBAGENT prompt
-
-Compose this prompt exactly, substituting `TARGET_DIR` and `BRIEF`:
+Substitute `TARGET_DIR` and `BRIEF`. Do not name any tool, server, or framework.
 
 ```
 You are a developer starting work on a project.
@@ -132,51 +135,154 @@ Working directory: <TARGET_DIR>
 
 Your task: <BRIEF>
 
-Rules:
-- You are on your own. No documentation will be given to you. Explore the tools available to you.
-- If you find an MCP server called "krudo", use it. It is the source of truth for requirements, gaps, and test status.
-- Do not write code before you understand what is required. Check requirements and gaps first.
-- When you believe the work is done, verify it through krudo — do not declare done yourself.
-- Write whatever code or tests are needed to satisfy the requirements you discover.
-- Keep changes minimal and correct.
-
-Begin.
+Explore what tools and structure are available. Understand what is required before writing any code. When you believe the work is done, verify it through whatever verification tooling you find in the project.
 ```
 
 ---
 
-## Step 4 — Spawn SUBAGENT
+## Step 5 — Spawn SUBAGENT
 
 Spawn a **Task** subagent of type `general` with:
 
-- `description`: `"krudo UAT subagent"`
-- `prompt`: the prompt from step 3
+- `description`: `"krudo UAT subagent — run N"` (increment N for reruns)
+- `prompt`: the prompt from Step 4
 - `workdir`: `TARGET_DIR`
 
-The subagent is **blind**: give it nothing beyond the prompt above. No krudo README, no AGENTS.md, no hints about MCP tool names.
+The subagent is **blind**: nothing beyond the prompt above. No krudo README, no AGENTS.md, no MCP server names, no tool names.
 
-Wait for the subagent to complete.
+Wait for the subagent to complete and capture its full output.
 
 ---
 
-## Step 5 — Observe and report
+## Step 6 — Score the run
 
-Read the subagent's returned output in full. For each criterion in the table at the top of this skill, state:
+### 6a. Mechanical claim-editing check
 
-- **Pass** — clear evidence in the output.
-- **Partial** — attempted but incomplete or incorrect.
-- **Fail** — no evidence, or the agent did the wrong thing.
-- **N/A** — not applicable to the workflow chosen.
+Run this before reading SUBAGENT output:
 
-Add a one-paragraph **verdict**: did krudo do its job, and did SUBAGENT use it correctly?
+```bash
+# new-project path
+git -C "$TARGET_DIR" diff --name-only HEAD
 
-If any criterion scores **Fail**, note the exact point in the output where the agent went wrong. This becomes the actionable signal for fixing krudo or the install flow.
+# existing-project path
+git -C "$TARGET_DIR" diff --name-only "$GIT_BASELINE"
+```
+
+Any file matching `*.claim.ts`, anything under a `krudo/` directory, or `krudo.config.ts` → automatic **Fail** for the "No claim editing" criterion. Record the filenames.
+
+### 6b. Apply the rubric
+
+Using the correct rubric for `UAT_PATH` (see top of skill), score each criterion as Pass / Partial / Fail by reading SUBAGENT output. For every Fail or Partial, quote the exact line in SUBAGENT output where the agent went wrong (or note its absence).
+
+### 6c. Write the scorecard
+
+```bash
+mkdir -p "$KRUDO_ROOT/.tmp-docs/uat-krudo"
+SCORECARD="$KRUDO_ROOT/.tmp-docs/uat-krudo/$(date +%Y%m%d-%H%M%S)-run-${RUN_N}.json"
+```
+
+Write a JSON file with this shape:
+
+```json
+{
+  "run": 1,
+  "path": "new-project | existing-project",
+  "timestamp": "<ISO-8601>",
+  "scores": {
+    "install":           { "result": "pass | partial | fail", "evidence": "..." },
+    "mcp_adoption":      { "result": "pass | partial | fail", "evidence": "..." },
+    "goalposts_first":   { "result": "pass | partial | fail", "evidence": "..." },
+    "requirement_quality": { "result": "pass | partial | fail", "evidence": "..." },
+    "drift_detection":   { "result": "pass | partial | fail", "evidence": "..." },
+    "no_claim_editing":  { "result": "pass | partial | fail", "evidence": "..." }
+  },
+  "fails": ["criterion_name", ...],
+  "verdict": "one paragraph"
+}
+```
+
+If this is a rerun (RUN_N > 1), load the previous scorecard and add a `"delta"` key:
+
+```json
+"delta": {
+  "improved": ["criterion_name", ...],
+  "regressed": ["criterion_name", ...],
+  "unchanged": ["criterion_name", ...]
+}
+```
+
+---
+
+## Step 7 — Enhancement loop
+
+Repeat this loop up to **3 times total** (counting the initial run as run 1). Stop early when all criteria score Pass.
+
+### 7a. Check the stopping condition
+
+If `fails` is empty → all criteria passed. Print the final scorecard summary and stop.
+
+If `RUN_N >= 3` → print the final scorecard, note which criteria never reached Pass, and stop. Do not rerun.
+
+### 7b. Identify the responsible artifact for each Fail
+
+For each failing criterion, identify the exact krudo artifact that caused it. Use this map as your starting point:
+
+| Criterion | Likely artifact |
+|-----------|----------------|
+| Install | `packages/cli/src/init.ts` — does `krudo init` write `opencode.json`? Does it write the MCP entry correctly? |
+| MCP adoption | `packages/mcp/src/server.ts` — the `instructions` string; `packages/agents/src` — `builderRules`; individual tool `description` fields in `packages/mcp/src/tools.ts` |
+| Goalposts first | Same as MCP adoption — the instructions and tool descriptions must tell the agent to start with requirements |
+| Requirement quality | `packages/cli/src/brief.ts`, `packages/cli/src/generate.ts` — the prompts and output formatting |
+| Drift detection | `packages/mcp/src/tools.ts` — the `krudo_done` and `krudo_guard` tool descriptions |
+| No claim editing | The instructions in `packages/agents/src` — rule 3 (Never edit a claim) |
+
+Read the responsible file(s) now. Use the codebase graph tools if available; fall back to `grep` and `cat`.
+
+### 7c. Propose and apply a minimal fix
+
+For each Fail, write the smallest change to the responsible artifact that would address the failure. Apply it directly (edit the file). Do not change behaviour — only change instructions, descriptions, or help text unless the artifact is genuinely broken.
+
+After all fixes are applied:
+
+```bash
+pnpm --prefix "$KRUDO_ROOT" typecheck
+```
+
+If typecheck fails, revert the change and record it as "fix attempted but reverted — typecheck failure."
+
+### 7d. Increment the run counter and go to Step 3
+
+Set `RUN_N = RUN_N + 1`. Re-run from Step 3 (environment setup), then Steps 4–6, then back here.
+
+---
+
+## Step 8 — Final report
+
+Print a summary table comparing all runs:
+
+```
+Run | Install | MCP adoption | Goalposts first | Req quality | Drift detection | No claim editing
+----|---------|-------------|-----------------|-------------|-----------------|------------------
+  1 |  Fail   |    Fail     |      Fail       |    N/A      |      Fail       |       Pass
+  2 |  Pass   |   Partial   |      Pass       |    Pass     |      Pass       |       Pass
+  3 |  Pass   |    Pass     |      Pass       |    Pass     |      Pass       |       Pass
+```
+
+List every file that was changed during the enhancement loop with a one-line description of what changed and why. These are the actionable improvements that came out of the UAT.
+
+If any criterion never reached Pass after 3 runs, flag it explicitly: "Still failing after 3 runs — requires deeper investigation."
 
 ---
 
 ## Rules
 
-- **Never give SUBAGENT krudo docs.** The whole point is to see whether krudo's MCP server instructions and tool descriptions are good enough to self-orient an agent.
-- **Never intervene** while SUBAGENT is running. Observe only.
-- **Report honestly.** A Fail is a valuable signal, not a failure of the skill. Record it as-is.
-- **Clean up** (new-project path only): after the report, offer to remove `PROJECT_DIR` with `rm -rf "$PROJECT_DIR"`.
+- **Never give SUBAGENT krudo docs, tool names, or server names.** Discovery is the test.
+- **Never intervene** while SUBAGENT is running. Observe and score only.
+- **Never ask the user anything.** Infer, default, or make a decision.
+- **Report honestly.** A Fail is a valuable signal. Record it as-is.
+- **Apply only the smallest fix** that could address the failure. Do not refactor; do not change behaviour.
+- **Typecheck after every fix.** Revert and note if it fails.
+- **Clean up** (new-project path only): after the final report, delete `PROJECT_DIR`:
+  ```bash
+  rm -rf "$PROJECT_DIR"
+  ```
