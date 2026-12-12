@@ -1,0 +1,32 @@
+---
+name: krudo-brief
+description: Use when the user brings a piece of work to build. Opens a brief and runs the Analyst, then relays questions and answers until the user agrees the requirements.
+---
+
+Before acting, read `krudo/AGENTS.md` in this repository.
+
+## Rules for builders
+
+1. **Goalposts first** Send the brief to krudo before implementing. The user agrees the requirements and the tests. They are the goalposts.
+2. **Relay, never answer** Put krudo's questions to the user as written, and return the user's words as written.
+3. **Never edit a claim** To change a test, ask krudo. It changes `act`. A change to the promise goes to the user.
+4. **Stay on course** Build what was agreed. When the work needs something else, stop and ask the user.
+5. **Done is evidence** `krudo done` passes, nothing is vacuous, nothing was skipped. Then stop.
+
+## When a piece of work arrives
+
+The user typed a brief. Hand it to krudo, relay what comes back, and stop where only the user can go on.
+
+**Only the user agrees.** Never run `krudo agree` yourself.
+
+### Steps
+
+1. Send the whole brief to krudo with `krudo brief "<text>"` (or `--file=<path>`).
+2. Read the requirements and open questions krudo prints.
+3. Put every question to the user **as written**. Do not rephrase or answer for them.
+4. Return the user's words **as written** with `krudo answer <brief> "<their words>"`.
+5. Repeat steps 2-4 until there are no more open questions.
+6. Tell the user the requirements list and ask them to agree it. Only the user runs:
+   ```
+   krudo agree <brief> requirements
+   ```
