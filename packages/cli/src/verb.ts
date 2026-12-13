@@ -74,6 +74,7 @@ export interface Verb<R> {
  */
 export const emit = <A>(answer: VerbResult<A>, json: boolean): number => {
   for (const line of answer.diagnostics) err(line)
-  out(json ? JSON.stringify(answer.result, null, 2) : answer.text)
+  if (json) out(JSON.stringify(answer.result, null, 2))
+  else if (answer.text !== '') out(answer.text)
   return answer.exit
 }

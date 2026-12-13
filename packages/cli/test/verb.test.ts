@@ -62,6 +62,12 @@ describe('emit', () => {
     expect(stdout).toBe('all good\n')
   })
 
+  it('with json false and empty text, nothing is written to stdout', () => {
+    run({ exit: 1, result: {}, text: '', diagnostics: ['krudo: no open brief'] }, false)
+    expect(stderr).toBe('krudo: no open brief\n')
+    expect(stdout).toBe('')
+  })
+
   it('returns the exit code 0', () => {
     expect(run({ exit: 0, result: {}, text: '', diagnostics: [] }, false)).toBe(0)
   })

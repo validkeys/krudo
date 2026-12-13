@@ -53,11 +53,11 @@ export interface GapsResult {
 // makeGaps
 // ---------------------------------------------------------------------------
 
-const errResult = (exit: 1 | 2, text: string, brief: string): VerbResult<GapsResult> => ({
+const errResult = (exit: 1 | 2, message: string, brief: string): VerbResult<GapsResult> => ({
   exit,
   result: { brief, proposals: [], notes: [], ruleOverrides: [], report: '', next: '' },
-  text,
-  diagnostics: [text]
+  text: '',
+  diagnostics: [message]
 })
 
 export const makeGaps = (
@@ -126,14 +126,12 @@ Example:
       brief = readBrief(pkgPath, briefId)
       if (!brief) {
         const msg = `krudo: brief ${briefId} not found — start one with \`krudo brief "<text>"\``
-        err(msg)
         return errResult(1, msg, briefId)
       }
     } else {
       brief = latestBrief(pkgPath)
       if (!brief) {
         const msg = `krudo: no open brief — start one with \`krudo brief "<text>"\``
-        err(msg)
         return errResult(1, msg, '')
       }
     }
@@ -152,7 +150,6 @@ Example:
       )
     } catch (e) {
       const msg = `krudo: could not build role context: ${e instanceof Error ? e.message : String(e)}`
-      err(msg)
       return errResult(1, msg, brief.id)
     }
 
@@ -181,7 +178,6 @@ Example:
 
     if (proposal.status === 'refused') {
       const msg = `krudo: the Critic refused: ${proposal.reasons.join('; ')}`
-      err(msg)
       return errResult(1, msg, brief.id)
     }
 

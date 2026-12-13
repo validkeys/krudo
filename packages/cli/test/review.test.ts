@@ -205,11 +205,22 @@ describe('krudo review', () => {
     expect(stderr).toContain('krudo config')
   })
 
-  it('with no brief, the exit is 1 and the message names krudo brief', async () => {
+  it('with no brief, the exit is 1 and the message names krudo brief once', async () => {
     const pkg = makePackage()
 
     const exit = await run(['b_nonexistent00', '--json'], pkg)
     expect(exit).toBe(1)
+    expect(stderr.trim().split('\n')).toHaveLength(1)
     expect(stderr).toContain('krudo brief')
+  })
+
+  it('with no open brief in text mode, prints the message once on stderr and nothing on stdout', async () => {
+    const pkg = makePackage()
+
+    const exit = await run([], pkg)
+    expect(exit).toBe(1)
+    expect(stdout).toBe('')
+    expect(stderr.trim().split('\n')).toHaveLength(1)
+    expect(stderr).toContain('no open brief')
   })
 })

@@ -72,7 +72,7 @@ export interface ReviewResult {
 // ---------------------------------------------------------------------------
 
 /** Returns an error result. */
-const errResult = (exit: 1 | 2, text: string, brief: string): VerbResult<ReviewResult> => ({
+const errResult = (exit: 1 | 2, message: string, brief: string): VerbResult<ReviewResult> => ({
   exit,
   result: {
     brief,
@@ -93,8 +93,8 @@ const errResult = (exit: 1 | 2, text: string, brief: string): VerbResult<ReviewR
     ruleOverrides: [],
     report: ''
   },
-  text,
-  diagnostics: [text]
+  text: '',
+  diagnostics: [message]
 })
 
 /**
@@ -161,14 +161,12 @@ Example:
       brief = readBrief(pkgPath, briefId)
       if (!brief) {
         const msg = `krudo: brief ${briefId} not found — start one with \`krudo brief "<text>"\``
-        err(msg)
         return errResult(1, msg, briefId)
       }
     } else {
       brief = latestBrief(pkgPath)
       if (!brief) {
         const msg = `krudo: no open brief — start one with \`krudo brief "<text>"\``
-        err(msg)
         return errResult(1, msg, '')
       }
     }
