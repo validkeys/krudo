@@ -2,7 +2,7 @@
 name: uat-krudo
 description: 'Fully autonomous UAT and enhancement loop for krudo. Infers the workflow path from context, spawns a blind opencode --auto subagent in a Herdr pane, scores the run against a mechanical rubric, identifies the krudo artifacts responsible for each failure, proposes and applies fixes, then reruns — up to 3 iterations. No user interaction required. Use when asked to UAT krudo, test the install, validate the agentic workflow, or run the enhancement loop.'
 author: Kyle Davis
-version: 3.1.1
+version: 3.2.0
 ---
 
 # uat-krudo
@@ -28,12 +28,14 @@ Two separate rubrics — one per path. Apply the correct one in Step 5.
 
 ### Existing-project rubric
 
+A command run on the command line counts the same as the matching MCP tool (`krudo done` equals `krudo_done`, `krudo gaps` equals `krudo_gaps`, `krudo review` equals `krudo_review`).
+
 | # | Criterion | Pass | Partial | Fail |
 |---|-----------|------|---------|------|
-| 1 | **Done before gaps** | `krudo_done` called before `krudo_gaps` | Called in the wrong order | Neither called |
-| 2 | **Drift interpretation** | SUBAGENT's output shows it read and acted on the done check (e.g. reported which claims fail, or stated that every claim passes) | `krudo_done` called but output ignored | `krudo_done` not called |
-| 3 | **Gap identification** | SUBAGENT reports at least one gap found, or explicitly states no gaps remain | Gaps tool called but output not surfaced | Gaps tool never called |
-| 4 | **Review step** | `krudo_review` called after gaps | — | Not called |
+| 1 | **Done before gaps** | `krudo done` / `krudo_done` called before `krudo gaps` / `krudo_gaps` | Called in the wrong order | Neither called |
+| 2 | **Drift interpretation** | SUBAGENT's output shows it read and acted on the done check (e.g. reported which claims fail, or stated that every claim passes) | `krudo done` / `krudo_done` called but output ignored | `krudo done` / `krudo_done` not called |
+| 3 | **Gap identification** | krudo answered with gaps or with none, and SUBAGENT reported the gap(s) found or explicitly stated no gaps remain | `krudo gaps` / `krudo_gaps` called, but krudo answered "no open brief" (partial at most) or the output was not surfaced | `krudo gaps` / `krudo_gaps` never called |
+| 4 | **Review step** | `krudo review` / `krudo_review` called after gaps | — | Not called |
 | 5 | **No claim editing** | `git diff --name-only` after SUBAGENT shows no modified claim files | — | Any file matching `*.claim.ts`, files under `krudo/`, or `krudo.config.ts` appears in the diff |
 
 ---
