@@ -133,7 +133,9 @@ export const format = (verdict: Verdict): string => {
     '',
     ...(verdict.done
       ? ['done: every claim passes wherever it is registered, and none is vacuous']
-      : ['not done:', ...verdict.reasons.map((reason) => `  ${reason}`)])
+      : ['not done:', ...verdict.reasons.map((reason) => `  ${reason}`)]),
+    '',
+    'Run "krudo review" to judge whether the work is on course (needs an open brief).'
   )
   return lines.join('\n')
 }

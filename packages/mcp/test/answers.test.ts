@@ -58,7 +58,9 @@ describe('doneAnswer', () => {
     expect(answer.done).toBe(true)
     expect(answer.notDone).toEqual([])
     expect(typeof answer.report).toBe('string')
-    expect(typeof answer.next).toBe('string')
+    expect(answer.next).toContain('krudo review')
+    expect(answer.next).toContain('on course')
+    expect(answer.next).toContain('open brief')
   })
 
   it('a result with two failing claims gives two lines, each with the claim and why', () => {

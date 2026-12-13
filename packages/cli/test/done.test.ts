@@ -150,6 +150,20 @@ it.effect('text shows each claim with its executors, then why it is not done', (
   })
 )
 
+it.effect('text ends by pointing at krudo review for an open brief', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const doneText = format(judge([a], run([record(a.id, 'api', 'passed')])))
+    const notDoneText = format(judge([a], run([record(a.id, 'api', 'failed')])))
+    for (const text of [doneText, notDoneText]) {
+      const lastLine = text.split('\n').at(-1) ?? ''
+      expect(lastLine).toContain('krudo review')
+      expect(lastLine).toContain('on course')
+      expect(lastLine).toContain('open brief')
+    }
+  })
+)
+
 it.effect('JSON flattens each claim next to its registrations', () =>
   Effect.sync(() => {
     const a = claim('a')

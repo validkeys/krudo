@@ -293,7 +293,9 @@ export const doneAnswer = (answer: VerbAnswer): DoneAnswer | ToolError => {
   const reasons = arrayFrom(answer.result, 'reasons') as ReadonlyArray<string>
   const evidenceAt = stringFrom(answer.result, 'evidenceAt')
   const result: DoneAnswer = {
-    next: done ? 'All done!' : 'krudo heal <brief> <claim>',
+    next: done
+      ? 'Run "krudo review" to judge whether the work is on course (needs an open brief).'
+      : 'krudo heal <brief> <claim>',
     report: reportFrom(answer.result),
     done,
     notDone: reasons
