@@ -12,7 +12,8 @@ It is a devDependency of the repo it serves, because it loads that repo's own fe
 
 1. Run `krudo init` once from the repository root. It registers the krudo tools with the
    agent host the project uses, installs the `krudo-*` skills, and puts a short note into
-   `AGENTS.md`.
+   `AGENTS.md`. Then start a new session in that host: it loads tools when a session
+   opens, so a session that is already open does not get them.
 2. Bring the work to krudo before writing any code:
 
    ```sh

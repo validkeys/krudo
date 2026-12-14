@@ -135,6 +135,18 @@ describe('krudo init (first run)', () => {
     expect(existsSync(join(root, '.mcp.json'))).toBe(true)
     expect(existsSync(join(root, 'opencode.json'))).toBe(false)
   })
+
+  it('when the krudo tools are registered, the last line says to start a new session', async () => {
+    const root = makeWorkspace()
+    expect(await run(['--root', root], root)).toBe(0)
+    // A host loads tools when a session opens; one that is already open does not get them.
+    expect(stdout.trimEnd().split('\n').at(-1)).toBe(
+      'Start a new session in your agent host for it to load the krudo tools.'
+    )
+    // Said only when something was registered: a second run changes no entry.
+    expect(await run(['--root', root], root)).toBe(0)
+    expect(stdout).not.toContain('Start a new session')
+  })
 })
 
 describe('krudo init (second run)', () => {

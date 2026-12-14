@@ -321,6 +321,12 @@ Example:
       for (const entry of all) {
         out(`${entry.action.padEnd(8)} ${entry.path}`)
       }
+      // A host loads tools when a session opens, so one that is already open
+      // does not get them.
+      if (mcpEntries.some((entry) => entry.action !== 'skipped')) {
+        out('')
+        out('Start a new session in your agent host for it to load the krudo tools.')
+      }
     }
     return 0
   }
