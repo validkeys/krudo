@@ -2,7 +2,16 @@ import { Effect } from 'effect'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
-import { runRole, critic, author, type CriticInput, type AuthorInput } from '@krudo/agents'
+import {
+  disguisedTestsInScope,
+  kindOf,
+  renderCriticInput,
+  runRole,
+  critic,
+  author,
+  type CriticInput,
+  type AuthorInput
+} from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace, type Workspace } from './workspace.js'
@@ -601,7 +610,9 @@ export const makeGenerate = (
         return errResult(1, `krudo: ${msg}`, briefId)
       }
 
-      const proposal = await Effect.runPromise(runRole(critic, criticInput, ctxResult.context, modelPort))
+      const proposal = await Effect.runPromise(
+        runRole(critic, criticInput, `${ctxResult.context}\n\n${renderCriticInput(criticInput)}`, modelPort)
+      )
 
       if (proposal.status === 'refused') {
         return errResult(
@@ -617,7 +628,7 @@ export const makeGenerate = (
         const proposals: ReadonlyArray<GapProposal> = criticOutput.missingClaims.map((gap, i) => ({
           n: i + 1,
           sentence: gap.sentence,
-          kind: gap.kind,
+          kind: kindOf(gap.kind),
           feature: gap.feature,
           ...(gap.newFeature === true ? { newFeature: true } : {}),
           why: gap.why,
@@ -625,7 +636,7 @@ export const makeGenerate = (
         }))
 
         const notes: ReadonlyArray<string> = [
-          ...criticOutput.unitTestsInDisguise.map(
+          ...disguisedTestsInScope(criticOutput, criticInput).map(
             (u) => `Requirement ${u.requirementNumber} may be a unit test in disguise: ${u.why}`
           ),
           ...criticOutput.stubbedBoundaries.map((s) => `Boundary "${s.boundary}" was stubbed: ${s.why}`)

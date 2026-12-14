@@ -18,7 +18,7 @@ export type {
   CriticOutput,
   GapKind
 } from './roles/critic.js'
-export { critic } from './roles/critic.js'
+export { critic, disguisedTestsInScope, kindOf, renderCriticInput } from './roles/critic.js'
 export type { AuthorRequirement, AuthorInput, AuthorPatterns, AuthorOutput, AuthorFile } from './roles/author.js'
 export { author } from './roles/author.js'
 export type { HealerInput, HealerChange, HealerRefusal, HealerOutput } from './roles/healer.js'

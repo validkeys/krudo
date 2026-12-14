@@ -67,22 +67,23 @@ const GAP_KINDS: ReadonlyArray<GapKind> = [
 ]
 
 /**
+ * The kind of a gap as krudo names it. A word outside the eight reads as
+ * "other": an invented category must not cost the gaps themselves.
+ */
+export const kindOf = (kind: string): GapKind => (GAP_KINDS.includes(kind as GapKind) ? (kind as GapKind) : 'other')
+
+/**
  * One missing business situation the Critic proposes.
  */
 export const CriticGap = Schema.Struct({
   /** One sentence: a business person would say this. */
   sentence: Schema.String,
-  /** The kind of business situation this is. */
-  kind: Schema.Union([
-    Schema.Literal('invalid-input'),
-    Schema.Literal('not-allowed'),
-    Schema.Literal('rule-refused'),
-    Schema.Literal('two-users-at-once'),
-    Schema.Literal('failure-halfway'),
-    Schema.Literal('empty-state'),
-    Schema.Literal('limit-reached'),
-    Schema.Literal('other')
-  ]),
+  /**
+   * The kind of business situation this is: one of the eight a kindOf accepts,
+   * or any other word the model wrote. Read it through kindOf, which files an
+   * invented category under "other" rather than costing the gaps themselves.
+   */
+  kind: Schema.String,
   /**
    * The feature this gap belongs to: one of the dictionary, one the
    * requirements placed, or, with `newFeature`, one the product does not have yet.
@@ -137,6 +138,42 @@ export const CriticOutput = Schema.Struct({
 })
 export type CriticOutput = typeof CriticOutput.Type
 
+/**
+ * The disguised unit tests whose requirement is in scope.
+ *
+ * A model sometimes fills this list with an entry that names no requirement.
+ * Such an entry says nothing, so it is dropped here rather than refusing an
+ * answer whose gaps are good.
+ */
+/**
+ * The Critic's input as text, for its prompt. A role must see what its gate
+ * checks: without the numbered requirements in scope, a model names numbers
+ * it cannot know.
+ *
+ * The dictionary is not repeated here; the context already carries it.
+ */
+export const renderCriticInput = (input: CriticInput): string => {
+  const lines: Array<string> = [
+    '<!-- DATA: requirements in scope -->',
+    ...input.requirements.map(
+      (r) =>
+        `${r.n}. ${r.name} (feature: ${r.placement.feature}, ${r.placement.existing ? 'a feature the product has' : 'a new feature'})`
+    )
+  ]
+  if (input.requirements.length === 0) lines.push('(none)')
+  lines.push(
+    '<!-- /DATA -->',
+    '',
+    '<!-- DATA: boundaries -->',
+    input.boundaries.join(', ') || '(none)',
+    '<!-- /DATA -->'
+  )
+  return lines.join('\n')
+}
+
+export const disguisedTestsInScope = (output: CriticOutput, input: CriticInput): ReadonlyArray<DisguisedUnitTest> =>
+  output.unitTestsInDisguise.filter((unit) => input.requirements.some((r) => r.n === unit.requirementNumber))
+
 // ---------------------------------------------------------------------------
 // critic — the Role
 // ---------------------------------------------------------------------------
@@ -173,6 +210,7 @@ Specifically, propose:
 2. **Unit tests in disguise**: requirements in scope that test internal
     mechanics, not a business outcome. Name the requirement by its sequence number
     and say why it is a unit test.
+    Give an empty list when there is none: never name a requirement that is not in scope.
 
 3. **Stubbed boundaries**: boundaries that are described as driven end-to-end but
    are actually stubbed. Name the boundary and say why stubbing weakens the claim.
@@ -218,9 +256,6 @@ Respond with valid JSON matching the CriticOutput schema:
     // All known features: union of dictionary and placements.
     const knownFeatures = new Set([...dictionaryFeatures, ...placementFeatures])
 
-    // Collect all requirement numbers, for unit-test disguise validation.
-    const requirementNumbers = new Set(input.requirements.map((r) => r.n))
-
     // Check missing claims.
     const sentences = new Set<string>()
     for (const gap of output.missingClaims) {
@@ -230,12 +265,7 @@ Respond with valid JSON matching the CriticOutput schema:
         continue
       }
 
-      // A kind outside the allowed list is refused.
-      if (!GAP_KINDS.includes(gap.kind as GapKind)) {
-        reasons.push(
-          `Missing claim "${gap.sentence}" has an invalid kind "${gap.kind}". Allowed: ${GAP_KINDS.join(', ')}.`
-        )
-      }
+      // A kind outside the list is not refused: kindOf files it under "other".
 
       // A feature not in the dictionary and not among the placements is refused,
       // unless the gap says the product has no such feature yet.
@@ -257,14 +287,9 @@ Respond with valid JSON matching the CriticOutput schema:
       sentences.add(gap.sentence)
     }
 
-    // Check unit tests in disguise.
-    for (const disguised of output.unitTestsInDisguise) {
-      if (!requirementNumbers.has(disguised.requirementNumber)) {
-        reasons.push(
-          `A unit test in disguise names requirement number ${disguised.requirementNumber} which is not among the requirements in scope.`
-        )
-      }
-    }
+    // A disguised unit test that names no requirement in scope is not refused:
+    // it says nothing, and refusing it would lose the gaps. Callers drop it,
+    // with disguisedTestsInScope.
 
     return reasons
   }

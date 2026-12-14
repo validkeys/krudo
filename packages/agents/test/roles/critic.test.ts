@@ -4,6 +4,9 @@ import { runRole, type ModelPort, type Dictionary } from '../../src/index.js'
 import {
   CriticOutput as CriticOutputSchema,
   critic,
+  disguisedTestsInScope,
+  kindOf,
+  renderCriticInput,
   type CriticInput,
   type CriticOutput
 } from '../../src/roles/critic.js'
@@ -81,21 +84,6 @@ it('a well-formed output passes the gate', () => {
   expect(reasons).toHaveLength(0)
 })
 
-it('a kind outside the list is refused by the gate', () => {
-  const output: CriticOutput = {
-    ...goodOutput,
-    missingClaims: [
-      {
-        ...goodOutput.missingClaims[0]!,
-        kind: 'not-a-real-kind' as CriticOutput['missingClaims'][0]['kind']
-      }
-    ]
-  }
-  const reasons = critic.gate(output, makeInput())
-  expect(reasons.length).toBeGreaterThan(0)
-  expect(reasons.join(' ')).toContain('kind')
-})
-
 it('a gap in a feature nobody mentioned is refused with its name', () => {
   const output: CriticOutput = {
     ...goodOutput,
@@ -150,19 +138,19 @@ it('a duplicate sentence is refused', () => {
   expect(reasons.join(' ')).toContain('sentence')
 })
 
-it('a disguised unit test naming an unknown requirement is refused', () => {
+it('a disguised unit test naming no requirement in scope does not lose the gaps: the gate accepts, and it is dropped', () => {
+  const inScope = { requirementNumber: 1, why: 'tests internal logic' }
   const output: CriticOutput = {
     ...goodOutput,
     unitTestsInDisguise: [
-      {
-        requirementNumber: 999,
-        why: 'tests internal logic only'
-      }
+      inScope,
+      { requirementNumber: 999, why: 'names nothing' },
+      { requirementNumber: NaN, why: 'a model filled this in' }
     ]
   }
-  const reasons = critic.gate(output, makeInput())
-  expect(reasons.length).toBeGreaterThan(0)
-  expect(reasons.join(' ')).toContain('999')
+  const input = makeInput()
+  expect(critic.gate(output, input)).toEqual([])
+  expect(disguisedTestsInScope(output, input)).toEqual([inScope])
 })
 
 it('an empty sentence is refused', () => {
@@ -221,4 +209,32 @@ it('a requirement number written as a string decodes as the number', () => {
     unitTestsInDisguise: [{ requirementNumber: '2', why: 'It checks the query, not the outcome' }]
   })
   expect(decoded.unitTestsInDisguise[0]?.requirementNumber).toBe(2)
+})
+
+it('renderCriticInput numbers the requirements in scope and names the boundaries', () => {
+  const text = renderCriticInput(makeInput())
+  expect(text).toContain(
+    '<!-- DATA: requirements in scope -->\n1. A shopper can add an item to the cart (feature: Shopping cart, a new feature)\n<!-- /DATA -->'
+  )
+  expect(text).toContain('<!-- DATA: boundaries -->')
+})
+
+it('renderCriticInput says so when nothing is in scope', () => {
+  const text = renderCriticInput({ ...makeInput(), requirements: [], boundaries: [] })
+  expect(text).toContain('(none)\n<!-- /DATA -->')
+  expect(text).toContain('<!-- DATA: boundaries -->\n(none)\n<!-- /DATA -->')
+})
+
+it('a kind outside the eight reads as other, so an invented category does not cost the gaps', () => {
+  const output: CriticOutput = {
+    ...goodOutput,
+    missingClaims: [
+      { ...goodOutput.missingClaims[0]!, kind: 'unauthorised' },
+      { ...goodOutput.missingClaims[0]!, sentence: 'A shopper can keep a product for another day' }
+    ]
+  }
+  // The schema takes any word and the gate does not refuse it; kindOf files it.
+  expect(critic.gate(output, makeInput())).toEqual([])
+  expect(kindOf('unauthorised')).toBe('other')
+  expect(kindOf('limit-reached')).toBe('limit-reached')
 })

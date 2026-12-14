@@ -202,14 +202,20 @@ const capture = (): void => {
   })
 }
 
-/** Deps that serve the given claims and keep what the Critic was given. */
-const recording = (claims?: Index): { deps: GapsDeps; given: () => CriticInput } => {
+/** Deps that serve the given claims and keep what the Critic was given and told. */
+const recording = (claims?: Index): { deps: GapsDeps; given: () => CriticInput; prompt: () => string } => {
   let given: CriticInput | undefined
+  let told = ''
   const run: typeof runRole = (role, input, prompt, port) => {
     given = input as CriticInput
+    told = prompt
     return runRole(role, input, prompt, port)
   }
-  return { deps: { runRole: run, ...(claims ? { index: () => Effect.succeed(claims) } : {}) }, given: () => given! }
+  return {
+    deps: { runRole: run, ...(claims ? { index: () => Effect.succeed(claims) } : {}) },
+    given: () => given!,
+    prompt: () => told
+  }
 }
 
 const runWith = async (deps: GapsDeps, args: ReadonlyArray<string>, cwd: string): Promise<number> => {
@@ -492,13 +498,25 @@ describe('krudo gaps on the whole product', () => {
 
   it('with no argument, every claim is passed to the Critic as a requirement and nothing is saved', async () => {
     const { dir, claims } = await makeCartPackage()
-    const { deps, given } = recording(claims)
+    const { deps, given, prompt } = recording(claims)
     writeReplay([criticWithOneGap])
     const before = filesUnder(dir)
 
     const exit = await runWith(deps, [], dir)
     expect(exit).toBe(0)
 
+    // The Critic is told the requirements in scope with their numbers, since
+    // its gate checks the numbers it answers.
+    expect(prompt()).toContain(
+      [
+        '<!-- DATA: requirements in scope -->',
+        `1. ${addToCart.name} (feature: Shopping cart, a feature the product has)`,
+        `2. ${cannotAddOutOfStock.name} (feature: Shopping cart, a feature the product has)`,
+        `3. ${seeStock.name} (feature: Stock, a feature the product has)`,
+        '<!-- /DATA -->'
+      ].join('\n')
+    )
+    expect(prompt()).toContain('<!-- DATA: boundaries -->')
     expect(given().requirements).toEqual([
       asClaim(1, addToCart.name, 'Shopping cart'),
       asClaim(2, cannotAddOutOfStock.name, 'Shopping cart'),

@@ -3,6 +3,9 @@ import { Effect } from 'effect'
 import {
   runRole,
   critic,
+  disguisedTestsInScope,
+  kindOf,
+  renderCriticInput,
   type CriticGap,
   type CriticInput,
   type CriticRequirement,
@@ -142,7 +145,7 @@ const listing = (
 const proposalOf = (gap: CriticGap, n: number): GapProposal => ({
   n,
   sentence: gap.sentence,
-  kind: gap.kind,
+  kind: kindOf(gap.kind),
   feature: gap.feature,
   why: gap.why,
   status: 'pending',
@@ -311,7 +314,9 @@ Examples:
 
     // Run the Critic.
     const roleRunner = deps.runRole ?? runRole
-    const proposal = await Effect.runPromise(roleRunner(critic, criticInput, ctx.context, modelPort))
+    const proposal = await Effect.runPromise(
+      roleRunner(critic, criticInput, `${ctx.context}\n\n${renderCriticInput(criticInput)}`, modelPort)
+    )
 
     if (proposal.status === 'refused') {
       const msg = `krudo: the Critic refused: ${proposal.reasons.join('; ')}`
@@ -322,7 +327,8 @@ Examples:
 
     // Build notes.
     const notes: Array<string> = []
-    for (const unit of criticOutput.unitTestsInDisguise) {
+    // A note that names no requirement in scope says nothing, and is left out.
+    for (const unit of disguisedTestsInScope(criticOutput, criticInput)) {
       const req = criticInput.requirements.find((r) => r.n === unit.requirementNumber)
       if (req) {
         notes.push(`Requirement ${unit.requirementNumber} ("${req.name}"): ${unit.why}`)
