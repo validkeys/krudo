@@ -46,8 +46,42 @@ export class ModelError extends Schema.TaggedError<ModelError>()('ModelError', {
 // ---------------------------------------------------------------------------
 
 /**
+ * Extracts a JSON payload from raw model text when a provider returns Markdown
+ * code fences (e.g. ```json ... ```) or prose around a JSON object.
+ * Returns undefined when the text has no wrapper to strip.
+ */
+export const extractJsonText = (raw: string): string | undefined => {
+  const trimmed = raw.trim()
+  const exactFence = trimmed.match(/^```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```$/i)
+  if (exactFence?.[1] !== undefined) return exactFence[1].trim()
+  const embeddedFence = trimmed.match(/```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```/i)
+  if (embeddedFence?.[1] !== undefined) return embeddedFence[1].trim()
+  const firstBrace = trimmed.indexOf('{')
+  const lastBrace = trimmed.lastIndexOf('}')
+  if (firstBrace !== -1 && lastBrace > firstBrace && (firstBrace > 0 || lastBrace < trimmed.length - 1)) {
+    return trimmed.slice(firstBrace, lastBrace + 1)
+  }
+  return undefined
+}
+
+const structuredOutputText = (error: unknown): string | undefined => {
+  if (typeof error !== 'object' || error === null) return undefined
+  const reason = (error as { reason?: { _tag?: unknown; responseText?: unknown } }).reason
+  if (reason?._tag === 'StructuredOutputError' && typeof reason.responseText === 'string') {
+    return reason.responseText
+  }
+  return undefined
+}
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : JSON.stringify(error))
+
+/**
  * Makes one structured call on the LanguageModel service already in context.
  * Returns the decoded value. Fails with ModelError when the call or decode fails.
+ *
+ * When a provider wraps JSON in Markdown code fences or surrounding prose,
+ * Effect's StructuredOutputError carries the raw responseText; unwrap it and
+ * decode through the schema before failing (mirrors AI SDK's repairText).
  */
 export const complete = <A>(
   options: CompleteOptions<A>
@@ -63,7 +97,19 @@ export const complete = <A>(
         // the decoded type A is preserved by the response.value cast below.
         schema: options.schema as any
       })
-      .pipe(Effect.mapError((e) => new ModelError({ message: e instanceof Error ? e.message : JSON.stringify(e) })))
+      .pipe(
+        Effect.catch((error) => {
+          const rawText = structuredOutputText(error)
+          const extracted = rawText !== undefined ? extractJsonText(rawText) : undefined
+          if (extracted === undefined) {
+            return Effect.fail(new ModelError({ message: errorMessage(error) }))
+          }
+          return Schema.decodeUnknownEffect(Schema.fromJsonString(options.schema as any))(extracted).pipe(
+            Effect.map((value) => ({ value })),
+            Effect.mapError((decodeErr) => new ModelError({ message: errorMessage(decodeErr) }))
+          )
+        })
+      )
     return response.value as A
   })
 

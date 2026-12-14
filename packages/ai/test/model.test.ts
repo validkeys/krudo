@@ -28,7 +28,7 @@ vi.mock('../src/keychain.js', () => ({
   deleteCredential: vi.fn()
 }))
 
-import { type CompleteOptions, complete, modelName } from '../src/model.js'
+import { type CompleteOptions, complete, extractJsonText, modelName } from '../src/model.js'
 import { readConfig } from '../src/config.js'
 
 const mockReadConfig = readConfig as ReturnType<typeof vi.fn>
@@ -120,6 +120,94 @@ describe('complete', () => {
     }
     const exit = await Effect.runPromiseExit(complete(opts).pipe(Effect.provide(failModel)))
     expect(exit._tag).toBe('Failure')
+  })
+
+  it('recovers valid JSON wrapped in a Markdown code fence on StructuredOutputError', async () => {
+    const fencedErrorModel = Layer.succeed(LM.LanguageModel, {
+      generateText: () => Effect.die('not used') as never,
+      streamText: () => Effect.die('not used') as never,
+      generateObject: () =>
+        Effect.fail({
+          _tag: 'AiError',
+          message: 'LanguageModel.generateObject: Structured output validation failed: Expected a valid JSON string',
+          reason: {
+            _tag: 'StructuredOutputError',
+            responseText: '```json\n{"answer": "from-fence"}\n```'
+          }
+        }) as never
+    } as unknown as LM.LanguageModel)
+    const opts: CompleteOptions<TestOut> = {
+      model: 'openrouter/google/gemini-2.5-flash-lite',
+      instructions: 'i',
+      prompt: 'p',
+      schema: TestSchema
+    }
+    const result = await Effect.runPromise(complete(opts).pipe(Effect.provide(fencedErrorModel)))
+    expect(result).toEqual({ answer: 'from-fence' })
+  })
+
+  it('recovers valid JSON wrapped in surrounding prose on StructuredOutputError', async () => {
+    const proseErrorModel = Layer.succeed(LM.LanguageModel, {
+      generateText: () => Effect.die('not used') as never,
+      streamText: () => Effect.die('not used') as never,
+      generateObject: () =>
+        Effect.fail({
+          _tag: 'AiError',
+          message: 'Structured output validation failed',
+          reason: {
+            _tag: 'StructuredOutputError',
+            responseText: 'Here is the JSON:\n{"answer": "from-prose"}\nDone.'
+          }
+        }) as never
+    } as unknown as LM.LanguageModel)
+    const opts: CompleteOptions<TestOut> = {
+      model: 'openrouter/google/gemini-2.5-flash-lite',
+      instructions: 'i',
+      prompt: 'p',
+      schema: TestSchema
+    }
+    const result = await Effect.runPromise(complete(opts).pipe(Effect.provide(proseErrorModel)))
+    expect(result).toEqual({ answer: 'from-prose' })
+  })
+
+  it('fails with ModelError when fenced JSON still violates the schema', async () => {
+    const invalidFencedModel = Layer.succeed(LM.LanguageModel, {
+      generateText: () => Effect.die('not used') as never,
+      streamText: () => Effect.die('not used') as never,
+      generateObject: () =>
+        Effect.fail({
+          _tag: 'AiError',
+          message: 'Structured output validation failed',
+          reason: {
+            _tag: 'StructuredOutputError',
+            responseText: '```json\n{"wrong": 123}\n```'
+          }
+        }) as never
+    } as unknown as LM.LanguageModel)
+    const opts: CompleteOptions<TestOut> = {
+      model: 'openrouter/google/gemini-2.5-flash-lite',
+      instructions: 'i',
+      prompt: 'p',
+      schema: TestSchema
+    }
+    const exit = await Effect.runPromiseExit(complete(opts).pipe(Effect.provide(invalidFencedModel)))
+    expect(exit._tag).toBe('Failure')
+  })
+})
+
+describe('extractJsonText', () => {
+  it('unwraps ```json and plain ``` code fences', () => {
+    expect(extractJsonText('```json\n{"a":1}\n```')).toBe('{"a":1}')
+    expect(extractJsonText('```\n{"a":1}\n```')).toBe('{"a":1}')
+    expect(extractJsonText('Sure:\n```json\n{"a":1}\n```\nHope this helps.')).toBe('{"a":1}')
+  })
+
+  it('extracts a JSON object surrounded by prose', () => {
+    expect(extractJsonText('Result: {"a":1}')).toBe('{"a":1}')
+  })
+
+  it('returns undefined for bare JSON with no wrapper', () => {
+    expect(extractJsonText('{"a":1}')).toBeUndefined()
   })
 })
 

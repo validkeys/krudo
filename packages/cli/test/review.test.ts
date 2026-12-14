@@ -191,18 +191,24 @@ describe('krudo review', () => {
     const brief = makeFrozenBrief(pkg)
     agreeClaimFile(pkg)
 
-    // Provide changed files via fake deps.
-    const deps = {
-      gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>,
-      runRole: undefined as any
-    }
+    // Isolate HOME so no real ~/.config/krudo/config.json is loaded.
+    vi.stubEnv('HOME', scratch())
+    try {
+      // Provide changed files via fake deps.
+      const deps = {
+        gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>,
+        runRole: undefined as any
+      }
 
-    const _exit = await run([brief.id, '--json'], pkg, deps)
-    // onCourse may be true (no against/untouched), exit may be 0.
-    // The key assertion: with a fact but no model, rails is empty and stderr mentions krudo config.
-    const result = JSON.parse(stdout) as ReviewResult
-    expect(result.rails).toHaveLength(0)
-    expect(stderr).toContain('krudo config')
+      const _exit = await run([brief.id, '--json'], pkg, deps)
+      // onCourse may be true (no against/untouched), exit may be 0.
+      // The key assertion: with a fact but no model, rails is empty and stderr mentions krudo config.
+      const result = JSON.parse(stdout) as ReviewResult
+      expect(result.rails).toHaveLength(0)
+      expect(stderr).toContain('krudo config')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('with no brief, the exit is 1 and the message names krudo brief once', async () => {
