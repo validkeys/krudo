@@ -70,7 +70,9 @@ export const renderDictionary = (dictionary: Dictionary): string => {
   const lines: Array<string> = [`# ${dictionary.package}`]
   for (const feature of dictionary.features) {
     lines.push('')
-    lines.push(`## ${feature.name}${feature.code ? ` (${feature.code})` : ''}`)
+    lines.push(`## ${feature.name}`)
+    // Labelled, so a role does not take the code for the feature's system.
+    if (feature.code) lines.push(`code ${feature.code}`)
     const place = [feature.system, feature.domain].filter((s): s is string => s !== undefined && s !== '')
     if (place.length > 0) lines.push(`${place.join(' › ')}`)
     if (feature.context) {

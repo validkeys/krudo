@@ -155,13 +155,16 @@ describe('renderDictionary', () => {
     expect(text).toContain('given shopper; at App')
   })
 
-  it('a feature shows where it sits in the system and domain', () => {
+  it('a feature shows its code, labelled, and where it sits in the system and domain', () => {
     const placed: Index = {
       ...idx,
-      features: [{ ...idx.features[0]!, system: 'Mall', domain: 'Wing' }, ...idx.features.slice(1)]
+      features: [
+        { ...idx.features[0]!, code: 'CART-F.shopping-cart', system: 'Mall', domain: 'Wing' },
+        ...idx.features.slice(1)
+      ]
     }
     const text = renderDictionary(toDictionary(placed, PKG_DIR))
-    expect(text).toContain('## Shopping cart\nMall › Wing')
+    expect(text).toContain('## Shopping cart\ncode CART-F.shopping-cart\nMall › Wing')
   })
 })
 
