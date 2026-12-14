@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import type { Dictionary, DictionaryClaim, DictionaryFeature } from '@krudo/agents'
 import type { Index } from './claims.js'
 
@@ -9,15 +10,22 @@ import type { Index } from './claims.js'
  * Groups the claims of a package under their feature, as lint groups them.
  * Features with no claim are included. The package name comes from the first
  * claim's `package` field, or falls back to the directory name.
+ *
+ * `pkgDir` is the package directory relative to the workspace root, as
+ * `WorkspacePackage.dir` gives it: empty for the package at the root. A claim
+ * or a feature belongs to the package when its `dir` is that or is empty.
  */
 export const toDictionary = (index: Index, pkgDir: string): Dictionary => {
-  const pkgName = index.claims[0]?.package ?? pkgDir.split('/').at(-1) ?? pkgDir
+  const belongs = (dir: string): boolean => dir === pkgDir || dir === ''
+  const pkgName =
+    index.claims.find((claim) => belongs(claim.dir))?.package ??
+    pkgDir.split('/').filter(Boolean).at(-1) ??
+    basename(index.root)
 
   // Build feature rows in feature-file order, using the features array.
   const featureMap = new Map<string, DictionaryFeature>()
   for (const f of index.features) {
-    // Only include features that belong to this package directory.
-    if (!f.dir.includes(pkgDir) && f.dir !== pkgDir) continue
+    if (!belongs(f.dir)) continue
     featureMap.set(f.id, {
       id: f.id,
       code: f.code,
@@ -31,6 +39,7 @@ export const toDictionary = (index: Index, pkgDir: string): Dictionary => {
 
   // Map claims into their feature buckets, in index order.
   for (const claim of index.claims) {
+    if (!belongs(claim.dir)) continue
     // Derive the feature id: everything before the last dot-segment of the claim id.
     const featureId = claim.id.slice(0, claim.id.lastIndexOf('.'))
     if (!featureMap.has(featureId)) {
@@ -58,6 +67,17 @@ export const toDictionary = (index: Index, pkgDir: string): Dictionary => {
   }
 
   return { package: pkgName, features: [...featureMap.values()] }
+}
+
+/** The names of the givens the claims of an index use, each once, in order of first use. */
+export const givenNames = (index: Index): ReadonlyArray<string> => {
+  const names: Array<string> = []
+  for (const claim of index.claims) {
+    for (const given of claim.givens) {
+      if (given !== null && !names.includes(given)) names.push(given)
+    }
+  }
+  return names
 }
 
 // ---------------------------------------------------------------------------

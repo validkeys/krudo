@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { analyst } from '@krudo/agents'
-import type { Index } from '../src/claims.js'
+import type { Claim, Index } from '../src/claims.js'
 import { codeDigest, roleContext, type RoleContextSource } from '../src/rolecontext.js'
 
 // ---------------------------------------------------------------------------
@@ -24,7 +24,7 @@ const makeIndex = (pkgPath: string): Index => ({
     {
       id: 'shopping-cart.a',
       package: '@test/pkg',
-      dir: pkgPath,
+      dir: '',
       name: 'A shopper can add an item',
       feature: 'Shopping cart',
       system: undefined,
@@ -42,7 +42,7 @@ const makeIndex = (pkgPath: string): Index => ({
   features: [
     {
       id: 'shopping-cart',
-      dir: pkgPath,
+      dir: '',
       name: 'Shopping cart',
       system: undefined,
       domain: undefined,
@@ -99,7 +99,7 @@ it.effect('the context holds the claims of that package and no claim of another'
         {
           id: 'shopping-cart.a',
           package: '@test/pkg',
-          dir: pkg,
+          dir: '',
           name: 'Own claim',
           feature: 'F',
           system: undefined,
@@ -116,7 +116,7 @@ it.effect('the context holds the claims of that package and no claim of another'
         {
           id: 'other.b',
           package: '@test/other',
-          dir: otherPkg,
+          dir: 'packages/other',
           name: 'Other package claim',
           feature: 'F',
           system: undefined,
@@ -140,6 +140,51 @@ it.effect('the context holds the claims of that package and no claim of another'
     const { context } = await roleContext({ index, pkgPath: pkg, tags: [] }, analyst)
     expect(context).toContain('Own claim')
     expect(context).not.toContain('Other package claim')
+  })
+)
+
+it.effect('a package named by its folder relative to the root is sent its own claims', () =>
+  Effect.promise(async () => {
+    // This is the shape the real index has: the package is an absolute path,
+    // and each claim's dir is its folder relative to the workspace root.
+    // Nothing matched that shape, so every role was sent an empty dictionary.
+    const root = tempPkg()
+    const pkgA = join(root, 'packages', 'a')
+    mkdirSync(pkgA, { recursive: true })
+    const claimIn = (dir: string, name: string, pkg: string): Claim => ({
+      id: `f.${name}`,
+      package: pkg,
+      dir,
+      name,
+      feature: 'F',
+      system: undefined,
+      domain: undefined,
+      executors: [],
+      givens: [],
+      file: join(dir, 'krudo', 'f.ts'),
+      meta: {},
+      code: undefined,
+      export: name,
+      registrationCount: 0,
+      context: undefined
+    })
+    const index: Index = {
+      root,
+      claims: [
+        claimIn('packages/a', 'Claim of package a', '@test/a'),
+        claimIn('packages/b', 'Claim of package b', '@test/b')
+      ],
+      features: [],
+      errors: [],
+      systems: [],
+      domains: []
+    }
+
+    const { context, dictionary } = await roleContext({ index, pkgPath: pkgA, tags: [] }, analyst)
+
+    expect(context).toContain('Claim of package a')
+    expect(context).not.toContain('Claim of package b')
+    expect(dictionary.package).toBe('@test/a')
   })
 )
 

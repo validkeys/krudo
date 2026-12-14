@@ -62,13 +62,17 @@ export interface Dictionary {
 
 /**
  * Renders a dictionary as compact text, feature by feature.
- * The context comes before the claims. Each claim is on one line.
+ * The context comes before the claims. Each claim is on one line, followed by
+ * its givens and the boundaries it is proven at. A claim with no code shows its
+ * id, so a role can name it.
  */
 export const renderDictionary = (dictionary: Dictionary): string => {
   const lines: Array<string> = [`# ${dictionary.package}`]
   for (const feature of dictionary.features) {
     lines.push('')
     lines.push(`## ${feature.name}${feature.code ? ` (${feature.code})` : ''}`)
+    const place = [feature.system, feature.domain].filter((s): s is string => s !== undefined && s !== '')
+    if (place.length > 0) lines.push(`${place.join(' › ')}`)
     if (feature.context) {
       lines.push('')
       lines.push(feature.context)
@@ -77,8 +81,14 @@ export const renderDictionary = (dictionary: Dictionary): string => {
       lines.push('')
       for (const claim of feature.claims) {
         const outcome = claim.outcome ? ` [${claim.outcome}]` : ''
-        const code = claim.code ? ` (${claim.code})` : ''
-        lines.push(`- ${claim.name}${outcome}${code}`)
+        // A role may name a claim by code or by id; show the id when there is no code.
+        lines.push(`- ${claim.name}${outcome} (${claim.code ?? claim.id})`)
+        const givens = claim.givens.filter((g): g is string => g !== null)
+        const details = [
+          givens.length > 0 ? `given ${givens.join(', ')}` : '',
+          claim.boundaries.length > 0 ? `at ${claim.boundaries.join(', ')}` : ''
+        ].filter((d) => d !== '')
+        if (details.length > 0) lines.push(`  ${details.join('; ')}`)
       }
     }
   }

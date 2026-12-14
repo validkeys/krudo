@@ -6,7 +6,6 @@ import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
 import { read as readBrief, save as saveBrief, latest as latestBrief } from './briefstore.js'
 import type { Brief } from './briefstore.js'
-import { toDictionary } from './dictionary.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
 import { index as indexWorkspace } from './claims.js'
@@ -153,8 +152,8 @@ Example:
       return errResult(1, msg, brief.id)
     }
 
-    // Build the Critic input.
-    const dictionary = toDictionary(indexed, pkgPath)
+    // Build the Critic input. Its gate reads the dictionary the prompt was rendered from.
+    const dictionary = ctx.dictionary
 
     const criticInput: CriticInput = {
       requirements: brief.requirements

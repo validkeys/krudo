@@ -8,6 +8,7 @@ import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
 import { index as indexWorkspace, type Index } from './claims.js'
+import { givenNames } from './dictionary.js'
 import {
   open as openBrief,
   save as saveBrief,
@@ -167,14 +168,15 @@ export const briefVerb: Verb<BriefResult> = {
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
-    // Run the Analyst.
+    // Run the Analyst. The gate reads the same dictionary the prompt was
+    // rendered from, so an answer that names a real feature is accepted.
     const proposal = await Effect.runPromise(
       runRole(
         analyst,
         {
-          dictionary: { package: pkg.name, features: [] },
-          existingGivens: [],
-          codeDigest: '',
+          dictionary: ctxResult.dictionary,
+          existingGivens: givenNames(idx),
+          codeDigest: ctxResult.code,
           rounds: []
         },
         ctxResult.context,

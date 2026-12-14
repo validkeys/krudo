@@ -8,6 +8,7 @@ import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
 import { index as indexWorkspace, type Index } from './claims.js'
+import { givenNames } from './dictionary.js'
 import {
   read as readBrief,
   save as saveBrief,
@@ -246,9 +247,9 @@ export const answerVerb: Verb<BriefResult> = {
       runRole(
         analyst,
         {
-          dictionary: { package: pkg.name, features: [] },
-          existingGivens: [],
-          codeDigest: '',
+          dictionary: ctxResult.dictionary,
+          existingGivens: givenNames(idx),
+          codeDigest: ctxResult.code,
           rounds: qaRounds
         },
         ctxResult.context,

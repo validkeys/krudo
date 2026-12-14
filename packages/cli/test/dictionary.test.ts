@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { toDictionary, sliceDictionary } from '../src/dictionary.js'
+import { givenNames, toDictionary, sliceDictionary } from '../src/dictionary.js'
 import { renderDictionary } from '../../agents/src/index.js'
 import type { Index } from '../src/claims.js'
 import type { Claim, FeatureExport } from '../src/claims.js'
@@ -94,6 +94,31 @@ describe('toDictionary', () => {
     expect(stock).toBeDefined()
     expect(stock!.claims).toHaveLength(0)
   })
+
+  it('keeps the claims of that package only', () => {
+    const mixed: Index = {
+      ...idx,
+      claims: [...idx.claims, claim('I am elsewhere', 'Elsewhere', 'packages/other', { package: '@test/other' })]
+    }
+    const dict = toDictionary(mixed, PKG_DIR)
+    const names = dict.features.flatMap((f) => f.claims.map((c) => c.name))
+    expect(names).not.toContain('I am elsewhere')
+    expect(names).toHaveLength(2)
+    expect(dict.package).toBe('shop')
+  })
+})
+
+describe('givenNames', () => {
+  it('lists each given once, in order of first use, and skips one exported from nowhere', () => {
+    const withGivens: Index = {
+      ...idx,
+      claims: [
+        claim('A', 'F', PKG_DIR, { givens: ['shopper', 'cart'] }),
+        claim('B', 'F', PKG_DIR, { givens: ['cart', null, 'product'] })
+      ]
+    }
+    expect(givenNames(withGivens)).toEqual(['shopper', 'cart', 'product'])
+  })
 })
 
 describe('sliceDictionary', () => {
@@ -113,6 +138,30 @@ describe('renderDictionary', () => {
     const claimIndex = text.indexOf('I can add a product to my shopping cart')
     expect(ctxIndex).toBeGreaterThanOrEqual(0)
     expect(claimIndex).toBeGreaterThan(ctxIndex)
+  })
+
+  it('a claim shows its id when it has no code, its code when it has one, then its givens and boundaries', () => {
+    const coded: Index = {
+      ...idx,
+      claims: [
+        claim('I can add a product to my shopping cart', 'Shopping cart', PKG_DIR, { code: 'CART-R.add-to-cart' }),
+        claim('I cannot add an out-of-stock product', 'Shopping cart', PKG_DIR, { meta: { outcome: 'constrained' } })
+      ]
+    }
+    const text = renderDictionary(toDictionary(coded, PKG_DIR))
+    expect(text).toContain('- I can add a product to my shopping cart [fulfilled] (CART-R.add-to-cart)')
+    expect(text).toContain('- I cannot add an out-of-stock product [constrained]')
+    expect(text).toContain('(shopping-cart.i-cannot-add-an-out-of-stock-product)')
+    expect(text).toContain('given shopper; at App')
+  })
+
+  it('a feature shows where it sits in the system and domain', () => {
+    const placed: Index = {
+      ...idx,
+      features: [{ ...idx.features[0]!, system: 'Mall', domain: 'Wing' }, ...idx.features.slice(1)]
+    }
+    const text = renderDictionary(toDictionary(placed, PKG_DIR))
+    expect(text).toContain('## Shopping cart\nMall › Wing')
   })
 })
 

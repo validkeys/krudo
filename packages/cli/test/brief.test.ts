@@ -36,6 +36,36 @@ const makePackage = (name = '@test/pkg'): string => {
   return dir
 }
 
+/**
+ * A package with one real feature file. It is made under the test folder, not
+ * in the system temp folder, so the file's imports resolve as the fixture's do.
+ * It is removed after the test with the other scratch folders.
+ */
+const makePackageWithCart = (): string => {
+  const dir = mkdtempSync(join(import.meta.dirname, '.brief-'))
+  dirs.push(dir)
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+  mkdirSync(join(dir, 'krudo'), { recursive: true })
+  writeFileSync(
+    join(dir, 'krudo', 'cart.feature.ts'),
+    `import { Effect } from 'effect'
+import { executor, feature, requirement } from '@krudo/core'
+class Api { static key = 'Api'; static _tag = 'Api' }
+const api = Api as any
+export const Cart = feature('Shopping cart')
+export const addToCart = requirement('I can add a product to my cart', Cart).pipe(
+  executor(api, {
+    act: Effect.succeed(1),
+    observe: () => Effect.void
+  })
+)
+`
+  )
+  return dir
+}
+
+// ---------------------------------------------------------------------------
+// Capture helpers
 // ---------------------------------------------------------------------------
 // Replay helpers
 // ---------------------------------------------------------------------------
@@ -68,6 +98,19 @@ const writeReplay = (dir: string, answers: Array<unknown>): string => {
   writeFileSync(replayFile, JSON.stringify({ answers }))
   process.env['KRUDO_MODEL_REPLAY'] = replayFile
   return replayFile
+}
+
+/** An Analyst answer that places its requirement in the feature the package already has, and names its claim. */
+const placedInExistingCart = {
+  ...goodAnalystOutput,
+  requirements: [
+    {
+      ...goodAnalystOutput.requirements[0]!,
+      covers: ['shopping-cart.i-can-add-a-product-to-my-cart'],
+      placement: { feature: 'Shopping cart', existing: true, reason: 'The product already has a shopping cart' }
+    }
+  ],
+  openQuestions: []
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +236,21 @@ it('an error is printed once, on stderr, and nothing goes to stdout in text mode
   expect(stdout).toBe('')
   expect(stderr.trim().split('\n')).toHaveLength(1)
   expect(stderr).toContain('a brief needs one package')
+})
+
+it('an Analyst answer that places a requirement in a feature the product already has is accepted', async () => {
+  const pkg = makePackageWithCart()
+  const replay = scratch()
+  writeReplay(replay, [placedInExistingCart])
+
+  // --root names the package itself: without it krudo walks up to this
+  // repository and takes packages/cli, the package the test folder sits in.
+  const exit = await run(['A brief', '--root', pkg, '--json'], pkg)
+  // The gate reads the dictionary the prompt was rendered from, so a real
+  // feature and a real claim id pass it.
+  expect(exit, stderr + stdout).toBe(0)
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.requirements[0]?.placement).toMatchObject({ feature: 'Shopping cart', existing: true })
 })
 
 it('the text form names krudo answer and krudo agree', async () => {

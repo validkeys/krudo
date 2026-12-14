@@ -2,13 +2,14 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import type { ExportNamedDeclaration, Statement } from '@oxc-project/types'
-import { buildContext, renderDictionary, type ContextLayers, type RuleOverride } from '@krudo/agents'
+import { buildContext, renderDictionary, type ContextLayers, type Dictionary, type RuleOverride } from '@krudo/agents'
 import type { Role } from '@krudo/agents'
 import type { Index } from './claims.js'
 import { toDictionary } from './dictionary.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { memoryOf } from './roleport.js'
 import type { Brief } from './briefstore.js'
+import { claimBelongsToPackage, relativeTo, type WorkspacePackage } from './workspace.js'
 
 // ---------------------------------------------------------------------------
 // RoleContextSource
@@ -144,10 +145,18 @@ export const codeDigest = (pkgPath: string): string => {
 // roleContext
 // ---------------------------------------------------------------------------
 
-/** What roleContext returns: the built context and the rule overrides. */
+/** What roleContext returns: the built context, the dictionary and code it was rendered from, and the rule overrides. */
 export interface RoleContextResult {
   /** The full context text to send to the role. */
   readonly context: string
+  /**
+   * The dictionary the context was rendered from. A gate must check a role's
+   * answer against this same dictionary, so that the prompt and the gate
+   * cannot disagree.
+   */
+  readonly dictionary: Dictionary
+  /** The code digest the context was rendered from. Empty when there is none. */
+  readonly code: string
   /**
    * The rule overrides from krudo.config.ts. Returned here so every report
    * can show them (the spec: shown in every report).
@@ -201,14 +210,17 @@ export const roleContext = async <I, O>(source: RoleContextSource, role: Role<I,
     if (!projectRules.trim()) projectRules = undefined
   }
 
-  // 3. Build the dictionary for this package and slice to the tags in scope.
-  // Filter the index to only claims and features that belong to this package.
+  // 3. Build the dictionary for this package. A claim's dir is relative to
+  // the workspace root, so membership is decided the way the rest of krudo
+  // decides it; pkgPath itself is absolute.
+  const pkg: WorkspacePackage = { name: '', path: pkgPath, dir: relativeTo(index.root, pkgPath) }
+  const inPackage = (dir: string): boolean => claimBelongsToPackage(dir, pkg, index.root)
   const pkgIndex: Index = {
     ...index,
-    claims: index.claims.filter((c) => c.dir === pkgPath || c.dir.startsWith(pkgPath + '/')),
-    features: index.features.filter((f) => f.dir === pkgPath || f.dir.startsWith(pkgPath + '/'))
+    claims: index.claims.filter((c) => inPackage(c.dir)),
+    features: index.features.filter((f) => inPackage(f.dir))
   }
-  const dictionary = toDictionary(pkgIndex, pkgPath)
+  const dictionary = toDictionary(pkgIndex, pkg.dir)
 
   // 4. Build the code digest (all roles except Author).
   const code = role.name === 'author' ? undefined : codeDigest(pkgPath)
@@ -271,5 +283,5 @@ export const roleContext = async <I, O>(source: RoleContextSource, role: Role<I,
 
   const context = buildContext(layers, ruleOverrides)
 
-  return { context, ruleOverrides }
+  return { context, ruleOverrides, dictionary, code: code || '' }
 }
