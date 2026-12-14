@@ -9,6 +9,7 @@ import { resolveWorkspace } from './workspace.js'
 import { read as readBrief, save as saveBrief } from './briefstore.js'
 import type { Brief } from './briefstore.js'
 import { readLatest } from './evidence.js'
+import { runTests, type RunRecord } from './prove.js'
 import { readClaimSource, replaceRange } from './source.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
@@ -17,21 +18,16 @@ import { modelPort } from './roleport.js'
 // HealDeps — the seam tests inject into
 // ---------------------------------------------------------------------------
 
-/** Evidence from one claim run, keyed by claim code. */
-export interface HealEvidence {
-  readonly code: string
-  readonly boundary: string
-  readonly passed: boolean
-  readonly vacuous: boolean
-}
+/** What the run of the claim showed, at each boundary. */
+export type HealEvidence = RunRecord
 
 /**
  * The external dependencies makeHeal needs.
  * Tests pass their own; the real deps drive the runner.
  */
 export interface HealDeps {
-  /** Runs the given claim codes and returns evidence. */
-  readonly runClaims: (codes: ReadonlyArray<string>) => Promise<ReadonlyArray<HealEvidence>>
+  /** Runs the tests in the workspace and returns what they showed. */
+  readonly runClaims: (codes: ReadonlyArray<string>, workspaceRoot: string) => Promise<ReadonlyArray<HealEvidence>>
 }
 
 // ---------------------------------------------------------------------------
@@ -438,7 +434,7 @@ Example:
     // Run the claim.
     let runResult: ReadonlyArray<HealEvidence>
     try {
-      runResult = await deps.runClaims([claimTarget])
+      runResult = await deps.runClaims([claimTarget], workspace.root)
     } catch (e) {
       // Restore the file on run error.
       writeFileSync(claimFilePath, originalText, 'utf8')
@@ -452,6 +448,13 @@ Example:
     // "vacuous: true, passed: false" means the vacuity check ran and the observe
     // did NOT pass with no-op act (GOOD = not vacuous).
     const targetRecords = runResult.filter((r) => r.boundary === targetBoundary)
+    if (targetRecords.length === 0) {
+      // Nothing ran, so nothing was shown either way. Put the file back and say
+      // that, rather than that the test still fails.
+      writeFileSync(claimFilePath, originalText, 'utf8')
+      const msg = `krudo: could not confirm the change: nothing ran at ${targetBoundary}. Is a runner configured for this package?`
+      return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
     const mainPassed = targetRecords.some((r) => !r.vacuous && r.passed)
     // vacuityPassed in the evidence means the VACUITY CHECK passed = observe did fail = NOT vacuous.
     // Per done.ts: status = 'vacuous' when last(false).failed OR last(true).failed.
@@ -535,13 +538,12 @@ Example:
 // The real command
 // ---------------------------------------------------------------------------
 
-/** The real deps: runs claims via krudo run. */
-const realDeps: HealDeps = {
-  runClaims: async (_codes) => {
-    // The real runner is called through the workspace runner.
-    // For now, return an empty list.
-    return []
-  }
+/**
+ * The real deps: the tests are run through `krudo run`. The command line, the
+ * daemon and the MCP door all use these.
+ */
+export const healDeps: HealDeps = {
+  runClaims: (_codes, workspaceRoot) => runTests(workspaceRoot)
 }
 
 /** The `krudo heal` verb (for the verb registry). */
@@ -551,10 +553,10 @@ export const healVerb: Verb<HealResult> = {
   run: async (args, cwd, _context) => {
     // Call run() directly so the verb returns the full VerbResult to the
     // daemon and the MCP door, not just an exit code.
-    const { run } = makeHeal(realDeps)
+    const { run } = makeHeal(healDeps)
     return run([...args], cwd)
   }
 }
 
 /** `krudo heal`: exported as a Command for the dispatcher. */
-export const heal: Command = makeHeal(realDeps).cmd
+export const heal: Command = makeHeal(healDeps).cmd

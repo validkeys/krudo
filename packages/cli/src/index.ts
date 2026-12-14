@@ -12,24 +12,19 @@ import { scaffold } from './scaffold.js'
 import { up } from './up.js'
 import { briefCmd, briefVerb } from './brief.js'
 import { answerCmd, answerVerb } from './answer.js'
-import { makeGenerate, generateVerb } from './generate.js'
+import { generateDeps, generateVerb, makeGenerate } from './generate.js'
 import { gaps, gapsVerb } from './gaps.js'
-import { makeHeal, healVerb } from './heal.js'
+import { healDeps, healVerb, makeHeal } from './heal.js'
 import { review, reviewVerb } from './review.js'
 import { makeMcp } from './mcp.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
-/** The real generate command and verb (with real deps). */
-const generateCmd = makeGenerate({
-  runClaims: async () => [],
-  lintOf: async () => ({ errors: [], warnings: [] })
-}).cmd
+// The commands and the verbs share one set of deps each, so the command line
+// proves a test the same way the daemon and the MCP door do.
 
-/** The real heal command. */
-const healCmd = makeHeal({
-  runClaims: async () => []
-}).cmd
+const generateCmd: Command = makeGenerate(generateDeps).cmd
+const healCmd: Command = makeHeal(healDeps).cmd
 
 /**
  * The verbs the daemon and the MCP door call directly. Each verb takes the

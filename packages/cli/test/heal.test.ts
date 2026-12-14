@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeHeal, type HealResult } from '../src/heal.js'
+import { healDeps, makeHeal, type HealResult } from '../src/heal.js'
 import { open as openBrief, save as saveBrief, read as readBrief } from '../src/briefstore.js'
 import type { Brief } from '../src/briefstore.js'
 
@@ -364,6 +364,29 @@ describe('krudo heal', () => {
     expect(stderr.trim().split('\n')).toHaveLength(1)
     expect(stderr).toContain('no failed evidence')
   })
+
+  it('with the real re-run and no runner in the package, the change is not confirmed, the file is put back, and it does not say the test still fails', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    makeFailedEvidence(pkg)
+    makeClaimFile(pkg)
+
+    writeReplay(pkg, [
+      {
+        kind: 'change',
+        act: CLAIM_NEW_ACT,
+        reason: 'The button label changed from "Add to basket" to "Add to cart"'
+      }
+    ])
+
+    const heal = makeHeal(healDeps)
+    capture()
+    const exit = await heal.cmd.main([brief.id, 'TEST-R.add-item', '--executor', 'Web'], pkg)
+    expect(exit).toBe(1)
+    expect(readFileSync(join(pkg, 'krudo', 'TEST-R.add-item.ts'), 'utf8')).toContain(CLAIM_OLD_ACT)
+    expect(stderr).toContain('could not confirm the change')
+    expect(stderr).not.toContain('still fails')
+  }, 30_000)
 
   it('on a brief that is not frozen the exit is 1 with the state', async () => {
     const pkg = makePackage()

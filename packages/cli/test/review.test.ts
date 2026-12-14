@@ -243,5 +243,5 @@ describe('krudo review', () => {
     expect(result.result.brief).toBe(brief.id)
     expect(result.result.onCourse).toBe(true)
     expect(result.result.report).toContain(brief.id)
-  })
+  }, 30_000)
 })
