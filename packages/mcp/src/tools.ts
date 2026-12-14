@@ -276,10 +276,19 @@ const krudo_review: Tool = {
 const krudo_gaps: Tool = {
   name: 'krudo_gaps',
   title: 'Any gaps?',
-  description: 'List the business situations in this area that the codebase does not yet claim to handle.',
-  inputSchema: z.object({
-    brief: z.string().describe('The brief id.')
-  }),
+  description:
+    'Judge a feature, the requirements of a brief, or the whole product, and list the business situations not yet claimed.',
+  inputSchema: z
+    .object({
+      brief: z.string().optional().describe('The brief id, in any state. Its requirements are judged, agreed or not.'),
+      feature: z
+        .string()
+        .optional()
+        .describe('A feature, by its name or its code. Its claims are judged. Give neither to judge the whole product.')
+    })
+    .refine((value) => value.brief === undefined || value.feature === undefined, {
+      message: 'Give a brief or a feature, not both. Give neither to judge the whole product.'
+    }),
   outputSchema: z.object({
     ...baseOutput,
     brief: z.string().optional().describe('The brief id.'),
@@ -291,9 +300,11 @@ const krudo_gaps: Tool = {
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
   readsOnly: true,
   toArgs: (args) => {
-    const a: string[] = []
-    if (typeof args['brief'] === 'string') a.push(args['brief'])
-    return a
+    // The schema refuses both; should both arrive anyway, the brief wins, as
+    // the command line would read a brief id before a feature name.
+    const brief = typeof args['brief'] === 'string' ? args['brief'] : ''
+    const feature = typeof args['feature'] === 'string' ? args['feature'] : ''
+    return brief !== '' ? [brief] : feature !== '' ? [feature] : []
   }
 }
 

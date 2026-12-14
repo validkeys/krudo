@@ -9,7 +9,10 @@ import { testRules, renderRules } from '../rules.js'
 
 /** One requirement as the Critic sees it: its sequence number, name, and placement. */
 export interface CriticRequirement {
-  /** Sequence number within the brief, 1-based. */
+  /**
+   * The number of the requirement in scope, 1-based: its number in a brief,
+   * or its order among the claims of a feature or of the product.
+   */
   readonly n: number
   /** Plain-text name of the requirement. */
   readonly name: string
@@ -24,11 +27,12 @@ export interface CriticRequirement {
 /**
  * What the Critic is given.
  *
- * The Critic reads the agreed requirements, the dictionary of the area, and
- * the project's boundaries. It is never given the implementation.
+ * The Critic reads the requirements in scope (the claims of a feature or of
+ * the whole product, or a brief's requirements), the dictionary of the
+ * product, and the project's boundaries. It is never given the implementation.
  */
 export interface CriticInput {
-  /** The agreed requirements, with their placement. */
+  /** The requirements in scope, agreed or not, with their placement. */
   readonly requirements: ReadonlyArray<CriticRequirement>
   /** The dictionary: what the product does, feature by feature. */
   readonly dictionary: Dictionary
@@ -79,10 +83,19 @@ export const CriticGap = Schema.Struct({
     Schema.Literal('limit-reached'),
     Schema.Literal('other')
   ]),
-  /** The feature this gap belongs to (from the dictionary or the agreed placements). */
+  /**
+   * The feature this gap belongs to: one of the dictionary, one the
+   * requirements placed, or, with `newFeature`, one the product does not have yet.
+   */
   feature: Schema.String,
   /** Why this gap matters to the business. */
-  why: Schema.String
+  why: Schema.String,
+  /**
+   * True when no feature of the dictionary covers this gap's area, so it
+   * belongs in a feature the product does not have yet. `why` then says what
+   * that area is.
+   */
+  newFeature: Schema.optional(Schema.Boolean)
 })
 export type CriticGap = typeof CriticGap.Type
 
@@ -90,7 +103,7 @@ export type CriticGap = typeof CriticGap.Type
  * A requirement that is really a unit test in disguise.
  */
 export const DisguisedUnitTest = Schema.Struct({
-  /** The 1-based number of the requirement in the brief. */
+  /** The 1-based number of the requirement in scope. */
   requirementNumber: Schema.Number,
   /** Why this is a unit test, not a business claim. */
   why: Schema.String
@@ -128,7 +141,7 @@ export type CriticOutput = typeof CriticOutput.Type
 /**
  * The Critic role.
  *
- * Given the agreed requirements and the dictionary, the Critic names the
+ * Given the requirements in scope and the dictionary, the Critic names the
  * business situations not yet claimed — missing happy paths, unhappy paths,
  * and edge cases. It also flags requirements that are really unit tests and
  * boundaries that were stubbed. It never writes anything.
@@ -139,20 +152,24 @@ export const critic: Role<CriticInput, CriticOutput> = {
 
   instructions: `You are the Critic for a software project.
 
-The user has agreed a list of requirements. Your job is to find the business
-situations that are not yet claimed — the gaps in the goalposts.
+You are given the requirements in scope, agreed or not: the requirements of a
+brief, the claims of one feature, or every claim of the product. With them come
+the dictionary and the boundaries. Your job is to find the business situations
+that are not yet claimed — the gaps in the goalposts.
 
 Specifically, propose:
-1. **Missing claims**: business situations not covered by the agreed requirements.
-   Each is one sentence a business person would say. Each has a kind (choose
-   the one that fits): invalid-input, not-allowed, rule-refused, two-users-at-once,
-   failure-halfway, empty-state, limit-reached, or other.
-   Name the feature it belongs to (from the dictionary or the agreed placements).
-   Say why it matters to the business.
+1. **Missing claims**: business situations not covered by the requirements in scope.
+    Each is one sentence a business person would say. Each has a kind (choose
+    the one that fits): invalid-input, not-allowed, rule-refused, two-users-at-once,
+    failure-halfway, empty-state, limit-reached, or other.
+    Name the feature it belongs to: one of the dictionary, or one the requirements
+    placed. Set newFeature to true only when no feature covers its area, so the
+    gap belongs in a feature the product does not have yet, and say in why what
+    that area is. Say why it matters to the business.
 
-2. **Unit tests in disguise**: requirements in the brief that test internal
-   mechanics, not a business outcome. Name the requirement by its sequence number
-   and say why it is a unit test.
+2. **Unit tests in disguise**: requirements in scope that test internal
+    mechanics, not a business outcome. Name the requirement by its sequence number
+    and say why it is a unit test.
 
 3. **Stubbed boundaries**: boundaries that are described as driven end-to-end but
    are actually stubbed. Name the boundary and say why stubbing weakens the claim.
@@ -160,7 +177,7 @@ Specifically, propose:
 Rules:
 - Each missing claim is one sentence only.
 - Each sentence is unique.
-- Every feature you name exists in the dictionary or was placed by the agreed requirements.
+- Every feature you name is in the dictionary, was placed by the requirements, or is a new feature (newFeature: true).
 - You change nothing. You propose; the user agrees.
 
 ${renderRules(testRules)}
@@ -172,7 +189,8 @@ Respond with valid JSON matching the CriticOutput schema:
       "sentence": "<one sentence>",
       "kind": "<kind>",
       "feature": "<feature name>",
-      "why": "<why it matters>"
+      "why": "<why it matters>",
+      "newFeature": <true only when no feature covers its area>
     }
   ],
   "unitTestsInDisguise": [
@@ -191,7 +209,7 @@ Respond with valid JSON matching the CriticOutput schema:
     // Collect all feature names from the dictionary.
     const dictionaryFeatures = new Set(input.dictionary.features.map((f) => f.name))
 
-    // Collect all feature names from the agreed placements.
+    // Collect all feature names from the placements.
     const placementFeatures = new Set(input.requirements.map((r) => r.placement.feature))
 
     // All known features: union of dictionary and placements.
@@ -216,11 +234,17 @@ Respond with valid JSON matching the CriticOutput schema:
         )
       }
 
-      // A feature not in the dictionary and not among the placements is refused.
-      if (!knownFeatures.has(gap.feature)) {
+      // A feature not in the dictionary and not among the placements is refused,
+      // unless the gap says the product has no such feature yet.
+      if (!knownFeatures.has(gap.feature) && gap.newFeature !== true) {
         reasons.push(
-          `Missing claim "${gap.sentence}" names feature "${gap.feature}" which is not in the dictionary or among the agreed placements.`
+          `Missing claim "${gap.sentence}" names feature "${gap.feature}" which is not in the dictionary or among the placements. Set newFeature to true when the product has no feature that covers it.`
         )
+      }
+
+      // A gap that calls a feature new, when the dictionary has it, contradicts itself.
+      if (dictionaryFeatures.has(gap.feature) && gap.newFeature === true) {
+        reasons.push(`Missing claim "${gap.sentence}" calls feature "${gap.feature}" new, but the dictionary has it.`)
       }
 
       // Two gaps with the same sentence are refused.
@@ -234,7 +258,7 @@ Respond with valid JSON matching the CriticOutput schema:
     for (const disguised of output.unitTestsInDisguise) {
       if (!requirementNumbers.has(disguised.requirementNumber)) {
         reasons.push(
-          `A unit test in disguise names requirement number ${disguised.requirementNumber} which does not exist in the brief.`
+          `A unit test in disguise names requirement number ${disguised.requirementNumber} which is not among the requirements in scope.`
         )
       }
     }

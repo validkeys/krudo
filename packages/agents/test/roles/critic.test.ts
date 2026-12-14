@@ -108,6 +108,33 @@ it('a gap in a feature nobody mentioned is refused with its name', () => {
   expect(reasons.join(' ')).toContain('Unknown Feature That Nobody Mentioned')
 })
 
+it('a gap in a feature the product does not have passes when it says the feature is new', () => {
+  const output: CriticOutput = {
+    ...goodOutput,
+    missingClaims: [
+      {
+        sentence: 'A shopper can keep a product for another day',
+        kind: 'other',
+        feature: 'Wishlist',
+        why: 'No feature lets a shopper set a product aside: the wishlist',
+        newFeature: true
+      }
+    ]
+  }
+  const reasons = critic.gate(output, makeInput())
+  expect(reasons).toHaveLength(0)
+})
+
+it('a gap that calls a feature new, when the dictionary has it, is refused', () => {
+  const output: CriticOutput = {
+    ...goodOutput,
+    missingClaims: [{ ...goodOutput.missingClaims[0]!, newFeature: true }]
+  }
+  const reasons = critic.gate(output, makeInput())
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('new')
+})
+
 it('a duplicate sentence is refused', () => {
   const output: CriticOutput = {
     ...goodOutput,
@@ -159,5 +186,25 @@ it.effect('runRole with a scripted port proposes on the first answer', () =>
     expect(proposal.reasons).toHaveLength(0)
     expect(proposal.output?.missingClaims).toHaveLength(1)
     expect(proposal.output?.missingClaims[0]?.sentence).toBe('A shopper cannot add more items than the stock allows')
+  })
+)
+
+it.effect('runRole keeps newFeature on a gap the model marked as a feature the product lacks', () =>
+  Effect.gen(function* () {
+    const output: CriticOutput = {
+      ...goodOutput,
+      missingClaims: [
+        {
+          sentence: 'A shopper can keep a product for another day',
+          kind: 'other',
+          feature: 'Wishlist',
+          why: 'No feature lets a shopper set a product aside: the wishlist',
+          newFeature: true
+        }
+      ]
+    }
+    const proposal = yield* runRole(critic, makeInput(), critic.instructions, makePort([output]))
+    expect(proposal.status).toBe('proposed')
+    expect(proposal.output?.missingClaims[0]?.newFeature).toBe(true)
   })
 )

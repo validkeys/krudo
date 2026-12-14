@@ -331,7 +331,7 @@ export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
 
 /** `gapsAnswer`: the gaps the Critic found. */
 export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
-  const err = failureOf(answer, 'krudo gaps <brief>')
+  const err = failureOf(answer, 'krudo gaps [feature | brief]')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   // The verb calls them proposals; the tool declares n, sentence and feature.
@@ -340,8 +340,15 @@ export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
     sentence: stringField(proposal, 'sentence'),
     feature: stringField(proposal, 'feature')
   }))
+  // Only gaps saved on a brief can be agreed as proposals. Listed ones have no
+  // brief, so the verb says what to do with them.
+  const saved = fieldOf(answer.result, 'saved') === true
   const result: GapsAnswer = {
-    next: gaps.length > 0 ? `krudo agree ${briefId} proposal 1` : 'krudo generate <brief>',
+    next: saved
+      ? gaps.length > 0
+        ? `krudo agree ${briefId} proposal 1`
+        : `krudo generate ${briefId}`
+      : stringFrom(answer.result, 'next') || 'krudo brief "<text>"',
     report: reportFrom(answer.result),
     gaps
   }

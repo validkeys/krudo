@@ -77,6 +77,22 @@ describe('the nine tools', () => {
     expect(agree.toArgs({ brief: 'b_abc', what: 'change 1' })).toEqual(['b_abc', 'change', '1'])
   })
 
+  it('krudo_gaps takes a brief or a feature, at most one of them; neither judges the whole product', () => {
+    const gaps = tools.find((t) => t.name === 'krudo_gaps')!
+    const schema = gaps.inputSchema
+    expect(schema.safeParse({}).success).toBe(true)
+    expect(schema.safeParse({ brief: 'b_a1b2c3d4e5f6' }).success).toBe(true)
+    expect(schema.safeParse({ feature: 'Shopping cart' }).success).toBe(true)
+    expect(schema.safeParse({ brief: 'b_a1b2c3d4e5f6', feature: 'Shopping cart' }).success).toBe(false)
+  })
+
+  it('krudo_gaps toArgs gives the one given: the brief, the feature, or nothing', () => {
+    const gaps = tools.find((t) => t.name === 'krudo_gaps')!
+    expect(gaps.toArgs({ brief: 'b_a1b2c3d4e5f6' })).toEqual(['b_a1b2c3d4e5f6'])
+    expect(gaps.toArgs({ feature: 'Shopping cart' })).toEqual(['Shopping cart'])
+    expect(gaps.toArgs({})).toEqual([])
+  })
+
   it('toArgs of every tool gives only strings', () => {
     const testInputs: Record<string, Record<string, unknown>> = {
       krudo_claims: { package: 'examples/cart' },

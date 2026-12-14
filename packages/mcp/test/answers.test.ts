@@ -322,6 +322,7 @@ describe('every answer has exactly the shape its tool declares', () => {
   it('krudo_gaps reads the proposals and keeps n, sentence and feature', () => {
     const answer = gapsAnswer(
       ok({
+        scope: 'brief',
         brief: 'b_a1b2c3d4e5f6',
         proposals: [
           {
@@ -336,6 +337,7 @@ describe('every answer has exactly the shape its tool declares', () => {
         notes: [],
         ruleOverrides: [],
         report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+        saved: true,
         next: ''
       })
     )
@@ -343,6 +345,38 @@ describe('every answer has exactly the shape its tool declares', () => {
       next: 'krudo agree b_a1b2c3d4e5f6 proposal 1',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
+      gaps: [{ n: 1, sentence: 'A shopper cannot add more than the stock allows', feature: 'Cart' }]
+    })
+    expectDeclaredShapeOnly('gaps', answer)
+  })
+
+  it('krudo_gaps for a feature or the whole product keeps the gaps and says what the verb says to do next', () => {
+    const next =
+      'Nothing was saved: there is no brief to save to. To take one up: krudo brief "A shopper cannot add more than the stock allows"'
+    const answer = gapsAnswer(
+      ok({
+        scope: 'feature',
+        brief: '',
+        proposals: [
+          {
+            n: 1,
+            sentence: 'A shopper cannot add more than the stock allows',
+            kind: 'limit',
+            feature: 'Cart',
+            why: 'Rule',
+            status: 'pending'
+          }
+        ],
+        notes: [],
+        ruleOverrides: [],
+        report: '',
+        saved: false,
+        next
+      })
+    )
+    expect(answer).toEqual({
+      next,
+      report: '',
       gaps: [{ n: 1, sentence: 'A shopper cannot add more than the stock allows', feature: 'Cart' }]
     })
     expectDeclaredShapeOnly('gaps', answer)

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -63,6 +63,21 @@ const updatedAnalystOutput = {
   requirements: goodAnalystOutput.requirements,
   openQuestions: [],
   overlapping: []
+}
+
+/** A Critic answer with one gap in a feature the product does not have. */
+const criticWithNewFeature = {
+  missingClaims: [
+    {
+      sentence: 'A shopper can keep a product for another day',
+      kind: 'other',
+      feature: 'Wishlist',
+      why: 'Nothing lets a shopper set a product aside: the wishlist',
+      newFeature: true
+    }
+  ],
+  unitTestsInDisguise: [],
+  stubbedBoundaries: []
 }
 
 /** Writes a replay file and sets KRUDO_MODEL_REPLAY. */
@@ -216,6 +231,30 @@ describe('krudo mcp through the real binary', () => {
       const structured = result.structuredContent as Record<string, unknown>
       // No evidence yet — but done false is returned
       expect(structured?.['done']).toBe(false)
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('krudo_gaps with neither a brief nor a feature judges the whole product and saves nothing; a feature nobody has is an error', async () => {
+    const pkg = makePackage()
+    writeReplay(scratch(), [criticWithNewFeature])
+
+    const { client, stop } = await startMcpServer(pkg)
+    try {
+      const result = await client.callTool({ name: 'krudo_gaps', arguments: {} })
+      expect(result.isError).toBeFalsy()
+      const structured = result.structuredContent as Record<string, unknown>
+      expect(structured['brief']).toBeUndefined()
+      expect(structured['report']).toBe('')
+      expect(structured['gaps']).toEqual([
+        { n: 1, sentence: 'A shopper can keep a product for another day', feature: 'Wishlist' }
+      ])
+      expect(String(structured['next'])).toContain('krudo brief')
+      expect(existsSync(join(pkg, 'krudo', 'briefs'))).toBe(false)
+
+      const unknown = await client.callTool({ name: 'krudo_gaps', arguments: { feature: 'Nope' } })
+      expect(unknown.isError).toBe(true)
     } finally {
       await stop()
     }

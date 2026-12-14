@@ -64,7 +64,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `answer`   | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                             |
 | `agree`    | Writes the agreed state for the claims in scope; `--not-proven` for a known gap                                                          |
 | `generate` | Runs the gap check and writes the claims and their executors for a brief                                                                 |
-| `gaps`     | Lists the business situations not claimed yet; runs the Critic when asked                                                                |
+| `gaps`     | Finds the business situations not claimed yet in a feature, a brief or the whole product; saves them only on an agreed brief             |
 | `heal`     | Changes act in one failing test, checked against the original observe                                                                    |
 | `review`   | Answers "am I on course?" with the fouls, the guard rails and the report card                                                            |
 | `mcp`      | Starts the MCP server over stdio for a harness; nine tools, with instructions that say what krudo is, where to start, and the five rules |
@@ -428,11 +428,13 @@ Once the goalposts are frozen (`krudo agree <brief> tests`), the builder works u
 
 ### krudo gaps
 
-`krudo gaps [<brief>] [--built]` lists the business situations not yet claimed.
+`krudo gaps [feature | brief]` asks the Critic which business situations are not claimed yet. It can be called at any time.
 
-- Without `--built`: the Critic reads the agreed requirements.
-- With `--built`: the Critic reads the code as built.
-- Each gap is added as a pending proposal on the brief. Nothing is written to a claim file.
+- **A feature**, by its name or its code: its claims are judged.
+- **A brief**, in any state, by its id: all of its requirements are judged, agreed or not.
+- **No argument**: every claim of the product is judged.
+
+Gaps are saved only where they can be used. On a brief whose requirements are all agreed, they become pending proposals, to agree with `krudo agree <brief> proposal <n>`. Everywhere else nothing is saved: the gaps are listed, and `krudo brief "<a gap>"` takes one up. `--built` is accepted and changes nothing yet.
 
 ### What krudo reads from the code
 
