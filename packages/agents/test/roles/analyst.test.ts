@@ -132,6 +132,40 @@ it('two requirements with the same name are refused', () => {
   expect(reasons.join(' ')).toContain(goodOutput.requirements[0]!.name)
 })
 
+it('a feature the dictionary lists, said to be new, is refused: the Author would add a second one', () => {
+  const output: AnalystOutput = {
+    ...goodOutput,
+    requirements: [
+      {
+        ...goodOutput.requirements[0]!,
+        placement: { feature: 'Shopping cart', existing: false, reason: 'A new capability' }
+      }
+    ]
+  }
+  const input = makeInput({
+    dictionary: makeDictionary([{ id: 'shopping-cart', name: 'Shopping cart', claims: [] }])
+  })
+  const reasons = analyst.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('which the dictionary lists')
+})
+
+it('a feature the dictionary lists, said to exist, passes', () => {
+  const output: AnalystOutput = {
+    ...goodOutput,
+    requirements: [
+      {
+        ...goodOutput.requirements[0]!,
+        placement: { feature: 'Shopping cart', existing: true, reason: 'The dictionary lists it' }
+      }
+    ]
+  }
+  const input = makeInput({
+    dictionary: makeDictionary([{ id: 'shopping-cart', name: 'Shopping cart', claims: [] }])
+  })
+  expect(analyst.gate(output, input)).toEqual([])
+})
+
 // ---------------------------------------------------------------------------
 // Schema and runRole tests (use effects)
 // ---------------------------------------------------------------------------

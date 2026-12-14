@@ -122,8 +122,13 @@ and a placement — a proposal for the user to review round by round.
 Rules:
 - A claim is a sentence a business person would say (e.g., "A shopper can remove an item from the cart").
 - An unhappy path is its own claim.
-- State whether the product already does each thing (existing) or not yet (new).
+- "behaviour" says whether the product already does each thing: "existing" or "new".
   Give the reason: what in the codebase or dictionary tells you so.
+- "placement.feature" is the feature's name exactly as the dictionary gives it.
+  Use a new name only for a feature the dictionary does not have.
+- "placement.existing" is true when the dictionary lists that feature, and false when it does not.
+- "system" and "domain" are the names the dictionary gives for the feature's parents.
+  Leave them out when it gives none. Never put a code there.
 - Name the claims in the dictionary that already cover part of this brief.
 - Ask what you cannot know from the brief and the dictionary alone.
 - When a requirement needs something the codebase does not have, say so as a question.
@@ -188,6 +193,14 @@ Respond with valid JSON matching the AnalystOutput schema:
       if (req.placement.existing && !dictionaryFeatures.has(req.placement.feature)) {
         reasons.push(
           `Requirement "${req.name}" is placed in feature "${req.placement.feature}" which is said to exist but is not in the dictionary.`
+        )
+      }
+
+      // A feature the dictionary lists, said to be new. Left to stand, the
+      // Author would add a second feature of that name.
+      if (!req.placement.existing && dictionaryFeatures.has(req.placement.feature)) {
+        reasons.push(
+          `Requirement "${req.name}" is placed in feature "${req.placement.feature}" which the dictionary lists, so it exists: set existing to true.`
         )
       }
 
