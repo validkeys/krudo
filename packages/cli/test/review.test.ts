@@ -8,6 +8,11 @@ import type { Brief } from '../src/briefstore.js'
 import { writeLock, LOCK_VERSION, fingerprint } from '../src/lock.js'
 import { readClaimSource } from '../src/source.js'
 
+// These tests recall project memory, which runs git and opens the memory store
+// as processes: about a second each when the machine is idle, more under the
+// full suite, past the default limit of five.
+vi.setConfig({ testTimeout: 30_000 })
+
 // ---------------------------------------------------------------------------
 // Environment
 // ---------------------------------------------------------------------------
@@ -243,5 +248,5 @@ describe('krudo review', () => {
     expect(result.result.brief).toBe(brief.id)
     expect(result.result.onCourse).toBe(true)
     expect(result.result.report).toContain(brief.id)
-  }, 30_000)
+  })
 })
