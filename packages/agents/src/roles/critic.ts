@@ -103,8 +103,11 @@ export type CriticGap = typeof CriticGap.Type
  * A requirement that is really a unit test in disguise.
  */
 export const DisguisedUnitTest = Schema.Struct({
-  /** The 1-based number of the requirement in scope. */
-  requirementNumber: Schema.Number,
+  /**
+   * The 1-based number of the requirement in scope. A model sometimes writes
+   * the number as a string, which reads the same, so both are accepted.
+   */
+  requirementNumber: Schema.Union([Schema.Number, Schema.NumberFromString]),
   /** Why this is a unit test, not a business claim. */
   why: Schema.String
 })

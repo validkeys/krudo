@@ -154,9 +154,9 @@ Read every foul and every guard rail. Fix fouls before stopping.
 
 ### To find gaps
 
-Ask krudo which business situations are not yet claimed:
+Ask krudo which business situations are not yet claimed, for the whole product, for one feature, or for the brief:
 \`\`\`
-krudo gaps [<brief>]
+krudo gaps [<feature | brief>]
 \`\`\`
 
 Put each gap to the user. For each one the user accepts, run:

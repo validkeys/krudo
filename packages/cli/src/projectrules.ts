@@ -82,7 +82,7 @@ krudo is how this project tests: the user agrees the requirements, krudo writes 
 
 Start every piece of work with \`krudo brief "<text>"\` and write no code until the user has agreed the requirements and the tests. The \`krudo-brief\` skill has the steps.
 
-To check work in progress, ask krudo: \`krudo review\` says whether it is on course, \`krudo done\` whether it is finished. \`krudo review\` and \`krudo gaps\` answer for an open brief.${projectRules}
+To check work in progress, ask krudo: \`krudo review\` says whether it is on course, \`krudo done\` whether it is finished. \`krudo gaps\` names the situations not claimed yet, for a feature, a brief or the whole product. \`krudo review\` answers for an open brief.${projectRules}
 
 ${POINTER_END}`
 }

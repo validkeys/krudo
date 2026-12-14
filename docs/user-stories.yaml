@@ -770,14 +770,21 @@ groups:
           - No model configured → rails section empty, config command on stderr
 
       - id: QA-9.5
-        title: krudo gaps lists unclaimed situations and writes nothing
+        title: krudo gaps judges a feature, a brief or the whole product
         description: >
-          `krudo gaps <brief>` lists business situations not yet claimed. It writes no files
-          and does not transition the brief state.
+          `krudo gaps` takes a feature (by its name or its code, without regard to case),
+          a brief in any state (by its id), or nothing, which judges the whole product.
+          The Critic names the business situations not claimed yet. Gaps are saved as
+          proposals only for a brief whose requirements are all agreed. Everywhere else
+          they are listed, nothing is written, and the text names `krudo brief` as the
+          way to take one up.
         assertions:
-          - Outputs gaps
-          - No files written to disk
-          - Brief state unchanged after the call
+          - With no argument every claim of the product is judged
+          - A feature is judged by its name or by its code, without regard to case
+          - A brief in any state is judged by its id
+          - Gaps are saved only for a brief whose requirements are all agreed
+          - For a brief not agreed, a feature, or the whole product, no file is written
+          - The text names krudo brief as the way to take a gap up
 
       - id: QA-9.6
         title: Passing krudo done closes the brief and files the report card

@@ -57,6 +57,8 @@ export interface GapProposal {
   readonly sentence: string
   readonly kind: string
   readonly feature: string
+  /** True when the Critic says no feature covers the gap's area, so it belongs in a new one. */
+  readonly newFeature?: boolean | undefined
   readonly why: string
   readonly status: 'pending' | 'agreed' | 'passed-over'
 }
@@ -617,6 +619,7 @@ export const makeGenerate = (
           sentence: gap.sentence,
           kind: gap.kind,
           feature: gap.feature,
+          ...(gap.newFeature === true ? { newFeature: true } : {}),
           why: gap.why,
           status: 'pending' as const
         }))

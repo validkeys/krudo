@@ -1,7 +1,12 @@
-import { Effect } from 'effect'
+import { Effect, Schema } from 'effect'
 import { expect, it } from '@effect/vitest'
 import { runRole, type ModelPort, type Dictionary } from '../../src/index.js'
-import { critic, type CriticInput, type CriticOutput } from '../../src/roles/critic.js'
+import {
+  CriticOutput as CriticOutputSchema,
+  critic,
+  type CriticInput,
+  type CriticOutput
+} from '../../src/roles/critic.js'
 
 // ---------------------------------------------------------------------------
 // Test infrastructure: a scripted port and helpers
@@ -208,3 +213,12 @@ it.effect('runRole keeps newFeature on a gap the model marked as a feature the p
     expect(proposal.output?.missingClaims[0]?.newFeature).toBe(true)
   })
 )
+
+it('a requirement number written as a string decodes as the number', () => {
+  const decoded = Schema.decodeUnknownSync(CriticOutputSchema)({
+    ...goodOutput,
+    missingClaims: [],
+    unitTestsInDisguise: [{ requirementNumber: '2', why: 'It checks the query, not the outcome' }]
+  })
+  expect(decoded.unitTestsInDisguise[0]?.requirementNumber).toBe(2)
+})
