@@ -20,6 +20,7 @@ import {
 } from './briefstore.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
+import { askedOnly, askingAnalyst, askingText, weighBrief, type Sufficiency } from './sufficiency.js'
 
 // ---------------------------------------------------------------------------
 // Result type
@@ -37,6 +38,8 @@ export interface BriefResult {
   readonly openQuestions: ReadonlyArray<{ id: string; text: string; why: string; askedAt: string }>
   /** The claim ids that overlap. */
   readonly overlapping: ReadonlyArray<string>
+  /** The files krudo read for this brief before the Analyst ran. */
+  readonly filesRead: ReadonlyArray<string>
   /** The rule overrides from krudo.config.ts. */
   readonly ruleOverrides: ReadonlyArray<{ rule: string; reason: string }>
   /** The path of the brief file, relative to the krudo root. */
@@ -159,10 +162,22 @@ export const briefVerb: Verb<BriefResult> = {
     const now = new Date()
     const brief = openBrief(pkg.path, briefText, now)
 
-    // Build the role context.
+    // Weigh it first: is there enough information to write requirements?
+    // When there is not, the Analyst is asked for questions only.
+    let weighed: Sufficiency
+    try {
+      weighed = await weighBrief({ index: idx, pkgPath: pkg.path, brief })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
+    }
+    const role = weighed.verdict === 'ask' ? askingAnalyst(weighed.missing) : analyst
+    const filesRead = weighed.files.map((file) => file.path)
+
+    // Build the role context, with what was read for the brief.
     let ctxResult: Awaited<ReturnType<typeof roleContext>>
     try {
-      ctxResult = await roleContext({ index: idx, pkgPath: pkg.path, brief, tags: [] }, analyst)
+      ctxResult = await roleContext({ index: idx, pkgPath: pkg.path, brief, tags: [], files: weighed.files }, role)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
@@ -172,7 +187,7 @@ export const briefVerb: Verb<BriefResult> = {
     // rendered from, so an answer that names a real feature is accepted.
     const proposal = await Effect.runPromise(
       runRole(
-        analyst,
+        role,
         {
           dictionary: ctxResult.dictionary,
           existingGivens: givenNames(idx),
@@ -183,6 +198,40 @@ export const briefVerb: Verb<BriefResult> = {
         modelPort
       )
     )
+
+    // An `ask` verdict keeps no requirement, whatever the Analyst returned, and
+    // saves the brief with the questions; the user's answer goes on from there.
+    if (weighed.verdict === 'ask') {
+      const { questions, overlapping, unanswered } = askedOnly(proposal, weighed.missing, now)
+      const rounds: Array<Round> =
+        questions.length > 0
+          ? [{ at: now.toISOString(), by: 'agent', text: questions.map((q) => q.text).join('\n'), afterMs: 0 }]
+          : []
+      const updatedBrief: Brief = { ...brief, requirements: [], questions, rounds, overlapping }
+      const reportRelative = relative(workspace.root, saveBrief(pkg.path, updatedBrief))
+      const result: BriefResult = {
+        brief: updatedBrief.id,
+        state: updatedBrief.state,
+        requirements: [],
+        openQuestions: questions,
+        overlapping,
+        filesRead,
+        ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
+        report: reportRelative
+      }
+      return {
+        exit: 0,
+        result,
+        text: askingText({
+          brief: updatedBrief.id,
+          questions,
+          filesRead,
+          report: reportRelative,
+          happened: `Brief ${updatedBrief.id} opened.`
+        }),
+        diagnostics: unanswered === undefined ? [] : [`krudo: ${unanswered}`]
+      }
+    }
 
     if (proposal.status === 'refused') {
       const reasons = proposal.reasons
@@ -234,11 +283,15 @@ export const briefVerb: Verb<BriefResult> = {
       requirements,
       openQuestions: questions,
       overlapping: output.overlapping,
+      filesRead,
       ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
       report: reportRelative
     }
 
     const textLines: Array<string> = [`Brief ${updatedBrief.id} opened.`, '']
+    if (filesRead.length > 0) {
+      textLines.push(`Read for this brief: ${filesRead.join(', ')}`, '')
+    }
     if (requirements.length > 0) {
       textLines.push('Requirements:')
       for (const req of requirements) {
@@ -282,6 +335,7 @@ const emptyResult = (): BriefResult => ({
   requirements: [],
   openQuestions: [],
   overlapping: [],
+  filesRead: [],
   ruleOverrides: [],
   report: ''
 })
@@ -312,6 +366,12 @@ A brief is what you bring to krudo when you have a piece of work to do. The
 Analyst reads it, the dictionary and the codebase, and proposes requirements,
 open questions, and placements. The user agrees the list; only the user agrees.
 
+Before the Analyst runs, krudo decides whether it knows enough to write
+requirements. If the code would supply what is missing, krudo reads the files
+it needs (whole, within limits) and decides again. If only you can supply what
+is missing, it asks for that instead of inventing requirements, and your
+krudo answer goes on from there.
+
 The brief is typed into the harness and handed over whole. krudo never prompts
 for it. A brief lives in krudo/briefs/ at the krudo root and is never committed
 to git.
@@ -332,8 +392,8 @@ Options:
   -h, --help         Show what this command does
 
 Exit codes:
-  0  The Analyst proposed requirements
-  1  The Analyst refused, or no model is configured
+  0  The brief was opened: with requirements, or with the questions krudo needs answered first
+  1  The Analyst refused, the brief could not be weighed, or no model is configured
   2  Usage error (brief text missing)
 
 Example:
@@ -343,6 +403,7 @@ Example:
     "state": "requirements",
     "requirements": [ ... ],
     "openQuestions": [ ... ],
+    "filesRead": [ ... ],
     "report": "krudo/briefs/b_a1b2c3d4e5f6.json"
   }
 

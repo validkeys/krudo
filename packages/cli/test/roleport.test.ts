@@ -71,10 +71,10 @@ afterEach(() => {
 })
 
 // ---------------------------------------------------------------------------
-// Test 1: judgment role uses decision model, routine uses default
+// Test 1: every role generates with the default model; the decision model only decides
 // ---------------------------------------------------------------------------
 
-it('a judgment role is asked with the decision model, a routine role with the default', async () => {
+it('a judgment role and a routine role are both asked with the default model', async () => {
   const { modelPort } = await import('../src/roleport.js')
   const schema = Schema.Unknown
 
@@ -95,7 +95,7 @@ it('a judgment role is asked with the decision model, a routine role with the de
   await Effect.runPromise(modelPort.ask(judgmentRequest))
   await Effect.runPromise(modelPort.ask(routineRequest))
 
-  expect(recordedCalls[0]?.model).toBe('decision')
+  expect(recordedCalls[0]?.model).toBe('default')
   expect(recordedCalls[1]?.model).toBe('default')
 })
 

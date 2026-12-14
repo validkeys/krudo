@@ -9,8 +9,9 @@ export type RoleName = 'analyst' | 'critic' | 'author' | 'healer' | 'referee'
 
 /**
  * Whether the role produces a judgment (high-stakes decision: Analyst, Critic,
- * Referee) or a routine output (Author, Healer). Judgment roles may use the
- * decision model when one is configured.
+ * Referee) or a routine output (Author, Healer). Every role generates with the
+ * default model: the decision model only decides, and a model that only
+ * decides cannot write.
  */
 export type RoleKind = 'judgment' | 'routine'
 

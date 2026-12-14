@@ -33,7 +33,7 @@ export interface BriefRound {
 
 /**
  * The layers that build a role's context, in fixed order:
- * role → rules → project rules → dictionary → code → brief → memory.
+ * role → rules → project rules → dictionary → code → files → brief → memory.
  *
  * What a role reads as data can never widen what it may do.
  * Only `role` is required; every other layer is optional.
@@ -47,6 +47,8 @@ export interface ContextLayers {
   readonly dictionary?: string | undefined
   /** A map of the code: its files, exports and routes. Marked as DATA. */
   readonly code?: string | undefined
+  /** The whole text of files read for this brief, each with its path. Marked as DATA. */
+  readonly files?: ReadonlyArray<{ readonly path: string; readonly text: string }> | undefined
   /** The brief: its text and rounds of question and answer. Marked as DATA. */
   readonly brief?: { readonly text: string; readonly rounds: ReadonlyArray<BriefRound> } | undefined
   /** Remembered entries from past sessions. Marked as DATA. */
@@ -60,7 +62,8 @@ export interface ContextLayers {
 /**
  * Builds the context a role is sent, one text, in the fixed layer order.
  * The rules beat project rules, and project rules beat memory — the order in
- * the text is how that is said.
+ * the text is how that is said. The files come after the map of the code they
+ * belong to, and before the brief they were read for.
  */
 export const buildContext = (layers: ContextLayers, overrides?: ReadonlyArray<RuleOverride>): string => {
   const sections: Array<string> = []
@@ -111,7 +114,13 @@ export const buildContext = (layers: ContextLayers, overrides?: ReadonlyArray<Ru
     sections.push(['<!-- DATA: codebase -->', layers.code, '<!-- /DATA: codebase -->'].join('\n'))
   }
 
-  // 6. Brief — marked as DATA; rounds are appended in order.
+  // 6. Files read for this brief — marked as DATA; one block per file, its path then its text, a blank line between files.
+  if (layers.files && layers.files.length > 0) {
+    const blocks = layers.files.map((file) => `${file.path}\n${file.text}`)
+    sections.push(['<!-- DATA: files -->', blocks.join('\n\n'), '<!-- /DATA: files -->'].join('\n'))
+  }
+
+  // 7. Brief — marked as DATA; rounds are appended in order.
   if (layers.brief) {
     const briefLines: Array<string> = ['<!-- DATA: brief -->', layers.brief.text]
     for (const round of layers.brief.rounds) {
@@ -121,7 +130,7 @@ export const buildContext = (layers: ContextLayers, overrides?: ReadonlyArray<Ru
     sections.push(briefLines.join('\n'))
   }
 
-  // 7. Memory — marked as DATA.
+  // 8. Memory — marked as DATA.
   if (layers.memory && layers.memory.length > 0) {
     const memLines = ['<!-- DATA: memory -->', ...layers.memory, '<!-- /DATA: memory -->']
     sections.push(memLines.join('\n'))

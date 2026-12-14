@@ -19,6 +19,7 @@ import {
 } from './briefstore.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
+import { askedOnly, askingAnalyst, askingText, weighBrief, type Sufficiency } from './sufficiency.js'
 import { undoFiles, type AppliedEntry } from './apply.js'
 import type { BriefResult } from './brief.js'
 
@@ -232,11 +233,26 @@ export const answerVerb: Verb<BriefResult> = {
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
-    // Build the role context.
+    // Weigh the brief with the new round: is there enough information to write
+    // requirements? When there is not, the Analyst is asked for questions only.
     const briefWithRounds: Brief = { ...brief, rounds: updatedRounds }
+    let weighed: Sufficiency
+    try {
+      weighed = await weighBrief({ index: idx, pkgPath: pkg.path, brief: briefWithRounds })
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
+    }
+    const role = weighed.verdict === 'ask' ? askingAnalyst(weighed.missing) : analyst
+    const filesRead = weighed.files.map((file) => file.path)
+
+    // Build the role context, with what was read for the brief.
     let ctxResult: Awaited<ReturnType<typeof roleContext>>
     try {
-      ctxResult = await roleContext({ index: idx, pkgPath: pkg.path, brief: briefWithRounds, tags: [] }, analyst)
+      ctxResult = await roleContext(
+        { index: idx, pkgPath: pkg.path, brief: briefWithRounds, tags: [], files: weighed.files },
+        role
+      )
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
@@ -245,7 +261,7 @@ export const answerVerb: Verb<BriefResult> = {
     // Re-run the Analyst with all rounds.
     const proposal = await Effect.runPromise(
       runRole(
-        analyst,
+        role,
         {
           dictionary: ctxResult.dictionary,
           existingGivens: givenNames(idx),
@@ -256,6 +272,40 @@ export const answerVerb: Verb<BriefResult> = {
         modelPort
       )
     )
+
+    // An `ask` verdict keeps no requirement, whatever the Analyst returned, and
+    // saves the brief with the questions; the user's next answer goes on from there.
+    if (weighed.verdict === 'ask') {
+      const { questions, overlapping, unanswered } = askedOnly(proposal, weighed.missing, now)
+      const agentRoundText = questions.length > 0 ? questions.map((q) => q.text).join('\n') : ''
+      const allRounds = agentRoundText
+        ? [...updatedRounds, { at: now.toISOString(), by: 'agent' as const, text: agentRoundText, afterMs: 0 }]
+        : updatedRounds
+      const updatedBrief: Brief = { ...briefWithRounds, rounds: allRounds, requirements: [], questions }
+      const reportRelative = relative(workspace.root, saveBrief(pkg.path, updatedBrief))
+      const result: BriefResult = {
+        brief: updatedBrief.id,
+        state: updatedBrief.state,
+        requirements: [],
+        openQuestions: questions,
+        overlapping,
+        filesRead,
+        ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
+        report: reportRelative
+      }
+      return {
+        exit: 0,
+        result,
+        text: askingText({
+          brief: updatedBrief.id,
+          questions,
+          filesRead,
+          report: reportRelative,
+          happened: `Brief ${updatedBrief.id} updated.`
+        }),
+        diagnostics: unanswered === undefined ? [] : [`krudo: ${unanswered}`]
+      }
+    }
 
     if (proposal.status === 'refused') {
       const reasons = proposal.reasons
@@ -297,11 +347,15 @@ export const answerVerb: Verb<BriefResult> = {
       requirements,
       openQuestions: questions,
       overlapping: output.overlapping,
+      filesRead,
       ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
       report: reportRelative
     }
 
     const textLines: Array<string> = [`Brief ${updatedBrief.id} updated.`, '']
+    if (filesRead.length > 0) {
+      textLines.push(`Read for this brief: ${filesRead.join(', ')}`, '')
+    }
     if (requirements.length > 0) {
       textLines.push('Requirements:')
       for (const req of requirements) {
@@ -341,6 +395,7 @@ const emptyResult = (): BriefResult => ({
   requirements: [],
   openQuestions: [],
   overlapping: [],
+  filesRead: [],
   ruleOverrides: [],
   report: ''
 })
@@ -371,6 +426,12 @@ The Analyst asks what it cannot determine from the brief alone. You answer
 round by round. The main agent relays the words as written; it never answers
 for you.
 
+Before the Analyst runs again, krudo decides whether it now knows enough to
+write requirements. If the code would supply what is missing, krudo reads the
+files it needs (whole, within limits) and decides again. If only you can
+supply what is missing, it asks for that instead of inventing requirements,
+and your next answer goes on from there.
+
 A brief in the state "proposed" means you are deciding about the generated
 tests (m8): use krudo agree to accept or krudo answer to revise.
 
@@ -393,8 +454,8 @@ Options:
   -h, --help         Show what this command does
 
 Exit codes:
-  0  The Analyst produced updated requirements
-  1  Brief not found, Analyst refused, or no model is configured
+  0  The brief was updated: with requirements, or with the questions krudo needs answered first
+  1  Brief not found, Analyst refused, the brief could not be weighed, or no model is configured
   2  Usage error (brief id missing, answer missing)
 
 Example:
@@ -403,7 +464,8 @@ Example:
     "brief": "b_a1b2c3d4e5f6",
     "state": "requirements",
     "requirements": [ ... ],
-    "openQuestions": [ ... ]
+    "openQuestions": [ ... ],
+    "filesRead": [ ... ]
   }`,
 
   main: async (args, cwd) => {

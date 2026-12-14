@@ -34,6 +34,11 @@ export interface RoleContextSource {
    * Used to filter the recall to the area in scope.
    */
   readonly tags: ReadonlyArray<string>
+  /**
+   * The whole text of files read for this brief, each with its path.
+   * When absent, no files layer is added.
+   */
+  readonly files?: ReadonlyArray<{ readonly path: string; readonly text: string }> | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -67,10 +72,11 @@ export interface RoleContextResult {
 /**
  * Builds the context a role is sent, from the project's own files.
  *
- * Layer order (fixed): role → rules → project rules → dictionary → code → brief → memory.
+ * Layer order (fixed): role → rules → project rules → dictionary → code → files → brief → memory.
  *
  * The Author is not sent the code layer, and no role is when krudo.config.ts
- * turns the code map off. Rule narrowings agreed on the brief are applied:
+ * turns the code map off. The files a caller read for the brief follow the
+ * code layer. Rule narrowings agreed on the brief are applied:
  * the narrowed rule is left out of the project rules, and a line names it
  * with its reason.
  *
@@ -181,6 +187,7 @@ export const roleContext = async <I, O>(source: RoleContextSource, role: Role<I,
     projectRules,
     dictionary: renderDictionary(dictionary),
     code: code || undefined,
+    files: source.files && source.files.length > 0 ? source.files : undefined,
     brief: briefLayer,
     memory: memoryEntries.length > 0 ? [...memoryEntries] : undefined
   }

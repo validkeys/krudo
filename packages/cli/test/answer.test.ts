@@ -16,6 +16,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   vi.restoreAllMocks()
   delete process.env['KRUDO_MODEL_REPLAY']
+  delete process.env['KRUDO_DECISION_REPLAY']
 })
 
 beforeEach(() => {
@@ -75,6 +76,13 @@ const writeReplay = (dir: string, answers: Array<unknown>): string => {
   writeFileSync(replayFile, JSON.stringify({ answers }))
   process.env['KRUDO_MODEL_REPLAY'] = replayFile
   return replayFile
+}
+
+/** Points KRUDO_DECISION_REPLAY at a file of the decider's answers, so the decision is replayed too. */
+const writeDecisions = (answers: ReadonlyArray<unknown>): void => {
+  const file = join(scratch(), 'decisions.json')
+  writeFileSync(file, JSON.stringify({ answers }))
+  process.env['KRUDO_DECISION_REPLAY'] = file
 }
 
 // ---------------------------------------------------------------------------
@@ -359,4 +367,41 @@ it('a round with no channel is by user with no relayedBy', async () => {
   const userRounds = brief!.rounds.filter((r) => r.by === 'user')
   expect(userRounds[0]?.relayedBy).toBeUndefined()
   expect(userRounds[0]?.by).toBe('user')
+})
+
+// ---------------------------------------------------------------------------
+// The decision before the Analyst
+// ---------------------------------------------------------------------------
+
+it('an ask verdict on answer keeps no requirement, saves the questions the Analyst asked, and names the files it read', async () => {
+  const pkg = makePackage()
+  mkdirSync(join(pkg, 'src'), { recursive: true })
+  writeFileSync(join(pkg, 'src', 'cart.ts'), 'export const addToCart = 1\n')
+  const replay = scratch()
+
+  // The brief is opened with the Analyst alone replayed. The answer is weighed too.
+  // The Analyst's second answer carries a requirement: none of it is kept.
+  const asked = {
+    ...updatedAnalystOutput,
+    openQuestions: [{ id: 'q2', text: 'May a guest remove items?', why: 'The answer did not say' }]
+  }
+  writeReplay(replay, [goodAnalystOutput, asked])
+  await runBrief(['Let a shopper remove an item', '--json'], pkg)
+  const briefId = (JSON.parse(stdout) as BriefResult).brief
+  writeDecisions([
+    { verdict: 'read', files: ['src/cart.ts'] },
+    { verdict: 'ask', missing: ['Who may remove items?'] }
+  ])
+
+  const exit = await runAnswer([briefId, 'Only signed-in shoppers', '--json'], pkg)
+
+  expect(exit, stderr + stdout).toBe(0)
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.requirements).toEqual([])
+  expect(result.openQuestions.map((q) => q.text)).toEqual(['May a guest remove items?'])
+  expect(result.filesRead).toEqual(['src/cart.ts'])
+  const brief = readBrief(pkg, briefId)
+  expect(brief?.requirements).toEqual([])
+  expect(brief?.questions.map((q) => q.id)).toEqual(['q2'])
+  expect(brief?.rounds.filter((r) => r.by === 'user').map((r) => r.text)).toEqual(['Only signed-in shoppers'])
 })

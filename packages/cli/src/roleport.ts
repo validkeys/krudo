@@ -11,16 +11,16 @@ import { gitRemote, gitCommonDir, repositoryKey, memoryFile } from './repoid.js'
 /**
  * The real ModelPort. Bridges packages/agents to packages/ai.
  *
- * A judgment role is asked with the decision model and a routine role with the
- * default model. This is the only place packages/cli joins packages/agents to
- * packages/ai.
+ * Every role generates with the default model: the decision model only
+ * decides, and a model that only decides cannot write. The one question put to
+ * the decision model goes through `decide`, not through this port. This is the
+ * only place packages/cli joins packages/agents to packages/ai.
  */
 export const modelPort: ModelPort = {
   ask: (request: ModelRequest) =>
     Effect.gen(function* () {
-      const model = request.kind === 'judgment' ? 'decision' : 'default'
       const result = yield* ask({
-        model,
+        model: 'default',
         instructions: '',
         prompt: request.prompt,
         schema: request.schema

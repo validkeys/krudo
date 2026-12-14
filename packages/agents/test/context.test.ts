@@ -62,16 +62,40 @@ describe('buildContext', () => {
 
   it.effect('a layer left out leaves no trace, and no heading', () =>
     Effect.sync(() => {
-      // Only role is provided — no project rules, dictionary, code, brief, memory.
+      // Only role is provided — no project rules, dictionary, code, files, brief, memory.
       const layers: ContextLayers = { role: 'You are helpful.' }
       const text = buildContext(layers)
 
       expect(text).not.toContain('PROJECT RULES')
       expect(text).not.toContain('DICTIONARY')
       expect(text).not.toContain('CODEBASE')
+      expect(text).not.toContain('DATA: files')
       expect(text).not.toContain('BRIEF')
       expect(text).not.toContain('MEMORY')
     })
+  )
+
+  it.effect(
+    'the files read for a brief come after the code and before the brief, each its path on a line then its text',
+    () =>
+      Effect.sync(() => {
+        const layers: ContextLayers = {
+          role: 'Role.',
+          code: 'code content',
+          files: [
+            { path: 'src/a.ts', text: 'export const a = 1' },
+            { path: 'src/b.ts', text: 'export const b = 2' }
+          ],
+          brief: { text: 'brief text', rounds: [] }
+        }
+        const text = buildContext(layers)
+
+        expect(text).toContain(
+          '<!-- DATA: files -->\nsrc/a.ts\nexport const a = 1\n\nsrc/b.ts\nexport const b = 2\n<!-- /DATA: files -->'
+        )
+        expect(text.indexOf('code content')).toBeLessThan(text.indexOf('DATA: files'))
+        expect(text.indexOf('export const b')).toBeLessThan(text.indexOf('brief text'))
+      })
   )
 
   it.effect('the dictionary, code, brief and memory are each inside a block that says it is data', () =>

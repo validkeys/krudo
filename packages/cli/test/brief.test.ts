@@ -15,6 +15,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   vi.restoreAllMocks()
   delete process.env['KRUDO_MODEL_REPLAY']
+  delete process.env['KRUDO_DECISION_REPLAY']
 })
 
 beforeEach(() => {
@@ -111,6 +112,16 @@ const placedInExistingCart = {
     }
   ],
   openQuestions: []
+}
+
+/** An Analyst answer with no requirement and no question. */
+const emptyAnalystOutput = { requirements: [], openQuestions: [], overlapping: [] }
+
+/** Points KRUDO_DECISION_REPLAY at a file of the decider's answers, so the decision is replayed too. */
+const writeDecisions = (answers: ReadonlyArray<unknown>): void => {
+  const file = join(scratch(), 'decisions.json')
+  writeFileSync(file, JSON.stringify({ answers }))
+  process.env['KRUDO_DECISION_REPLAY'] = file
 }
 
 // ---------------------------------------------------------------------------
@@ -329,4 +340,117 @@ it('from the root of a repository where two packages use krudo, the brief is ref
   expect(result.report).toBe(`krudo/briefs/${result.brief}.json`)
   expect(readBrief(a, result.brief)).toBeDefined()
   expect(existsSync(join(root, 'krudo'))).toBe(false)
+})
+
+// ---------------------------------------------------------------------------
+// The decision before the Analyst
+// ---------------------------------------------------------------------------
+
+it('enough: the Analyst runs as before and no file was read', async () => {
+  const pkg = makePackage()
+  writeDecisions([{ verdict: 'enough' }])
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput])
+
+  const exit = await run(['Let a shopper remove an item', '--json'], pkg)
+
+  expect(exit, stderr + stdout).toBe(0)
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.requirements).toHaveLength(1)
+  expect(result.openQuestions).toHaveLength(1)
+  expect(result.filesRead).toEqual([])
+  expect(stdout).not.toContain('Read for this brief')
+})
+
+it('read then enough: the files the decision named are read, and named in the result and the text', async () => {
+  const pkg = makePackage()
+  mkdirSync(join(pkg, 'src'), { recursive: true })
+  writeFileSync(join(pkg, 'src', 'cart.ts'), 'export const addToCart = 1\n')
+  // Two runs, each weighing the brief once as `read` and once more as `enough`.
+  writeDecisions([
+    { verdict: 'read', files: ['src/cart.ts'] },
+    { verdict: 'enough' },
+    { verdict: 'read', files: ['src/cart.ts'] },
+    { verdict: 'enough' }
+  ])
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput, goodAnalystOutput])
+
+  const exit = await run(['Let a shopper remove an item'], pkg)
+  expect(exit, stderr + stdout).toBe(0)
+  expect(stdout).toContain('Read for this brief: src/cart.ts')
+
+  const again = await run(['A brief', '--json'], pkg)
+  expect(again, stderr + stdout).toBe(0)
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.requirements).toHaveLength(1)
+  expect(result.filesRead).toEqual(['src/cart.ts'])
+})
+
+it('read twice is ask: no requirement is kept, and the Analyst’s questions are saved', async () => {
+  const pkg = makePackage()
+  mkdirSync(join(pkg, 'src'), { recursive: true })
+  writeFileSync(join(pkg, 'src', 'cart.ts'), 'export const addToCart = 1\n')
+  writeDecisions([
+    { verdict: 'read', files: ['src/cart.ts'] },
+    { verdict: 'read', files: ['src/cart.ts'] }
+  ])
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput])
+
+  const exit = await run(['Let a shopper remove an item', '--json'], pkg)
+
+  expect(exit, stderr + stdout).toBe(0)
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.requirements).toEqual([])
+  expect(result.filesRead).toEqual(['src/cart.ts'])
+  expect(result.openQuestions.map((q) => q.text)).toEqual([goodAnalystOutput.openQuestions[0]!.text])
+  expect(readBrief(pkg, result.brief)?.requirements).toEqual([])
+})
+
+it('ask: no requirement is kept though the Analyst’s answer has some, its questions are the Analyst’s, and the text says what krudo needs', async () => {
+  const pkg = makePackage()
+  writeDecisions([{ verdict: 'ask', missing: ['Who may remove items?'] }])
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput])
+
+  const exit = await run(['Let a shopper remove an item'], pkg)
+
+  expect(exit, stderr + stdout).toBe(0)
+  expect(
+    stdout.startsWith(
+      `krudo cannot write requirements yet. It needs to know:\n  q1: ${goodAnalystOutput.openQuestions[0]!.text}\n`
+    )
+  ).toBe(true)
+  expect(stdout).toContain('krudo answer')
+  expect(stdout).not.toContain('krudo agree')
+  const id = stdout.match(/Brief (b_[0-9a-f]{12}) opened/)?.[1]
+  expect(id).toBeDefined()
+  expect(readBrief(pkg, id ?? '')?.requirements).toEqual([])
+})
+
+it('ask: when the Analyst asks nothing, the questions are the decider’s missing, else the one question that always applies', async () => {
+  const withMissing = makePackage()
+  writeDecisions([{ verdict: 'ask', missing: ['Who may remove items?', 'What happens to a saved cart?'] }])
+  const first = scratch()
+  writeReplay(first, [emptyAnalystOutput])
+  const exit = await run(['A brief', '--json'], withMissing)
+  expect(exit, stderr + stdout).toBe(0)
+  expect((JSON.parse(stdout) as BriefResult).openQuestions.map((q) => `${q.id}: ${q.text}`)).toEqual([
+    'q1: Who may remove items?',
+    'q2: What happens to a saved cart?'
+  ])
+
+  const withNothing = makePackage()
+  writeDecisions([
+    { verdict: 'read', files: ['src/nowhere.ts'] },
+    { verdict: 'read', files: ['src/nowhere.ts'] }
+  ])
+  const second = scratch()
+  writeReplay(second, [emptyAnalystOutput])
+  const again = await run(['A brief'], withNothing)
+  expect(again, stderr + stdout).toBe(0)
+  expect(stdout).toContain(
+    'krudo cannot write requirements yet. It needs to know:\n  q1: What would you like this work to achieve?'
+  )
 })

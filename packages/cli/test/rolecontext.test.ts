@@ -290,6 +290,25 @@ it.effect('the Author is sent no code layer', () =>
   })
 )
 
+it.effect(
+  'the files read for a brief come after the code map, each its path then its text, and no layer comes when there are none',
+  () =>
+    Effect.promise(async () => {
+      const pkg = tempPkg()
+      mkdirSync(join(pkg, 'src'), { recursive: true })
+      writeFileSync(join(pkg, 'src', 'handler.ts'), `export function handleRequest(req: unknown): void {}`)
+      const text = 'export function handleRequest(req: unknown): void {}'
+
+      const withFiles = await roleContext(makeSource(pkg, { files: [{ path: 'src/handler.ts', text }] }), analyst)
+      expect(withFiles.context).toContain(
+        `<!-- /DATA: codebase -->\n\n<!-- DATA: files -->\nsrc/handler.ts\n${text}\n<!-- /DATA: files -->`
+      )
+
+      const without = await roleContext(makeSource(pkg, { files: [] }), analyst)
+      expect(without.context).not.toContain('DATA: files')
+    })
+)
+
 it.effect('codeMap: false in the config removes the code layer from every role', () =>
   Effect.promise(async () => {
     const pkg = tempPkg()

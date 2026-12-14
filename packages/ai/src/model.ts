@@ -275,18 +275,22 @@ export const modelFor = (name: ModelName): Effect.Effect<Layer.Layer<LM.Language
 // ask — the entry point a role calls
 // ---------------------------------------------------------------------------
 
-/** Reads the replay file and cursor, returns the next answer. */
-const readReplay = <A>(replayFile: string, schema: Schema.Schema<A>): A => {
+/**
+ * Reads one answer from a replay file and moves its cursor. Every replay
+ * variable goes through here, so their cursors behave the same way. `variable`
+ * names the variable in each error, so a test author knows where to look.
+ */
+export const readReplay = <A>(variable: string, replayFile: string, decode: (raw: unknown) => A): A => {
   // Read the replay file (holds { answers: [...] }).
   let parsed: { answers: Array<unknown> }
   try {
     parsed = JSON.parse(readFileSync(replayFile, 'utf8')) as { answers: Array<unknown> }
   } catch (e) {
-    throw new Error(`KRUDO_MODEL_REPLAY: could not read ${replayFile}: ${e instanceof Error ? e.message : String(e)}`)
+    throw new Error(`${variable}: could not read ${replayFile}: ${e instanceof Error ? e.message : String(e)}`)
   }
 
   if (!Array.isArray(parsed.answers)) {
-    throw new Error(`KRUDO_MODEL_REPLAY: ${replayFile} must have an "answers" array`)
+    throw new Error(`${variable}: ${replayFile} must have an "answers" array`)
   }
 
   // Read the cursor file, default to 0.
@@ -301,7 +305,7 @@ const readReplay = <A>(replayFile: string, schema: Schema.Schema<A>): A => {
 
   if (index >= parsed.answers.length) {
     throw new Error(
-      `KRUDO_MODEL_REPLAY: call ${index + 1} is past the end of the replay file (holds ${parsed.answers.length} answer${parsed.answers.length === 1 ? '' : 's'})`
+      `${variable}: call ${index + 1} is past the end of the replay file (holds ${parsed.answers.length} answer${parsed.answers.length === 1 ? '' : 's'})`
     )
   }
 
@@ -311,17 +315,30 @@ const readReplay = <A>(replayFile: string, schema: Schema.Schema<A>): A => {
   // point does not cause the same answer to be used twice.
   writeFileSync(cursorPath, JSON.stringify({ index: index + 1 }), 'utf8')
 
-  // Decode through the schema. Cast to any to bypass the decoding-services
-  // constraint — the Schema types are correct at runtime.
-  const result = Schema.decodeUnknownSync(schema as any)(rawAnswer) as A
-  return result
+  return decode(rawAnswer)
 }
+
+/**
+ * The model call without the replay: reads the stored model, builds the layer,
+ * and runs complete. `decide` uses this for its question, so that question has
+ * no replay of its own through KRUDO_MODEL_REPLAY.
+ */
+export const askLive = <A>(options: CompleteOptions<A>): Effect.Effect<A, ModelError> =>
+  Effect.gen(function* () {
+    const name: ModelName =
+      options.model === 'default' || options.model === 'decision' ? (options.model as ModelName) : 'default'
+
+    const layer = yield* modelFor(name)
+    // The layer satisfies the LanguageModel requirement; cast to silence the TS
+    // narrowing check since the promise type is Layer<LanguageModel, never, never>.
+    return yield* complete(options).pipe(Effect.provide(layer)) as Effect.Effect<A, ModelError, never>
+  })
 
 /**
  * The one call a role makes. When VITEST and KRUDO_MODEL_REPLAY are both set,
  * the answer comes from that replay file. Outside test runs KRUDO_MODEL_REPLAY
- * is ignored so coding agents cannot spoof role answers. Otherwise it reads
- * the model, builds the layer, and runs complete.
+ * is ignored so coding agents cannot spoof role answers. Otherwise it reads the
+ * model, builds the layer, and runs complete.
  *
  * A role calls ask, never complete.
  */
@@ -330,16 +347,15 @@ export const ask = <A>(options: CompleteOptions<A>): Effect.Effect<A, ModelError
     const replayFile = process.env.VITEST ? process.env.KRUDO_MODEL_REPLAY : undefined
     if (replayFile) {
       return yield* Effect.try({
-        try: () => readReplay(replayFile, options.schema),
+        try: () =>
+          readReplay(
+            'KRUDO_MODEL_REPLAY',
+            replayFile,
+            (raw) => Schema.decodeUnknownSync(options.schema as any)(raw) as A
+          ),
         catch: (e) => new ModelError({ message: e instanceof Error ? e.message : String(e) })
       })
     }
 
-    const name: ModelName =
-      options.model === 'default' || options.model === 'decision' ? (options.model as ModelName) : 'default'
-
-    const layer = yield* modelFor(name)
-    // The layer satisfies the LanguageModel requirement; cast to silence the TS
-    // narrowing check since the promise type is Layer<LanguageModel, never, never>.
-    return yield* complete(options).pipe(Effect.provide(layer)) as Effect.Effect<A, ModelError, never>
+    return yield* askLive(options)
   })

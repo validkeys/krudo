@@ -331,6 +331,16 @@ krudo agree b_a1b2c3d4e5f6 requirements
 
 The agreement records who agreed, how, and how long after the last question. The next step is `krudo generate`, which writes the claims.
 
+### The decision step
+
+Before the Analyst writes a requirement, krudo asks the decision model one question: is there enough information to write requirements for this brief? The model sees what krudo knows: the claims, the code map, the brief and the conversation so far.
+
+- **Enough**: the Analyst runs as above.
+- **Read**: the code would supply what is missing. krudo reads the files the model named, whole, and asks again, once.
+- **Ask**: only the user can supply what is missing. krudo writes no requirement; it asks for what it needs, and `krudo answer` carries on from there.
+
+Files krudo reads for a brief are sent whole to the model provider, within limits: at most five files, 8,000 characters of one file and 24,000 in all. Only files in the code map are read, and only from inside the krudo root.
+
 ## krudo generate
 
 The goalposts are the claims, written before the code. `krudo generate` takes a brief from agreed requirements to frozen tests.
