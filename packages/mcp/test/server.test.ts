@@ -126,6 +126,53 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
+  it('a brief answer reaches the client in the shape the tool declares', async () => {
+    // The fields the verb really returns: a requirement carries its whole
+    // placement, a question carries its reason and the time it was asked.
+    const briefResult = {
+      exit: 0 as const,
+      result: {
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        requirements: [
+          {
+            n: 1,
+            name: 'A shopper can remove an item',
+            outcome: 'The item is gone',
+            givens: [],
+            placement: { feature: 'Shopping cart', existing: false, reason: 'Not built' },
+            behaviour: 'new',
+            covers: [],
+            agreed: false
+          }
+        ],
+        openQuestions: [
+          { id: 'q1', text: 'Which item?', why: 'The brief does not say', askedAt: '2026-12-14T00:00:00.000Z' }
+        ],
+        overlapping: [],
+        ruleOverrides: [],
+        report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json'
+      },
+      text: '',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_brief: briefResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_brief', arguments: { text: 'Let a shopper remove an item' } })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({
+        next: 'krudo answer b_a1b2c3d4e5f6 "<your words>"',
+        report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json',
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        requirements: [{ n: 1, name: 'A shopper can remove an item' }],
+        openQuestions: [{ id: 'q1', text: 'Which item?' }]
+      })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
   it('a call() that throws gives isError true and no crash', async () => {
     const { client, stop } = await startServer({ krudo_claims: 'throw' })
     try {

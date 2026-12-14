@@ -88,6 +88,32 @@ const stringFrom = (result: unknown, key: string): string => {
   return ''
 }
 
+/** The value at `key` of one record, or undefined. */
+const fieldOf = (record: unknown, key: string): unknown =>
+  record !== null && typeof record === 'object' ? (record as Record<string, unknown>)[key] : undefined
+
+/** The string at `key` of one record, or empty. */
+const stringField = (record: unknown, key: string): string => {
+  const value = fieldOf(record, key)
+  return typeof value === 'string' ? value : ''
+}
+
+/** The number at `key` of one record, or 0. */
+const numberField = (record: unknown, key: string): number => {
+  const value = fieldOf(record, key)
+  return typeof value === 'number' ? value : 0
+}
+
+/**
+ * The questions of a brief as `{id, text}`: all the tools declare. A question
+ * also carries why it was asked and when, which the door leaves out.
+ */
+const questionsFrom = (result: unknown): ReadonlyArray<{ id: string; text: string }> =>
+  arrayFrom(result, 'openQuestions').map((question) => ({
+    id: stringField(question, 'id'),
+    text: stringField(question, 'text')
+  }))
+
 /** Pull an array from result, or empty. */
 const arrayFrom = (result: unknown, key: string): ReadonlyArray<unknown> => {
   if (result !== null && typeof result === 'object') {
@@ -175,7 +201,13 @@ export const claimsAnswer = (answer: VerbAnswer): ClaimsAnswer | ToolError => {
   return {
     next: answer.exit === 0 ? 'krudo done' : 'krudo claims --help',
     report: reportFrom(answer.result),
-    claims: arrayFrom(answer.result, 'claims')
+    // Keep what the tool declares: a claim carries its file, givens and more.
+    claims: arrayFrom(answer.result, 'claims').map((claim) => ({
+      id: stringField(claim, 'id'),
+      feature: stringField(claim, 'feature'),
+      name: stringField(claim, 'name'),
+      proven: fieldOf(claim, 'proven') === true
+    }))
   }
 }
 
@@ -197,7 +229,7 @@ export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
     const req = r as Record<string, unknown>
     return { n: (req['n'] as number) ?? 0, name: (req['name'] as string) ?? '' }
   })
-  result.openQuestions = arrayFrom(answer.result, 'openQuestions')
+  result.openQuestions = questionsFrom(answer.result)
   return result
 }
 
@@ -222,7 +254,7 @@ export const answerAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
     const req = r as Record<string, unknown>
     return { n: (req['n'] as number) ?? 0, name: (req['name'] as string) ?? '' }
   })
-  result.openQuestions = openQuestions
+  result.openQuestions = questionsFrom(answer.result)
   return result
 }
 
@@ -285,7 +317,13 @@ export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
     next: onCourse ? 'krudo done' : 'krudo heal <brief> <claim>',
     report: reportFrom(answer.result),
     onCourse,
-    findings: arrayFrom(answer.result, 'findings') as ReadonlyArray<string>
+    // One line per foul and per guard rail, worded as `krudo review` prints them.
+    findings: [
+      ...arrayFrom(answer.result, 'fouls').map((foul) => stringField(foul, 'message')),
+      ...arrayFrom(answer.result, 'rails').map(
+        (rail) => `[${stringField(rail, 'fact')}] ${stringField(rail, 'advice')} — ${stringField(rail, 'reason')}`
+      )
+    ]
   }
   if (briefId) result.brief = briefId
   return result
@@ -296,7 +334,12 @@ export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
   const err = failureOf(answer, 'krudo gaps <brief>')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
-  const gaps = arrayFrom(answer.result, 'gaps')
+  // The verb calls them proposals; the tool declares n, sentence and feature.
+  const gaps = arrayFrom(answer.result, 'proposals').map((proposal) => ({
+    n: numberField(proposal, 'n'),
+    sentence: stringField(proposal, 'sentence'),
+    feature: stringField(proposal, 'feature')
+  }))
   const result: GapsAnswer = {
     next: gaps.length > 0 ? `krudo agree ${briefId} proposal 1` : 'krudo generate <brief>',
     report: reportFrom(answer.result),

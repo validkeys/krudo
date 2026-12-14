@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeReview, type ReviewResult } from '../src/review.js'
+import { makeReview, reviewVerb, type ReviewResult } from '../src/review.js'
 import { open as openBrief, save as saveBrief } from '../src/briefstore.js'
 import type { Brief } from '../src/briefstore.js'
 import { writeLock, LOCK_VERSION, fingerprint } from '../src/lock.js'
@@ -228,5 +228,20 @@ describe('krudo review', () => {
     expect(stdout).toBe('')
     expect(stderr.trim().split('\n')).toHaveLength(1)
     expect(stderr).toContain('no open brief')
+  })
+
+  it('the verb returns the whole result and prints nothing', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    agreeClaimFile(pkg)
+
+    capture()
+    const result = await reviewVerb.run([brief.id], pkg)
+    // The MCP door runs the verb in its own process, where stdout is the protocol channel.
+    expect(stdout).toBe('')
+    expect(result.exit).toBe(0)
+    expect(result.result.brief).toBe(brief.id)
+    expect(result.result.onCourse).toBe(true)
+    expect(result.result.report).toContain(brief.id)
   })
 })

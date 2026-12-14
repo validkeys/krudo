@@ -7,8 +7,16 @@ import { afterEach, describe, vi } from 'vitest'
 import { Context, Effect } from 'effect'
 import { context, domain, executor, feature, given, requirement, system } from '@krudo/core'
 import { claimsVerb, format, index } from '../src/claims.js'
+import { readLatest } from '../src/evidence.js'
 import { resolveWorkspace } from '../src/workspace.js'
 import { main } from '../src/index.js'
+
+// readLatest is replaced so a test can hand the claims an evidence file
+// without writing one into the fixture that other test files read.
+vi.mock('../src/evidence.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/evidence.js')>()),
+  readLatest: vi.fn()
+}))
 
 const workspace = join(import.meta.dirname, 'fixtures/workspace')
 const inDir = 'packages/shop/features/'
@@ -399,5 +407,46 @@ describe('claims with notProven records', () => {
     const indexed = { root: '/repo', claims: [claimWithout], features: [], errors: [], systems: [], domains: [] }
     const text = formatClaims(indexed)
     expect(text).not.toContain('not proven')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The verdict of the latest evidence on each claim
+// ---------------------------------------------------------------------------
+
+describe('claims with the verdict of the latest evidence', () => {
+  const args = ['--root', workspace, '--json']
+
+  const verdictsOf = async (): Promise<Array<{ id: string; proven: boolean }>> => {
+    const result = await claimsVerb.run(args, workspace)
+    return result.result.claims.map(({ id, proven }) => ({ id, proven }))
+  }
+
+  afterEach(() => vi.mocked(readLatest).mockReset())
+
+  it('with no evidence, no claim is proven', async () => {
+    const verdicts = await verdictsOf()
+    expect(verdicts.length).toBeGreaterThan(2)
+    for (const verdict of verdicts) expect(verdict.proven).toBe(false)
+  })
+
+  it('a claim the last run passed is proven; one it failed, or one it missed, is not', async () => {
+    const ids = (await verdictsOf()).map((verdict) => verdict.id)
+    const passed = ids[0]!
+    const failed = ids[1]!
+    const missed = ids[2]!
+    vi.mocked(readLatest).mockReturnValue({
+      at: '2026-12-14T00:00:00.000Z',
+      root: workspace,
+      known: {},
+      records: [
+        { id: passed, boundary: 'api', vacuous: false, status: 'passed' },
+        { id: failed, boundary: 'api', vacuous: false, status: 'failed' }
+      ]
+    })
+    const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
+    expect(verdicts.get(passed)).toBe(true)
+    expect(verdicts.get(failed)).toBe(false)
+    expect(verdicts.get(missed)).toBe(false)
   })
 })

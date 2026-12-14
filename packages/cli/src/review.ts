@@ -98,9 +98,14 @@ const errResult = (exit: 1 | 2, message: string, brief: string): VerbResult<Revi
 })
 
 /**
- * Builds the `krudo review` command with injected deps.
+ * Builds the `krudo review` command with injected deps. The verb's `run` sits
+ * beside `main`, so the daemon and the MCP door get the whole result.
  */
-export const makeReview = (deps: ReviewDeps): Command => {
+export const makeReview = (
+  deps: ReviewDeps
+): Command & {
+  readonly run: (args: ReadonlyArray<string>, cwd: string) => Promise<VerbResult<ReviewResult>>
+} => {
   const help = `krudo review: answer "am I on course?"
 
 Reads the latest open brief, gathers the fouls and the guard rails, and
@@ -450,7 +455,8 @@ Example:
     name: 'review',
     summary: 'Answer "am I on course?" with the fouls, guard rails, and report card',
     help,
-    main
+    main,
+    run
   }
 }
 
@@ -464,34 +470,10 @@ import { gitChanged } from './drift.js'
 export const reviewVerb: Verb<ReviewResult> = {
   name: 'review',
   daemon: 'start',
-  run: async (args, cwd, _context) => {
-    const review = makeReview({ gitChanged, runRole })
-    const exit = await review.main([...args, '--json'], cwd)
-    return {
-      exit: exit as 0 | 1 | 2,
-      result: {
-        brief: '',
-        onCourse: false,
-        fouls: [],
-        rails: [],
-        facts: [],
-        reportCard: {
-          brief: '',
-          agentHost: 'unknown',
-          claimsBeforeCode: 'unknown',
-          questions: { asked: 0, rounds: 0, signalled: 0 },
-          fouls: [],
-          approvals: { total: 0, entries: [] },
-          stoppedAtDone: 'unknown'
-        },
-        byHost: [],
-        ruleOverrides: [],
-        report: ''
-      },
-      text: '',
-      diagnostics: []
-    }
-  }
+  // Call run() directly so the verb returns the full VerbResult to the
+  // daemon and the MCP door, and prints nothing: on the MCP door stdout is
+  // the protocol channel.
+  run: async (args, cwd) => makeReview({ gitChanged, runRole }).run([...args], cwd)
 }
 
 export const review: Command = makeReview({ gitChanged, runRole })

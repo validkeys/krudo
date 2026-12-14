@@ -15,6 +15,7 @@ import {
   requirementPath
 } from '@krudo/core'
 import { type Command, parse, runEffect, UsageError } from './command.js'
+import { readLatest } from './evidence.js'
 import { emit, type Verb } from './verb.js'
 import {
   claimFiles,
@@ -82,6 +83,15 @@ export interface Claim {
   readonly notProven?:
     ReadonlyArray<{ readonly boundary: string; readonly reason: string; readonly owner: string }> | undefined
 }
+
+/** A claim next to the verdict of the latest evidence on it. */
+export type JudgedClaim = Claim & {
+  /** True when the last run passed the claim at every boundary that ran it, and missed none. */
+  readonly proven: boolean
+}
+
+/** The claims of a workspace, each with its verdict. */
+export type JudgedIndex = Omit<Index, 'claims'> & { readonly claims: ReadonlyArray<JudgedClaim> }
 
 /** A feature exported from a feature file, whether or not it has requirements. */
 export interface FeatureExport {
@@ -497,7 +507,8 @@ export const format = (indexed: Index): string => {
  * The verb for `krudo claims`. The daemon and the MCP door call this directly;
  * the CLI calls it and passes the result to `emit`.
  */
-export const claimsVerb: Verb<Index> = {
+/** The verb for `krudo claims`: the index, each claim with the verdict of the latest evidence. */
+export const claimsVerb: Verb<JudgedIndex> = {
   name: 'claims',
   run: async (args, cwd) => {
     const parsed = parse(args)
@@ -506,10 +517,20 @@ export const claimsVerb: Verb<Index> = {
       resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
     )
     const indexed = await runEffect(index(workspace))
+    // Whether a claim is proven is the rule of "krudo done", read against the
+    // evidence of the last run. done.ts reads this file, so it is loaded here.
+    const { judge } = await import('./done.js')
+    const verdict = judge(indexed.claims, readLatest(workspace.root))
+    const claims: ReadonlyArray<JudgedClaim> = indexed.claims.map((claim, i) => {
+      const { registrations, notRun } = verdict.claims[i]!
+      const proven =
+        registrations.length > 0 && registrations.every((r) => r.status === 'passed') && notRun.length === 0
+      return { ...claim, proven }
+    })
     const diagnostics = indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`)
     return {
       exit: indexed.errors.length === 0 ? 0 : 1,
-      result: indexed,
+      result: { ...indexed, claims },
       text: format(indexed),
       diagnostics
     }
@@ -527,6 +548,10 @@ grouped under a feature, optionally under a domain and system. krudo reads
 claim files: every *.feature.ts file, and every other .ts file that imports
 system, domain, feature, or requirement from @krudo/core. They are data until
 registered, so nothing runs.
+
+With --json, each claim also says whether it is proven: the rule of "krudo
+done", read against the evidence of the last run. A claim is proven when that
+run passed it at every boundary that ran it and missed none.
 
 Usage:
   krudo claims [--root <dir>] [--json] [package]
@@ -556,7 +581,8 @@ Example:
         "dir": "examples/cart",
         "givens": ["shopper", "cart"],
         "meta": {},
-        "context": "A signed-in shopper adds a product to their cart."
+        "context": "A signed-in shopper adds a product to their cart.",
+        "proven": true
       }
     ],
     "errors": []

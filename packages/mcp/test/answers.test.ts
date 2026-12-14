@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { tools, type Tool } from '../src/tools.js'
 import {
   claimsAnswer,
   briefAnswer,
@@ -229,5 +230,184 @@ describe('answers are small', () => {
     const { join } = await import('node:path')
     const src = readFileSync(join(import.meta.dirname, '../src/answers.ts'), 'utf8')
     expect(src).not.toMatch(/@krudo\//)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Every answer has exactly the shape its tool declares
+// ---------------------------------------------------------------------------
+
+/** The tool called `krudo_<verb>`. */
+const toolFor = (verb: string): Tool => tools.find((t) => t.name === `krudo_${verb}`)!
+
+/**
+ * The answer carries no field the tool does not declare, and every field it
+ * declares. Parsing strips what is not declared, so a round trip that changes
+ * nothing proves the shape; a missing required field throws.
+ */
+const expectDeclaredShapeOnly = (verb: string, answer: unknown): void => {
+  expect(toolFor(verb).outputSchema.parse(answer)).toEqual(answer)
+}
+
+describe('every answer has exactly the shape its tool declares', () => {
+  it('krudo_claims keeps id, feature, name and proven, and nothing else', () => {
+    const answer = claimsAnswer(
+      ok({
+        claims: [
+          {
+            id: 'cart.i-can-add',
+            code: 'CART-R.add',
+            featureCode: 'CART-F.cart',
+            name: 'I can add',
+            feature: 'Cart',
+            export: 'add',
+            file: 'krudo/r.ts',
+            package: '@test/pkg',
+            dir: 'packages/cart',
+            givens: ['shopper'],
+            registrationCount: 1,
+            executors: ['Api'],
+            meta: {},
+            proven: true
+          }
+        ]
+      })
+    )
+    expect(answer).toEqual({
+      next: 'krudo done',
+      report: '',
+      claims: [{ id: 'cart.i-can-add', feature: 'Cart', name: 'I can add', proven: true }]
+    })
+    expectDeclaredShapeOnly('claims', answer)
+  })
+
+  it('krudo_brief and krudo_answer keep {n, name} per requirement and {id, text} per question', () => {
+    const result = {
+      brief: 'b_a1b2c3d4e5f6',
+      state: 'requirements',
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can remove an item',
+          outcome: 'gone',
+          givens: [],
+          placement: { feature: 'Cart', existing: false, reason: 'r' },
+          behaviour: 'new',
+          covers: [],
+          agreed: false
+        }
+      ],
+      openQuestions: [{ id: 'q1', text: 'Which item?', why: 'Not said', askedAt: '2026-12-14T00:00:00.000Z' }],
+      overlapping: [],
+      ruleOverrides: [],
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
+    }
+    const expected = {
+      next: 'krudo answer b_a1b2c3d4e5f6 "<your words>"',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      brief: 'b_a1b2c3d4e5f6',
+      state: 'requirements',
+      requirements: [{ n: 1, name: 'A shopper can remove an item' }],
+      openQuestions: [{ id: 'q1', text: 'Which item?' }]
+    }
+    const brief = briefAnswer(ok(result))
+    expect(brief).toEqual(expected)
+    expectDeclaredShapeOnly('brief', brief)
+
+    const answered = answerAnswer(ok(result))
+    expect(answered).toEqual(expected)
+    expectDeclaredShapeOnly('answer', answered)
+  })
+
+  it('krudo_gaps reads the proposals and keeps n, sentence and feature', () => {
+    const answer = gapsAnswer(
+      ok({
+        brief: 'b_a1b2c3d4e5f6',
+        proposals: [
+          {
+            n: 1,
+            sentence: 'A shopper cannot add more than the stock allows',
+            kind: 'limit',
+            feature: 'Cart',
+            why: 'Rule',
+            status: 'pending'
+          }
+        ],
+        notes: [],
+        ruleOverrides: [],
+        report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+        next: ''
+      })
+    )
+    expect(answer).toEqual({
+      next: 'krudo agree b_a1b2c3d4e5f6 proposal 1',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      brief: 'b_a1b2c3d4e5f6',
+      gaps: [{ n: 1, sentence: 'A shopper cannot add more than the stock allows', feature: 'Cart' }]
+    })
+    expectDeclaredShapeOnly('gaps', answer)
+  })
+
+  it('krudo_review lists each foul and each guard rail as one line', () => {
+    const answer = reviewAnswer(
+      ok({
+        brief: 'b_a1b2c3d4e5f6',
+        onCourse: false,
+        fouls: [
+          { rule: 'skipped-test', id: 'krudo/r.ts', file: 'krudo/r.ts', message: 'it.skip on line 3 — test is skipped' }
+        ],
+        rails: [{ fact: 'outside-work', advice: 'Remove the file', reason: 'Not in the brief' }],
+        facts: [{ id: 'f1', kind: 'untouched', sentence: 'krudo/r.ts was not run' }],
+        reportCard: {},
+        byHost: [],
+        ruleOverrides: [],
+        report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
+      })
+    )
+    expect(answer).toEqual({
+      next: 'krudo heal <brief> <claim>',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      onCourse: false,
+      findings: ['it.skip on line 3 — test is skipped', '[outside-work] Remove the file — Not in the brief'],
+      brief: 'b_a1b2c3d4e5f6'
+    })
+    expectDeclaredShapeOnly('review', answer)
+  })
+
+  it('krudo_agree, krudo_generate and krudo_heal keep next, report, brief and state', () => {
+    const result = ok({
+      brief: 'b_a1b2c3d4e5f6',
+      state: 'agreed',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      extra: 1
+    })
+    for (const [verb, fn] of [
+      ['agree', agreeAnswer],
+      ['generate', generateAnswer],
+      ['heal', healAnswer]
+    ] as const) {
+      expectDeclaredShapeOnly(verb, fn(result))
+    }
+  })
+
+  it('krudo_done keeps next, report, done, evidenceAt and notDone', () => {
+    const answer = doneAnswer(
+      ok({
+        done: false,
+        evidenceAt: '2026-12-14T00:00:00.000Z',
+        reasons: ['shop.r fails at api'],
+        claims: [],
+        stale: [],
+        fouls: []
+      })
+    )
+    expect(answer).toEqual({
+      next: 'krudo heal <brief> <claim>',
+      report: '',
+      done: false,
+      notDone: ['shop.r fails at api'],
+      evidenceAt: '2026-12-14T00:00:00.000Z'
+    })
+    expectDeclaredShapeOnly('done', answer)
   })
 })
