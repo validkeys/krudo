@@ -148,6 +148,12 @@ export const serveMcp = (options: ServeOptions): Promise<void> => {
                 const verbAnswer = await call(tool.name, verbArgs, cwd, context)
                 const structured = answerFor(tool.name, verbAnswer)
                 const json = JSON.stringify(structured)
+                if (typeof structured === 'object' && structured !== null && 'error' in structured) {
+                  return {
+                    isError: true,
+                    content: [{ type: 'text' as const, text: json }]
+                  }
+                }
                 return {
                   structuredContent: structured,
                   content: [{ type: 'text' as const, text: json }]

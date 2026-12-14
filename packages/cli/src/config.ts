@@ -1,3 +1,4 @@
+import { parseArgs } from 'node:util'
 import {
   PROVIDERS,
   deleteCredential,
@@ -8,7 +9,7 @@ import {
   setCredential,
   writeConfig
 } from '@krudo/ai'
-import { type Command, UsageError, err, out, parse } from './command.js'
+import { type Command, UsageError, err, out } from './command.js'
 
 /** Reads one line of input from stdin after printing the given prompt. */
 const promptForInput = (prompt: string): Promise<string> =>
@@ -42,9 +43,22 @@ const aiRegister = async (provider: string): Promise<number> => {
 }
 
 /** Shared implementation for ai:model and ai:decision-model. */
-const setModel = (field: 'model' | 'decisionModel', label: string, value: string): number => {
-  if (!parseModelId(value)) {
+const setModel = (field: 'model' | 'decisionModel', label: string, value: string, clear: boolean): number => {
+  if (clear) {
+    const current = { ...readConfig() }
+    delete current[field]
+    writeConfig(current)
+    out(`${field === 'model' ? 'Default model' : 'Decision model'} cleared`)
+    return 0
+  }
+  const parsed = parseModelId(value)
+  if (!parsed) {
     err(`krudo: ${label} must be in the format provider/model-id (e.g. anthropic/claude-sonnet-4-5)`)
+    return 2
+  }
+  if (!isProvider(parsed.provider)) {
+    err(`krudo: unknown provider "${parsed.provider}". Known providers: ${Object.keys(PROVIDERS).join(', ')}`)
+    err('For OpenRouter models, prefix with openrouter/ (e.g. openrouter/google/gemini-2.5-flash-lite)')
     return 2
   }
   writeConfig({ ...readConfig(), [field]: value })
@@ -52,11 +66,12 @@ const setModel = (field: 'model' | 'decisionModel', label: string, value: string
   return 0
 }
 
-/** ai:model — validates format, writes the default model to config. */
-const aiModel = (value: string): number => setModel('model', 'model', value)
+/** ai:model — validates format and provider, writes or clears the default model. */
+const aiModel = (value: string, clear: boolean): number => setModel('model', 'model', value, clear)
 
-/** ai:decision-model — validates format, writes the decision model to config. */
-const aiDecisionModel = (value: string): number => setModel('decisionModel', 'decision-model', value)
+/** ai:decision-model — validates format and provider, writes or clears the decision model. */
+const aiDecisionModel = (value: string, clear: boolean): number =>
+  setModel('decisionModel', 'decision-model', value, clear)
 
 /** Redacts an API key to show only the last 4 characters. */
 const redact = (key: string): string => `...${key.slice(-4)}`
@@ -116,8 +131,8 @@ a path relative to the current directory.
 
 Usage:
   krudo config ai:register <provider>
-  krudo config ai:model <provider/model-id>
-  krudo config ai:decision-model <provider/model-id>
+  krudo config ai:model <provider/model-id> | --clear
+  krudo config ai:decision-model <provider/model-id> | --clear
   krudo config ai:show [--json]
   krudo config ai:unregister <provider>
 
@@ -132,15 +147,18 @@ Subcommands:
                                       AWS_REGION, AWS_ACCESS_KEY_ID,
                                       AWS_SECRET_ACCESS_KEY.
   ai:model <provider/model-id>        Set the default model (e.g.
-                                      anthropic/claude-sonnet-4-5)
+                                      anthropic/claude-sonnet-4-5), or pass
+                                      --clear to unset it
   ai:decision-model <provider/model-id>  Set the optional decision model (e.g.
-                                      openrouter/openai/o3-mini)
+                                      openrouter/openai/o3-mini), or pass
+                                      --clear to unset it
   ai:show [--json]                    Print the current AI config. API keys are
                                       redacted to their last 4 characters.
   ai:unregister <provider>            Remove the stored API key from the
                                       OS keychain
 
 Options:
+  --clear        Unset the model or decision-model
   --json         Print JSON instead of text (ai:show only)
   -h, --help     Show this help
 
@@ -161,17 +179,35 @@ Examples:
   credentials:
     anthropic: ...1234`,
   main: async (args, _cwd) => {
-    const parsed = parse(args)
-    const [subcommand, ...rest] = parsed.positionals
+    let values: { root?: string; json?: boolean; clear?: boolean; help?: boolean }
+    let positionals: ReadonlyArray<string>
+    try {
+      const parsed = parseArgs({
+        args: [...args],
+        allowPositionals: true,
+        options: {
+          root: { type: 'string' },
+          json: { type: 'boolean' },
+          clear: { type: 'boolean' },
+          help: { type: 'boolean', short: 'h' }
+        }
+      })
+      values = parsed.values
+      positionals = parsed.positionals
+    } catch (error) {
+      throw new UsageError({ message: error instanceof Error ? error.message : String(error) })
+    }
+    const [subcommand, ...rest] = positionals
+    const clear = values.clear ?? false
     switch (subcommand) {
       case 'ai:register':
         return aiRegister(rest[0] ?? '')
       case 'ai:model':
-        return aiModel(rest[0] ?? '')
+        return aiModel(rest[0] ?? '', clear)
       case 'ai:decision-model':
-        return aiDecisionModel(rest[0] ?? '')
+        return aiDecisionModel(rest[0] ?? '', clear)
       case 'ai:show':
-        return aiShow(parsed.json)
+        return aiShow(values.json ?? false)
       case 'ai:unregister':
         return aiUnregister(rest[0] ?? '')
       default:

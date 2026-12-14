@@ -19,7 +19,7 @@ export interface KrudoConfig {
  */
 export const parseModelId = (value: string): { provider: string; modelId: string } | undefined => {
   const slash = value.indexOf('/')
-  if (slash === -1) return undefined
+  if (slash <= 0 || slash === value.length - 1) return undefined
   return { provider: value.slice(0, slash), modelId: value.slice(slash + 1) }
 }
 

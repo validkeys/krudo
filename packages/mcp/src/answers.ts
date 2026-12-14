@@ -97,8 +97,24 @@ const arrayFrom = (result: unknown, key: string): ReadonlyArray<unknown> => {
   return []
 }
 
-/** Extract an error message from a usage error VerbAnswer. */
-const usageMessage = (answer: VerbAnswer): string => (answer.text || answer.diagnostics[0]) ?? 'usage error'
+/** Extract an error message from a failed VerbAnswer. */
+const errorMessage = (answer: VerbAnswer, fallback: string): string =>
+  answer.diagnostics.join('\n') || answer.text || fallback
+
+/**
+ * Turns a failed VerbAnswer into a ToolError: exit 2 (usage error), or exit 1
+ * with diagnostics and no report (a failed command rather than a normal
+ * non-passing answer such as `onCourse: false` or a Healer change request).
+ */
+const failureOf = (answer: VerbAnswer, next: string): ToolError | undefined => {
+  if (answer.exit === 2) {
+    return { error: true, message: errorMessage(answer, 'usage error'), next }
+  }
+  if (answer.exit === 1 && answer.diagnostics.length > 0 && reportFrom(answer.result) === '') {
+    return { error: true, message: errorMessage(answer, 'command failed'), next }
+  }
+  return undefined
+}
 
 // ---------------------------------------------------------------------------
 // Answer types — one per tool
@@ -155,7 +171,7 @@ export interface GapsAnswer {
 
 /** `claimsAnswer`: the claims and their status. */
 export const claimsAnswer = (answer: VerbAnswer): ClaimsAnswer | ToolError => {
-  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo claims' }
+  if (answer.exit === 2) return { error: true, message: errorMessage(answer, 'usage error'), next: 'krudo claims' }
   return {
     next: answer.exit === 0 ? 'krudo done' : 'krudo claims --help',
     report: reportFrom(answer.result),
@@ -165,7 +181,8 @@ export const claimsAnswer = (answer: VerbAnswer): ClaimsAnswer | ToolError => {
 
 /** `briefAnswer`: the brief id, state, and first round. */
 export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
-  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo brief "<text>"' }
+  const err = failureOf(answer, 'krudo brief "<text>"')
+  if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const result: BriefAnswer = {
     next: briefId ? `krudo answer ${briefId} "<your words>"` : 'krudo brief "<text>"',
@@ -186,7 +203,8 @@ export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
 
 /** `answerAnswer`: the brief id, state, and updated round. */
 export const answerAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
-  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo answer <brief> "<text>"' }
+  const err = failureOf(answer, 'krudo answer <brief> "<text>"')
+  if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const openQuestions = arrayFrom(answer.result, 'openQuestions')
   const nextStep =
@@ -210,7 +228,8 @@ export const answerAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
 
 /** `agreeAnswer`: the brief id and new state after agreement. */
 export const agreeAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
-  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo agree <brief> requirements' }
+  const err = failureOf(answer, 'krudo agree <brief> requirements')
+  if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const nextStep = stringFrom(answer.result, 'next') || (briefId ? `krudo generate ${briefId}` : 'krudo done')
   const result: AgreeAnswer = {
@@ -225,7 +244,8 @@ export const agreeAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
 
 /** `generateAnswer`: the brief id and state. */
 export const generateAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
-  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo generate <brief>' }
+  const err = failureOf(answer, 'krudo generate <brief>')
+  if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const result: AgreeAnswer = {
     next: briefId ? `krudo agree ${briefId} tests` : 'krudo done',
@@ -239,7 +259,8 @@ export const generateAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
 
 /** `healAnswer`: the brief id and state. */
 export const healAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
-  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo heal <brief> <claim>' }
+  const err = failureOf(answer, 'krudo heal <brief> <claim>')
+  if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const result: AgreeAnswer = {
     next: 'krudo done',
@@ -253,7 +274,8 @@ export const healAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
 
 /** `reviewAnswer`: whether the work is on course and any findings. */
 export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
-  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo review <brief>' }
+  const err = failureOf(answer, 'krudo review <brief>')
+  if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const onCourse =
     answer.result !== null && typeof answer.result === 'object'
@@ -271,7 +293,8 @@ export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
 
 /** `gapsAnswer`: the gaps the Critic found. */
 export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
-  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo gaps <brief>' }
+  const err = failureOf(answer, 'krudo gaps <brief>')
+  if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const gaps = arrayFrom(answer.result, 'gaps')
   const result: GapsAnswer = {
@@ -285,7 +308,7 @@ export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
 
 /** `doneAnswer`: whether done and the reasons if not. */
 export const doneAnswer = (answer: VerbAnswer): DoneAnswer | ToolError => {
-  if (answer.exit === 2) return { error: true, message: usageMessage(answer), next: 'krudo done' }
+  if (answer.exit === 2) return { error: true, message: errorMessage(answer, 'usage error'), next: 'krudo done' }
   const done =
     answer.result !== null && typeof answer.result === 'object'
       ? (answer.result as Record<string, unknown>)['done'] === true

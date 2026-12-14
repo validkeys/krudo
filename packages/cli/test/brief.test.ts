@@ -153,8 +153,11 @@ it('when the replay answer fails the gate and nothing follows, exit is 1 and rea
   writeReplay(replay, [badOutput])
 
   const exit = await run(['A brief text', '--json'], pkg)
-  // After 3 refused attempts, exit is 1.
+  // After 3 refused attempts, exit is 1 and no unsaved brief id is leaked.
   expect(exit).toBe(1)
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.brief).toBe('')
+  expect(result.report).toBe('')
 })
 
 it('with no model set and no replay, exit is 1 and the result names krudo config ai:model', async () => {
@@ -238,4 +241,25 @@ it('from the root of a workspace of two packages, exit is 2 and the message says
   const exit = await run(['A brief text', '--json'], root)
   expect(exit).toBe(2)
   expect(stdout + stderr).toContain('package')
+})
+
+it('from the root of a workspace of two packages, naming a package opens the brief there', async () => {
+  const root = scratch()
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root', type: 'module' }))
+  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+  const pkg1 = join(root, 'packages', 'a')
+  const pkg2 = join(root, 'packages', 'b')
+  mkdirSync(join(pkg1, 'krudo'), { recursive: true })
+  mkdirSync(join(pkg2, 'krudo'), { recursive: true })
+  writeFileSync(join(pkg1, 'package.json'), JSON.stringify({ name: '@test/a', type: 'module' }))
+  writeFileSync(join(pkg2, 'package.json'), JSON.stringify({ name: '@test/b', type: 'module' }))
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput])
+
+  const exit = await run(['Let a shopper remove an item', 'packages/a', '--json'], root)
+  expect(exit).toBe(0)
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.brief).toMatch(/^b_[0-9a-f]{12}$/)
+  expect(result.report).toContain('packages/a/krudo/briefs/')
+  expect(readBrief(pkg1, result.brief)).toBeDefined()
 })

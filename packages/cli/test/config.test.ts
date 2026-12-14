@@ -130,6 +130,26 @@ describe('config', () => {
     expect(configStore.decisionModel).toBe('openrouter/openai/o3-mini')
   })
 
+  it('ai:model and ai:decision-model reject an unknown provider with exit 2 and OpenRouter hint', async () => {
+    expect(await run(['config', 'ai:decision-model', '~typesafe/jev-latest'], dir)).toBe(2)
+    expect(stderr).toContain('unknown provider "~typesafe"')
+    expect(stderr).toContain('openrouter/')
+    expect(configStore.decisionModel).toBeUndefined()
+
+    expect(await run(['config', 'ai:model', 'not-a-provider/foo'], dir)).toBe(2)
+    expect(stderr).toContain('unknown provider "not-a-provider"')
+    expect(configStore.model).toBeUndefined()
+  })
+
+  it('ai:decision-model --clear unsets only decisionModel', async () => {
+    await run(['config', 'ai:model', 'openai/gpt-4o'], dir)
+    await run(['config', 'ai:decision-model', 'openrouter/openai/o3-mini'], dir)
+    expect(await run(['config', 'ai:decision-model', '--clear'], dir)).toBe(0)
+    expect(stdout).toContain('Decision model cleared')
+    expect(configStore.decisionModel).toBeUndefined()
+    expect(configStore.model).toBe('openai/gpt-4o')
+  })
+
   it('ai:show --json emits a parseable object', async () => {
     // Set a model first via the mocked config
     await run(['config', 'ai:model', 'openai/gpt-4o'], dir)

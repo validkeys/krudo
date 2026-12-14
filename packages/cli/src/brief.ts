@@ -75,11 +75,16 @@ export const briefVerb: Verb<BriefResult> = {
 
     // Read the brief text from: positional argument, --file, or stdin (-).
     let briefText: string
+    let target: string | undefined
     const fileArg = values['file'] as string | undefined
     const positional = positionals[0]
 
     if (fileArg !== undefined) {
-      // --file=<path>
+      // --file=<path> [package]
+      if (positionals.length > 1) {
+        throw new UsageError({ message: 'brief takes at most one package' })
+      }
+      target = positionals[0]
       try {
         briefText = readFileSync(fileArg, 'utf8').trim()
       } catch (e) {
@@ -88,10 +93,18 @@ export const briefVerb: Verb<BriefResult> = {
         return { exit, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
       }
     } else if (positional === '-') {
-      // stdin
+      // stdin [package]
+      if (positionals.length > 2) {
+        throw new UsageError({ message: 'brief takes at most one package' })
+      }
+      target = positionals[1]
       briefText = await readStdin()
     } else if (positional !== undefined) {
-      // positional text argument
+      // positional text argument [package]
+      if (positionals.length > 2) {
+        throw new UsageError({ message: 'brief takes at most one package' })
+      }
+      target = positionals[1]
       briefText = positional
     } else {
       throw new UsageError({ message: 'brief text is required: pass it as an argument, --file=<path>, or - for stdin' })
@@ -106,7 +119,7 @@ export const briefVerb: Verb<BriefResult> = {
     let workspace: Awaited<ReturnType<typeof resolveWorkspace.prototype.pipe>>
 
     try {
-      workspace = await Effect.runPromise(resolveWorkspace({ start: cwd, root }))
+      workspace = await Effect.runPromise(resolveWorkspace({ start: cwd, root, target }))
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
@@ -173,13 +186,8 @@ export const briefVerb: Verb<BriefResult> = {
       const reasons = proposal.reasons
       const reasonText = reasons.map((r) => `  - ${r}`).join('\n')
       const result: BriefResult = {
-        brief: brief.id,
-        state: brief.state,
-        requirements: [],
-        openQuestions: [],
-        overlapping: [],
-        ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
-        report: ''
+        ...emptyResult(),
+        ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason }))
       }
       return {
         exit: 1,
@@ -308,12 +316,13 @@ for it. A brief lives in krudo/briefs/ and is never committed to git.
 A package path is relative to the current directory.
 
 Usage:
-  krudo brief "<text>"
-  krudo brief --file=<path>
-  krudo brief -
+  krudo brief "<text>" [package]
+  krudo brief --file=<path> [package]
+  krudo brief - [package]
 
 Options:
   "<text>"           The brief text, as a positional argument
+  package            A package name, or a path relative to the current directory
   --file=<path>      Read the brief from a file
   -                  Read the brief from stdin
   --root <dir>       The workspace root. Default: found upward from the current directory

@@ -165,6 +165,45 @@ describe('usage error becomes ToolError', () => {
     expect(isError(answer)).toBe(true)
     expect((answer as ToolError).message).toBe('answer requires a brief id')
   })
+
+  it('a brief-verb failure with exit 1, diagnostics, and empty report becomes a ToolError', () => {
+    const failed: VerbAnswer = {
+      exit: 1,
+      result: { brief: '', state: 'requirements', requirements: [], openQuestions: [], report: '' },
+      text: '',
+      diagnostics: ['krudo: the Analyst refused: no model configured']
+    }
+    for (const fn of [briefAnswer, answerAnswer, agreeAnswer, generateAnswer, healAnswer, reviewAnswer, gapsAnswer]) {
+      const answer = fn(failed)
+      expect(isError(answer)).toBe(true)
+      expect((answer as ToolError).message).toContain('no model configured')
+    }
+  })
+
+  it('reviewAnswer and healAnswer keep normal exit-1 answers when a real report exists', () => {
+    const offCourseReview: VerbAnswer = {
+      exit: 1,
+      result: {
+        brief: 'b_a1b2c3d4e5f6',
+        onCourse: false,
+        findings: ['foul'],
+        report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
+      },
+      text: 'off course',
+      diagnostics: ['krudo: warning']
+    }
+    const review = reviewAnswer(offCourseReview)
+    expect(isError(review)).toBe(false)
+
+    const healRefusal: VerbAnswer = {
+      exit: 1,
+      result: { brief: 'b_a1b2c3d4e5f6', state: 'frozen', report: 'krudo/briefs/b_a1b2c3d4e5f6.json' },
+      text: '',
+      diagnostics: ['Approve with: krudo agree b_a1b2c3d4e5f6 change 1']
+    }
+    const heal = healAnswer(healRefusal)
+    expect(isError(heal)).toBe(false)
+  })
 })
 
 // ---------------------------------------------------------------------------
