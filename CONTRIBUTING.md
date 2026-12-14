@@ -31,3 +31,4 @@ see [its setup](examples/cart/README.md#setup).
 - The smallest change that solves the problem, touching only what the request needs.
 - Conventional commits: `feat:`, `fix:`, `test:`, `refactor:`, `chore:`, `docs:`.
 - Relative imports end in `.js`.
+- The krudo root: krudo treats a repository as one unit and keeps one folder, `krudo/`, at its root. `resolveWorkspace` in `packages/cli/src/workspace.ts` finds it: the nearest directory upward that uses krudo, else the only workspace package that uses krudo, else the repository root. `examples/cart` is the exception here, the one project that uses krudo, so a command run at the root works on it and a command run inside it works there.

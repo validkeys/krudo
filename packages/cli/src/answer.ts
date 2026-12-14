@@ -374,7 +374,9 @@ for you.
 A brief in the state "proposed" means you are deciding about the generated
 tests (m8): use krudo agree to accept or krudo answer to revise.
 
-A package path is relative to the current directory.
+The brief is read at the krudo root: the repository is one unit, and krudo
+keeps one folder, krudo/, at its root. --root names it, as a path
+relative to the current directory.
 
 Usage:
   krudo answer <brief> "<text>"
@@ -386,7 +388,7 @@ Options:
   "<text>"           Your answer, as a positional argument
   --file=<path>      Read the answer from a file
   -                  Read the answer from stdin
-  --root <dir>       The workspace root. Default: found upward from the current directory
+  --root <dir>       The krudo root. Default: found upward from the current directory
   --json             Print JSON instead of text
   -h, --help         Show what this command does
 

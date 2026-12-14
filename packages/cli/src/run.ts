@@ -156,15 +156,18 @@ Usage:
   krudo run [--root <dir>] [--json] [--file=<path>] [--runner vitest|playwright] [package]
 
 Options:
-  --root <dir>              The workspace root. Default: found upward from the current directory
+  --root <dir>              The krudo root. Default: found upward from the current directory
   --json                    Print the evidence as JSON instead of a summary (all other output goes to stderr)
   --file=<path>             Filter to the requirements declared in this file (needs krudo.config.ts; not together with a <code>)
   --runner vitest|playwright  Restrict to one runner (requires krudo.config.ts)
   <code>                    A claim or feature code to run, e.g. CART-R.add-to-cart (requires krudo.config.ts)
-  package                   A package name, or a path relative to the current directory
+  package                   The krudo root: a package name, or a path relative to the current directory.
+                            It must use krudo, or be the repository root
   -- <command>              The test command to run (bypasses config and shim generation)
 
-Exit codes: 0 when the tests passed and evidence was recorded, 1 when a test failed, no evidence was recorded, or another krudo run is active in the package, 2 for a usage error or a selection nothing can run.
+Scope: the repository is one unit. krudo keeps one folder, krudo/, at its root;
+a krudo folder kept deeper down is found from inside it.
+Exit codes: 0 when the tests passed and evidence was recorded, 1 when a test failed, no evidence was recorded, or another krudo run is active in the krudo root, 2 for a usage error or a selection nothing can run.
 
 Example:
   $ krudo run

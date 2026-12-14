@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -98,9 +98,16 @@ describe('the real binary', () => {
     expect(indexed.claims[0]?.givens).toEqual(['shopper', 'cart'])
   })
 
-  it('is not done without evidence', () => {
-    const result = krudo(['done', '--root', cart])
-    expect(result.status).toBe(1)
-    expect(result.stdout).toContain('no evidence yet')
+  it('is not done without evidence at the krudo root', () => {
+    // A package of its own: the example keeps the evidence of the last run at its krudo root.
+    const dir = mkdtempSync(join(tmpdir(), 'krudo-no-evidence-'))
+    try {
+      writeFileSync(join(dir, 'package.json'), '{ "name": "no-evidence", "type": "module" }\n')
+      const result = krudo(['done', '--root', dir])
+      expect(result.status).toBe(1)
+      expect(result.stdout).toContain('no evidence yet')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

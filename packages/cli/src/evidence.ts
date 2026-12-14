@@ -11,7 +11,7 @@ export class EvidenceError extends Data.TaggedError('EvidenceError')<{
 export interface EvidenceFile {
   /** When the run was gathered. */
   readonly at: string
-  /** The workspace root. */
+  /** The krudo root. */
   readonly root: string
   readonly records: ReadonlyArray<Evidence>
   /**

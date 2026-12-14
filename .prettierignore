@@ -3,7 +3,7 @@ dist/
 coverage/
 test-results/
 playwright-report/
-krudo/evidence/
+**/krudo/evidence/
 pnpm-lock.yaml
 .oxlint/
 .agents/

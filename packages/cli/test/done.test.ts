@@ -13,6 +13,8 @@ import { main } from '../src/index.js'
 
 const fixtures = join(import.meta.dirname, 'fixtures')
 const workspace = join(fixtures, 'workspace')
+// The shop fixture is named as the krudo root itself: it does not use krudo, so a positional cannot name it.
+const shop = join(workspace, 'packages/shop')
 
 const claim = (name: string, dir = 'packages/shop'): Claim => ({
   id: `${dir.replace('packages/', '')}.${name
@@ -231,7 +233,7 @@ describe('doneVerb', () => {
   afterEach(() => vi.restoreAllMocks())
 
   it('--json prints JSON that deep-equals the result of doneVerb.run', async () => {
-    const args = ['--root', join(fixtures, 'workspace'), '--json', 'shop']
+    const args = ['--root', shop, '--json']
     const exitCode = await runCmd(['done', ...args], workspace)
     const verbResult = await doneVerb.run(args, workspace)
     expect(JSON.parse(stdout)).toEqual(verbResult.result)
@@ -239,14 +241,14 @@ describe('doneVerb', () => {
   })
 
   it('with no evidence, exit is 1 and stdout holds the reason', async () => {
-    const args = ['--root', join(fixtures, 'workspace'), 'shop']
+    const args = ['--root', shop]
     await runCmd(['done', ...args], workspace)
     // The workspace fixture has no evidence file, so done is false
     expect(stdout).toContain('there is no evidence yet')
   })
 
   it('the command exits with the exit of the verb', async () => {
-    const args = ['--root', join(fixtures, 'workspace'), 'shop']
+    const args = ['--root', shop]
     const exitCode = await runCmd(['done', ...args], workspace)
     const verbResult = await doneVerb.run(args, workspace)
     expect(exitCode).toBe(verbResult.exit)

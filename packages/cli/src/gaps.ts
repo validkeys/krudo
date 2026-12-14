@@ -74,7 +74,7 @@ Usage:
 
 Options:
   --built         Ask the Critic about the code as built, not the requirements
-  --root <path>   Workspace root (resolved from the current directory when absent)
+  --root <path>   The krudo root (resolved from the current directory when absent)
   --json          Print JSON instead of text
 
 Exit codes:
@@ -84,7 +84,7 @@ Exit codes:
 
 Example:
   krudo gaps b_abc123def456
-  (package path is relative to the current directory)`
+  (--root is a path relative to the current directory)`
 
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<GapsResult>> => {
     let parsed: { values: { root?: string; json?: boolean; built?: boolean }; positionals: string[] }

@@ -24,8 +24,9 @@ export const makeMcp = (runVerbByName: RunVerbByName): Command => ({
   help: `krudo mcp: serve nine krudo tools over stdio for a harness
 
 For a harness (such as Claude Code) to start, over stdio, in the project
-folder. Run from the package you are working in; the working directory is
-relative to the current directory, as it is for every krudo command.
+folder. krudo finds the krudo root from that folder, as every krudo command
+does from its working directory; a package path is relative to the current
+directory.
 
 The server reaches the daemon through the same routing as the CLI. Nothing
 listens on a port.

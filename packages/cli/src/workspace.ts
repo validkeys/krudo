@@ -13,12 +13,16 @@ export interface WorkspacePackage {
   readonly name: string
   /** Absolute path of its directory. */
   readonly path: string
-  /** Its directory relative to the workspace root. Empty for a single-package workspace. */
+  /** Its directory relative to the workspace root. Empty: the krudo root is the root of its own workspace. */
   readonly dir: string
 }
 
-/** A workspace: its root and the packages a command is scoped to. */
+/**
+ * A workspace: the krudo root and its one package. A command treats the
+ * repository as one unit, so it holds one directory and nothing beside it.
+ */
 export interface Workspace {
+  /** The krudo root: the one directory a command works on. */
   readonly root: string
   readonly packages: ReadonlyArray<WorkspacePackage>
 }
@@ -26,9 +30,9 @@ export interface Workspace {
 export interface ResolveOptions {
   /** Where to start. Default: the current directory. */
   readonly start?: string | undefined
-  /** `--root`: the workspace root, which skips the search upward. */
+  /** `--root`: the krudo root, which skips the search. */
   readonly root?: string | undefined
-  /** A package name or a path, to scope to that package. */
+  /** A package name or a path: the krudo root, when that directory uses krudo or is the repository itself. */
   readonly target?: string | undefined
 }
 
@@ -126,14 +130,103 @@ const listPackages = (root: string, globs: ReadonlyArray<string>): ReadonlyArray
 
 const contains = (dir: string, path: string): boolean => path === dir || path.startsWith(dir + sep)
 
+// The rule, in the words of every refusal that applies it.
+const oneFolder = 'krudo keeps one folder, krudo/, at the root of the repository'
+
+// The runner config files, in the order loadKrudoConfig looks for them.
+const runnerConfigs = ['krudo.config.ts', 'krudo.config.js', join('dist', 'krudo.config.js')]
+
+const isDirectory = (path: string): boolean => {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * True when a directory uses krudo: it has a runner config, or a `krudo/`
+ * folder with project rules or at least one `.ts` file.
+ *
+ * A `krudo/` folder holding only evidence does not count. Evidence is what a
+ * run leaves behind, not a decision to test with krudo, and a repository that
+ * merely ran a deeper project must not pass for one that uses krudo itself.
+ */
+const usesKrudo = (dir: string): boolean => {
+  if (runnerConfigs.some((file) => existsSync(join(dir, file)))) return true
+  const krudo = join(dir, 'krudo')
+  if (!isDirectory(krudo)) return false
+  return readdirSync(krudo).some((name) => name === 'AGENTS.md' || name.endsWith('.ts'))
+}
+
+/** The package a directory is in: itself, or the nearest directory above it up to the repository, with a `package.json`. */
+const packageOf = (dir: string, base: string): string | undefined => {
+  for (let at = dir; contains(base, at); at = dirname(at)) {
+    if (existsSync(join(at, 'package.json'))) return at
+    if (at === base) break
+  }
+  return undefined
+}
+
+/**
+ * The krudo root found from a directory inside the repository `base`.
+ *
+ * The rule: krudo keeps one folder at the root of the repository, so the root
+ * is `base`. Two exceptions keep a folder that already sits deeper down
+ * working: the nearest directory from `start` upward that uses krudo comes
+ * first, so a command run inside such a directory works there; and when the
+ * command runs at the top, the one package of the workspace that uses krudo
+ * is chosen, so it is still found. Several such packages are refused, since
+ * krudo cannot say which one was meant.
+ */
+const findKrudoRoot = (start: string, base: string, all: ReadonlyArray<WorkspacePackage>): string => {
+  for (let dir = start; contains(base, dir); dir = dirname(dir)) {
+    if (usesKrudo(dir)) return dir
+    if (dir === base) break
+  }
+  const users = all.filter((pkg) => usesKrudo(pkg.path))
+  if (users.length > 1) {
+    throw new Error(
+      `several packages use krudo: ${users.map((pkg) => pkg.dir).join(', ')}. ${oneFolder}; run from inside one of them to work there`
+    )
+  }
+  return users[0]?.path ?? base
+}
+
+/**
+ * The krudo root a positional names: a package of the workspace by name, or
+ * the package a path from `from` is in. It qualifies only when it uses krudo
+ * or is the repository itself; anything else is refused with the rule.
+ */
+const namedRoot = (target: string, from: string, base: string, all: ReadonlyArray<WorkspacePackage>): string => {
+  const asPath = resolve(from, target)
+  const existing = existsSync(asPath) ? realpathSync(asPath) : undefined
+  if (existing === base) return base
+  const pkg =
+    all.find((p) => p.name === target)?.path ?? (existing === undefined ? undefined : packageOf(existing, base))
+  if (pkg === undefined) throw new Error(`${target} is not a package of ${base}`)
+  if (usesKrudo(pkg)) return pkg
+  throw new Error(
+    `${target} does not use krudo. ${oneFolder}: run from inside it, or name a directory that has krudo.config.ts or a krudo/ folder`
+  )
+}
+
 const toWorkspaceError = (error: unknown): WorkspaceError =>
   new WorkspaceError({ message: error instanceof Error ? error.message : String(error) })
 
 const attempt = <A>(f: () => A): Effect.Effect<A, WorkspaceError> => Effect.try({ try: f, catch: toWorkspaceError })
 
 /**
- * Finds the workspace root and the packages in scope. Started inside one
- * package, the scope is that package; at the root, every package.
+ * Finds the krudo root: the one directory a command works on. The repository
+ * is one unit, so that is the root of the repository (the nearest with a
+ * workspace file above the start, else the nearest package), except where a
+ * directory deeper down already uses krudo; see {@link findKrudoRoot}.
+ *
+ * `--root` names the root and nothing else is searched. A positional names it
+ * too, when that directory uses krudo or is the repository itself.
+ *
+ * The workspace holds that directory alone, so every command keeps briefs,
+ * the lock, the config and the evidence in one place.
  */
 export const resolveWorkspace = (options: ResolveOptions = {}): Effect.Effect<Workspace, WorkspaceError> =>
   attempt(() => {
@@ -143,21 +236,15 @@ export const resolveWorkspace = (options: ResolveOptions = {}): Effect.Effect<Wo
     // Paths are made canonical, so that what child processes report as their directory compares equal to them.
     const start = realpathSync(given)
     const found = options.root === undefined ? findRoot(start) : atRoot(start)
-    const root = found.root === start ? start : realpathSync(found.root)
-    const all = found.globs.length === 0 ? [packageAt(root)] : listPackages(root, found.globs)
-    let packages = all
-    if (options.target !== undefined) {
-      const asPath = resolve(from, options.target)
-      const target =
-        all.find((p) => p.name === options.target)?.path ?? (existsSync(asPath) ? realpathSync(asPath) : asPath)
-      packages = all.filter((p) => contains(target, p.path) || contains(p.path, target))
-      if (packages.length === 0) throw new Error(`${options.target} is not a package of ${root}`)
-    } else if (options.root === undefined) {
-      const around = all.filter((p) => contains(p.path, start))
-      if (around.length === 1 && around[0]?.path !== root) packages = around
-    }
-    if (packages.length === 0) throw new Error(`no packages found under ${root}`)
-    return { root, packages }
+    const base = found.root === start ? start : realpathSync(found.root)
+    const all = found.globs.length === 0 ? [packageAt(base)] : listPackages(base, found.globs)
+    const root =
+      options.target !== undefined
+        ? namedRoot(options.target, from, base, all)
+        : options.root === undefined
+          ? findKrudoRoot(start, base, all)
+          : start
+    return { root, packages: [packageAt(root)] }
   })
 
 // The value types that make a file a claims file when imported from @krudo/core.

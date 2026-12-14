@@ -50,7 +50,7 @@ export interface HealResult {
   readonly reason: string
   /** Rule overrides in effect. */
   readonly ruleOverrides: ReadonlyArray<{ rule: string; reason: string }>
-  /** The path of the brief file, relative to the workspace root. */
+  /** The path of the brief file, relative to the krudo root. */
   readonly report: string
 }
 
@@ -180,7 +180,7 @@ Usage:
 Options:
   --executor <key>    The executor key to heal (required when more than one failed)
   --request "<text>"  What changed in the product that caused this failure
-  --root <path>       Workspace root (resolved from the current directory when absent)
+  --root <path>       The krudo root (resolved from the current directory when absent)
   --json              Print JSON instead of text
 
 Exit codes:
@@ -190,7 +190,7 @@ Exit codes:
 
 Example:
   krudo heal b_abc123def456 CART-R.add-to-cart --executor Web
-  (package path is relative to the current directory)`
+  (--root is a path relative to the current directory)`
 
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<HealResult>> => {
     // Parse args.

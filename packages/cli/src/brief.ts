@@ -39,7 +39,7 @@ export interface BriefResult {
   readonly overlapping: ReadonlyArray<string>
   /** The rule overrides from krudo.config.ts. */
   readonly ruleOverrides: ReadonlyArray<{ rule: string; reason: string }>
-  /** The path of the brief file, relative to the workspace root. */
+  /** The path of the brief file, relative to the krudo root. */
   readonly report: string
 }
 
@@ -313,9 +313,8 @@ Analyst reads it, the dictionary and the codebase, and proposes requirements,
 open questions, and placements. The user agrees the list; only the user agrees.
 
 The brief is typed into the harness and handed over whole. krudo never prompts
-for it. A brief lives in krudo/briefs/ and is never committed to git.
-
-A package path is relative to the current directory.
+for it. A brief lives in krudo/briefs/ at the krudo root and is never committed
+to git.
 
 Usage:
   krudo brief "<text>" [package]
@@ -324,17 +323,18 @@ Usage:
 
 Options:
   "<text>"           The brief text, as a positional argument
-  package            A package name, or a path relative to the current directory
+  package            The krudo root: a package name, or a path relative to the current directory.
+                     It must use krudo, or be the repository root
   --file=<path>      Read the brief from a file
   -                  Read the brief from stdin
-  --root <dir>       The workspace root. Default: found upward from the current directory
+  --root <dir>       The krudo root. Default: found upward from the current directory
   --json             Print JSON instead of text
   -h, --help         Show what this command does
 
 Exit codes:
   0  The Analyst proposed requirements
   1  The Analyst refused, or no model is configured
-  2  Usage error (brief text missing, more than one package in scope)
+  2  Usage error (brief text missing)
 
 Example:
   $ krudo brief "Let a shopper remove an item from the cart" --json
@@ -343,7 +343,7 @@ Example:
     "state": "requirements",
     "requirements": [ ... ],
     "openQuestions": [ ... ],
-    "report": "examples/shop/krudo/briefs/b_a1b2c3d4e5f6.json"
+    "report": "krudo/briefs/b_a1b2c3d4e5f6.json"
   }
 
   Next steps:

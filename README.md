@@ -68,7 +68,7 @@ pnpm --filter @krudo/example-cart exec playwright install chromium
 
 It expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to point elsewhere.
 
-The `krudo` command runs against this repo like it would against any other:
+The `krudo` command runs against this repo like it would against any other. krudo treats a repository as one unit and keeps one `krudo/` folder, at its root or at the one directory that uses krudo. Here that is `examples/cart`, the only project that uses krudo, so a command run at the root works on the example whether or not `examples/cart` is named, and a command run inside `examples/cart` writes there:
 
 ```sh
 pnpm krudo claims                 # the claims, read from the claim files

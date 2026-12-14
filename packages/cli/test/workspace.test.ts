@@ -10,38 +10,27 @@ const fixtures = join(import.meta.dirname, 'fixtures')
 const workspace = join(fixtures, 'workspace')
 const shop = join(workspace, 'packages/shop')
 
-it.effect('the root is found upward, with every package that matches its globs', () =>
+it.effect('the root of a repository where nothing uses krudo is the repository itself, as the one unit', () =>
   Effect.gen(function* () {
     const w = yield* resolveWorkspace({ start: workspace })
     expect(w.root).toBe(workspace)
-    expect(w.packages.map((p) => [p.name, p.dir])).toEqual([
-      ['shop', 'packages/shop'],
-      ['store', 'packages/store']
-    ])
+    expect(w.packages.map((p) => [p.name, p.dir])).toEqual([['fixture-workspace', '']])
   })
 )
 
-it.effect('started inside a package, the scope is that package', () =>
+it.effect('started inside a package that does not use krudo, the repository is still the one unit', () =>
   Effect.gen(function* () {
     const w = yield* resolveWorkspace({ start: join(shop, 'features') })
     expect(w.root).toBe(workspace)
-    expect(w.packages.map((p) => p.name)).toEqual(['shop'])
+    expect(w.packages.map((p) => p.name)).toEqual(['fixture-workspace'])
   })
 )
 
-it.effect('an explicit root widens the scope to every package', () =>
+it.effect('an explicit root is the krudo root, whatever lies below it', () =>
   Effect.gen(function* () {
     const w = yield* resolveWorkspace({ start: shop, root: workspace })
-    expect(w.packages.map((p) => p.name)).toEqual(['shop', 'store'])
-  })
-)
-
-it.effect('a target scopes by package name or by path', () =>
-  Effect.gen(function* () {
-    const byName = yield* resolveWorkspace({ start: workspace, target: 'store' })
-    const byPath = yield* resolveWorkspace({ start: workspace, target: 'packages/shop/features' })
-    expect(byName.packages.map((p) => p.name)).toEqual(['store'])
-    expect(byPath.packages.map((p) => p.name)).toEqual(['shop'])
+    expect(w.root).toBe(workspace)
+    expect(w.packages.map((p) => p.name)).toEqual(['fixture-workspace'])
   })
 )
 
@@ -55,8 +44,12 @@ it.effect('a target that is not a package is refused', () =>
 it.effect('a directory with no package.json above it is refused', () =>
   Effect.gen(function* () {
     const outside = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-')))
-    const error = yield* Effect.flip(resolveWorkspace({ start: outside }))
-    expect(error.message).toBe(`${outside} is not inside a Node project: no package.json was found above it`)
+    try {
+      const error = yield* Effect.flip(resolveWorkspace({ start: outside }))
+      expect(error.message).toBe(`${outside} is not inside a Node project: no package.json was found above it`)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
   })
 )
 
@@ -102,6 +95,164 @@ const write = (file: string, text: string): void => {
   mkdirSync(join(file, '..'), { recursive: true })
   writeFileSync(file, text)
 }
+
+/** A repository with a workspace file and a package for each name given. Nothing in it uses krudo yet. */
+const repository = (packages: ReadonlyArray<string> = []): string => {
+  const root = scratch()
+  write(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+  write(join(root, 'package.json'), '{ "private": true, "name": "repo" }\n')
+  for (const name of packages) write(join(root, 'packages', name, 'package.json'), `{ "name": "${name}" }\n`)
+  return root
+}
+
+// What the rule says, in the words a refusal repeats.
+const oneFolder = 'krudo keeps one folder, krudo/, at the root of the repository'
+
+describe('the krudo root', () => {
+  it.effect(
+    'a fresh repository where nothing uses krudo is the krudo root, from its root and from inside a package',
+    () =>
+      Effect.gen(function* () {
+        const root = repository(['a', 'b'])
+        for (const start of [root, join(root, 'packages', 'a')]) {
+          const w = yield* resolveWorkspace({ start })
+          expect(w.root).toBe(root)
+          expect(w.packages.map((p) => [p.name, p.dir])).toEqual([['repo', '']])
+        }
+      })
+  )
+
+  it.effect('a fresh single package with no workspace file is the krudo root', () =>
+    Effect.gen(function* () {
+      const root = scratch()
+      write(join(root, 'package.json'), '{ "name": "app", "type": "module" }\n')
+      write(join(root, 'src', '.gitkeep'), '')
+      const w = yield* resolveWorkspace({ start: join(root, 'src') })
+      expect(w.root).toBe(root)
+      expect(w.packages.map((p) => [p.name, p.dir])).toEqual([['app', '']])
+    })
+  )
+
+  it.effect('a krudo folder deeper down is found from inside it, whatever marks it', () =>
+    Effect.gen(function* () {
+      const root = repository(['config', 'rules', 'claim'])
+      write(join(root, 'packages', 'config', 'krudo.config.ts'), 'export default {}\n')
+      write(join(root, 'packages', 'rules', 'krudo', 'AGENTS.md'), '# How we test\n')
+      write(join(root, 'packages', 'claim', 'krudo', 'cart.ts'), "import { requirement } from '@krudo/core'\n")
+      for (const name of ['config', 'rules', 'claim']) {
+        const pkg = join(root, 'packages', name)
+        const w = yield* resolveWorkspace({ start: pkg })
+        expect(w.root).toBe(pkg)
+        expect(w.packages.map((p) => [p.name, p.dir])).toEqual([[name, '']])
+      }
+    })
+  )
+
+  it.effect('a compiled or JavaScript runner config marks a directory the same way', () =>
+    Effect.gen(function* () {
+      const root = repository(['built', 'script'])
+      write(join(root, 'packages', 'built', 'dist', 'krudo.config.js'), 'export default {}\n')
+      write(join(root, 'packages', 'script', 'krudo.config.js'), 'export default {}\n')
+      for (const name of ['built', 'script']) {
+        const pkg = join(root, 'packages', name)
+        const w = yield* resolveWorkspace({ start: pkg })
+        expect(w.root).toBe(pkg)
+      }
+    })
+  )
+
+  it.effect('from the top of a repository with exactly one package that uses krudo, that package is chosen', () =>
+    Effect.gen(function* () {
+      const root = repository(['shop', 'store', 'api'])
+      write(join(root, 'packages', 'shop', 'krudo.config.ts'), 'export default {}\n')
+      const w = yield* resolveWorkspace({ start: root })
+      expect(w.root).toBe(join(root, 'packages', 'shop'))
+      expect(w.packages.map((p) => [p.name, p.dir])).toEqual([['shop', '']])
+    })
+  )
+
+  it.effect('with two packages that use krudo, the top is refused and both are named; inside one, it is found', () =>
+    Effect.gen(function* () {
+      const root = repository(['shop', 'store'])
+      write(join(root, 'packages', 'shop', 'krudo.config.ts'), 'export default {}\n')
+      write(join(root, 'packages', 'store', 'krudo', 'AGENTS.md'), '# How we test\n')
+      const error = yield* Effect.flip(resolveWorkspace({ start: root }))
+      expect(error.message).toBe(
+        `several packages use krudo: packages/shop, packages/store. ${oneFolder}; run from inside one of them to work there`
+      )
+      const store = join(root, 'packages', 'store')
+      const w = yield* resolveWorkspace({ start: store })
+      expect(w.root).toBe(store)
+    })
+  )
+
+  it.effect('a krudo folder that holds only evidence does not count', () =>
+    Effect.gen(function* () {
+      const root = repository([])
+      write(join(root, 'krudo', 'evidence', 'latest.json'), '{ "records": [] }\n')
+      const w = yield* resolveWorkspace({ start: root })
+      expect(w.root).toBe(root)
+    })
+  )
+
+  it.effect('stale evidence at the top does not hide the one package that uses krudo', () =>
+    Effect.gen(function* () {
+      const root = repository(['shop'])
+      write(join(root, 'krudo', 'evidence', 'latest.json'), '{ "records": [] }\n')
+      write(join(root, 'packages', 'shop', 'krudo.config.ts'), 'export default {}\n')
+      const w = yield* resolveWorkspace({ start: root })
+      expect(w.root).toBe(join(root, 'packages', 'shop'))
+    })
+  )
+
+  it.effect('--root is the krudo root as given, and nothing else is searched', () =>
+    Effect.gen(function* () {
+      const root = repository(['shop'])
+      write(join(root, 'packages', 'shop', 'krudo.config.ts'), 'export default {}\n')
+      const w = yield* resolveWorkspace({ start: join(root, 'packages', 'shop'), root })
+      expect(w.root).toBe(root)
+      expect(w.packages.map((p) => p.name)).toEqual(['repo'])
+    })
+  )
+
+  it.effect('a positional names the krudo root by package name or by path, from anywhere in the repository', () =>
+    Effect.gen(function* () {
+      const root = repository(['shop', 'store'])
+      const shop = join(root, 'packages', 'shop')
+      write(join(shop, 'krudo.config.ts'), 'export default {}\n')
+      write(join(shop, 'src', '.gitkeep'), '')
+      const byName = yield* resolveWorkspace({ start: root, target: 'shop' })
+      const byPath = yield* resolveWorkspace({ start: root, target: 'packages/shop' })
+      const byPathInside = yield* resolveWorkspace({ start: root, target: 'packages/shop/src' })
+      const byAbsolutePath = yield* resolveWorkspace({ start: join(root, 'packages', 'store'), target: shop })
+      expect([byName.root, byPath.root, byPathInside.root, byAbsolutePath.root]).toEqual([shop, shop, shop, shop])
+      expect(byName.packages.map((p) => p.name)).toEqual(['shop'])
+    })
+  )
+
+  it.effect('a positional that is the repository root itself is accepted', () =>
+    Effect.gen(function* () {
+      const root = repository(['a'])
+      const here = yield* resolveWorkspace({ start: root, target: '.' })
+      const fromInside = yield* resolveWorkspace({ start: join(root, 'packages', 'a'), target: '../..' })
+      expect([here.root, fromInside.root]).toEqual([root, root])
+    })
+  )
+
+  it.effect('a positional that does not use krudo is refused, naming it and the rule', () =>
+    Effect.gen(function* () {
+      const root = repository(['shop', 'store'])
+      write(join(root, 'packages', 'shop', 'krudo.config.ts'), 'export default {}\n')
+      const rule = `${oneFolder}: run from inside it, or name a directory that has krudo.config.ts or a krudo/ folder`
+      const byName = yield* Effect.flip(resolveWorkspace({ start: root, target: 'store' }))
+      const byPath = yield* Effect.flip(resolveWorkspace({ start: root, target: 'packages/store' }))
+      const withRoot = yield* Effect.flip(resolveWorkspace({ start: root, root, target: 'store' }))
+      expect(byName.message).toBe(`store does not use krudo. ${rule}`)
+      expect(byPath.message).toBe(`packages/store does not use krudo. ${rule}`)
+      expect(withRoot.message).toBe(`store does not use krudo. ${rule}`)
+    })
+  )
+})
 
 describe('claimBelongsToPackage', () => {
   const pkg = { name: 'cart', path: '/root/packages/cart', dir: 'packages/cart' }

@@ -725,8 +725,6 @@ export const guard: Command = {
 Compares each claim against the agreed state in krudo/lock.json and scans the
 testing layer for patterns that hide a failure. No model is called.
 
-A package path is relative to the current directory.
-
 Fouls checked:
   observe-changed           An observe was edited after it was agreed
   name-changed              The claim name changed
@@ -754,10 +752,11 @@ Usage:
   krudo guard --hook commit
 
 Options:
-  --root <dir>    The workspace root. Default: found upward from the current directory
+  --root <dir>    The krudo root. Default: found upward from the current directory
   --json          Print JSON instead of text
   --file <path>   Only check claims declared in this file
-  package         A package name, or a path relative to the current directory
+  package         The krudo root: a package name, or a path relative to the current directory.
+                 It must use krudo, or be the repository root
   --hook save     Read the saved file from stdin (Claude Code PostToolUse)
   --hook commit   Read the git command from stdin (Claude Code PreToolUse)
 

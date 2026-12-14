@@ -316,11 +316,13 @@ Usage:
   krudo done [--root <dir>] [--json] [package]
 
 Options:
-  --root <dir>   The workspace root. Default: found upward from the current directory
+  --root <dir>   The krudo root. Default: found upward from the current directory
   --json         Print JSON instead of text
-  package        A package name, or a path relative to the current directory
+  package        The krudo root: a package name, or a path relative to the current directory.
+                It must use krudo, or be the repository root
 
-Scope: from inside a package, that package; anywhere else, every package.
+Scope: the repository is one unit. krudo keeps one folder, krudo/, at its root;
+a krudo folder kept deeper down is found from inside it.
 Exit codes: 0 when done, 1 when not, 2 for a usage error.
 With --json, unloadable files are also named on stderr.
 
@@ -334,7 +336,7 @@ Example:
       api ok, browser VACUOUS
 
   not done:
-    shopping-cart.i-must-be-signed-in-to-add-a-product (examples/cart) still passes at browser when act does nothing`,
+    shopping-cart.i-must-be-signed-in-to-add-a-product (@krudo/example-cart) still passes at browser when act does nothing`,
   main: async (args, cwd) => {
     const parsed = parse(args)
     const result = await doneVerb.run(args, cwd)

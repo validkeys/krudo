@@ -19,7 +19,10 @@ vi.mock('../src/evidence.js', async (importOriginal) => ({
 }))
 
 const workspace = join(import.meta.dirname, 'fixtures/workspace')
-const inDir = 'packages/shop/features/'
+const shopDir = join(workspace, 'packages/shop')
+const storeDir = join(workspace, 'packages/store')
+// A claim file is named relative to the krudo root.
+const inDir = 'features/'
 // What `Cart` reads with contextFromFile, relative to its own feature file.
 const cartContext = [
   '# Shopping cart',
@@ -29,7 +32,7 @@ const cartContext = [
 
 it.effect('every exported requirement is a claim, with its givens by export name', () =>
   Effect.gen(function* () {
-    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
     const indexed = yield* index(w)
     // `product` is not exported by its file, so it has no name to report.
     expect(indexed.claims).toEqual([
@@ -42,7 +45,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         export: 'addToCart',
         file: `${inDir}cart.feature.ts`,
         package: 'shop',
-        dir: 'packages/shop',
+        dir: '',
         givens: ['shopper'],
         registrationCount: 0,
         executors: [],
@@ -57,7 +60,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         export: 'cannotAddOutOfStock',
         file: `${inDir}cart.feature.ts`,
         package: 'shop',
-        dir: 'packages/shop',
+        dir: '',
         givens: ['shopper'],
         registrationCount: 0,
         executors: [],
@@ -72,7 +75,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         export: 'showsStock',
         file: `${inDir}stock.feature.ts`,
         package: 'shop',
-        dir: 'packages/shop',
+        dir: '',
         givens: ['shopper', null],
         registrationCount: 0,
         executors: [],
@@ -89,7 +92,7 @@ it.effect('a given that is exported from nowhere is named null, and other export
     const lonely = requirement('a claim whose given comes from elsewhere', F, given(Effect.succeed(1)))
     const loader = (file: string): Promise<unknown> =>
       Promise.resolve(file.endsWith('cart.feature.ts') ? { lonely, notAFeature: 42 } : {})
-    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
     const indexed = yield* index(w, loader)
     expect(indexed.claims).toEqual([
       {
@@ -101,7 +104,7 @@ it.effect('a given that is exported from nowhere is named null, and other export
         export: 'lonely',
         file: `${inDir}cart.feature.ts`,
         package: 'shop',
-        dir: 'packages/shop',
+        dir: '',
         givens: [null],
         registrationCount: 0,
         executors: [],
@@ -114,7 +117,7 @@ it.effect('a given that is exported from nowhere is named null, and other export
 
 it.effect('exported features are indexed by dot-path, whether or not they have requirements', () =>
   Effect.gen(function* () {
-    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
     const indexed = yield* index(w)
     expect(indexed.features).toEqual([
       {
@@ -125,7 +128,7 @@ it.effect('exported features are indexed by dot-path, whether or not they have r
         export: 'Cart',
         file: `${inDir}cart.feature.ts`,
         package: 'shop',
-        dir: 'packages/shop',
+        dir: '',
         context: cartContext
       },
       {
@@ -136,7 +139,7 @@ it.effect('exported features are indexed by dot-path, whether or not they have r
         export: 'Stock',
         file: `${inDir}stock.feature.ts`,
         package: 'shop',
-        dir: 'packages/shop',
+        dir: '',
         context: 'Whether a product can be bought.'
       }
     ])
@@ -156,9 +159,9 @@ it.effect('exported systems and domains are indexed with their context, and a cl
       Promise.resolve(
         basename(file) === 'cart.feature.ts' ? { Shop: shop, again: shop, Checkout: checkout, payment, pays, bare } : {}
       )
-    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
     const indexed = yield* index(w, loader)
-    const at = { file: `${inDir}cart.feature.ts`, package: 'shop', dir: 'packages/shop' }
+    const at = { file: `${inDir}cart.feature.ts`, package: 'shop', dir: '' }
     // Exported under a second name, the system is still one entry, named by its first export.
     expect(indexed.systems).toEqual([{ id: 'shop', name: 'Shop', export: 'Shop', ...at, context: 'The shop.' }])
     expect(indexed.domains).toEqual([
@@ -187,7 +190,7 @@ it.effect('a claim counts the executors piped onto it, and a feature path includ
     const driven = requirement('I can pay', F).pipe(executor(Api, { act: Api, observe: Effect.void }))
     const bare = requirement('I cannot pay with an expired card', F)
     const loader = (): Promise<unknown> => Promise.resolve({ Payment: F, driven, bare })
-    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
     const indexed = yield* index(w, loader)
     expect(indexed.claims.map((claim) => [claim.id, claim.registrationCount])).toEqual([
       ['shop.checkout.payment.i-can-pay', 1],
@@ -208,15 +211,15 @@ it.effect('a requirement exported under a second name, or from a second file, is
       'stock.feature.ts': { once }
     }
     const loader = (file: string): Promise<unknown> => Promise.resolve(byFile[basename(file)] ?? {})
-    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
     const indexed = yield* index(w, loader)
     expect(indexed.claims.map((claim) => [claim.export, claim.file])).toEqual([['once', `${inDir}cart.feature.ts`]])
   })
 )
 
-it.effect('a package without feature files has no claims', () =>
+it.effect('a krudo root without feature files has no claims', () =>
   Effect.gen(function* () {
-    const w = yield* resolveWorkspace({ start: workspace, target: 'store' })
+    const w = yield* resolveWorkspace({ start: workspace, root: storeDir })
     const indexed = yield* index(w)
     expect(indexed.claims).toEqual([])
     expect(indexed.errors).toEqual([])
@@ -225,9 +228,9 @@ it.effect('a package without feature files has no claims', () =>
 
 it.effect('text lists the claims under their feature hierarchy', () =>
   Effect.gen(function* () {
-    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
     const text = format(yield* index(w))
-    expect(text).toContain('packages/shop  shop')
+    expect(text).toContain('\nshop\n')
     expect(text).toContain('I can see whether a product is in stock  (showsStock, given shopper, ?)')
   })
 )
@@ -266,7 +269,7 @@ it.effect('a claim carries the tag keys of its executors', () =>
       executor(Web, { act: Web, observe: Effect.void })
     )
     const loader = (): Promise<unknown> => Promise.resolve({ driven })
-    const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+    const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
     const indexed = yield* index(w, loader)
     // The claim must expose the executor tag keys so the shim can check membership.
     expect(indexed.claims[0]).toMatchObject({ executors: ['api', 'web'] })
@@ -327,7 +330,7 @@ describe('claimsVerb', () => {
   afterEach(() => vi.restoreAllMocks())
 
   it('--json prints JSON that deep-equals the result of claimsVerb.run', async () => {
-    const args = ['--root', join(import.meta.dirname, 'fixtures/workspace'), '--json', 'shop']
+    const args = ['--root', shopDir, '--json']
     const exitCode = await runCmd(['claims', ...args], workspace)
     const verbResult = await claimsVerb.run(args, workspace)
     expect(JSON.parse(stdout)).toEqual(verbResult.result)
@@ -336,20 +339,20 @@ describe('claimsVerb', () => {
 
   it('the exit code of the command equals the exit of the verb', async () => {
     // shop has a broken fixture, so both should exit 1
-    const args = ['--root', join(import.meta.dirname, 'fixtures/workspace'), 'shop']
+    const args = ['--root', shopDir]
     const exitCode = await runCmd(['claims', ...args], workspace)
     const verbResult = await claimsVerb.run(args, workspace)
     expect(exitCode).toBe(verbResult.exit)
   })
 
   it('on the fixture with the broken file, exit is 1 and stderr names that file', async () => {
-    const args = ['--root', join(import.meta.dirname, 'fixtures/workspace'), 'shop']
+    const args = ['--root', shopDir]
     await runCmd(['claims', ...args], workspace)
-    expect(stderr).toContain('packages/shop/features/broken.feature.ts')
+    expect(stderr).toContain('could not load features/broken.feature.ts')
   })
 
   it('stdout holds no diagnostic', async () => {
-    const args = ['--root', join(import.meta.dirname, 'fixtures/workspace'), 'shop']
+    const args = ['--root', shopDir]
     await runCmd(['claims', ...args], workspace)
     expect(stdout).not.toContain('could not load')
   })

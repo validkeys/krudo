@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -220,22 +220,35 @@ it('with no model set and no replay, exit is 1 and the result names krudo config
   }
 })
 
-it('an error is printed once, on stderr, and nothing goes to stdout in text mode', async () => {
+/**
+ * A repository with a workspace file and two packages. With `withKrudo`, each
+ * package has a krudo folder that uses krudo; without it, nothing in it does.
+ */
+const makeRepository = (withKrudo: boolean): { root: string; a: string; b: string } => {
   const root = scratch()
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root', type: 'module' }))
   writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
-  const pkg1 = join(root, 'packages', 'a')
-  const pkg2 = join(root, 'packages', 'b')
-  mkdirSync(pkg1, { recursive: true })
-  mkdirSync(pkg2, { recursive: true })
-  writeFileSync(join(pkg1, 'package.json'), JSON.stringify({ name: '@test/a' }))
-  writeFileSync(join(pkg2, 'package.json'), JSON.stringify({ name: '@test/b' }))
+  const packages = ['a', 'b'].map((name) => {
+    const pkg = join(root, 'packages', name)
+    mkdirSync(pkg, { recursive: true })
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: `@test/${name}`, type: 'module' }))
+    if (withKrudo) {
+      mkdirSync(join(pkg, 'krudo'), { recursive: true })
+      writeFileSync(join(pkg, 'krudo', 'index.ts'), 'export {}\n')
+    }
+    return pkg
+  })
+  return { root, a: packages[0]!, b: packages[1]! }
+}
+
+it('an error is printed once, on stderr, and nothing goes to stdout in text mode', async () => {
+  const { root } = makeRepository(true)
 
   const exit = await run(['A brief text'], root)
-  expect(exit).toBe(2)
+  expect(exit).toBe(1)
   expect(stdout).toBe('')
   expect(stderr.trim().split('\n')).toHaveLength(1)
-  expect(stderr).toContain('a brief needs one package')
+  expect(stderr).toContain('several packages use krudo: packages/a, packages/b')
 })
 
 it('an Analyst answer that places a requirement in a feature the product already has is accepted', async () => {
@@ -243,8 +256,8 @@ it('an Analyst answer that places a requirement in a feature the product already
   const replay = scratch()
   writeReplay(replay, [placedInExistingCart])
 
-  // --root names the package itself: without it krudo walks up to this
-  // repository and takes packages/cli, the package the test folder sits in.
+  // --root names the package itself: without it krudo would look upward from
+  // the test folder, into this repository.
   const exit = await run(['A brief', '--root', pkg, '--json'], pkg)
   // The gate reads the dictionary the prompt was rendered from, so a real
   // feature and a real claim id pass it.
@@ -285,39 +298,35 @@ it('--file=<path> gives the same result as the positional', async () => {
   expect(result1.requirements.length).toBe(result2.requirements.length)
 })
 
-it('from the root of a workspace of two packages, exit is 2 and the message says to name a package', async () => {
-  const root = scratch()
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root', type: 'module' }))
-  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
-  const pkg1 = join(root, 'packages', 'a')
-  const pkg2 = join(root, 'packages', 'b')
-  mkdirSync(pkg1, { recursive: true })
-  mkdirSync(pkg2, { recursive: true })
-  writeFileSync(join(pkg1, 'package.json'), JSON.stringify({ name: '@test/a' }))
-  writeFileSync(join(pkg2, 'package.json'), JSON.stringify({ name: '@test/b' }))
-
-  const exit = await run(['A brief text', '--json'], root)
-  expect(exit).toBe(2)
-  expect(stdout + stderr).toContain('package')
-})
-
-it('from the root of a workspace of two packages, naming a package opens the brief there', async () => {
-  const root = scratch()
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root', type: 'module' }))
-  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
-  const pkg1 = join(root, 'packages', 'a')
-  const pkg2 = join(root, 'packages', 'b')
-  mkdirSync(join(pkg1, 'krudo'), { recursive: true })
-  mkdirSync(join(pkg2, 'krudo'), { recursive: true })
-  writeFileSync(join(pkg1, 'package.json'), JSON.stringify({ name: '@test/a', type: 'module' }))
-  writeFileSync(join(pkg2, 'package.json'), JSON.stringify({ name: '@test/b', type: 'module' }))
+it('from the root of a repository where nothing uses krudo, the brief is opened at the root', async () => {
+  const { root, a } = makeRepository(false)
   const replay = scratch()
   writeReplay(replay, [goodAnalystOutput])
 
-  const exit = await run(['Let a shopper remove an item', 'packages/a', '--json'], root)
-  expect(exit).toBe(0)
+  const exit = await run(['Let a shopper remove an item', '--json'], root)
+  expect(exit, stderr + stdout).toBe(0)
   const result = JSON.parse(stdout) as BriefResult
-  expect(result.brief).toMatch(/^b_[0-9a-f]{12}$/)
-  expect(result.report).toContain('packages/a/krudo/briefs/')
-  expect(readBrief(pkg1, result.brief)).toBeDefined()
+  expect(result.report).toBe(`krudo/briefs/${result.brief}.json`)
+  expect(readBrief(root, result.brief)).toBeDefined()
+  expect(existsSync(join(a, 'krudo', 'briefs'))).toBe(false)
+})
+
+it('from the root of a repository where two packages use krudo, the brief is refused until one is named', async () => {
+  const { root, a } = makeRepository(true)
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput])
+
+  const refused = await run(['Let a shopper remove an item', '--json'], root)
+  expect(refused, stderr + stdout).toBe(1)
+  expect(stderr).toContain(
+    'several packages use krudo: packages/a, packages/b. krudo keeps one folder, krudo/, at the root of the repository; run from inside one of them to work there'
+  )
+  expect(existsSync(join(root, 'krudo'))).toBe(false)
+
+  const exit = await run(['Let a shopper remove an item', 'packages/a', '--json'], root)
+  expect(exit, stderr + stdout).toBe(0)
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.report).toBe(`krudo/briefs/${result.brief}.json`)
+  expect(readBrief(a, result.brief)).toBeDefined()
+  expect(existsSync(join(root, 'krudo'))).toBe(false)
 })

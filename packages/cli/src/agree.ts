@@ -104,7 +104,7 @@ export interface BriefRequirementsAgreeResult {
   readonly requirements: Brief['requirements']
   /** The rule overrides from krudo.config.ts (shown in every report). */
   readonly ruleOverrides: ReadonlyArray<{ rule: string; reason: string }>
-  /** The path of the brief file, relative to the workspace root. */
+  /** The path of the brief file, relative to the krudo root. */
   readonly report: string
   /** The command to run next: krudo generate <brief>. */
   readonly next: string
@@ -1094,7 +1094,9 @@ export const agree: Command = {
 The root form freezes every claim in scope. Only the user runs it.
 The brief forms record the user's agreement for one brief's requirements or rules.
 
-A package path is relative to the current directory.
+Scope is the krudo root: the repository is one unit, and krudo keeps one
+folder, krudo/, at its root. A krudo folder kept deeper down is found from
+inside it.
 
 Usage:
   krudo agree [--root <dir>] [package]
@@ -1106,8 +1108,9 @@ Usage:
   krudo agree --not-proven <claim> <boundary> --reason <text> --owner <name>
 
 Options:
-  --root <dir>                        The workspace root. Default: found upward from the current directory
-  package                             A package name, or a path relative to the current directory
+  --root <dir>                        The krudo root. Default: found upward from the current directory
+  package                             The krudo root: a package name, or a path relative to the current directory.
+                                      It must use krudo, or be the repository root
   <brief>                             A brief id (e.g. b_a1b2c3d4e5f6)
   --not-proven <claim> <boundary>     Record that a boundary is knowingly unproven
     --reason <text>                     Why it is not proven (required)
@@ -1136,8 +1139,8 @@ Exit codes: 0 on success, 1 when something could not be read or found, 2 for a u
 
 Example:
   $ krudo agree
-  agreed   shop.r  (examples/shop/krudo/SHOP-R.r.ts)
-  wrote    examples/shop/krudo/lock.json
+  agreed   shop.r  (krudo/SHOP-R.r.ts)
+  wrote    krudo/lock.json
 
   $ krudo agree b_a1b2c3d4e5f6 requirements
   Brief b_a1b2c3d4e5f6 requirements agreed.

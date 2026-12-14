@@ -314,7 +314,7 @@ describe('the rules', () => {
 
   it.effect('the shop fixture is warned about every rule it breaks, none of which is an error', () =>
     Effect.gen(function* () {
-      const w = yield* resolveWorkspace({ start: workspace, target: 'shop' })
+      const w = yield* resolveWorkspace({ start: workspace, root: join(workspace, 'packages/shop') })
       const report = assess(yield* index(w))
       expect(rules(report)).toEqual([
         'missing-outcome',
@@ -441,10 +441,10 @@ describe('the command', () => {
   })
 
   it('exits 1 when a feature file could not be loaded, and says so on stderr', async () => {
-    expect(await run(['lint', 'shop'], workspace)).toBe(1)
+    expect(await run(['lint', '--root', join(workspace, 'packages/shop')], workspace)).toBe(1)
     expect(stdout).toContain('10 warnings, 0 errors')
     expect(stdout).not.toContain('could not load')
-    expect(stderr).toContain('could not load packages/shop/features/broken.feature.ts')
+    expect(stderr).toContain('could not load features/broken.feature.ts')
   })
 
   it('prints the report as JSON with --json', async () => {

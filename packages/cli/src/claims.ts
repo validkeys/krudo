@@ -50,11 +50,11 @@ export interface Claim {
   readonly system: string | undefined
   /** The name the requirement is exported under. */
   readonly export: string
-  /** The feature file, relative to the workspace root. */
+  /** The feature file, relative to the krudo root. */
   readonly file: string
   /** The package's name. */
   readonly package: string
-  /** The package's directory, relative to the workspace root. */
+  /** The package's directory, relative to the krudo root. Empty: the krudo root is the one unit. */
   readonly dir: string
   /** The givens by the names they are exported under; null for one exported from nowhere. */
   readonly givens: ReadonlyArray<string | null>
@@ -115,11 +115,11 @@ export interface FeatureExport {
   readonly system: string | undefined
   /** The name the feature is exported under. */
   readonly export: string
-  /** The feature file, relative to the workspace root. */
+  /** The feature file, relative to the krudo root. */
   readonly file: string
   /** The package's name. */
   readonly package: string
-  /** The package's directory, relative to the workspace root. */
+  /** The package's directory, relative to the krudo root. Empty: the krudo root is the one unit. */
   readonly dir: string
   /** The business context attached to the feature, if any. */
   readonly context: string | undefined
@@ -139,11 +139,11 @@ export interface SystemExport {
   readonly name: string
   /** The name the system is exported under. */
   readonly export: string
-  /** The feature file, relative to the workspace root. */
+  /** The feature file, relative to the krudo root. */
   readonly file: string
   /** The package's name. */
   readonly package: string
-  /** The package's directory, relative to the workspace root. */
+  /** The package's directory, relative to the krudo root. Empty: the krudo root is the one unit. */
   readonly dir: string
   /** The business context attached to the system, if any. */
   readonly context: string | undefined
@@ -159,11 +159,11 @@ export interface DomainExport {
   readonly system: string | undefined
   /** The name the domain is exported under. */
   readonly export: string
-  /** The feature file, relative to the workspace root. */
+  /** The feature file, relative to the krudo root. */
   readonly file: string
   /** The package's name. */
   readonly package: string
-  /** The package's directory, relative to the workspace root. */
+  /** The package's directory, relative to the krudo root. Empty: the krudo root is the one unit. */
   readonly dir: string
   /** The business context attached to the domain, if any. */
   readonly context: string | undefined
@@ -171,7 +171,7 @@ export interface DomainExport {
 
 /** A feature file that could not be loaded. */
 export interface LoadError {
-  /** The file, relative to the workspace root. */
+  /** The file, relative to the krudo root. */
   readonly file: string
   readonly message: string
 }
@@ -457,7 +457,8 @@ export const format = (indexed: Index): string => {
   }
 
   for (const [dir, claims] of byDir) {
-    lines.push('', `${dir === '' ? '.' : dir}  ${claims[0]?.package ?? ''}`)
+    // The krudo root is the one unit, so its header is its package name alone.
+    lines.push('', dir === '' ? (claims[0]?.package ?? '') : `${dir}  ${claims[0]?.package ?? ''}`)
 
     // Build a tree: system → domain → feature → requirements
     type Tree = Map<string | undefined, Map<string | undefined, Map<string, Array<Claim>>>>
@@ -537,11 +538,11 @@ export const claimsVerb: Verb<JudgedIndex> = {
   }
 }
 
-/** `krudo claims`: what the workspace says its software does. */
+/** `krudo claims`: what the repository says its software does. */
 export const claims: Command = {
   name: 'claims',
   summary: 'List the claims: each requirement, its feature hierarchy and its givens',
-  help: `krudo claims: list the claims a workspace makes
+  help: `krudo claims: list the claims a repository makes
 
 A claim is a requirement. Its name is a sentence a business person would say,
 grouped under a feature, optionally under a domain and system. krudo reads
@@ -557,11 +558,13 @@ Usage:
   krudo claims [--root <dir>] [--json] [package]
 
 Options:
-  --root <dir>   The workspace root. Default: found upward from the current directory
+  --root <dir>   The krudo root. Default: found upward from the current directory
   --json         Print JSON instead of text
-  package        A package name, or a path relative to the current directory
+  package        The krudo root: a package name, or a path relative to the current directory.
+                It must use krudo, or be the repository root
 
-Scope: from inside a package, that package; anywhere else, every package.
+Scope: the repository is one unit. krudo keeps one folder, krudo/, at its root;
+a krudo folder kept deeper down is found from inside it.
 Exit codes: 0, or 1 when a claim file could not be loaded.
 
 Example:
@@ -576,9 +579,9 @@ Example:
         "domain": null,
         "system": null,
         "export": "addToCart",
-        "file": "examples/cart/krudo/CART-R.add-to-cart.ts",
+        "file": "krudo/CART-R.add-to-cart.ts",
         "package": "@krudo/example-cart",
-        "dir": "examples/cart",
+        "dir": "",
         "givens": ["shopper", "cart"],
         "meta": {},
         "context": "A signed-in shopper adds a product to their cart.",

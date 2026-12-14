@@ -116,11 +116,16 @@ Commands:
 ${commands.map((command) => `  ${command.name.padEnd(9)}${command.summary}`).join('\n')}
 
 Options, for every command:
-  --root <dir>   The workspace root. Default: found upward from the current directory
+  --root <dir>   The krudo root: the one directory a command works on.
+                 Default: found upward from the current directory (see Scope)
   --json         Print JSON instead of text
   -h, --help     Show what a command does
 
-Scope: from inside a package, that package; anywhere else, every package.
+Scope: the repository is one unit. krudo keeps one folder, krudo/, at its root,
+and every command works there. The root is the nearest directory upward that
+uses krudo (a krudo.config.ts, or a krudo/ with an AGENTS.md or a .ts file),
+else the one package that uses krudo, else the repository root. So a krudo
+folder kept deeper down still works: run the command from inside it.
 Exit codes: 0 when all is well, 1 when something needs attention, 2 for a usage error.`
 
 // ---------------------------------------------------------------------------

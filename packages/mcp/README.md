@@ -98,4 +98,4 @@ The same server goes into `opencode.json` for opencode, `.pi/mcp.json` for Pi,
 `.cursor/mcp.json` for Cursor and `.gemini/settings.json` for Gemini CLI. Codex
 keeps its servers in TOML, so `krudo init` prints the entry for it instead.
 
-Run `krudo init` from the workspace root to write or update these entries.
+Run `krudo init` at the krudo root (the root of the repository) to write or update these entries.

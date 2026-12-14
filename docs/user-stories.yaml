@@ -88,12 +88,13 @@ groups:
       - id: QA-2.1
         title: krudo init creates all four skills and project rules
         description: >
-          Running `krudo init` in a repo where at least one package has a `krudo.config.ts`
-          or a `krudo/` folder creates four skill files, writes `krudo/AGENTS.md` with the
-          six required headings, and upserts a pointer block in the root `AGENTS.md`.
+          Running `krudo init` at the krudo root (the root of the repository, or the nearest
+          directory upward that has a `krudo.config.ts` or a `krudo/` folder) creates four
+          skill files, writes `krudo/AGENTS.md` with the six required headings, and upserts
+          a pointer block in `AGENTS.md` there.
           Running it a second time changes nothing.
-          When NO package qualifies (no `krudo.config.ts` and no `krudo/` folder anywhere),
-          no project-rules file is written and no error is raised.
+          When nothing uses krudo yet, the krudo root is the root of the repository:
+          the project-rules file is written there and no error is raised.
         assertions:
           - .agents/skills/krudo-done/SKILL.md created
           - .agents/skills/krudo-brief/SKILL.md created
@@ -102,7 +103,7 @@ groups:
           - 'krudo/AGENTS.md exists with headings in order: Boundaries, Real and stubbed, Driving the app, Environment, House rules, Approval'
           - Root AGENTS.md contains pointer block bounded by krudo:pointer:begin / end markers
           - Second run is idempotent (no file changes, exit 0)
-          - 'Bare repo with no qualifying package: no project-rules file written, no error'
+          - 'Bare repo where nothing uses krudo: krudo/AGENTS.md written at the repository root, no error'
 
       - id: QA-2.2
         title: krudo init --hooks writes correct Claude Code hook configuration
@@ -161,7 +162,7 @@ groups:
         assertions:
           - Content before the pointer block is unchanged
           - Content after the pointer block is unchanged
-          - Pointer block content is updated to include new packages
+          - Pointer block content is updated (it names the `krudo/AGENTS.md` at the krudo root)
 
       - id: QA-2.7
         title: krudo init writes the MCP entry for each agent host the project already uses
@@ -197,8 +198,8 @@ groups:
         title: The krudo note in AGENTS.md, and in CLAUDE.md when the project has one
         description: >
           The managed block in the root `AGENTS.md` says what krudo is and that every
-          piece of work starts with `krudo brief` before any code, then lists every
-          `krudo/AGENTS.md`. It names no MCP tool and does not copy the builder rules.
+          piece of work starts with `krudo brief` before any code, then names the
+          `krudo/AGENTS.md` at the krudo root. It names no MCP tool and does not copy the builder rules.
           When the project has a `CLAUDE.md` that is a different file, the same block is
           upserted there, because Claude Code reads `AGENTS.md` only when there is no
           `CLAUDE.md`. A `CLAUDE.md` that links to `AGENTS.md` is left alone.
@@ -230,16 +231,17 @@ groups:
       - id: QA-3.1
         title: krudo agree writes lock.json with claim fingerprints
         description: >
-          `krudo agree <package>` writes `krudo/lock.json` containing a fingerprint for every
+          `krudo agree <package>` writes `krudo/lock.json` at the krudo root, containing a fingerprint for every
           claim: name, givens, observe text, observe hash, and registrations. It records who
           agreed and when. Running it again with no claim changes produces a byte-identical
-          `lock.json`. When no package is found, it exits 2 with a usage error.
+          `lock.json`. When the named directory does not use krudo and is not the repository
+          root, it fails and names it and the rule.
         assertions:
           - lock.json written with entries for every claim
           - Each entry contains name, givens, observe text, observe hash, registrations
           - Agreement records who agreed and when
           - Re-run with unchanged claims is idempotent (byte-identical lock.json)
-          - 'No qualifying package found: exit 2, usage error naming the package'
+          - 'Named directory that does not use krudo and is not the repository root: refused, message names it and the rule'
 
       - id: QA-3.2
         title: krudo guard detects observe-changed foul with diff
@@ -780,15 +782,13 @@ groups:
       - id: QA-9.6
         title: Passing krudo done closes the brief and files the report card
         description: >
-          When `krudo done` exits 0 and there is exactly one open brief in `frozen` state for
-          a package, the brief is closed and a report card is written to
-          `krudo/briefs/<id>.card.json`. In a monorepo where two packages each have exactly
-          one frozen brief, both briefs are closed and both cards written. If a package has
-          more than one frozen brief, neither brief in that package is closed.
+          When `krudo done` exits 0 and there is exactly one open brief in `frozen` state at
+          the krudo root, the brief is closed and a report card is written to
+          `krudo/briefs/<id>.card.json`. If the krudo root has
+          more than one frozen brief, none of them is closed.
         assertions:
-          - 'Single-package, one frozen brief: brief closed, card written on done exit 0'
-          - 'Multi-package monorepo, one frozen each: both briefs closed, both cards written'
-          - 'Single-package, two frozen briefs: neither brief closed'
+          - 'One frozen brief: brief closed, card written on done exit 0'
+          - 'Two frozen briefs: neither brief closed'
 
       - id: QA-9.7
         title: agents config controls paid agent invocation (I3)

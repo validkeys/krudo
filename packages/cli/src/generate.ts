@@ -76,7 +76,7 @@ export interface GenerateResult {
   readonly notes: ReadonlyArray<string>
   /** Rule overrides in effect. */
   readonly ruleOverrides: ReadonlyArray<{ rule: string; reason: string }>
-  /** The path of the brief file, relative to the workspace root. */
+  /** The path of the brief file, relative to the krudo root. */
   readonly report: string
   /** What to do next. */
   readonly next: string
@@ -844,7 +844,9 @@ No test is shown to you until the gate says it is ready.
 Freeze the tests with \`krudo agree <brief> tests\`. To start over, answer
 \`krudo answer <brief> "<what is wrong>"\`.
 
-A package path is relative to the current directory.
+The brief is read at the krudo root: the repository is one unit, and krudo
+keeps one folder, krudo/, at its root. --root names it, as a path
+relative to the current directory.
 
 Usage:
   krudo generate <brief> [--wait]
@@ -852,7 +854,7 @@ Usage:
 Options:
   <brief>       A brief id (e.g. b_a1b2c3d4e5f6)
   --wait        Run synchronously (default outside a session)
-  --root <dir>  The workspace root. Default: found upward from the current directory
+  --root <dir>  The krudo root. Default: found upward from the current directory
   --json        Print JSON instead of text
   -h, --help    Show what this command does
 

@@ -49,7 +49,7 @@ export default defineConfig({
 })
 `
 
-/** Returns the four scaffold entries in creation order for the given package path. */
+/** Returns the four scaffold entries in creation order for the krudo root. */
 const scaffoldEntries = (pkgPath: string): ReadonlyArray<ScaffoldEntry> => [
   { abs: join(pkgPath, 'krudo', 'executors', '.gitkeep'), content: GITKEEP },
   { abs: join(pkgPath, 'krudo', 'env.ts'), content: ENV_STUB },
@@ -68,13 +68,13 @@ const writeEntry = (entry: ScaffoldEntry): 'created' | 'skipped' => {
   return 'created'
 }
 
-/** The `krudo scaffold` command — generates the krudo folder structure for a package. */
+/** The `krudo scaffold` command — generates the krudo folder structure at the krudo root. */
 export const scaffold: Command = {
   name: 'scaffold',
-  summary: 'Generate the krudo folder structure for a package',
-  help: `krudo scaffold: generate the krudo folder structure for a package
+  summary: 'Generate the krudo folder structure at the root of the repository',
+  help: `krudo scaffold: generate the krudo folder structure at the krudo root
 
-Creates four files that give a fresh package everything it needs to start
+Creates four files that give a fresh repository everything it needs to start
 writing claims. Run once; re-running is safe — existing files are skipped.
 
 Generated files:
@@ -83,17 +83,21 @@ Generated files:
   krudo/index.ts             barrel — re-export features and requirements here
   krudo.config.ts            bind runners and executors for the krudo commands
 
+Scope: the repository is one unit, so the files go at its root, or at the
+nearest directory upward that already uses krudo. A directory that uses krudo
+can be named: it then is the krudo root.
+
 Usage:
   krudo scaffold [--root <dir>] [--json] [package]
 
 Options:
-  --root <dir>   The workspace root. Default: found upward from the current directory
+  --root <dir>   The krudo root. Default: found upward from the current directory
   --json         Print JSON instead of text
-  package        A package name, or a path relative to the current directory.
-                 Omit to scaffold the package at or above the current directory
+  package        The krudo root: a package name, or a path relative to the current directory.
+                It must use krudo, or be the repository root. Omit for the root of
+                the repository, or the nearest directory that uses krudo
 
-Scope: runs in a single package only; exits 2 when the target resolves to multiple packages.
-Exit codes: 0 on success (creates or skips), 2 for a usage error.
+Exit codes: 0 on success (creates or skips), 1 or 2 when the krudo root cannot be found or named.
 
 Example:
   $ krudo scaffold
@@ -115,12 +119,6 @@ Example:
     const workspace = await runEffect(
       resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
     )
-
-    if (workspace.packages.length > 1) {
-      throw new UsageError({
-        message: 'scaffold requires a single package — run from inside a package or pass a package name'
-      })
-    }
 
     const pkg = workspace.packages[0]
     if (pkg === undefined) {

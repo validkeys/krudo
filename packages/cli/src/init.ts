@@ -44,20 +44,19 @@ export const init: Command = {
   summary: 'Install the skills and scaffold project rules for each agent host',
   help: `krudo init: install the skills, scaffold project rules, and configure agent hooks
 
-Writes five kinds of file, each path relative to the workspace root:
+Writes five kinds of file, each path relative to the krudo root:
 
   Skills          .agents/skills/<name>/SKILL.md
                   Four skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build.
                   Every agent host that looks in .agents/skills reads them.
                   Owned by krudo — updated when the text changes.
 
-  Project rules   krudo/AGENTS.md in each package in scope that has a krudo
-                  folder or a krudo.config.ts. Written once and never touched
-                  again, so the project can fill in its own content.
+  Project rules   krudo/AGENTS.md at the krudo root. Written once and never
+                  touched again, so the project can fill in its own content.
 
-  krudo note      AGENTS.md at the root, with a managed block that says what
-                  krudo is and where to start, then lists every
-                  krudo/AGENTS.md and says to read it before writing tests.
+  krudo note      AGENTS.md at the krudo root, with a managed block that says
+                  what krudo is and where to start, then names krudo/AGENTS.md
+                  and says to read it before writing tests.
                   CLAUDE.md gets the same block when the project has one,
                   because Claude Code reads AGENTS.md only when there is none.
                   Created when absent; the block is kept up to date on each run.
@@ -78,6 +77,10 @@ Writes five kinds of file, each path relative to the workspace root:
   Hooks           .claude/settings.json (with --hooks). The Claude Code stop
                   hook runs krudo done and blocks Claude when it is not done.
 
+Scope: the repository is one unit, and the krudo root is its root, or the
+nearest directory upward that uses krudo. --root names the krudo root, as a
+path relative to the current directory.
+
 Running again is safe. Skills are updated only when the text changes. Project
 rules are never overwritten. The krudo note is replaced in place. Each MCP
 entry is added or updated, other servers kept.
@@ -86,7 +89,7 @@ Usage:
   krudo init [--root <dir>] [--agent <host>[,<host>...]] [--hooks] [--dry-run] [--json]
 
 Options:
-  --root <dir>    The workspace root. Default: found upward from the current directory
+  --root <dir>    The krudo root. Default: found upward from the current directory
   --agent <host>  Write the MCP entry for these hosts and no others:
                   ${hostNames()}
                   Repeat the flag or separate names with commas.
@@ -104,7 +107,7 @@ Example:
   created  .agents/skills/krudo-brief/SKILL.md
   created  .agents/skills/krudo-goalposts/SKILL.md
   created  .agents/skills/krudo-build/SKILL.md
-  created  packages/cart/krudo/AGENTS.md
+  created  krudo/AGENTS.md
   created  AGENTS.md
   created  .mcp.json
 
@@ -113,12 +116,10 @@ Example:
   skipped  .agents/skills/krudo-brief/SKILL.md
   skipped  .agents/skills/krudo-goalposts/SKILL.md
   skipped  .agents/skills/krudo-build/SKILL.md
-  skipped  packages/cart/krudo/AGENTS.md
+  skipped  krudo/AGENTS.md
   skipped  AGENTS.md
   skipped  .mcp.json
-  created  .claude/settings.json
-
-Each package path is relative to the current directory.`,
+  created  .claude/settings.json`,
 
   main: async (args, cwd) => {
     // Parse the flags init adds on top of the shared set.
@@ -174,27 +175,25 @@ Each package path is relative to the current directory.`,
     }
 
     // --- Project rules ---
-    // A package qualifies when it has a krudo/ folder or a krudo.config.ts.
-    const qualifiedPackages = workspace.packages.filter(
-      (pkg) => existsSync(join(pkg.path, 'krudo')) || existsSync(join(pkg.path, 'krudo.config.ts'))
-    )
-    const projectRulesEntries: InitEntry[] = []
-    const projectRulesPaths: string[] = []
-    for (const pkg of qualifiedPackages) {
-      const abs = join(pkg.path, 'krudo', 'AGENTS.md')
-      const rel = relativeTo(root, abs)
-      projectRulesPaths.push(rel)
-      if (dryRun) {
-        projectRulesEntries.push({ path: rel, action: existsSync(abs) ? 'skipped' : 'created' })
-      } else {
-        projectRulesEntries.push({ path: rel, action: writeOnce(abs, projectRulesTemplate(pkg.name)) })
+    // One file, at the krudo root: the repository is one unit. Written once,
+    // so the project fills in its own content and a later run never touches it.
+    const rulesAbs = join(root, 'krudo', 'AGENTS.md')
+    const rulesRel = relativeTo(root, rulesAbs)
+    let projectRulesEntry: InitEntry
+    if (dryRun) {
+      projectRulesEntry = { path: rulesRel, action: existsSync(rulesAbs) ? 'skipped' : 'created' }
+    } else {
+      projectRulesEntry = {
+        path: rulesRel,
+        action: writeOnce(rulesAbs, projectRulesTemplate(workspace.packages[0]!.name))
       }
     }
+    const projectRulesEntries: InitEntry[] = [projectRulesEntry]
 
     // --- Pointer ---
     const pointerAbs = join(root, 'AGENTS.md')
     const pointerRel = relativeTo(root, pointerAbs)
-    const block = pointerBlock(projectRulesPaths)
+    const block = pointerBlock([rulesRel])
     let pointerEntry: InitEntry
     if (dryRun) {
       pointerEntry = { path: pointerRel, action: existsSync(pointerAbs) ? 'updated' : 'created' }

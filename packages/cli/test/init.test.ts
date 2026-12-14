@@ -41,7 +41,7 @@ const scratch = (): string => {
   return dir
 }
 
-/** Build a minimal two-package workspace. Returns root path. Package 'a' has a krudo folder. */
+/** Build a minimal two-package workspace. Returns root path. Nothing in it uses krudo yet. */
 const makeWorkspace = (): string => {
   const root = scratch()
   writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
@@ -50,9 +50,15 @@ const makeWorkspace = (): string => {
     mkdirSync(join(root, 'packages', name), { recursive: true })
     writeFileSync(join(root, 'packages', name, 'package.json'), JSON.stringify({ name: `@ws/${name}` }) + '\n')
   }
-  // Package 'a' has a krudo folder, so it qualifies for a project rules file
-  mkdirSync(join(root, 'packages', 'a', 'krudo'), { recursive: true })
   return root
+}
+
+/** Gives a package of the workspace a krudo folder with a file in it, so it uses krudo. */
+const useKrudo = (root: string, name: string): string => {
+  const pkg = join(root, 'packages', name)
+  mkdirSync(join(pkg, 'krudo'), { recursive: true })
+  writeFileSync(join(pkg, 'krudo', 'index.ts'), 'export {}\n')
+  return pkg
 }
 
 /** The variables that tell init which agent host it runs inside. */
@@ -80,22 +86,46 @@ const run = async (args: ReadonlyArray<string>, cwd: string, env: Record<string,
 }
 
 describe('krudo init (first run)', () => {
-  it('creates the skill folder with SKILL.md, krudo/AGENTS.md in qualifying package, and root AGENTS.md with pointer', async () => {
+  it('creates the skills and krudo/AGENTS.md at the krudo root, and AGENTS.md there with the pointer', async () => {
     const root = makeWorkspace()
     const exit = await run(['--root', root], root)
     expect(exit).toBe(0)
     // The krudo-done skill is installed
     expect(existsSync(join(root, '.agents', 'skills', 'krudo-done', 'SKILL.md'))).toBe(true)
-    // krudo/AGENTS.md is created for package 'a' (has krudo folder)
-    expect(existsSync(join(root, 'packages', 'a', 'krudo', 'AGENTS.md'))).toBe(true)
-    // krudo/AGENTS.md is NOT created for package 'b' (no krudo folder)
+    // krudo/AGENTS.md is created once, at the krudo root, and in no package beside it
+    expect(existsSync(join(root, 'krudo', 'AGENTS.md'))).toBe(true)
+    expect(existsSync(join(root, 'packages', 'a', 'krudo', 'AGENTS.md'))).toBe(false)
     expect(existsSync(join(root, 'packages', 'b', 'krudo', 'AGENTS.md'))).toBe(false)
-    // Root AGENTS.md is created with the pointer block
+    // AGENTS.md at the krudo root is created with the pointer block
     expect(existsSync(join(root, 'AGENTS.md'))).toBe(true)
     const rootAgents = readFileSync(join(root, 'AGENTS.md'), 'utf8')
-    expect(rootAgents).toContain('krudo/AGENTS.md')
+    expect(rootAgents).toContain('Read `krudo/AGENTS.md` before writing or judging tests.')
     // The note says what krudo is and where to start
     expect(rootAgents).toContain('krudo brief')
+  })
+
+  it('a fresh repository gets everything at its root, whether init runs there or inside a package', async () => {
+    const root = makeWorkspace()
+    for (const from of [root, join(root, 'packages', 'b')]) {
+      expect(await run([], from)).toBe(0)
+      expect(existsSync(join(root, 'krudo', 'AGENTS.md'))).toBe(true)
+      expect(existsSync(join(root, 'AGENTS.md'))).toBe(true)
+      expect(existsSync(join(root, '.mcp.json'))).toBe(true)
+      expect(existsSync(join(root, 'packages', 'b', 'AGENTS.md'))).toBe(false)
+      expect(existsSync(join(root, 'packages', 'b', 'krudo'))).toBe(false)
+    }
+  })
+
+  it('the project rules are written once: an existing krudo/AGENTS.md is never overwritten', async () => {
+    const root = makeWorkspace()
+    const rules = join(root, 'krudo', 'AGENTS.md')
+    const customContent = '# My custom AGENTS\n\nProject-specific content here.\n'
+    mkdirSync(join(root, 'krudo'), { recursive: true })
+    writeFileSync(rules, customContent)
+    expect(await run(['--root', root], root)).toBe(0)
+    expect(readFileSync(rules, 'utf8')).toBe(customContent)
+    expect(stdout).toContain('skipped  krudo/AGENTS.md')
+    expect(stdout).not.toContain('created  krudo/AGENTS.md')
   })
 
   it('a project with no agent host gets the Claude Code entry', async () => {
@@ -157,22 +187,11 @@ describe('krudo init --json', () => {
     expect(result.agentHosts).toEqual([{ path: '.mcp.json', action: 'created' }])
     // The older key still names the Claude Code entry
     expect(result.mcp).toEqual({ path: '.mcp.json', action: 'created' })
+    // Exactly one project-rules file, at the krudo root
+    expect(result.projectRules).toEqual([{ path: 'krudo/AGENTS.md', action: 'created' }])
     // No --hooks flag, so hooks is not in the output (or is null/undefined)
     expect(result.hooks == null).toBe(true)
     expect(result.skills.every((s: { path: string }) => typeof s.path === 'string')).toBe(true)
-  })
-})
-
-describe('krudo init -- project rules not overwritten', () => {
-  it('leaves a krudo/AGENTS.md that has other text unchanged', async () => {
-    const root = makeWorkspace()
-    const customContent = '# My custom AGENTS\n\nProject-specific content here.\n'
-    writeFileSync(join(root, 'packages', 'a', 'krudo', 'AGENTS.md'), customContent)
-    await run(['--root', root], root)
-    const content = readFileSync(join(root, 'packages', 'a', 'krudo', 'AGENTS.md'), 'utf8')
-    expect(content).toBe(customContent)
-    // Output should say 'skipped'
-    expect(stdout).toContain('skipped')
   })
 })
 
@@ -207,16 +226,61 @@ describe('krudo init --hooks', () => {
   })
 })
 
-describe('krudo init -- scope', () => {
-  it('run from inside one package, only that package gets its krudo/AGENTS.md', async () => {
+describe('krudo init -- where the krudo root is', () => {
+  it('run inside a package that uses krudo, everything is written there and nothing at the top of the repository', async () => {
     const root = makeWorkspace()
-    // Add krudo folder to both packages so both would qualify
+    const a = useKrudo(root, 'a')
+    // An empty krudo folder does not make a package use krudo.
     mkdirSync(join(root, 'packages', 'b', 'krudo'), { recursive: true })
-    // Run from inside package 'a'
-    const exit = await run([], join(root, 'packages', 'a'))
-    expect(exit).toBe(0)
-    expect(existsSync(join(root, 'packages', 'a', 'krudo', 'AGENTS.md'))).toBe(true)
-    expect(existsSync(join(root, 'packages', 'b', 'krudo', 'AGENTS.md'))).toBe(false)
+    expect(await run([], a)).toBe(0)
+    for (const file of ['krudo/AGENTS.md', 'AGENTS.md', '.mcp.json', '.agents/skills/krudo-done/SKILL.md']) {
+      expect(existsSync(join(a, file)), file).toBe(true)
+    }
+    for (const file of [
+      'AGENTS.md',
+      'krudo',
+      '.mcp.json',
+      '.agents',
+      'packages/b/AGENTS.md',
+      'packages/b/krudo/AGENTS.md'
+    ]) {
+      expect(existsSync(join(root, file)), file).toBe(false)
+    }
+  })
+
+  it('run at the top of a repository where one package uses krudo, everything is written there and nothing at the top', async () => {
+    const root = makeWorkspace()
+    const a = useKrudo(root, 'a')
+    // Stale evidence at the top does not make the top use krudo.
+    mkdirSync(join(root, 'krudo', 'evidence'), { recursive: true })
+    writeFileSync(join(root, 'krudo', 'evidence', 'latest.json'), '{ "records": [] }\n')
+    expect(await run([], root)).toBe(0)
+    expect(existsSync(join(a, 'krudo', 'AGENTS.md'))).toBe(true)
+    expect(existsSync(join(a, 'AGENTS.md'))).toBe(true)
+    expect(existsSync(join(a, '.mcp.json'))).toBe(true)
+    expect(existsSync(join(root, 'AGENTS.md'))).toBe(false)
+    expect(existsSync(join(root, '.mcp.json'))).toBe(false)
+    expect(existsSync(join(root, '.agents'))).toBe(false)
+  })
+
+  it('run at the top of a repository where two packages use krudo, nothing is written and both are named', async () => {
+    const root = makeWorkspace()
+    useKrudo(root, 'a')
+    useKrudo(root, 'b')
+    // init.main is called directly here, so the dispatcher that prints the message is not in the way.
+    await expect(run([], root)).rejects.toThrow(
+      'several packages use krudo: packages/a, packages/b. krudo keeps one folder, krudo/, at the root of the repository; run from inside one of them to work there'
+    )
+    for (const file of [
+      'AGENTS.md',
+      'krudo',
+      '.mcp.json',
+      '.agents',
+      'packages/a/AGENTS.md',
+      'packages/a/krudo/AGENTS.md'
+    ]) {
+      expect(existsSync(join(root, file)), file).toBe(false)
+    }
   })
 })
 

@@ -26,7 +26,7 @@ It is a devDependency of the repo it serves, because it loads that repo's own fe
 
 3. Build until `krudo done` passes.
 
-`krudo scaffold` creates the folder structure for a fresh package:
+`krudo scaffold` creates the folder structure at the root of a fresh repository:
 
 ```sh
 pnpm krudo scaffold
@@ -52,7 +52,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `claims`   | Lists every claim: the feature, its givens and its file                                                                                  |
 | `codes`    | Assigns frozen codes to requirements and features that have none                                                                         |
-| `scaffold` | Generates the krudo folder structure for a fresh package                                                                                 |
+| `scaffold` | Generates the krudo folder structure at the repository root                                                                              |
 | `config`   | Manages krudo configuration and AI provider credentials (keychain + models)                                                              |
 | `lint`     | Checks the claims for completeness: outcomes, context, executors, duplicates                                                             |
 | `run`      | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                       |
@@ -91,21 +91,29 @@ done: every claim passes wherever it is registered, and none is vacuous
 
 ## Where it runs
 
-`krudo` starts from the current directory and walks up to the workspace root: a `pnpm-workspace.yaml`, or a `package.json` with `workspaces`. From inside a package it works on that package; anywhere else, on every package. `--root <dir>` names the root, and a package name or path narrows the scope: `krudo done examples/cart`.
+krudo treats the repository as one unit. It keeps one folder, `krudo/`, at the root of the repository, and every command works on that one directory: the krudo root. Briefs, the lock, the runner config, the evidence and the project rules all live there.
+
+The krudo root is found from the current directory:
+
+- The nearest directory upward that uses krudo: it has a `krudo.config.ts` (or `krudo.config.js`, or `dist/krudo.config.js`), or a `krudo/` folder with an `AGENTS.md` or a `.ts` file. A `krudo/` folder holding only evidence does not count. This is what keeps a krudo folder that already sits deeper down working: run the command from inside it.
+- Else the one package of the workspace that uses krudo, when there is exactly one. With several, the command fails, names them, and asks you to run from inside one.
+- Else the root of the repository: the nearest directory upward with a `pnpm-workspace.yaml`, or a `package.json` with `workspaces`, else the nearest package. In a repository where nothing uses krudo yet, `krudo init` and `krudo scaffold` create the folder there. That is the rule.
+
+`--root <dir>` names the krudo root, and nothing else is searched. A package name or path names it too, when that directory uses krudo or is the repository root: `krudo done examples/cart`.
 
 ## What a claim is
 
 A claim is a requirement. Its name is a sentence a business person would say, grouped under a feature,
 optionally under a domain and system, and its givens say the situation.
 
-krudo finds claim files by scanning the workspace: every `*.feature.ts` file and every other `.ts` file
+krudo finds claim files by scanning the krudo root: every `*.feature.ts` file and every other `.ts` file
 that imports a node constructor — `system`, `domain`, `feature`, or `requirement` — from `@krudo/core`.
 Listing claims imports those files. They are data until registered, so listing claims loads the executors
 those files import but runs nothing.
 
 ## krudo run
 
-`krudo run` requires a config in each package it runs. krudo looks for it in this order:
+`krudo run` requires a config at the krudo root. krudo looks for it in this order:
 `dist/krudo.config.js`, then `krudo.config.js`, then `krudo.config.ts`. The first found
 wins. The config maps executors to runners, and optionally declares services to start:
 
@@ -147,13 +155,13 @@ are reported by `krudo done` as never run. Run without a filter before asking `k
 A selection nothing can run (for example `--runner playwright` on a package with only a vitest binding)
 exits 2 and leaves the evidence alone.
 
-Runner shims are written to `.krudo/` inside the package directory and deleted after the run. An
-interrupted run (`Ctrl-C`) cleans them up too. A package runs one `krudo run` at a time: a second one
-exits with 1 and names the package. The lock is `.krudo/run.lock` in the package. When "another krudo
+Runner shims are written to `.krudo/` inside the krudo root and deleted after the run. An
+interrupted run (`Ctrl-C`) cleans them up too. A krudo root runs one `krudo run` at a time: a second one
+exits with 1 and names its package. The lock is `.krudo/run.lock` in the krudo root. When "another krudo
 run is active" appears and no `krudo run` is running, delete the lock file.
 
 Exit codes: 0 when the tests passed and evidence was recorded, 1 when a test failed, no evidence was
-recorded, or another `krudo run` is active in the package, 2 for a usage error or a selection nothing
+recorded, or another `krudo run` is active in the krudo root, 2 for a usage error or a selection nothing
 can run.
 
 ## What done means
@@ -162,7 +170,7 @@ A claim is done when it passes at every executor that ran it, and none of them i
 
 ## krudo init
 
-`krudo init` installs the skills and scaffolds the project rules, relative to the current directory. Run it once after `krudo scaffold`:
+`krudo init` installs the skills and scaffolds the project rules at the krudo root (see [Where it runs](#where-it-runs)). Run it once after `krudo scaffold`:
 
 ```sh
 pnpm krudo init
@@ -171,8 +179,8 @@ pnpm krudo init
 It writes four kinds of file:
 
 - **Skills** — `.agents/skills/<name>/SKILL.md`: one per skill krudo ships (today: `krudo-done`). Owned by krudo and updated when the text changes.
-- **Project rules** — `krudo/AGENTS.md` in each package that has a `krudo/` folder or a `krudo.config.ts`. Written once; the project fills in its own content. Never overwritten.
-- **Pointer** — Root `AGENTS.md`, with a managed block that lists every `krudo/AGENTS.md` and says to read it before writing tests.
+- **Project rules** — `krudo/AGENTS.md` at the krudo root, one file. Written once; the project fills in its own content. Never overwritten.
+- **Pointer** — `AGENTS.md` at the krudo root, with a managed block that names `krudo/AGENTS.md` and says to read it before writing tests.
 - **Hooks** (with `--hooks`) — `.claude/settings.json`: the Claude Code stop hook. It runs `krudo done` and blocks Claude from stopping when the work is not done.
 
 Running `krudo init` again is safe. Skills are updated only when their text changes. Project rules are never overwritten. The pointer block is replaced in place.
@@ -271,7 +279,7 @@ The session starts and stops the memory tool with the first role that uses it, i
 | Event       | Trigger            | Command                                                          |
 | ----------- | ------------------ | ---------------------------------------------------------------- |
 | Stop        | Claude stops       | `krudo done` — blocks if not done                                |
-| PostToolUse | Edit or Write tool | `krudo guard --hook save` — scans the saved claim file's package |
+| PostToolUse | Edit or Write tool | `krudo guard --hook save` — scans the krudo root that file is in |
 | PreToolUse  | Bash tool          | `krudo guard --hook commit` — only fires for `git commit`        |
 
 The save hook reads the saved file path from the JSON Claude Code sends on stdin; if it is not a claim file it exits 0 silently. The commit hook reads the command from stdin and runs only when it includes `git commit`. Both redirect stdout to stderr, so the host shows the report to the model.

@@ -16,7 +16,7 @@ export interface Command {
 
 /** The options every command shares, plus its positional arguments. */
 export interface ParsedArgs {
-  /** `--root`: the workspace root, when given. */
+  /** `--root`: the krudo root, when given. */
   readonly root: string | undefined
   /** `--json`: print JSON instead of text. */
   readonly json: boolean

@@ -485,7 +485,7 @@ export const codes: Command = {
   summary: 'Assign frozen claim codes to features and requirements that lack them',
   help: `krudo codes: assign frozen claim codes
 
-Scans the workspace for features and requirements without a 'code' in their
+Scans the krudo root for features and requirements without a 'code' in their
 meta. For each one, derives a code from the namespace and the node's current
 name slug, inserts it into a meta({ ... }) call in the source file, and
 writes the result back. The file is never renamed. Run prettier on the file
@@ -508,18 +508,19 @@ Usage:
   krudo codes [--root <dir>] [--json] [package]
 
 Options:
-  --root <dir>   The workspace root. Default: found upward from the current directory
+  --root <dir>   The krudo root. Default: found upward from the current directory
   --json         Print JSON instead of text
-  package        A package name, or a path relative to the current directory
+  package        The krudo root: a package name, or a path relative to the current directory.
+                It must use krudo, or be the repository root
 
+Scope: the repository is one unit. krudo keeps one folder, krudo/, at its root;
+a krudo folder kept deeper down is found from inside it.
 Exit codes: 0, or 1 when any codes could not be assigned.
 
 Example:
   $ krudo codes examples/cart
   assigned  CART-F.shopping-cart   (Shopping cart in krudo/cart.feature.ts)
-  assigned  CART-R.add-to-cart     (I can add a product in krudo/CART-R.add-to-cart.ts)
-
-Each package path is relative to the current directory.`,
+  assigned  CART-R.add-to-cart     (I can add a product in krudo/CART-R.add-to-cart.ts)`,
   main: async (args, cwd) => {
     const parsed = parse(args)
     if (parsed.positionals.length > 1) throw new UsageError({ message: 'codes takes at most one package' })

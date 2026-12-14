@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { Context, Effect, Exit, Layer, Scope } from 'effect'
 import type { RunnerBinding, ServiceBinding } from '@krudo/core'
 import { claimBelongsToPackage, relativeTo, type Workspace, type WorkspacePackage } from './workspace.js'
@@ -97,6 +97,17 @@ const spawnWithEvidence = (
 /** Returns true when the result signals no config file was found. */
 const isAbsent = (result: ConfigResult): result is { readonly absent: true } =>
   !('bindings' in result) && 'absent' in result
+
+/**
+ * The file a `--file` path names, as a path from the krudo root, which is how
+ * a claim names its file. The path is typed relative to the current directory.
+ * From above the krudo root, which may have been found deeper down, it is
+ * typed from there instead, and is kept as typed.
+ */
+const fileFromRoot = (typed: string, cwd: string, root: string): string => {
+  const fromCwd = relativeTo(root, resolve(cwd, typed))
+  return fromCwd === '' || fromCwd.startsWith('../') ? typed : fromCwd
+}
 
 /**
  * True when the lock file belongs to a live run other than this one.
@@ -395,12 +406,13 @@ export const orchestrate = async (options: OrchestrateOptions): Promise<Orchestr
 
   let filter: { code?: string; file?: string } | undefined
   if (fileFlag !== undefined) {
-    const matched = claimIndex.claims.some((c) => claimMatchesFilter(c, { file: fileFlag }, cwd))
+    const file = fileFromRoot(fileFlag, cwd, claimIndex.root)
+    const matched = claimIndex.claims.some((c) => claimMatchesFilter(c, { file }, claimIndex.root))
     if (!matched) {
       err(`krudo: no claim matches '${fileFlag}'`)
       return { exit: 2 }
     }
-    filter = { file: fileFlag }
+    filter = { file }
   } else if (codeFilter !== undefined) {
     const matched = claimIndex.claims.some((c) => claimMatchesFilter(c, { code: codeFilter }))
     if (!matched) {
@@ -411,7 +423,7 @@ export const orchestrate = async (options: OrchestrateOptions): Promise<Orchestr
   }
 
   const selectedClaims: ReadonlyArray<RunnableClaim> = filter
-    ? claimIndex.claims.filter((c) => claimMatchesFilter(c, filter, cwd))
+    ? claimIndex.claims.filter((c) => claimMatchesFilter(c, filter, claimIndex.root))
     : claimIndex.claims
 
   const claimHasConfig = (c: RunnableClaim): boolean => {

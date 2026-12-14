@@ -30,7 +30,7 @@ export interface LintResult {
   readonly severity: Severity
   /** The claim's dot-path id; for a feature, its dot-path; for a duplicate, the id they share. */
   readonly id: string
-  /** The file to fix, relative to the workspace root. */
+  /** The file to fix, relative to the krudo root. */
   readonly file: string
   /** What is wrong, in business terms. */
   readonly message: string
@@ -366,18 +366,20 @@ Usage:
   krudo lint [--root <dir>] [--json] [package]
 
 Options:
-  --root <dir>   The workspace root. Default: found upward from the current directory
+  --root <dir>   The krudo root. Default: found upward from the current directory
   --json         Print JSON instead of text: the results, then the counts
-  package        A package name, or a path relative to the current directory
+  package        The krudo root: a package name, or a path relative to the current directory.
+                It must use krudo, or be the repository root
 
-Scope: from inside a package, that package; anywhere else, every package.
+Scope: the repository is one unit. krudo keeps one folder, krudo/, at its root;
+a krudo folder kept deeper down is found from inside it.
 Exit codes: 0 when there is no error, whatever the warnings; 1 when there is
 one, or a claim file could not be loaded; 2 for a usage error.
 
 Example:
   $ krudo lint
     WARN  shopping-cart.i-can-add-a-product-to-my-shopping-cart
-          examples/cart/krudo/CART-R.add-to-cart.ts
+          krudo/CART-R.add-to-cart.ts
           outcome not set — is this fulfilled or constrained?
 
   1 warning, 0 errors`,

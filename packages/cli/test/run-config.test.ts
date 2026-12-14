@@ -174,7 +174,7 @@ describe('krudo run and krudo codes through the real binary', () => {
   )
 
   runnerIt(
-    'M1: --file runs in the package that owns the file, not in the first package of the workspace',
+    'M1: --file runs at the krudo root found from inside the package that owns the file, not at the top of the repository',
     () => {
       const w = workspaceAt(scratch())
       for (const name of ['a', 'b']) mkdirSync(join(w, 'packages', name))
@@ -183,8 +183,30 @@ describe('krudo run and krudo codes through the real binary', () => {
       const owner = join(w, 'packages', order[1]!)
       write(join(decoy, 'package.json'), '{ "name": "decoy", "type": "module" }\n')
       pkg(owner, { config: true })
-      const result = krudo(['run', '--root', w, '--file', join('packages', order[1]!, 'krudo', CLAIMS)], w)
-      expect(passed(w), shown(result)).toEqual(SEARCH)
+      const result = krudo(['run', '--file', `krudo/${CLAIMS}`], owner)
+      expect(result.status, shown(result)).toBe(0)
+      expect(passed(owner), shown(result)).toEqual(SEARCH)
+      // Nothing is written at the top of the repository, or in the package beside it.
+      expect(existsSync(join(w, 'krudo')), shown(result)).toBe(false)
+      expect(existsSync(join(decoy, 'krudo')), shown(result)).toBe(false)
+    },
+    LONG
+  )
+
+  runnerIt(
+    'a --file path typed from the top of the repository reaches the krudo root found deeper down',
+    () => {
+      const w = workspaceAt(scratch())
+      const x = pkg(join(w, 'packages', 'x'), { config: true })
+      // Typed from the current directory, which is above the krudo root.
+      const byRepositoryPath = krudo(['run', '--file', join('packages', 'x', 'krudo', CLAIMS)], w)
+      expect(byRepositoryPath.status, shown(byRepositoryPath)).toBe(0)
+      expect(passed(x), shown(byRepositoryPath)).toEqual(SEARCH)
+      // Typed from the krudo root, which is how a claim names its file.
+      const byKrudoRootPath = krudo(['run', '--file', `krudo/${CLAIMS}`], w)
+      expect(byKrudoRootPath.status, shown(byKrudoRootPath)).toBe(0)
+      expect(passed(x), shown(byKrudoRootPath)).toEqual(SEARCH)
+      expect(existsSync(join(w, 'krudo')), shown(byKrudoRootPath)).toBe(false)
     },
     LONG
   )
@@ -311,30 +333,32 @@ describe('krudo run and krudo codes through the real binary', () => {
   )
 
   runnerIt(
-    "M4: a package without a config is not run on another package's config",
+    'M4: from inside a package without a config, the run does not borrow the config of the package beside it',
     () => {
       const w = workspaceAt(scratch())
-      pkg(join(w, 'packages', 'x'), { config: true })
-      pkg(join(w, 'packages', 'y'), {
+      const x = pkg(join(w, 'packages', 'x'), { config: true })
+      const y = pkg(join(w, 'packages', 'y'), {
         feature: 'Basket',
         featureExport: 'Basket',
         claim: 'I can check out',
         claimExport: 'canCheckOut'
       })
-      const result = krudo(['run', '--root', w], w)
-      expect(result.status, shown(result)).toBe(0)
-      expect(result.stderr, shown(result)).toContain('packages/y')
-      expect(passed(w)).toEqual(SEARCH)
+      const result = krudo(['run'], y)
+      // No runner is started on the config of the package beside it: nothing is recorded anywhere.
+      expect(result.stderr, shown(result)).not.toContain('krudo: running')
+      expect(passed(y), shown(result)).toEqual([])
+      expect(passed(x), shown(result)).toEqual([])
+      expect(existsSync(join(w, 'krudo')), shown(result)).toBe(false)
     },
     LONG
   )
 
   runnerIt(
-    'M4: a package with its own config runs on that config',
+    'M4: from inside each of two packages with its own config, the run uses that config and records there',
     () => {
       const w = workspaceAt(scratch())
-      pkg(join(w, 'packages', 'x'), { config: true })
-      pkg(join(w, 'packages', 'y'), {
+      const x = pkg(join(w, 'packages', 'x'), { config: true })
+      const y = pkg(join(w, 'packages', 'y'), {
         config: true,
         tag: 'basket',
         feature: 'Basket',
@@ -342,53 +366,63 @@ describe('krudo run and krudo codes through the real binary', () => {
         claim: 'I can check out',
         claimExport: 'canCheckOut'
       })
-      const result = krudo(['run', '--root', w], w)
-      expect(passed(w), shown(result)).toEqual([
-        'basket.i-can-check-out',
-        'basket.i-can-check-out',
-        'search.i-can-search',
-        'search.i-can-search'
-      ])
+      const first = krudo(['run'], x)
+      expect(first.status, shown(first)).toBe(0)
+      expect(passed(x), shown(first)).toEqual(SEARCH)
+      const second = krudo(['run'], y)
+      expect(second.status, shown(second)).toBe(0)
+      expect(passed(y), shown(second)).toEqual(['basket.i-can-check-out', 'basket.i-can-check-out'])
+      // The second run left the evidence of the first package as it was, and wrote nothing at the top.
+      expect(passed(x), shown(second)).toEqual(SEARCH)
+      expect(existsSync(join(w, 'krudo')), shown(second)).toBe(false)
     },
     LONG
   )
 
   runnerIt(
-    'M4: a package with no claims is left as it was',
+    'M4: from the top, the one package that uses krudo runs there, and a package with no claims is left as it was',
     () => {
       const w = workspaceAt(scratch())
-      pkg(join(w, 'packages', 'x'), { config: true })
+      const x = pkg(join(w, 'packages', 'x'), { config: true })
       write(join(w, 'packages', 'z', 'package.json'), '{ "name": "z", "type": "module" }\n')
-      const result = krudo(['run', '--root', w], w)
-      expect(passed(w), shown(result)).toEqual(SEARCH)
+      const result = krudo(['run'], w)
+      expect(result.status, shown(result)).toBe(0)
+      expect(passed(x), shown(result)).toEqual(SEARCH)
       expect(existsSync(join(w, 'packages', 'z', 'krudo')), shown(result)).toBe(false)
+      expect(existsSync(join(w, 'krudo')), shown(result)).toBe(false)
     },
     LONG
   )
 
   runnerIt(
-    'M5: two features with the same name, in two packages, each run under their own export',
+    'M5: two features with the same name, in two packages, each runs under its own export when its package is the krudo root',
     () => {
       const w = workspaceAt(scratch())
-      pkg(join(w, 'packages', 'x'), {
+      const x = pkg(join(w, 'packages', 'x'), {
         config: true,
         featureExport: 'SearchA',
         claim: 'I can do A',
         claimExport: 'aWorks'
       })
-      pkg(join(w, 'packages', 'y'), {
+      const y = pkg(join(w, 'packages', 'y'), {
         config: true,
         featureExport: 'SearchB',
         claim: 'I can do B',
         claimExport: 'bWorks'
       })
-      const result = krudo(['run', '--root', w], w)
-      expect(passed(w), shown(result)).toEqual([
-        'search.i-can-do-a',
-        'search.i-can-do-a',
-        'search.i-can-do-b',
-        'search.i-can-do-b'
-      ])
+      const first = krudo(['run'], x)
+      expect(first.status, shown(first)).toBe(0)
+      expect(passed(x), shown(first)).toEqual(['search.i-can-do-a', 'search.i-can-do-a'])
+      const second = krudo(['run'], y)
+      expect(second.status, shown(second)).toBe(0)
+      expect(passed(y), shown(second)).toEqual(['search.i-can-do-b', 'search.i-can-do-b'])
+      // From the top, two packages use krudo: krudo cannot say which was meant, and refuses.
+      const top = krudo(['run'], w)
+      expect(top.status, shown(top)).toBe(1)
+      expect(top.stderr, shown(top)).toContain(
+        'several packages use krudo: packages/x, packages/y. krudo keeps one folder, krudo/, at the root of the repository'
+      )
+      expect(existsSync(join(w, 'krudo')), shown(top)).toBe(false)
     },
     LONG
   )
@@ -795,7 +829,7 @@ export default defineConfig({ runners: [{ runner: 'vitest', tags: [Api], executo
   )
 
   runnerIt(
-    'a file filter on a package without a config leaves the evidence alone',
+    'a file filter at a krudo root without a config leaves the evidence alone',
     () => {
       const w = workspaceAt(scratch())
       const x = pkg(join(w, 'packages', 'x'), { config: true })
@@ -813,34 +847,36 @@ export const F = feature('F')
 export const canDo = requirement('I can do', F)
 `
       )
-      // Write evidence from a previous run in the workspace root.
+      // Write evidence from a previous run in y.
       write(
-        join(w, 'krudo', 'evidence', 'latest.json'),
+        join(yDir, 'krudo', 'evidence', 'latest.json'),
         JSON.stringify({
           at: '',
-          root: w,
+          root: yDir,
           records: [{ id: 'search.i-can-search', boundary: 'api', vacuous: false, status: 'passed' }],
           known: {}
         })
       )
-      const result = krudo(['run', '--root', w, '--file', join('packages', 'y', 'krudo', 'claims.feature.ts')], w)
+      const result = krudo(['run', '--file', join('krudo', 'claims.feature.ts')], yDir)
       expect(result.status, shown(result)).toBe(2)
-      expect(result.stderr, shown(result)).toContain('nothing to run')
+      expect(result.stderr, shown(result)).toContain('--file needs a krudo.config.ts')
       expect(
-        records(w).map((r) => r.id),
+        records(yDir).map((r) => r.id),
         shown(result)
       ).toEqual(['search.i-can-search'])
-      void x // used above
+      // The config of the package beside it is not borrowed, and nothing is written at the top.
+      expect(passed(x), shown(result)).toEqual([])
+      expect(existsSync(join(w, 'krudo')), shown(result)).toBe(false)
     },
     LONG
   )
 
   runnerIt(
-    'a package the filter leaves out is not reported as skipped',
+    'a package beside the krudo root is neither run nor reported',
     () => {
       const w = workspaceAt(scratch())
       const x = pkg(join(w, 'packages', 'x'), { config: true })
-      // Package y has a claim and no config.
+      // Package y has a claim but no config.
       const yDir = join(w, 'packages', 'y')
       write(
         join(yDir, 'package.json'),
@@ -854,12 +890,13 @@ export const F = feature('F')
 export const canDo = requirement('I can do', F)
 `
       )
-      // Run with a file filter that only touches x.
-      const result = krudo(['run', '--root', w, '--file', join('packages', 'x', 'krudo', CLAIMS)], w)
+      // Run x with a file filter that touches x only.
+      const result = krudo(['run', '--file', join('krudo', CLAIMS)], x)
       expect(result.status, shown(result)).toBe(0)
-      expect(result.stderr, shown(result)).not.toContain('no krudo.config.ts, skipped')
-      expect(passed(w), shown(result)).toEqual(SEARCH)
-      void x // ensure x is set up
+      expect(result.stderr, shown(result)).not.toContain('skipped')
+      expect(passed(x), shown(result)).toEqual(SEARCH)
+      expect(existsSync(join(yDir, 'krudo', 'evidence')), shown(result)).toBe(false)
+      expect(existsSync(join(w, 'krudo')), shown(result)).toBe(false)
     },
     LONG
   )

@@ -85,7 +85,7 @@ export interface NotProvenRecord {
 export interface LockedClaim extends Fingerprint {
   /** The claim's dot-path id, e.g. `shop.add`. */
   readonly id: string
-  /** Path of the claim file, relative to the workspace root. */
+  /** Path of the claim file, relative to the krudo root. */
   readonly file: string
   /** The agreement record. */
   readonly agreed: AgreeRecord
