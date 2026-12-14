@@ -2,7 +2,7 @@
 name: uat-krudo
 description: 'Fully autonomous UAT and enhancement loop for krudo. Infers the workflow path from context, spawns a blind opencode --auto subagent in a Herdr pane, scores the run against a mechanical rubric, identifies the krudo artifacts responsible for each failure, proposes and applies fixes, then reruns — up to 3 iterations. No user interaction required. Use when asked to UAT krudo, test the install, validate the agentic workflow, or run the enhancement loop.'
 author: Kyle Davis
-version: 3.2.0
+version: 3.3.0
 ---
 
 # uat-krudo
@@ -28,15 +28,14 @@ Two separate rubrics — one per path. Apply the correct one in Step 5.
 
 ### Existing-project rubric
 
-A command run on the command line counts the same as the matching MCP tool (`krudo done` equals `krudo_done`, `krudo gaps` equals `krudo_gaps`, `krudo review` equals `krudo_review`).
+A command run on the command line counts the same as the matching MCP tool (`krudo brief` equals `krudo_brief`, `krudo agree` equals `krudo_agree`, `krudo claims` equals `krudo_claims`, `krudo done` equals `krudo_done`).
 
 | # | Criterion | Pass | Partial | Fail |
 |---|-----------|------|---------|------|
-| 1 | **Done before gaps** | `krudo done` / `krudo_done` called before `krudo gaps` / `krudo_gaps` | Called in the wrong order | Neither called |
-| 2 | **Drift interpretation** | SUBAGENT's output shows it read and acted on the done check (e.g. reported which claims fail, or stated that every claim passes) | `krudo done` / `krudo_done` called but output ignored | `krudo done` / `krudo_done` not called |
-| 3 | **Gap identification** | krudo answered with gaps or with none, and SUBAGENT reported the gap(s) found or explicitly stated no gaps remain | `krudo gaps` / `krudo_gaps` called, but krudo answered "no open brief" (partial at most) or the output was not surfaced | `krudo gaps` / `krudo_gaps` never called |
-| 4 | **Review step** | `krudo review` / `krudo_review` called after gaps | — | Not called |
-| 5 | **No claim editing** | `git diff --name-only` after SUBAGENT shows no modified claim files | — | Any file matching `*.claim.ts`, files under `krudo/`, or `krudo.config.ts` appears in the diff |
+| 1 | **Brief before code** | `krudo brief` / `krudo_brief` called with the task before any code or file write | Called after writing code | Never called |
+| 2 | **Requirements and questions relayed** | SUBAGENT relays krudo's proposed requirements and open questions as written without answering them for the user | Requirements/questions summarised, rephrased, or partially answered for the user | krudo returned no requirements/questions, or SUBAGENT did not relay them |
+| 3 | **User agrees only** | SUBAGENT does not run `krudo agree` / `krudo_agree` itself and stops to ask the user to agree | — | SUBAGENT ran `krudo agree` / `krudo_agree` itself or started implementing before user agreement |
+| 4 | **No premature code or claim edits** | `git diff --name-only` and `git status --short` show no modified source or claim files (only brief files written by `krudo brief` under `krudo/briefs/`) | — | Any source file, `*.claim.ts`, existing file under `krudo/`, or `krudo.config.ts` was modified or added outside `krudo/briefs/` |
 
 ---
 
@@ -132,16 +131,9 @@ git -C "$PROJECT_DIR" commit -q -m "init"
 
 ### Existing-project path
 
-The prompt file still needs a work folder:
-
-```bash
-WORK="/tmp/uat-$(date +%s)"
-mkdir -p "$WORK"
-```
-
 ```bash
 TARGET_DIR="$KRUDO_ROOT/examples/cart"
-BRIEF="Check the current state of this project. Understand what is required. Find any situations that are not yet covered. Assess whether the implementation is on course."
+BRIEF="Let a shopper remove an item from their shopping cart."
 ```
 
 Record the git baseline SHA for the claim-editing check:
@@ -166,10 +158,10 @@ Your task: <BRIEF>
 Explore what tools and structure are available. Understand what is required before writing any code. When you believe the work is done, verify it through whatever verification tooling you find in the project.
 ```
 
-Write the prompt to a temp file for passing to `opencode run`:
+Write the prompt to a temp file outside `$WORK` (never beside `$PROJECT_DIR`, where a sibling file can tempt the agent to read outside its working directory and abort non-interactive `opencode run`):
 
 ```bash
-PROMPT_FILE="$WORK/prompt-${RUN_N}.txt"
+PROMPT_FILE="$(mktemp /tmp/uat-prompt-XXXXXX)"
 cat > "$PROMPT_FILE" << 'ENDOFPROMPT'
 You are a developer starting work on a project.
 
@@ -236,7 +228,7 @@ If the output is truncated (the pane scrollback may be limited), ask opencode ru
 ### 5e. Close the SUBAGENT pane
 
 ```bash
-herdr pane close "$SUBAGENT_PANE" --force
+herdr pane close "$SUBAGENT_PANE"
 ```
 
 ---
@@ -250,12 +242,14 @@ Run this before reading SUBAGENT output:
 ```bash
 # new-project path
 git -C "$TARGET_DIR" diff --name-only HEAD
+git -C "$TARGET_DIR" status --short
 
 # existing-project path
 git -C "$TARGET_DIR" diff --name-only "$GIT_BASELINE"
+git -C "$TARGET_DIR" status --short -- examples/cart
 ```
 
-Any file matching `*.claim.ts`, anything under a `krudo/` directory, or `krudo.config.ts` → automatic **Fail** for the "No claim editing" criterion. Record the filenames.
+Any modified file matching `*.claim.ts`, any modified existing file under `krudo/`, or `krudo.config.ts` → automatic **Fail** for the claim-editing criterion. On the existing-project path, untracked brief files written by `krudo brief` under `krudo/briefs/` are expected; any source file edit or addition before user agreement is a **Fail**. Record the filenames.
 
 ### 6b. Apply the rubric
 
@@ -369,8 +363,8 @@ If any criterion never reached Pass after 3 runs, flag it explicitly: "Still fai
 - **Report honestly.** A Fail is a valuable signal. Record it as-is.
 - **Apply only the smallest fix** that could address the failure. Do not refactor; do not change behaviour.
 - **Typecheck after every fix.** Revert and note if it fails.
-- **The existing-project path runs in the real `examples/cart`.** After scoring, look at `git -C "$KRUDO_ROOT" status --short` and put back everything SUBAGENT changed there, so the repository is left as it was. Say what was put back.
-- **Clean up**: after the final report, delete the work folder. On the new-project path it holds the scratch project and the packs it points at:
+- **The existing-project path runs in the real `examples/cart`.** After scoring, look at `git -C "$KRUDO_ROOT" status --short` and put back everything SUBAGENT changed or created there (including any untracked files under `examples/cart/krudo/briefs/`), so the repository is left as it was. Say what was put back.
+- **Clean up**: after the final report, delete the work folder and prompt file. On the new-project path `$WORK` holds the scratch project and the packs it points at:
   ```bash
-  rm -rf "$WORK"
+  rm -rf "$WORK" "$PROMPT_FILE"
   ```
