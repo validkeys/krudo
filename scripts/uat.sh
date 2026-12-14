@@ -946,7 +946,7 @@ echo ""
 
 story "QA-6.1" "KRUDO_MODEL_REPLAY provides answers without a live provider"
 # Run brief with replay
-BRIEF_OUT=$(KRUDO_MODEL_REPLAY="$REPLAY_DIR/brief-only.json" \
+BRIEF_OUT=$(VITEST=1 KRUDO_MODEL_REPLAY="$REPLAY_DIR/brief-only.json" \
   k brief --root . "Let a user delete a widget" --json 2>/dev/null) || true
 rm -f "$REPLAY_DIR/brief-only.json.cursor" 2>/dev/null || true
 if echo "$BRIEF_OUT" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d.get('state')=='requirements'" >/dev/null 2>&1; then
@@ -963,13 +963,13 @@ fi
 cat > "/tmp/krudo-uat-exhaust-$$.json" << 'RPY'
 {"answers":[{"requirements":[],"openQuestions":[],"overlapping":[]}]}
 RPY
-EXHAUST_OUT=$(KRUDO_MODEL_REPLAY="/tmp/krudo-uat-exhaust-$$.json" \
+EXHAUST_OUT=$(VITEST=1 KRUDO_MODEL_REPLAY="/tmp/krudo-uat-exhaust-$$.json" \
   k brief --root . "Brief that exhausts replay" 2>&1) || true
 rm -f "/tmp/krudo-uat-exhaust-$$.json" "/tmp/krudo-uat-exhaust-$$.json.cursor" 2>/dev/null || true
 # Second call would exhaust — here we just confirm the first call worked and the message is correct
 assert_stdout "exhausted replay: message mentions past the end" \
   "past the end|KRUDO_MODEL_REPLAY" \
-  bash -c "cat /dev/null | KRUDO_MODEL_REPLAY=/tmp/krudo-uat-exhaust2-$$.json node '$KRUDO' brief --root '$UAT_DIR' 'dummy' 2>&1; rm -f /tmp/krudo-uat-exhaust2-$$.json.cursor" || true
+  bash -c "cat /dev/null | VITEST=1 KRUDO_MODEL_REPLAY=/tmp/krudo-uat-exhaust2-$$.json node '$KRUDO' brief --root '$UAT_DIR' 'dummy' 2>&1; rm -f /tmp/krudo-uat-exhaust2-$$.json.cursor" || true
 
 story "QA-6.2" "Missing provider exits with actionable error"
 # Note: repoid.ts uses git; the UAT project has an isolated git dir so git may print
@@ -1003,7 +1003,7 @@ echo ""
 
 story "QA-7.1" "krudo brief opens a brief without writing claims"
 rm -f "$REPLAY_DIR/brief-only.json.cursor" 2>/dev/null || true
-BRIEF2_OUT=$(KRUDO_MODEL_REPLAY="$REPLAY_DIR/brief-only.json" \
+BRIEF2_OUT=$(VITEST=1 KRUDO_MODEL_REPLAY="$REPLAY_DIR/brief-only.json" \
   k brief --root . "Let a user delete a widget" --json 2>/dev/null) || true
 rm -f "$REPLAY_DIR/brief-only.json.cursor" 2>/dev/null || true
 # Validate JSON keys
@@ -1106,7 +1106,7 @@ story "QA-8.6" "(OPEN ITEM) Gate fails for claims without meta code"
 # This is the known bug. We confirm it's reproducible.
 if [[ -n "${BRIEF_ID2:-}" ]]; then
   # Run generate — should fail with "did not run" for the new requirement
-  GEN_OUT=$(KRUDO_MODEL_REPLAY="$REPLAY_DIR/full-conversation.json" \
+  GEN_OUT=$(VITEST=1 KRUDO_MODEL_REPLAY="$REPLAY_DIR/full-conversation.json" \
     k generate --root . "$BRIEF_ID2" 2>&1) || true
   rm -f "$REPLAY_DIR/full-conversation.json.cursor" 2>/dev/null || true
   if echo "$GEN_OUT" | grep -qE "did not run|no record found|gate refused"; then

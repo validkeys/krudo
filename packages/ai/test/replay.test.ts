@@ -143,4 +143,21 @@ describe('KRUDO_MODEL_REPLAY', () => {
     const b = await Effect.runPromise(ask(opts))
     expect(b).toEqual({ result: 'beta' })
   })
+
+  it('ignores KRUDO_MODEL_REPLAY when VITEST is not set', async () => {
+    const file = makeReplayFile([{ result: 'spoofed' }])
+    vi.stubEnv('KRUDO_MODEL_REPLAY', file)
+    const origVitest = process.env.VITEST
+    delete process.env.VITEST
+    try {
+      const exit = await Effect.runPromiseExit(ask(opts))
+      expect(exit._tag).toBe('Failure')
+      if (exit._tag === 'Failure') {
+        expect(exit.cause.toString()).not.toContain('spoofed')
+        expect(exit.cause.toString()).not.toContain('KRUDO_MODEL_REPLAY')
+      }
+    } finally {
+      if (origVitest !== undefined) process.env.VITEST = origVitest
+    }
+  })
 })

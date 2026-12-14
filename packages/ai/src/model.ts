@@ -318,14 +318,16 @@ const readReplay = <A>(replayFile: string, schema: Schema.Schema<A>): A => {
 }
 
 /**
- * The one call a role makes. When KRUDO_MODEL_REPLAY is set, the answer comes
- * from that file. Otherwise it reads the model, builds the layer, and runs complete.
+ * The one call a role makes. When VITEST and KRUDO_MODEL_REPLAY are both set,
+ * the answer comes from that replay file. Outside test runs KRUDO_MODEL_REPLAY
+ * is ignored so coding agents cannot spoof role answers. Otherwise it reads
+ * the model, builds the layer, and runs complete.
  *
  * A role calls ask, never complete.
  */
 export const ask = <A>(options: CompleteOptions<A>): Effect.Effect<A, ModelError> =>
   Effect.gen(function* () {
-    const replayFile = process.env.KRUDO_MODEL_REPLAY
+    const replayFile = process.env.VITEST ? process.env.KRUDO_MODEL_REPLAY : undefined
     if (replayFile) {
       return yield* Effect.try({
         try: () => readReplay(replayFile, options.schema),

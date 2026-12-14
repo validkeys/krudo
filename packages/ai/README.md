@@ -15,7 +15,7 @@ All five providers are called through **Effect's own AI packages** (`@effect/ai-
 
 ## The one call a role makes
 
-A role calls `ask(options)`. It reads the stored model, builds the provider layer, and runs `complete`. When `KRUDO_MODEL_REPLAY` names a file, the answer comes from that file instead — no provider is called and no key is needed. This is how tests run end to end without a bill.
+A role calls `ask(options)`. It reads the stored model, builds the provider layer, and runs `complete`. Under Vitest (`VITEST` set), when `KRUDO_MODEL_REPLAY` names a file, the answer comes from that file instead — no provider is called and no key is needed. Outside test runs, `KRUDO_MODEL_REPLAY` is ignored.
 
 `complete` calls `generateObject` on the Effect `LanguageModel` service with the instructions and the prompt combined, and the output schema. The decoded value is returned.
 
