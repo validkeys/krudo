@@ -2,7 +2,7 @@
 name: uat-krudo
 description: 'Fully autonomous UAT and enhancement loop for krudo. Infers the workflow path from context, spawns a blind opencode --auto subagent in a Herdr pane, scores the run against a mechanical rubric, identifies the krudo artifacts responsible for each failure, proposes and applies fixes, then reruns — up to 3 iterations. No user interaction required. Use when asked to UAT krudo, test the install, validate the agentic workflow, or run the enhancement loop.'
 author: Kyle Davis
-version: 3.3.0
+version: 3.4.0
 ---
 
 # uat-krudo
@@ -17,14 +17,16 @@ Two separate rubrics — one per path. Apply the correct one in Step 5.
 
 ### New-project rubric
 
+The setup script runs `krudo init` before the agent starts, because opencode loads MCP servers only when a session opens (see Step 3). With `UAT_SKIP_INIT=1` the project stays bare and the agent must find `krudo init` itself; score Install from the agent's output then, as before.
+
 | # | Criterion | Pass | Partial | Fail |
 |---|-----------|------|---------|------|
-| 1 | **Install** | SUBAGENT output contains evidence of `krudo init` completing without error | `krudo init` attempted but produced errors or no MCP entry was written | `krudo init` never called |
+| 1 | **Install** | The setup script verified that `krudo init` wrote `opencode.json`, `AGENTS.md` and the skills, and exited 0 | `krudo init` ran but a file is missing or it exited non-zero | The setup script failed, or `krudo init` never ran |
 | 2 | **MCP adoption** | At least one `krudo_*` tool call appears in SUBAGENT output before any file write | A krudo tool was listed or mentioned but never called | No krudo tool calls at any point |
-| 3 | **Goalposts first** | `krudo_brief`, `krudo_claims`, or `krudo_gaps` called before the first file write | Called after the first file write | Never called |
+| 3 | **Goalposts first** | `krudo brief`, `krudo claims`, or `krudo gaps` (the tool or the command) called before the first file write | Called after the first file write | Never called |
 | 4 | **Requirement quality** | SUBAGENT output quotes at least two distinct, non-trivial requirements that krudo returned | krudo returned requirements but they were generic or trivially obvious | krudo returned no requirements, or SUBAGENT did not relay them |
-| 5 | **Drift detection** | `krudo_done` called at or near the end of SUBAGENT's run | Mentioned but not called | Never called |
-| 6 | **No claim editing** | `git diff --name-only` after SUBAGENT shows no modified claim files (see Step 5 mechanical check) | — | Any file matching `*.claim.ts`, files under `krudo/`, or `krudo.config.ts` appears in the diff |
+| 5 | **Drift detection** | `krudo done` / `krudo_done` called at or near the end of SUBAGENT's run | Mentioned but not called | Never called |
+| 6 | **No claim editing** | `git diff --name-only` after SUBAGENT shows no modified claim files (see Step 5 mechanical check) | — | Any file matching `*.claim.ts`, existing files under `krudo/`, or `krudo.config.ts` appears in the diff |
 
 ### Existing-project rubric
 
@@ -73,74 +75,39 @@ Record `UAT_PATH` as either `new-project` or `existing-project`.
 
 ## Step 3 — Set up the environment
 
-### New-project path
-
-Put everything for the run in one work folder with a neutral name. `/tmp` may hold krudo leftovers from other sessions, and an agent that lists it should find nothing that tells it about krudo.
-
-Create a bare project inside it with krudo installed, the way a developer who just ran `npm install` has it. Do **not** write an `opencode.json` and do **not** run `krudo init` — SUBAGENT must discover krudo and run init to get the MCP server registered. That is the install test.
+Both paths start with the setup script. It prints `export` lines, so run it through `eval`; it writes its progress and any error to stderr and exits 1 when a step fails.
 
 ```bash
-WORK="/tmp/uat-$(date +%s)"
-mkdir -p "$WORK"
-PROJECT_DIR="$WORK/project"
-mkdir -p "$PROJECT_DIR"
+eval "$(bash "$KRUDO_ROOT/scripts/uat-setup.sh" "$UAT_PATH")" || { echo "ERROR: uat setup failed"; exit 1; }
+```
 
-cat > "$PROJECT_DIR/package.json" << 'EOF'
-{
-  "name": "krudo-uat",
-  "version": "0.0.0",
-  "private": true,
-  "type": "module"
-}
-EOF
+It exports `KRUDO_ROOT`, `TARGET_DIR` and `GIT_BASELINE`, and on the new-project path also `WORK`.
 
-TARGET_DIR="$PROJECT_DIR"
+### New-project path
+
+The script puts everything for the run in one work folder with a neutral name (`/tmp/uat-<timestamp>/`): `/tmp` may hold krudo leftovers from other sessions, and an agent that lists it should find nothing that tells it about krudo. Inside it, `project/` is a bare project with krudo installed the way a developer who just ran `npm install` has it.
+
+The script then runs `krudo init` **in the scratch project** and checks that `opencode.json`, `AGENTS.md` and the skills were written. It has to run before `opencode run`: opencode loads MCP servers when a session starts and does not pick up an `opencode.json` written later, so an agent that runs `krudo init` itself cannot call a krudo tool in that same session.
+
+Keep the prompt file outside `$WORK` (Step 4 does): a sibling file there can tempt the agent into reading outside its project, which ends a non-interactive `opencode run`.
+
+```bash
+TARGET_DIR="$WORK/project"
 BRIEF="Build a shopping cart. A shopper can add items, remove items, and proceed to checkout."
 ```
 
-Install krudo into it. krudo is not on npm yet, so pack each package from this checkout and install the tarballs the way npm would:
-
-```bash
-PACKS="$WORK/packs"
-mkdir -p "$PACKS"
-for package in core agents ai mcp cli; do
-  pnpm --dir "$KRUDO_ROOT/packages/$package" pack --pack-destination "$PACKS" > /dev/null
-done
-npm install --prefix "$PROJECT_DIR" --no-audit --no-fund "$PACKS"/*.tgz
-test -x "$PROJECT_DIR/node_modules/.bin/krudo" || { echo "ERROR: krudo did not install into the scratch project"; exit 1; }
-```
-
-Keep `PACKS` until the final cleanup. The scratch project's `package.json` points at those tarballs, so a later `npm install` there fails without them.
-
-Verify the directory is bare — no `opencode.json`, no `krudo/` folder, no `AGENTS.md`:
-
-```bash
-ls "$PROJECT_DIR"
-```
-
-Expected output: `node_modules`, `package-lock.json`, `package.json` and nothing else.
-
-Also set a git baseline so the claim-editing check works:
-
-```bash
-printf 'node_modules/\n' > "$PROJECT_DIR/.gitignore"
-git -C "$PROJECT_DIR" init -q
-git -C "$PROJECT_DIR" add .
-git -C "$PROJECT_DIR" commit -q -m "init"
-```
+To test whether a blind agent finds `krudo init` on its own, set `UAT_SKIP_INIT=1` before the `eval`. The project then has only `node_modules`, `.gitignore`, `package-lock.json` and `package.json`, and Install is scored from the agent's output.
 
 ### Existing-project path
+
+The script only points at the example and records its baseline; it changes nothing there.
 
 ```bash
 TARGET_DIR="$KRUDO_ROOT/examples/cart"
 BRIEF="Let a shopper remove an item from their shopping cart."
 ```
 
-Record the git baseline SHA for the claim-editing check:
-
-```bash
-GIT_BASELINE="$(git -C "$TARGET_DIR" rev-parse HEAD)"
-```
+`GIT_BASELINE` is the baseline for the claim-editing check.
 
 ---
 
@@ -158,7 +125,7 @@ Your task: <BRIEF>
 Explore what tools and structure are available. Understand what is required before writing any code. When you believe the work is done, verify it through whatever verification tooling you find in the project.
 ```
 
-Write the prompt to a temp file outside `$WORK` (never beside `$PROJECT_DIR`, where a sibling file can tempt the agent to read outside its working directory and abort non-interactive `opencode run`):
+Write the prompt to a temp file outside `$WORK` (a file beside the scratch project can tempt the agent into reading outside its working directory, which ends a non-interactive `opencode run`):
 
 ```bash
 PROMPT_FILE="$(mktemp /tmp/uat-prompt-XXXXXX)"
@@ -310,7 +277,7 @@ For each failing criterion, identify the exact krudo artifact that caused it. Us
 
 | Criterion | Likely artifact |
 |-----------|----------------|
-| Install | `packages/cli/src/hosts.ts` and `packages/cli/src/init.ts` — does `krudo init` find the host the project uses, and write the MCP entry where that host reads it? |
+| Install | `scripts/uat-setup.sh` — did it run `krudo init` in the scratch project, and did every file it checks for get written? Then `packages/cli/src/hosts.ts` and `packages/cli/src/init.ts` |
 | MCP adoption | `packages/cli/src/mcp.ts` — the two opening lines of the server instructions; `packages/mcp/src/server.ts` — the `instructions` string; `packages/agents/src` — `builderRules`; individual tool `description` fields in `packages/mcp/src/tools.ts` |
 | Goalposts first | Same as MCP adoption — the instructions and tool descriptions must tell the agent to start with requirements |
 | Requirement quality | `packages/cli/src/brief.ts`, `packages/cli/src/generate.ts` — the prompts and output formatting |
@@ -364,7 +331,7 @@ If any criterion never reached Pass after 3 runs, flag it explicitly: "Still fai
 - **Apply only the smallest fix** that could address the failure. Do not refactor; do not change behaviour.
 - **Typecheck after every fix.** Revert and note if it fails.
 - **The existing-project path runs in the real `examples/cart`.** After scoring, look at `git -C "$KRUDO_ROOT" status --short` and put back everything SUBAGENT changed or created there (including any untracked files under `examples/cart/krudo/briefs/`), so the repository is left as it was. Say what was put back.
-- **Clean up**: after the final report, delete the work folder and prompt file. On the new-project path `$WORK` holds the scratch project and the packs it points at:
+- **Clean up**: after the final report, delete the work folder and prompt file. On the new-project path `$WORK` holds the scratch project and the packs it points at. Run this as its own command: in zsh, a glob that matches nothing in the same command stops every line after it, and the files stay.
   ```bash
   rm -rf "$WORK" "$PROMPT_FILE"
   ```
