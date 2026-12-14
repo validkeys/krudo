@@ -125,6 +125,13 @@ export interface KrudoConfig {
    * reason; the reason appears in every report that covers that rule.
    */
   readonly ruleOverrides?: ReadonlyArray<RuleOverride>
+  /**
+   * The code map: what every role but the Author reads of the code. It lists
+   * the source files of the krudo root with what each exports, and the routes,
+   * pages and commands they declare. On by default, up to thirty thousand
+   * characters. `false` turns it off; an object sizes it with `maxChars`.
+   */
+  readonly codeMap?: false | { readonly maxChars?: number }
 }
 
 /**

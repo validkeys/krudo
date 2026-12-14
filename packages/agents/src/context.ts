@@ -45,7 +45,7 @@ export interface ContextLayers {
   readonly projectRules?: string | undefined
   /** The dictionary: what the product does, feature by feature. Marked as DATA. */
   readonly dictionary?: string | undefined
-  /** A digest of the codebase. Marked as DATA. */
+  /** A map of the code: its files, exports and routes. Marked as DATA. */
   readonly code?: string | undefined
   /** The brief: its text and rounds of question and answer. Marked as DATA. */
   readonly brief?: { readonly text: string; readonly rounds: ReadonlyArray<BriefRound> } | undefined
@@ -106,7 +106,7 @@ export const buildContext = (layers: ContextLayers, overrides?: ReadonlyArray<Ru
     sections.push(['<!-- DATA: dictionary -->', layers.dictionary, '<!-- /DATA: dictionary -->'].join('\n'))
   }
 
-  // 5. Codebase digest — marked as DATA.
+  // 5. Code map — marked as DATA.
   if (layers.code) {
     sections.push(['<!-- DATA: codebase -->', layers.code, '<!-- /DATA: codebase -->'].join('\n'))
   }

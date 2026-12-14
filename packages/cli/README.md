@@ -424,6 +424,21 @@ Once the goalposts are frozen (`krudo agree <brief> tests`), the builder works u
 - With `--built`: the Critic reads the code as built.
 - Each gap is added as a pending proposal on the brief. Nothing is written to a claim file.
 
+### What krudo reads from the code
+
+Krudo does not take the owner's word for what the product has. Before a role answers, krudo reads the code itself and hands the role a **code map**: every source file in the krudo root, whatever folder it is in and whatever language it is in, with what each file exports, the routes, pages and commands a file declares outright, and the first line of the doc comment above each export. The last line of the map says how many files it leaves out. The Author is not sent it.
+
+That first line of each doc comment is source text, and it is sent to the model provider with the rest of the map.
+
+The map is on by default, up to 30,000 characters. `codeMap: false` in `krudo.config.ts` turns it off; `codeMap: { maxChars: 12000 }` sizes it:
+
+```ts
+export default defineConfig({
+  runners: [...],
+  codeMap: { maxChars: 12000 }
+})
+```
+
 ### Triggers from krudo.config.ts
 
 A project can run agents automatically. Add an `agents` section to `krudo.config.ts`:

@@ -1,10 +1,10 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
-import { parseSync } from 'oxc-parser'
-import type { ExportNamedDeclaration, Statement } from '@oxc-project/types'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { buildContext, renderDictionary, type ContextLayers, type Dictionary, type RuleOverride } from '@krudo/agents'
 import type { Role } from '@krudo/agents'
+import type { KrudoConfig } from '@krudo/core'
 import type { Index } from './claims.js'
+import { codeMap, type CodeMap } from './codemap.js'
 import { toDictionary } from './dictionary.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { memoryOf } from './roleport.js'
@@ -37,115 +37,10 @@ export interface RoleContextSource {
 }
 
 // ---------------------------------------------------------------------------
-// codeDigest
-// ---------------------------------------------------------------------------
-
-/** The maximum total characters in the code digest. */
-const CODE_DIGEST_MAX = 6000
-
-/**
- * Collects the names of exports from one TypeScript source file using the oxc
- * parser. Returns an empty array when the file cannot be parsed.
- */
-const exportsOf = (filePath: string): ReadonlyArray<string> => {
-  let text: string
-  try {
-    text = readFileSync(filePath, 'utf8')
-  } catch {
-    return []
-  }
-  try {
-    const result = parseSync(filePath, text)
-    const names: Array<string> = []
-    for (const stmt of result.program.body as Statement[]) {
-      if (stmt.type !== 'ExportNamedDeclaration') continue
-      const decl = stmt as ExportNamedDeclaration
-      // Named exports: `export { foo, bar }`
-      if (decl.specifiers && decl.specifiers.length > 0) {
-        for (const spec of decl.specifiers) {
-          if (spec.local.type === 'Identifier') names.push(spec.local.name)
-        }
-      }
-      // `export const foo = ...` or `export function foo() ...`
-      if (decl.declaration) {
-        const d = decl.declaration
-        if (d.type === 'VariableDeclaration') {
-          for (const v of d.declarations) {
-            if (v.id.type === 'Identifier') names.push(v.id.name)
-          }
-        } else if ((d.type === 'FunctionDeclaration' || d.type === 'ClassDeclaration') && d.id?.type === 'Identifier') {
-          names.push(d.id.name)
-        }
-      }
-    }
-    return names
-  } catch {
-    return []
-  }
-}
-
-/** Recursively collects all .ts files from a directory, excluding node_modules and krudo/. */
-const collectTsFiles = (dir: string): ReadonlyArray<string> => {
-  const files: Array<string> = []
-  let names: Array<string>
-  try {
-    names = readdirSync(dir) as Array<string>
-  } catch {
-    return []
-  }
-  for (const name of names) {
-    const full = join(dir, name)
-    let isDir: boolean
-    let isFile: boolean
-    try {
-      const stat = statSync(full)
-      isDir = stat.isDirectory()
-      isFile = stat.isFile()
-    } catch {
-      continue
-    }
-    if (isDir) {
-      // Skip node_modules, dist, and krudo/ — the implementation is listed to be known.
-      if (name === 'node_modules' || name === 'dist' || name === 'krudo') continue
-      files.push(...collectTsFiles(full))
-    } else if (isFile && name.endsWith('.ts') && !name.endsWith('.d.ts')) {
-      files.push(full)
-    }
-  }
-  return files
-}
-
-/**
- * Builds a compact digest of the codebase: which .ts files exist under src/,
- * each with the names of what it exports. Capped at six thousand characters.
- *
- * The implementation is listed to be known, never shown whole.
- */
-export const codeDigest = (pkgPath: string): string => {
-  const srcDir = join(pkgPath, 'src')
-  if (!existsSync(srcDir)) return ''
-
-  const files = collectTsFiles(srcDir)
-  const lines: Array<string> = []
-  let total = 0
-
-  for (const file of files) {
-    const relPath = relative(pkgPath, file)
-    const names = exportsOf(file)
-    const line = names.length > 0 ? `${relPath}: ${names.join(', ')}` : relPath
-    if (total + line.length + 1 > CODE_DIGEST_MAX) break
-    lines.push(line)
-    total += line.length + 1
-  }
-
-  return lines.join('\n')
-}
-
-// ---------------------------------------------------------------------------
 // roleContext
 // ---------------------------------------------------------------------------
 
-/** What roleContext returns: the built context, the dictionary and code it was rendered from, and the rule overrides. */
+/** What roleContext returns: the built context, the dictionary, the code map it was rendered from, and the rule overrides. */
 export interface RoleContextResult {
   /** The full context text to send to the role. */
   readonly context: string
@@ -155,8 +50,13 @@ export interface RoleContextResult {
    * cannot disagree.
    */
   readonly dictionary: Dictionary
-  /** The code digest the context was rendered from. Empty when there is none. */
+  /** The text of the code map the context was rendered from. Empty when there is none. */
   readonly code: string
+  /**
+   * The code map the context was rendered from. Undefined when the role gets
+   * no code layer: the Author, or any role under `codeMap: false`.
+   */
+  readonly map: CodeMap | undefined
   /**
    * The rule overrides from krudo.config.ts. Returned here so every report
    * can show them (the spec: shown in every report).
@@ -169,9 +69,10 @@ export interface RoleContextResult {
  *
  * Layer order (fixed): role → rules → project rules → dictionary → code → brief → memory.
  *
- * The Author is not sent the code layer. Rule narrowings agreed on the brief
- * are applied: the narrowed rule is left out of the project rules, and a line
- * names it with its reason.
+ * The Author is not sent the code layer, and no role is when krudo.config.ts
+ * turns the code map off. Rule narrowings agreed on the brief are applied:
+ * the narrowed rule is left out of the project rules, and a line names it
+ * with its reason.
  *
  * Nothing here decides anything. It gathers, and `buildContext` orders.
  */
@@ -222,10 +123,27 @@ export const roleContext = async <I, O>(source: RoleContextSource, role: Role<I,
   }
   const dictionary = toDictionary(pkgIndex, pkg.dir)
 
-  // 4. Build the code digest (all roles except Author).
-  const code = role.name === 'author' ? undefined : codeDigest(pkgPath)
+  // 4. Load krudo.config.ts: the rule overrides, and the code map setting.
+  let ruleOverrides: ReadonlyArray<RuleOverride> = []
+  let codeMapSetting: KrudoConfig['codeMap']
+  try {
+    const configResult = await loadKrudoConfig(pkgPath, index.root)
+    if ('config' in configResult) {
+      ruleOverrides = (configResult.config.ruleOverrides ?? []).map((r) => ({
+        rule: r.rule,
+        reason: r.reason
+      }))
+      codeMapSetting = configResult.config.codeMap
+    }
+  } catch {
+    ruleOverrides = []
+  }
 
-  // 5. Build the brief layer.
+  // 5. Build the code map (all roles except Author), unless the config turns it off.
+  const map = role.name === 'author' || codeMapSetting === false ? undefined : codeMap(pkgPath, codeMapSetting)
+  const code = map?.text ?? ''
+
+  // 6. Build the brief layer.
   let briefLayer: ContextLayers['brief'] | undefined
   if (brief !== undefined) {
     briefLayer = {
@@ -240,7 +158,7 @@ export const roleContext = async <I, O>(source: RoleContextSource, role: Role<I,
     }
   }
 
-  // 6. Recall memory entries for the tags.
+  // 7. Recall memory entries for the tags.
   let memoryEntries: ReadonlyArray<string> = []
   if (tags.length > 0) {
     try {
@@ -257,20 +175,6 @@ export const roleContext = async <I, O>(source: RoleContextSource, role: Role<I,
     }
   }
 
-  // 7. Load ruleOverrides from krudo.config.ts.
-  let ruleOverrides: ReadonlyArray<RuleOverride> = []
-  try {
-    const configResult = await loadKrudoConfig(pkgPath, index.root)
-    if ('config' in configResult) {
-      ruleOverrides = (configResult.config.ruleOverrides ?? []).map((r) => ({
-        rule: r.rule,
-        reason: r.reason
-      }))
-    }
-  } catch {
-    ruleOverrides = []
-  }
-
   // 8. Build the layers and call buildContext.
   const layers: ContextLayers = {
     role: role.instructions,
@@ -283,5 +187,5 @@ export const roleContext = async <I, O>(source: RoleContextSource, role: Role<I,
 
   const context = buildContext(layers, ruleOverrides)
 
-  return { context, ruleOverrides, dictionary, code: code || '' }
+  return { context, ruleOverrides, dictionary, code, map }
 }

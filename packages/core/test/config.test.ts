@@ -33,11 +33,23 @@ it.effect('defineConfig with runners alone is still valid', () =>
     expect(cfg.runners).toEqual([])
     expect(cfg.agents).toBeUndefined()
     expect(cfg.ruleOverrides).toBeUndefined()
+    expect(cfg.codeMap).toBeUndefined()
   })
 )
 
 // ---------------------------------------------------------------------------
-// 3. The JSDoc example compiles (copied into the test body)
+// 3. The code map can be turned off or sized
+// ---------------------------------------------------------------------------
+
+it.effect('defineConfig accepts the code map turned off, or sized', () =>
+  Effect.sync(() => {
+    expect(defineConfig({ runners: [], codeMap: false }).codeMap).toBe(false)
+    expect(defineConfig({ runners: [], codeMap: { maxChars: 5000 } }).codeMap).toEqual({ maxChars: 5000 })
+  })
+)
+
+// ---------------------------------------------------------------------------
+// 4. The JSDoc example compiles (copied into the test body)
 // ---------------------------------------------------------------------------
 
 it.effect('defineConfig JSDoc example compiles', () =>
@@ -55,7 +67,7 @@ it.effect('defineConfig JSDoc example compiles', () =>
 )
 
 // ---------------------------------------------------------------------------
-// 4. Type checks — these would cause TS errors if the types were wrong.
+// 5. Type checks — these would cause TS errors if the types were wrong.
 //    Verified by pnpm typecheck, not at runtime.
 // ---------------------------------------------------------------------------
 

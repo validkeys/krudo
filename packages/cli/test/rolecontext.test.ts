@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
-import { analyst } from '@krudo/agents'
+import { analyst, author } from '@krudo/agents'
 import type { Claim, Index } from '../src/claims.js'
-import { codeDigest, roleContext, type RoleContextSource } from '../src/rolecontext.js'
+import { roleContext, type RoleContextSource } from '../src/rolecontext.js'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -250,19 +250,101 @@ it.effect('a brief given is in the context with its rounds', () =>
   })
 )
 
-it.effect('codeDigest names handler.ts and the function it exports, and nothing under krudo/', () =>
+it.effect('the code layer is the code map inside the DATA block, and nothing under krudo/ is in it', () =>
+  Effect.promise(async () => {
+    const pkg = tempPkg()
+    mkdirSync(join(pkg, 'src'), { recursive: true })
+    writeFileSync(
+      join(pkg, 'src', 'handler.ts'),
+      `/** Handles a request. */\nexport function handleRequest(req: unknown): void {}`
+    )
+    mkdirSync(join(pkg, 'krudo', 'features'), { recursive: true })
+    writeFileSync(join(pkg, 'krudo', 'features', 'cart.feature.ts'), '// claim file')
+
+    const { context, code, map } = await roleContext(makeSource(pkg), analyst)
+
+    // The map is in the DATA block, and comes back as it was rendered.
+    const text = 'src/handler.ts\n  handleRequest — Handles a request.'
+    expect(context).toContain(`<!-- DATA: codebase -->\n${text}\n<!-- /DATA: codebase -->`)
+    expect(code).toBe(text)
+    expect(map?.text).toBe(text)
+    expect(map?.files.map((file) => file.path)).toEqual(['src/handler.ts'])
+    expect([map?.total, map?.shown]).toEqual([1, 1])
+    // Nothing from krudo/ appears.
+    expect(code).not.toContain('krudo')
+  })
+)
+
+it.effect('the Author is sent no code layer', () =>
   Effect.promise(async () => {
     const pkg = tempPkg()
     mkdirSync(join(pkg, 'src'), { recursive: true })
     writeFileSync(join(pkg, 'src', 'handler.ts'), `export function handleRequest(req: unknown): void {}`)
-    mkdirSync(join(pkg, 'krudo', 'features'), { recursive: true })
-    writeFileSync(join(pkg, 'krudo', 'features', 'cart.feature.ts'), '// claim file')
 
-    const digest = codeDigest(pkg)
-    expect(digest).toContain('handler.ts')
-    expect(digest).toContain('handleRequest')
-    // Nothing from krudo/ appears.
-    expect(digest).not.toContain('krudo')
+    const { context, code, map } = await roleContext(makeSource(pkg), author)
+
+    expect(context).not.toContain('DATA: codebase')
+    expect(context).not.toContain('handler.ts')
+    expect(code).toBe('')
+    expect(map).toBeUndefined()
+  })
+)
+
+it.effect('codeMap: false in the config removes the code layer from every role', () =>
+  Effect.promise(async () => {
+    const pkg = tempPkg()
+    mkdirSync(join(pkg, 'src'), { recursive: true })
+    writeFileSync(join(pkg, 'src', 'handler.ts'), `export function handleRequest(req: unknown): void {}`)
+    writeFileSync(join(pkg, 'krudo.config.ts'), `export default { runners: [], codeMap: false }`)
+
+    const { context, code, map } = await roleContext(makeSource(pkg), analyst)
+
+    expect(context).not.toContain('DATA: codebase')
+    expect(context).not.toContain('handler.ts')
+    expect(code).toBe('')
+    expect(map).toBeUndefined()
+  })
+)
+
+it.effect('maxChars in the config sizes the code layer, with the marker that says what was left out', () =>
+  Effect.promise(async () => {
+    // Three files once the config is there: krudo.config.ts (25 characters as shown),
+    // src/a.ts (16) and src/beta/repository.ts (39). A file joined on costs a newline, and
+    // the marker that names the rest costs another 33. So 82 shows all three, 76 shows two
+    // and no less, and 75 shows one.
+    const sized = async (maxChars: number): Promise<Awaited<ReturnType<typeof roleContext>>> => {
+      const pkg = tempPkg()
+      mkdirSync(join(pkg, 'src', 'beta'), { recursive: true })
+      writeFileSync(join(pkg, 'src', 'a.ts'), `export const alpha = 1`)
+      writeFileSync(join(pkg, 'src', 'beta', 'repository.ts'), `export const BetaRepository = 2`)
+      writeFileSync(join(pkg, 'krudo.config.ts'), `export default { runners: [], codeMap: { maxChars: ${maxChars} } }`)
+      return roleContext(makeSource(pkg), analyst)
+    }
+
+    const two = await sized(76)
+    expect(two.context).toContain('krudo.config.ts\n  default\nsrc/a.ts\n  alpha\n… and 1 more files of 3 not shown')
+    expect(two.context).not.toContain('BetaRepository')
+    expect(two.code).toHaveLength(76)
+    expect([two.map?.total, two.map?.shown]).toEqual([3, 2])
+
+    const one = await sized(75)
+    expect(one.context).toContain('krudo.config.ts\n  default\n… and 2 more files of 3 not shown')
+    expect(one.context).not.toContain('alpha')
+    expect(one.code).toHaveLength(59)
+    expect([one.map?.total, one.map?.shown]).toEqual([3, 1])
+
+    const all = await sized(82)
+    expect(all.context).toContain('src/beta/repository.ts\n  BetaRepository')
+    expect(all.context).not.toContain('not shown')
+    expect([all.map?.total, all.map?.shown]).toEqual([3, 3])
+
+    // Without the setting the map is on, and whole.
+    const pkg = tempPkg()
+    mkdirSync(join(pkg, 'src'), { recursive: true })
+    writeFileSync(join(pkg, 'src', 'a.ts'), `export const alpha = 1`)
+    const whole = await roleContext(makeSource(pkg), analyst)
+    expect(whole.context).toContain('src/a.ts\n  alpha')
+    expect(whole.context).not.toContain('not shown')
   })
 )
 

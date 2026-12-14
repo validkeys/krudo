@@ -58,6 +58,22 @@ describe('loadKrudoConfig', () => {
     }
   })
 
+  it('the codeMap setting comes back as written: off, or a size', async () => {
+    const off = scratch()
+    writePkgJson(off)
+    writeFileSync(join(off, 'krudo.config.js'), 'export default { runners: [], codeMap: false };')
+    const offResult = await loadKrudoConfig(off, off)
+    expect('absent' in offResult).toBe(false)
+    if (!('absent' in offResult)) expect(offResult.config.codeMap).toBe(false)
+
+    const sized = scratch()
+    writePkgJson(sized)
+    writeFileSync(join(sized, 'krudo.config.js'), 'export default { runners: [], codeMap: { maxChars: 5000 } };')
+    const sizedResult = await loadKrudoConfig(sized, sized)
+    expect('absent' in sizedResult).toBe(false)
+    if (!('absent' in sizedResult)) expect(sizedResult.config.codeMap).toEqual({ maxChars: 5000 })
+  })
+
   it('the old array format is refused with the migration message', async () => {
     const dir = scratch()
     writePkgJson(dir)

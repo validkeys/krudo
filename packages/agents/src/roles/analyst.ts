@@ -10,7 +10,7 @@ import type { Dictionary } from '../dictionary.js'
  * What the Analyst is given.
  *
  * The Analyst reads the brief text, the dictionary of what the product already
- * does, the existing given names, a digest of the codebase, and the rounds of
+ * does, the existing given names, a map of the code, and the rounds of
  * conversation so far.
  */
 export interface AnalystInput {
@@ -19,8 +19,12 @@ export interface AnalystInput {
   /** The names of the givens the project already has. */
   readonly existingGivens: ReadonlyArray<string>
   /**
-   * A compact digest of the codebase: which .ts files exist under src/ and
-   * what each exports. Capped at six thousand characters.
+   * A map of the code: every source file of the krudo root, in any folder and
+   * any language, with what each file exports and the first line of the doc
+   * comment above each export, and the routes, pages and commands a file
+   * declares outright. Its last line says how many files it leaves out. Up to
+   * thirty thousand characters, unless `krudo.config.ts` sizes it with
+   * `codeMap.maxChars` or turns it off with `codeMap: false`.
    */
   readonly codeDigest: string
   /** The rounds of conversation so far: each a question the analyst asked and the user's answer. */
@@ -106,7 +110,7 @@ export type AnalystOutput = typeof AnalystOutput.Type
 /**
  * The Analyst role.
  *
- * Given a brief, the dictionary, and the codebase digest, the Analyst proposes
+ * Given a brief, the dictionary, and a map of the code, the Analyst proposes
  * requirements, raises open questions, and identifies the claims that already
  * overlap. It never writes to a file.
  */
