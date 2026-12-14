@@ -2,7 +2,7 @@
 name: uat-krudo
 description: 'Fully autonomous UAT and enhancement loop for krudo. Infers the workflow path from context, spawns a blind opencode --auto subagent in a Herdr pane, scores the run against a mechanical rubric, identifies the krudo artifacts responsible for each failure, proposes and applies fixes, then reruns — up to 3 iterations. No user interaction required. Use when asked to UAT krudo, test the install, validate the agentic workflow, or run the enhancement loop.'
 author: Kyle Davis
-version: 3.4.0
+version: 3.4.1
 ---
 
 # uat-krudo
@@ -79,6 +79,12 @@ Both paths start with the setup script. It prints `export` lines, so run it thro
 
 ```bash
 eval "$(bash "$KRUDO_ROOT/scripts/uat-setup.sh" "$UAT_PATH")" || { echo "ERROR: uat setup failed"; exit 1; }
+```
+
+Do not pipe that line: a pipeline runs `eval` in a subshell and the variables are lost. Then make sure the target is set before anything else. With it unset, the agent starts in whatever folder the pane opens in, which may be the home folder.
+
+```bash
+test -d "$TARGET_DIR" || { echo "ERROR: TARGET_DIR is not set; run the setup again without a pipe"; exit 1; }
 ```
 
 It exports `KRUDO_ROOT`, `TARGET_DIR` and `GIT_BASELINE`, and on the new-project path also `WORK`.
