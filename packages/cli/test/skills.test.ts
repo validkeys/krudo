@@ -69,6 +69,9 @@ describe('skills', () => {
     expect(briefSkill.text).toContain('krudo agree')
     // Says only the user agrees.
     expect(briefSkill.text).toMatch(/only the user/i)
+    // Covers new features, bug fixes and changes (not only building).
+    expect(briefSkill.description).toMatch(/feature/i)
+    expect(briefSkill.description).toMatch(/bug fix/i)
   })
 
   it('the krudo-goalposts skill text names krudo generate and krudo agree, and says only the user approves', () => {
