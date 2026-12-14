@@ -766,4 +766,22 @@ describe('agreeVerb with channel context (m10-008)', () => {
     const agreed = claims[0]?.agreed as { through?: string } | undefined
     expect(agreed?.through).toBe('agent')
   })
+
+  it('an unknown brief error is printed once on stderr and nothing goes to stdout in text mode', async () => {
+    const dir = scratch2()
+    let outText = ''
+    let errText = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      outText += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+      errText += String(t)
+      return true
+    })
+    const exit = await agreeCmd.main(['b_000000000000', 'requirements'], dir)
+    expect(exit).toBe(1)
+    expect(outText).toBe('')
+    expect(errText.match(/no brief b_000000000000/g)).toHaveLength(1)
+  })
 })

@@ -65,7 +65,7 @@ export interface HealResult {
 /** Returns an error result. */
 const errResult = (
   exit: 1 | 2,
-  text: string,
+  message: string,
   brief: string,
   claim: string,
   executor: string
@@ -77,12 +77,12 @@ const errResult = (
     executor,
     accepted: false,
     diff: { before: '', after: '' },
-    reason: text,
+    reason: message,
     ruleOverrides: [],
     report: ''
   },
-  text,
-  diagnostics: [text]
+  text: '',
+  diagnostics: [message]
 })
 
 /**
@@ -245,14 +245,12 @@ Example:
     const brief = readBrief(pkgPath, briefId)
     if (!brief) {
       const msg = `krudo: brief ${briefId} not found`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
     // The brief must be frozen.
     if (brief.state !== 'frozen') {
       const msg = `krudo: brief ${briefId} is in state "${brief.state}" — it must be frozen before healing`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -272,7 +270,6 @@ Example:
     const failedRecords = records.filter((r) => r.status === 'failed' && !r.vacuous)
     if (failedRecords.length === 0) {
       const msg = `krudo: no failed evidence for "${claimTarget}". Run \`krudo run ${claimTarget}\` first`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -285,7 +282,6 @@ Example:
     const found = findClaimInFiles(pkgPath, claimTarget)
     if (!found) {
       const msg = `krudo: cannot locate source file for claim "${claimTarget}" in ${pkgPath}/krudo/`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
     const { filePath: claimFilePath, claimName } = found
@@ -296,7 +292,6 @@ Example:
     const sourceResult = readClaimSource(claimFilePath, originalText)
     if ('error' in sourceResult) {
       const msg = `krudo: could not parse claim file: ${sourceResult.error}`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -306,7 +301,6 @@ Example:
     )
     if (!claimSrc) {
       const msg = `krudo: could not find claim in its source file`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -316,7 +310,6 @@ Example:
       : (claimSrc.executors.find((e) => e.tag === targetBoundary) ?? claimSrc.executors[0])
     if (!executorSrc) {
       const msg = `krudo: executor "${targetBoundary}" not found in source of "${claimTarget}"`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -350,7 +343,6 @@ Example:
       )
     } catch (e) {
       const msg = `krudo: could not build role context: ${e instanceof Error ? e.message : String(e)}`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -359,7 +351,6 @@ Example:
 
     if (proposal.status === 'refused') {
       const msg = `krudo: the Healer refused: ${proposal.reasons.join('; ')}`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -395,8 +386,8 @@ Example:
           ruleOverrides: ctx.ruleOverrides,
           report: `krudo/briefs/${briefId}.json`
         },
-        text: msg,
-        diagnostics: [`krudo agree ${briefId} change ${n}`]
+        text: '',
+        diagnostics: [msg]
       }
     }
 
@@ -411,14 +402,12 @@ Example:
     const newSourceResult = readClaimSource(claimFilePath, newText)
     if ('error' in newSourceResult) {
       const msg = `krudo: the proposed change produces unparseable source: ${newSourceResult.error}`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
     const newClaimSrc = newSourceResult.claims.find((c) => c.name === claimSrc.name)
     if (!newClaimSrc) {
       const msg = `krudo: the proposed change removed the claim from its source file`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -428,7 +417,6 @@ Example:
       const updated = newClaimSrc.executors[i]
       if (!updated || orig.observe !== updated.observe) {
         const msg = `krudo: the proposed change modified observe at executor ${orig.tag} — only act may change`
-        err(msg)
         return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
       }
     }
@@ -441,7 +429,6 @@ Example:
 
     if (!sameName || !sameGivens || !sameRegs) {
       const msg = `krudo: the proposed change modified the claim name, givens, or registrations`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -456,7 +443,6 @@ Example:
       // Restore the file on run error.
       writeFileSync(claimFilePath, originalText, 'utf8')
       const msg = `krudo: run failed: ${e instanceof Error ? e.message : String(e)}`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -484,7 +470,6 @@ Example:
         ? `the test still fails at ${targetBoundary}`
         : `the observe is vacuous at ${targetBoundary} (passes even when act does nothing)`
       const msg = `krudo: change refused — ${whyFailed}`
-      err(msg)
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 

@@ -87,8 +87,8 @@ export interface GenerateResult {
 // makeGenerate
 // ---------------------------------------------------------------------------
 
-/** Returns an error result with a text message. */
-const errResult = (exit: 1 | 2, text: string, briefId: string): VerbResult<GenerateResult> => ({
+/** Returns an error result with a diagnostic message. */
+const errResult = (exit: 1 | 2, message: string, briefId: string): VerbResult<GenerateResult> => ({
   exit,
   result: {
     brief: briefId,
@@ -99,8 +99,8 @@ const errResult = (exit: 1 | 2, text: string, briefId: string): VerbResult<Gener
     report: '',
     next: ''
   },
-  text,
-  diagnostics: [text]
+  text: '',
+  diagnostics: [message]
 })
 
 const formatGapCheckText = (

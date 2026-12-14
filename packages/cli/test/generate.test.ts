@@ -873,4 +873,27 @@ describe('krudo generate — async', () => {
     // After restarting, should give a result (not stuck in generating)
     expect(exit).toBe(0)
   })
+
+  it('an unknown brief error is printed once on stderr and nothing goes to stdout in text mode', async () => {
+    const pkg = makePackage()
+    const deps = {
+      runClaims: async () => [],
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+    }
+    const gen = makeGenerate(deps)
+    let outText = ''
+    let errText = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      outText += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+      errText += String(t)
+      return true
+    })
+    const exit = await gen.cmd.main(['b_000000000000'], pkg)
+    expect(exit).toBe(1)
+    expect(outText).toBe('')
+    expect(errText.match(/no brief b_000000000000/g)).toHaveLength(1)
+  })
 })

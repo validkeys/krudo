@@ -167,6 +167,24 @@ it('with no model set and no replay, exit is 1 and the result names krudo config
   expect(stderr + stdout).toMatch(/model|config|provider/)
 })
 
+it('an error is printed once, on stderr, and nothing goes to stdout in text mode', async () => {
+  const root = scratch()
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root', type: 'module' }))
+  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n')
+  const pkg1 = join(root, 'packages', 'a')
+  const pkg2 = join(root, 'packages', 'b')
+  mkdirSync(pkg1, { recursive: true })
+  mkdirSync(pkg2, { recursive: true })
+  writeFileSync(join(pkg1, 'package.json'), JSON.stringify({ name: '@test/a' }))
+  writeFileSync(join(pkg2, 'package.json'), JSON.stringify({ name: '@test/b' }))
+
+  const exit = await run(['A brief text'], root)
+  expect(exit).toBe(2)
+  expect(stdout).toBe('')
+  expect(stderr.trim().split('\n')).toHaveLength(1)
+  expect(stderr).toContain('a brief needs one package')
+})
+
 it('the text form names krudo answer and krudo agree', async () => {
   const pkg = makePackage()
   const replay = scratch()

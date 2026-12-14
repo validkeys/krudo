@@ -352,6 +352,19 @@ describe('krudo heal', () => {
     expect(stderr).toContain('krudo run')
   })
 
+  it('an error is printed once, on stderr, and nothing goes to stdout in text mode', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    makePassedEvidence(pkg)
+    makeClaimFile(pkg)
+
+    const exit = await run([brief.id, 'TEST-R.add-item', '--executor', 'Web'], pkg)
+    expect(exit).toBe(1)
+    expect(stdout).toBe('')
+    expect(stderr.trim().split('\n')).toHaveLength(1)
+    expect(stderr).toContain('no failed evidence')
+  })
+
   it('on a brief that is not frozen the exit is 1 with the state', async () => {
     const pkg = makePackage()
     let brief = openBrief(pkg, 'test brief', new Date())

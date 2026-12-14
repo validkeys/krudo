@@ -156,11 +156,13 @@ it('the round records afterMs and by user', async () => {
   expect(userRounds[0]?.afterMs).toBeGreaterThanOrEqual(0)
 })
 
-it('an unknown brief id exits 1 and names krudo brief', async () => {
+it('an unknown brief id exits 1 and names krudo brief once on stderr with empty stdout', async () => {
   const pkg = makePackage()
   const exit = await runAnswer(['b_000000000000', 'some answer'], pkg)
   expect(exit).toBe(1)
-  expect(stdout + stderr).toContain('krudo brief')
+  expect(stdout).toBe('')
+  expect(stderr).toContain('krudo brief')
+  expect(stderr.match(/no brief b_000000000000/g)).toHaveLength(1)
 })
 
 it('a second answer gives a brief with two user rounds, in order', async () => {

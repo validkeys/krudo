@@ -71,7 +71,7 @@ export const answerVerb: Verb<BriefResult> = {
       } catch (e) {
         const exit = 1 as const
         const msg = `could not read ${fileArg}: ${e instanceof Error ? e.message : String(e)}`
-        return { exit, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+        return { exit, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
       }
     } else if (textPositional === '-') {
       answerText = await readStdin()
@@ -94,14 +94,14 @@ export const answerVerb: Verb<BriefResult> = {
       workspace = await Effect.runPromise(resolveWorkspace({ start: cwd, root }))
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      return { exit: 1, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+      return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
     if (workspace.packages.length > 1) {
       return {
         exit: 2,
         result: emptyResult(),
-        text: `krudo: answer needs one package; run from inside a package or name one`,
+        text: '',
         diagnostics: [`krudo: answer needs one package; run from inside a package or name one`]
       }
     }
@@ -111,7 +111,7 @@ export const answerVerb: Verb<BriefResult> = {
       return {
         exit: 1,
         result: emptyResult(),
-        text: `krudo: no package found`,
+        text: '',
         diagnostics: [`krudo: no package found`]
       }
     }
@@ -122,8 +122,8 @@ export const answerVerb: Verb<BriefResult> = {
       return {
         exit: 1,
         result: emptyResult(),
-        text: `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`,
-        diagnostics: [`krudo: no brief ${briefId} here`]
+        text: '',
+        diagnostics: [`krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`]
       }
     }
 
@@ -228,7 +228,7 @@ export const answerVerb: Verb<BriefResult> = {
       idx = await Effect.runPromise(Effect.mapError(indexWorkspace(workspace), (e) => new Error(e.message)))
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      return { exit: 1, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+      return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
     // Build the role context.
@@ -238,7 +238,7 @@ export const answerVerb: Verb<BriefResult> = {
       ctxResult = await roleContext({ index: idx, pkgPath: pkg.path, brief: briefWithRounds, tags: [] }, analyst)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      return { exit: 1, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+      return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
     // Re-run the Analyst with all rounds.
@@ -262,8 +262,10 @@ export const answerVerb: Verb<BriefResult> = {
       return {
         exit: 1,
         result: emptyResult(),
-        text: `krudo: the Analyst refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${reasonText}`,
-        diagnostics: reasons.map((r) => `krudo: ${r}`)
+        text: '',
+        diagnostics: [
+          `krudo: the Analyst refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${reasonText}`
+        ]
       }
     }
 

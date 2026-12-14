@@ -136,8 +136,10 @@ const runBriefForm = async (
     return {
       exit: 2,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: a brief id requires a state word\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"`,
-      diagnostics: [`krudo: krudo agree ${briefId}: state word required (requirements, rule)`]
+      text: '',
+      diagnostics: [
+        `krudo: a brief id requires a state word\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"`
+      ]
     }
   }
 
@@ -164,8 +166,10 @@ const runBriefForm = async (
   return {
     exit: 2,
     result: { agreed: [], files: [], through: 'terminal' },
-    text: `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"\n  krudo agree <brief> proposal <n>\n  krudo agree <brief> tests\n  krudo agree <brief> change <n>`,
-    diagnostics: [`krudo: unknown state word: ${stateWord}`]
+    text: '',
+    diagnostics: [
+      `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"\n  krudo agree <brief> proposal <n>\n  krudo agree <brief> tests\n  krudo agree <brief> change <n>`
+    ]
   }
 }
 
@@ -185,8 +189,8 @@ const runBriefRequirements = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`,
-      diagnostics: [`krudo: no brief ${briefId} here`]
+      text: '',
+      diagnostics: [`krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`]
     }
   }
 
@@ -194,8 +198,8 @@ const runBriefRequirements = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`,
-      diagnostics: [`krudo: no brief ${briefId} here`]
+      text: '',
+      diagnostics: [`krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`]
     }
   }
 
@@ -204,8 +208,8 @@ const runBriefRequirements = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`,
-      diagnostics: [`krudo: no brief ${briefId} here`]
+      text: '',
+      diagnostics: [`krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`]
     }
   }
 
@@ -214,8 +218,10 @@ const runBriefRequirements = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: brief ${briefId} is in state "${brief.state}", not "requirements"\n\nRun: krudo brief "${brief.text}" to start a new brief`,
-      diagnostics: [`krudo: brief ${briefId} is in state "${brief.state}"`]
+      text: '',
+      diagnostics: [
+        `krudo: brief ${briefId} is in state "${brief.state}", not "requirements"\n\nRun: krudo brief "${brief.text}" to start a new brief`
+      ]
     }
   }
 
@@ -313,8 +319,8 @@ const runBriefRule = async (
     return {
       exit: 2,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: --reason is required for krudo agree <brief> rule`,
-      diagnostics: [`krudo: --reason is required`]
+      text: '',
+      diagnostics: [`krudo: --reason is required for krudo agree <brief> rule`]
     }
   }
 
@@ -327,7 +333,7 @@ const runBriefRule = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -336,7 +342,7 @@ const runBriefRule = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -346,7 +352,7 @@ const runBriefRule = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -413,7 +419,7 @@ const runBriefTests = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -422,7 +428,7 @@ const runBriefTests = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -432,7 +438,7 @@ const runBriefTests = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -441,8 +447,10 @@ const runBriefTests = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: brief ${briefId} is in state "${brief.state}", not "proposed"\n\nTo freeze tests, the brief must be in state proposed (after krudo generate).`,
-      diagnostics: [`krudo: brief ${briefId} is not in state proposed`]
+      text: '',
+      diagnostics: [
+        `krudo: brief ${briefId} is in state "${brief.state}", not "proposed"\n\nTo freeze tests, the brief must be in state proposed (after krudo generate).`
+      ]
     }
   }
 
@@ -467,8 +475,8 @@ const runBriefTests = async (
       return {
         exit: 1,
         result: { agreed: [], files: [], through },
-        text: `krudo: could not read placed file ${relPath}`,
-        diagnostics: [`krudo: could not read ${relPath}`]
+        text: '',
+        diagnostics: [`krudo: could not read placed file ${relPath}`]
       }
     }
 
@@ -477,7 +485,7 @@ const runBriefTests = async (
       return {
         exit: 1,
         result: { agreed: [], files: [], through },
-        text: `krudo: ${relPath}: ${sourceResult.error}`,
+        text: '',
         diagnostics: [`krudo: ${relPath}: ${sourceResult.error}`]
       }
     }
@@ -563,8 +571,8 @@ const runBriefChange = async (
     return {
       exit: 2,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: agree change requires a change request number (e.g. krudo agree ${briefId} change 1)`,
-      diagnostics: [`krudo: change request number required`]
+      text: '',
+      diagnostics: [`krudo: agree change requires a change request number (e.g. krudo agree ${briefId} change 1)`]
     }
   }
 
@@ -579,7 +587,7 @@ const runBriefChange = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -588,7 +596,7 @@ const runBriefChange = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -598,7 +606,7 @@ const runBriefChange = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -612,8 +620,10 @@ const runBriefChange = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no pending change request ${n} on brief ${briefId}\n\nPending requests: ${pendingNums || 'none'}`,
-      diagnostics: [`krudo: no pending change request ${n}; pending: ${pendingNums || 'none'}`]
+      text: '',
+      diagnostics: [
+        `krudo: no pending change request ${n} on brief ${briefId}\n\nPending requests: ${pendingNums || 'none'}`
+      ]
     }
   }
 
@@ -720,8 +730,8 @@ const runBriefProposal = async (
     return {
       exit: 2,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: agree proposal requires a proposal number (e.g. krudo agree ${briefId} proposal 1)`,
-      diagnostics: [`krudo: proposal number required`]
+      text: '',
+      diagnostics: [`krudo: agree proposal requires a proposal number (e.g. krudo agree ${briefId} proposal 1)`]
     }
   }
 
@@ -734,7 +744,7 @@ const runBriefProposal = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -743,7 +753,7 @@ const runBriefProposal = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -753,7 +763,7 @@ const runBriefProposal = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no brief ${briefId} here`,
+      text: '',
       diagnostics: [`krudo: no brief ${briefId} here`]
     }
   }
@@ -762,8 +772,8 @@ const runBriefProposal = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: brief ${briefId} is in state "${brief.state}", not "gap-check"`,
-      diagnostics: [`krudo: brief ${briefId} is in state "${brief.state}"`]
+      text: '',
+      diagnostics: [`krudo: brief ${briefId} is in state "${brief.state}", not "gap-check"`]
     }
   }
 
@@ -776,8 +786,10 @@ const runBriefProposal = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: no pending proposal ${n} on brief ${briefId}\n\nPending proposals: ${pendingNums || 'none'}`,
-      diagnostics: [`krudo: no pending proposal ${n}`]
+      text: '',
+      diagnostics: [
+        `krudo: no pending proposal ${n} on brief ${briefId}\n\nPending proposals: ${pendingNums || 'none'}`
+      ]
     }
   }
 
@@ -785,8 +797,8 @@ const runBriefProposal = async (
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
-      text: `krudo: proposal ${n} is not pending (status: ${proposal.status})`,
-      diagnostics: [`krudo: proposal ${n} is not pending`]
+      text: '',
+      diagnostics: [`krudo: proposal ${n} is not pending (status: ${proposal.status})`]
     }
   }
 

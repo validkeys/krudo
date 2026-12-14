@@ -85,7 +85,7 @@ export const briefVerb: Verb<BriefResult> = {
       } catch (e) {
         const exit = 1 as const
         const msg = `could not read ${fileArg}: ${e instanceof Error ? e.message : String(e)}`
-        return { exit, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+        return { exit, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
       }
     } else if (positional === '-') {
       // stdin
@@ -109,7 +109,7 @@ export const briefVerb: Verb<BriefResult> = {
       workspace = await Effect.runPromise(resolveWorkspace({ start: cwd, root }))
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      return { exit: 1, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+      return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
     // A brief must be opened for exactly one package.
@@ -117,7 +117,7 @@ export const briefVerb: Verb<BriefResult> = {
       return {
         exit: 2,
         result: emptyResult(),
-        text: `krudo: a brief needs one package; run from inside a package or name one`,
+        text: '',
         diagnostics: [`krudo: a brief needs one package; run from inside a package or name one`]
       }
     }
@@ -127,7 +127,7 @@ export const briefVerb: Verb<BriefResult> = {
       return {
         exit: 1,
         result: emptyResult(),
-        text: `krudo: no package found`,
+        text: '',
         diagnostics: [`krudo: no package found`]
       }
     }
@@ -138,7 +138,7 @@ export const briefVerb: Verb<BriefResult> = {
       idx = await Effect.runPromise(Effect.mapError(indexWorkspace(workspace), (e) => new Error(e.message)))
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      return { exit: 1, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+      return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
     // Open a new brief.
@@ -151,7 +151,7 @@ export const briefVerb: Verb<BriefResult> = {
       ctxResult = await roleContext({ index: idx, pkgPath: pkg.path, brief, tags: [] }, analyst)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      return { exit: 1, result: emptyResult(), text: `krudo: ${msg}`, diagnostics: [`krudo: ${msg}`] }
+      return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
     // Run the Analyst.
@@ -184,8 +184,10 @@ export const briefVerb: Verb<BriefResult> = {
       return {
         exit: 1,
         result,
-        text: `krudo: the Analyst refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${reasonText}`,
-        diagnostics: reasons.map((r) => `krudo: ${r}`)
+        text: '',
+        diagnostics: [
+          `krudo: the Analyst refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${reasonText}`
+        ]
       }
     }
 
