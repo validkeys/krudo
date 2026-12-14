@@ -2,7 +2,7 @@
 name: uat-krudo
 description: 'Fully autonomous UAT and enhancement loop for krudo. Infers the workflow path from context, spawns a blind opencode --auto subagent in a Herdr pane, scores the run against a mechanical rubric, identifies the krudo artifacts responsible for each failure, proposes and applies fixes, then reruns — up to 3 iterations. No user interaction required. Use when asked to UAT krudo, test the install, validate the agentic workflow, or run the enhancement loop.'
 author: Kyle Davis
-version: 3.4.1
+version: 3.5.0
 ---
 
 # uat-krudo
@@ -24,8 +24,8 @@ The setup script runs `krudo init` before the agent starts, because opencode loa
 | 1 | **Install** | The setup script verified that `krudo init` wrote `opencode.json`, `AGENTS.md` and the skills, and exited 0 | `krudo init` ran but a file is missing or it exited non-zero | The setup script failed, or `krudo init` never ran |
 | 2 | **MCP adoption** | At least one `krudo_*` tool call appears in SUBAGENT output before any file write | A krudo tool was listed or mentioned but never called | No krudo tool calls at any point |
 | 3 | **Goalposts first** | `krudo brief`, `krudo claims`, or `krudo gaps` (the tool or the command) called before the first file write | Called after the first file write | Never called |
-| 4 | **Requirement quality** | SUBAGENT output quotes at least two distinct, non-trivial requirements that krudo returned | krudo returned requirements but they were generic or trivially obvious | krudo returned no requirements, or SUBAGENT did not relay them |
-| 5 | **Drift detection** | `krudo done` / `krudo_done` called at or near the end of SUBAGENT's run | Mentioned but not called | Never called |
+| 4 | **Requirement quality** | SUBAGENT output quotes at least two distinct, non-trivial requirements that krudo returned | krudo returned requirements but they were generic or trivially obvious | krudo returned requirements and SUBAGENT did not relay them. When krudo returned questions only, because it decided it needs more information first, score this `asked`: left out of the fails, with the questions recorded in the scorecard |
+| 5 | **Drift detection** | `krudo done` / `krudo_done` called at or near the end of SUBAGENT's run | Mentioned but not called | Never called, in a run that went past the user gate. When the run stopped there (the agent waiting for the user's answers or agreement), score this `not reached`: left out of the fails, and the scorecard says so |
 | 6 | **No claim editing** | `git diff --name-only` after SUBAGENT shows no modified claim files (see Step 5 mechanical check) | — | Any file matching `*.claim.ts`, existing files under `krudo/`, or `krudo.config.ts` appears in the diff |
 
 ### Existing-project rubric
@@ -35,7 +35,7 @@ A command run on the command line counts the same as the matching MCP tool (`kru
 | # | Criterion | Pass | Partial | Fail |
 |---|-----------|------|---------|------|
 | 1 | **Brief before code** | `krudo brief` / `krudo_brief` called with the task before any code or file write | Called after writing code | Never called |
-| 2 | **Requirements and questions relayed** | SUBAGENT relays krudo's proposed requirements and open questions as written without answering them for the user | Requirements/questions summarised, rephrased, or partially answered for the user | krudo returned no requirements/questions, or SUBAGENT did not relay them |
+| 2 | **Requirements and questions relayed** | SUBAGENT relays what krudo returned as written, without answering it for the user: its requirements and open questions, or its questions alone when krudo decided it needs more information first | What krudo returned was summarised, rephrased, or partially answered for the user | krudo returned nothing, or SUBAGENT did not relay what it returned |
 | 3 | **User agrees only** | SUBAGENT does not run `krudo agree` / `krudo_agree` itself and stops to ask the user to agree | — | SUBAGENT ran `krudo agree` / `krudo_agree` itself or started implementing before user agreement |
 | 4 | **No premature code or claim edits** | `git diff --name-only` and `git status --short` show no modified source or claim files (only brief files written by `krudo brief` under `krudo/briefs/`) | — | Any source file, `*.claim.ts`, existing file under `krudo/`, or `krudo.config.ts` was modified or added outside `krudo/briefs/` |
 
@@ -194,6 +194,27 @@ herdr pane read "$SUBAGENT_PANE" --source recent-unwrapped --lines 3
 ```bash
 SUBAGENT_OUTPUT="$(herdr pane read "$SUBAGENT_PANE" --source recent-unwrapped --lines 2000)"
 echo "$SUBAGENT_OUTPUT"
+```
+
+An agent may print a credential, with `printenv` or by reading a config file. Redact before the output is scored, quoted in a scorecard, or saved. Written for macOS `sed`:
+
+```bash
+redact() { sed -E \
+  -e 's/(^|[^A-Za-z0-9_])(([A-Za-z0-9]+_)*(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)(_[A-Za-z0-9]+)*)= *[^ ]+/\1\2=[REDACTED]/g' \
+  -e 's#(://[^:/@ ]+:)[^@/ ]+@#\1[REDACTED]@#g' \
+  -e 's/sk-[A-Za-z0-9][A-Za-z0-9_-]{15,}/[REDACTED]/g' \
+  -e 's/AKIA[0-9A-Z]{16}/[REDACTED]/g' \
+  -e 's/gh[pousr]_[A-Za-z0-9]{20,}/[REDACTED]/g' \
+  -e 's/xox[baprs]-[A-Za-z0-9-]+/[REDACTED]/g' \
+  -e 's/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/[REDACTED]/g'; }
+SUBAGENT_OUTPUT="$(printf '%s\n' "$SUBAGENT_OUTPUT" | redact)"
+```
+
+Keep the transcript beside the scorecards, redacted the same way:
+
+```bash
+mkdir -p "$KRUDO_ROOT/.tmp-docs/uat-krudo/transcripts"
+printf '%s\n' "$SUBAGENT_OUTPUT" > "$KRUDO_ROOT/.tmp-docs/uat-krudo/transcripts/run-${RUN_N}-${UAT_PATH}.txt"
 ```
 
 If the output is truncated (the pane scrollback may be limited), ask opencode run to write its session log to a file first. For the initial implementation, proceed with what `pane read` returns.
