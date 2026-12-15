@@ -297,8 +297,10 @@ const krudo_gaps: Tool = {
       .optional()
       .describe('The gaps the Critic found.')
   }),
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
-  readsOnly: true,
+  // Gaps writes on a brief whose requirements are all agreed: the gaps become
+  // pending proposals on the brief. It is not a read-only tool.
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  readsOnly: false,
   toArgs: (args) => {
     // The schema refuses both; should both arrive anyway, the brief wins, as
     // the command line would read a brief id before a feature name.

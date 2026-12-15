@@ -34,14 +34,10 @@ const usesPnpm = (root: string): boolean => {
 }
 
 /** How the tests of the scope run when no command is given. */
-const defaultPlan = (workspace: Workspace): Plan => {
-  const only = workspace.packages.length === 1 ? workspace.packages[0]!.path : workspace.root
-  const recursive = only === workspace.root && workspace.packages.length > 1
-  return {
-    command: usesPnpm(workspace.root) ? ['pnpm', ...(recursive ? ['-r'] : []), 'run', 'test'] : ['npm', 'test'],
-    cwd: only
-  }
-}
+const defaultPlan = (workspace: Workspace): Plan => ({
+  command: usesPnpm(workspace.root) ? ['pnpm', 'run', 'test'] : ['npm', 'test'],
+  cwd: workspace.packages[0]!.path
+})
 
 /** The exit code of a command run with `KRUDO_EVIDENCE` pointing at one run's folder. */
 const exitCode = (

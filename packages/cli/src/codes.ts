@@ -528,8 +528,9 @@ Example:
       resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
     )
 
-    const filesByPkg = await Promise.all(workspace.packages.map((pkg) => runEffect(claimFiles(pkg.path))))
-    const files = filesByPkg.flat()
+    // The workspace holds the one package of the krudo root.
+    const pkg = workspace.packages[0]
+    const files = pkg === undefined ? [] : await runEffect(claimFiles(pkg.path))
 
     const report = await runEffect(assignCodes(workspace.root, files))
 

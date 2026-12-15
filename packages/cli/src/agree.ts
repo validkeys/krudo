@@ -184,13 +184,16 @@ const runBriefRequirements = async (
   let pkgPath: string | undefined
   try {
     const ws = await runEffect(resolveWorkspace({ start: cwd }))
-    pkgPath = ws.packages.find((p) => readBrief(p.path, briefId) !== undefined)?.path ?? ws.packages[0]?.path
-  } catch {
+    pkgPath = ws.packages[0]?.path
+  } catch (e) {
+    // A resolution failure is its own message: at the top of a repository where
+    // several projects use krudo, the advice to run from inside one is lost if
+    // it is swallowed into "no brief here".
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
-      diagnostics: [`krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`]
+      diagnostics: [`krudo: ${e instanceof Error ? e.message : String(e)}`]
     }
   }
 
@@ -328,13 +331,16 @@ const runBriefRule = async (
   let pkgPath: string | undefined
   try {
     const ws = await runEffect(resolveWorkspace({ start: cwd }))
-    pkgPath = ws.packages.find((p) => readBrief(p.path, briefId) !== undefined)?.path ?? ws.packages[0]?.path
-  } catch {
+    pkgPath = ws.packages[0]?.path
+  } catch (e) {
+    // A resolution failure is its own message: at the top of a repository where
+    // several projects use krudo, the advice to run from inside one is lost if
+    // it is swallowed into "no brief here".
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
-      diagnostics: [`krudo: no brief ${briefId} here`]
+      diagnostics: [`krudo: ${e instanceof Error ? e.message : String(e)}`]
     }
   }
 
@@ -413,14 +419,17 @@ const runBriefTests = async (
   let wsRoot: string | undefined
   try {
     const ws = await runEffect(resolveWorkspace({ start: cwd }))
-    pkgPath = ws.packages.find((p) => readBrief(p.path, briefId) !== undefined)?.path ?? ws.packages[0]?.path
+    pkgPath = ws.packages[0]?.path
     wsRoot = ws.root
-  } catch {
+  } catch (e) {
+    // A resolution failure is its own message: at the top of a repository where
+    // several projects use krudo, the advice to run from inside one is lost if
+    // it is swallowed into "no brief here".
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
-      diagnostics: [`krudo: no brief ${briefId} here`]
+      diagnostics: [`krudo: ${e instanceof Error ? e.message : String(e)}`]
     }
   }
 
@@ -581,14 +590,17 @@ const runBriefChange = async (
   let wsRoot: string | undefined
   try {
     const ws = await runEffect(resolveWorkspace({ start: cwd }))
-    pkgPath = ws.packages.find((p) => readBrief(p.path, briefId) !== undefined)?.path ?? ws.packages[0]?.path
+    pkgPath = ws.packages[0]?.path
     wsRoot = ws.root
-  } catch {
+  } catch (e) {
+    // A resolution failure is its own message: at the top of a repository where
+    // several projects use krudo, the advice to run from inside one is lost if
+    // it is swallowed into "no brief here".
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
-      diagnostics: [`krudo: no brief ${briefId} here`]
+      diagnostics: [`krudo: ${e instanceof Error ? e.message : String(e)}`]
     }
   }
 
@@ -748,13 +760,16 @@ const runBriefProposal = async (
   let pkgPath: string | undefined
   try {
     const ws = await runEffect(resolveWorkspace({ start: cwd }))
-    pkgPath = ws.packages.find((p) => readBrief(p.path, briefId) !== undefined)?.path ?? ws.packages[0]?.path
-  } catch {
+    pkgPath = ws.packages[0]?.path
+  } catch (e) {
+    // A resolution failure is its own message: at the top of a repository where
+    // several projects use krudo, the advice to run from inside one is lost if
+    // it is swallowed into "no brief here".
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
-      diagnostics: [`krudo: no brief ${briefId} here`]
+      diagnostics: [`krudo: ${e instanceof Error ? e.message : String(e)}`]
     }
   }
 
@@ -925,7 +940,8 @@ export const agreeVerb: Verb<AgreeResult> = {
     const diagnostics: Array<string> = []
     let hasError = false
 
-    for (const pkg of workspace.packages) {
+    const pkg = workspace.packages[0]
+    if (pkg !== undefined) {
       const pkgFiles = await runEffect(claimFiles(pkg.path))
       const entries: Array<Parameters<typeof agreeEntries>[0]['entries'][0]> = []
       let pkgError = false
@@ -990,21 +1006,18 @@ export const agreeVerb: Verb<AgreeResult> = {
         }
       }
 
-      if (pkgError) {
-        hasError = true
-        // Don't write this package's lock.
-        continue
-      }
+      if (pkgError) hasError = true
 
-      const by = readBy(pkg.path)
-      const agreeRecord: AgreeRecord = { by, at, through }
-      const results = await agreeEntries({ pkgPath: pkg.path, entries, agreed: agreeRecord })
-      for (const r of results) {
-        agreed.push(r)
+      if (!pkgError) {
+        const by = readBy(pkg.path)
+        const agreeRecord: AgreeRecord = { by, at, through }
+        const results = await agreeEntries({ pkgPath: pkg.path, entries, agreed: agreeRecord })
+        for (const r of results) {
+          agreed.push(r)
+        }
+        files.push(lockFile(pkg.path))
       }
-      files.push(lockFile(pkg.path))
     }
-
     const textLines: Array<string> = []
     for (const entry of agreed) {
       textLines.push(`  ${entry.changed ? 'updated' : 'agreed '}  ${entry.key}  (${entry.file})`)
@@ -1066,7 +1079,8 @@ const runNotProven = async (
 
   const workspace = await runEffect(resolveWorkspace({ start: cwd, root }))
 
-  for (const pkg of workspace.packages) {
+  const pkg = workspace.packages[0]
+  if (pkg !== undefined) {
     const lock = readLock(pkg.path)
     if (!lock) {
       return {

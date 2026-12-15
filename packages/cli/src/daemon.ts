@@ -3,7 +3,9 @@ import { mkdirSync, existsSync, readFileSync, realpathSync, rmSync, chmodSync } 
 import { homedir } from 'node:os'
 import { join, dirname, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
+import { Effect } from 'effect'
 import { encode, decode, isRequest, type Request, type Response } from './daemon-protocol.js'
+import { resolveWorkspace } from './workspace.js'
 
 // ---------------------------------------------------------------------------
 // Socket path
@@ -293,7 +295,7 @@ export const serve = (options: DaemonOptions): Promise<ServeHandle> => {
     // requests so that multiple clients sharing one session don't collide).
     let nextRequestId = 1
 
-    const routeRequest = (request: Request, respond: (r: Response) => void): void => {
+    const routeRequest = async (request: Request, respond: (r: Response) => void): Promise<void> => {
       let realCwd: string
       try {
         realCwd = realpathSync(request.cwd)
@@ -301,28 +303,16 @@ export const serve = (options: DaemonOptions): Promise<ServeHandle> => {
         realCwd = request.cwd
       }
 
-      // Resolve the workspace root for the request's cwd by walking upward.
+      // Resolve the session root the way every command does: the krudo root
+      // found from the request's directory. A session for the workspace root
+      // would watch the wrong krudo/ folder when the commands run inside a
+      // deeper project that uses krudo.
       let sessionRoot: string
       try {
-        let dir = realCwd
-        let found = dir
-        for (;;) {
-          const ws = join(dir, 'pnpm-workspace.yaml')
-          const pkg = join(dir, 'package.json')
-          if (existsSync(ws)) {
-            found = dir
-            break
-          }
-          if (existsSync(pkg)) {
-            found = dir
-          }
-          const parent = dirname(dir)
-          if (parent === dir) break
-          dir = parent
-        }
-        sessionRoot = found
+        const ws = await Effect.runPromise(resolveWorkspace({ start: realCwd }))
+        sessionRoot = ws.root
       } catch {
-        sessionRoot = request.cwd
+        sessionRoot = realCwd
       }
 
       const session = getOrCreateSession(sessionRoot)
@@ -425,6 +415,9 @@ export const serve = (options: DaemonOptions): Promise<ServeHandle> => {
             } catch {
               // Client disconnected before the response was ready.
             }
+          }).catch(() => {
+            // A request that could not be routed is answered as a failure, not dropped.
+            socket.write(encode({ id: request.id, exit: 1, result: {}, text: '', diagnostics: [], cached: false }))
           })
         }
       })

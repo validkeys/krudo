@@ -173,7 +173,7 @@ the ones it already has. In every other case nothing is saved: the gaps are
 listed, and krudo brief "<the gap>" starts a brief to take one up.
 
 Usage:
-  krudo gaps [feature | brief] [--built] [--json]
+  krudo gaps [feature | brief] [--json]
   krudo gaps --help
 
 Arguments:
@@ -182,7 +182,6 @@ Arguments:
                      regard to case. With neither: the whole product.
 
 Options:
-  --built          Accepted so older calls still run; today it changes nothing
   --root <path>    The krudo root (resolved from the current directory when absent)
   --json           Print JSON instead of text
 
@@ -227,15 +226,14 @@ Examples:
 (--root is a path relative to the current directory)`
 
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<GapsResult>> => {
-    let parsed: { values: { root?: string; json?: boolean; built?: boolean }; positionals: string[] }
+    let parsed: { values: { root?: string; json?: boolean }; positionals: string[] }
     try {
       parsed = parseArgs({
         args: [...args],
         allowPositionals: true,
         options: {
           root: { type: 'string' },
-          json: { type: 'boolean' },
-          built: { type: 'boolean' }
+          json: { type: 'boolean' }
         }
       })
     } catch (e) {
@@ -244,7 +242,6 @@ Examples:
     }
 
     const target = parsed.positionals[0]
-    const _useBuilt = parsed.values.built ?? false
 
     // Resolve workspace.
     const workspace = await Effect.runPromise(

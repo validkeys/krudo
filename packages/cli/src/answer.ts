@@ -100,15 +100,6 @@ export const answerVerb: Verb<BriefResult> = {
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
-    if (workspace.packages.length > 1) {
-      return {
-        exit: 2,
-        result: emptyResult(),
-        text: '',
-        diagnostics: [`krudo: answer needs one package; run from inside a package or name one`]
-      }
-    }
-
     const pkg = workspace.packages[0]
     if (pkg === undefined) {
       return {

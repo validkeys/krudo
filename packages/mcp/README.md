@@ -23,11 +23,13 @@ depends on any other krudo package. Transport and schemas only.
 | `krudo_generate` | Write tests from the agreed requirements        |            |
 | `krudo_heal`     | Change act in one failing test                  |            |
 | `krudo_review`   | Am I on course?                                 | ✓          |
-| `krudo_gaps`     | Any gaps?                                       | ✓          |
+| `krudo_gaps`     | Any gaps?                                       |            |
 | `krudo_done`     | Am I done?                                      | ✓          |
 
-The four that only read (`krudo_claims`, `krudo_review`, `krudo_gaps`,
-`krudo_done`) carry `readOnlyHint: true`. The others say `readOnlyHint: false`.
+The three that only read (`krudo_claims`, `krudo_review`, `krudo_done`) carry
+`readOnlyHint: true`. The others say `readOnlyHint: false`. `krudo_gaps` is not
+one of them: on a brief whose requirements are all agreed, it saves the gaps as
+pending proposals on the brief.
 `krudo_brief` is not idempotent: each call opens a new brief.
 
 ## The instructions

@@ -157,8 +157,8 @@ describe('the full conversation: brief to done', () => {
     expect(existsSync(join(pkg, 'krudo', 'CONV-R.remove-item.ts'))).toBe(false)
   })
 
-  it('krudo gaps --built: a digest was asked for and one more proposal is pending', () => {
-    const result = krudo(['gaps', briefId, '--built', '--json'])
+  it('krudo gaps n: a digest was asked for and one more proposal is pending', () => {
+    const result = krudo(['gaps', briefId, '--json'])
     expect(result.status).toBe(0)
     const out = JSON.parse(result.stdout) as GapsResult
     expect(out.brief).toBe(briefId)

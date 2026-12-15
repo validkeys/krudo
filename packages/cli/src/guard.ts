@@ -679,10 +679,8 @@ export const guardVerb: Verb<GuardReport> = {
         }
         // A claim file was saved — run on its package.
         const workspace = await runEffect(resolveWorkspace({ start: cwd, root }))
-        // Find the package that contains this file.
-        const ownerPkg = workspace.packages.find((p) => filePath.startsWith(p.path))
-        const pkgs = ownerPkg ? [ownerPkg] : workspace.packages
-        const r = await runGuardOnWorkspace(workspace.root, pkgs, undefined)
+        // The workspace holds the one package of the krudo root, which owns the file.
+        const r = await runGuardOnWorkspace(workspace.root, [...workspace.packages], undefined)
         // In hook mode, stdout → stderr.
         return { exit: r.exit, result: r.result, text: r.text, diagnostics: [...r.diagnostics, r.text] }
       }

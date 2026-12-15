@@ -52,10 +52,10 @@ describe('runWithConfig', () => {
   })
 
   // ---------------------------------------------------------------------------
-  // Slice 2: package with no config and no claims → returns 0 and writes nothing
+  // Slice 2: package with no config → returns 0 and writes nothing
   // ---------------------------------------------------------------------------
 
-  it('returns 0 and writes nothing when a package has no config and no claims', async () => {
+  it('returns 0 and writes nothing when the package has no config', async () => {
     const root = scratch()
     const pkgPath = join(root, 'pkg')
     const evidence = join(root, 'evidence')
@@ -76,60 +76,8 @@ describe('runWithConfig', () => {
         evidence
       })
       expect(result).toBe(0)
-      expect(stderrLines.join('')).not.toContain('no krudo.config.ts, skipped')
-    } finally {
-      spy.mockRestore()
-    }
-  })
-
-  // ---------------------------------------------------------------------------
-  // Slice 3: package with absent config but has matching claims → logs and continues
-  // ---------------------------------------------------------------------------
-
-  it('logs a skip message when a package has claims but no config', async () => {
-    const root = scratch()
-    const pkgPath = join(root, 'pkg')
-    const evidence = join(root, 'evidence')
-    const workspace: Workspace = {
-      root,
-      packages: [{ name: 'pkg', path: pkgPath, dir: 'pkg' }]
-    }
-    // A minimal claim that belongs to this package's dir.
-    const claimIndex: Index = {
-      ...emptyIndex(root),
-      claims: [
-        {
-          id: 'search.i-can-search',
-          name: 'I can search',
-          feature: 'Search',
-          domain: undefined,
-          system: undefined,
-          export: 'canSearch',
-          file: 'pkg/krudo/claims.ts',
-          package: 'pkg',
-          dir: 'pkg',
-          givens: [],
-          registrationCount: 1,
-          executors: ['api'],
-          meta: {},
-          context: undefined
-        }
-      ]
-    }
-    const stderrLines: Array<string> = []
-    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
-      stderrLines.push(String(text))
-      return true
-    })
-    try {
-      const result = await runWithConfig({
-        workspace,
-        claimIndex,
-        configByPkg: new Map<string, ConfigResult>([[pkgPath, { absent: true }]]),
-        evidence
-      })
-      expect(result).toBe(0)
-      expect(stderrLines.join('')).toContain('no krudo.config.ts, skipped')
+      // The caller refuses a run with no config; nothing is printed or written here.
+      expect(stderrLines.join('')).toBe('')
     } finally {
       spy.mockRestore()
     }

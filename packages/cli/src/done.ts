@@ -170,68 +170,73 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
     )
     const indexed = await runEffect(index(workspace))
 
-    // Load ruleOverrides from the first package that has a config (or empty).
+    // Load ruleOverrides from the package's config (or none).
     let ruleOverrides: Array<{ rule: string; reason: string }> = []
-    for (const pkg of workspace.packages) {
-      const cfgResult = await loadKrudoConfig(pkg.path, workspace.root).catch(() => ({ absent: true as const }))
-      if (!('absent' in cfgResult) && cfgResult.config.ruleOverrides) {
-        ruleOverrides = [...cfgResult.config.ruleOverrides]
-        break
+    {
+      const pkg = workspace.packages[0]
+      if (pkg !== undefined) {
+        const cfgResult = await loadKrudoConfig(pkg.path, workspace.root).catch(() => ({ absent: true as const }))
+        if (!('absent' in cfgResult) && cfgResult.config.ruleOverrides) {
+          ruleOverrides = [...cfgResult.config.ruleOverrides]
+        }
       }
     }
 
     // A claim in a file that did not load cannot be judged, so the workspace is not done.
     const judged = judge(indexed.claims, readLatest(workspace.root))
 
-    // Run the fouls check on each package — a live foul keeps done false.
+    // Run the fouls check — a live foul keeps done false.
     // This mirrors the same check in review.ts, without the guard rails or model.
     const allFouls: Array<Foul> = []
-    for (const pkg of workspace.packages) {
-      const pkgFiles = await runEffect(claimFiles(pkg.path))
-      const sources: Map<string, import('./source.js').ClaimSource | undefined> = new Map()
-      const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
-      const claimList: Array<FoulsInput['claims'][0]> = []
-      for (const claimFile of pkgFiles) {
-        let text: string
-        try {
-          text = readFileSync(claimFile, 'utf8')
-        } catch {
-          continue
-        }
-        const stat = (() => {
+    {
+      const pkg = workspace.packages[0]
+      if (pkg !== undefined) {
+        const pkgFiles = await runEffect(claimFiles(pkg.path))
+        const sources: Map<string, import('./source.js').ClaimSource | undefined> = new Map()
+        const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
+        const claimList: Array<FoulsInput['claims'][0]> = []
+        for (const claimFile of pkgFiles) {
+          let text: string
           try {
-            return statSync(claimFile)
+            text = readFileSync(claimFile, 'utf8')
           } catch {
-            return undefined
+            continue
           }
-        })()
-        texts.set(claimFile, { text, mtimeMs: stat?.mtimeMs ?? Date.now() })
-        const sourceResult = readClaimSource(claimFile, text)
-        if (!('error' in sourceResult)) {
-          for (const src of sourceResult.claims) {
-            sources.set(claimFile, src)
-            claimList.push({
-              id: src.export,
-              code: undefined,
-              name: src.name,
-              givens: src.givens,
-              executors: src.executors.map((e) => e.tag),
-              file: relativeTo(workspace.root, claimFile)
-            })
+          const stat = (() => {
+            try {
+              return statSync(claimFile)
+            } catch {
+              return undefined
+            }
+          })()
+          texts.set(claimFile, { text, mtimeMs: stat?.mtimeMs ?? Date.now() })
+          const sourceResult = readClaimSource(claimFile, text)
+          if (!('error' in sourceResult)) {
+            for (const src of sourceResult.claims) {
+              sources.set(claimFile, src)
+              claimList.push({
+                id: src.export,
+                code: undefined,
+                name: src.name,
+                givens: src.givens,
+                executors: src.executors.map((e) => e.tag),
+                file: relativeTo(workspace.root, claimFile)
+              })
+            }
           }
         }
+        const lock = readLock(pkg.path)
+        let agentsText: string | undefined
+        try {
+          agentsText = readFileSync(join(pkg.path, 'krudo', 'AGENTS.md'), 'utf8')
+        } catch {
+          /* absent */
+        }
+        const evidenceFile = readLatest(workspace.root)
+        const evidenceAt = evidenceFile?.at ? new Date(evidenceFile.at).getTime() : undefined
+        const result = computeFouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
+        allFouls.push(...result.fouls)
       }
-      const lock = readLock(pkg.path)
-      let agentsText: string | undefined
-      try {
-        agentsText = readFileSync(join(pkg.path, 'krudo', 'AGENTS.md'), 'utf8')
-      } catch {
-        /* absent */
-      }
-      const evidenceFile = readLatest(workspace.root)
-      const evidenceAt = evidenceFile?.at ? new Date(evidenceFile.at).getTime() : undefined
-      const result = computeFouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
-      allFouls.push(...result.fouls)
     }
 
     const verdict: Verdict = {
@@ -249,9 +254,10 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
     // (In json mode this is a new addition; krudo claims already behaved this way.)
     const diagnostics = indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`)
 
-    // Close the brief when done passes for a package with exactly one open frozen brief.
+    // Close the brief when done passes for the package with exactly one open frozen brief.
     if (verdict.done) {
-      for (const pkg of workspace.packages) {
+      const pkg = workspace.packages[0]
+      if (pkg !== undefined) {
         const openBriefs = listBriefs(pkg.path).filter((b) => b.state === 'frozen')
         if (openBriefs.length === 1) {
           const brief = openBriefs[0]!

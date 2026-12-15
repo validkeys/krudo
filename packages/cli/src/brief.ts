@@ -129,16 +129,6 @@ export const briefVerb: Verb<BriefResult> = {
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
-    // A brief must be opened for exactly one package.
-    if (workspace.packages.length > 1) {
-      return {
-        exit: 2,
-        result: emptyResult(),
-        text: '',
-        diagnostics: [`krudo: a brief needs one package; run from inside a package or name one`]
-      }
-    }
-
     const pkg = workspace.packages[0]
     if (pkg === undefined) {
       return {

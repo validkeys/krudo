@@ -18,12 +18,12 @@ describe('the nine tools', () => {
     expect(tools.map((t) => t.name)).toEqual([...EXPECTED_NAMES])
   })
 
-  it('exactly four tools read only: krudo_claims, krudo_review, krudo_gaps, krudo_done', () => {
+  it('exactly three tools read only: krudo_claims, krudo_review, krudo_done', () => {
     const readOnly = tools.filter((t) => t.readsOnly)
-    expect(readOnly.map((t) => t.name)).toEqual(['krudo_claims', 'krudo_review', 'krudo_gaps', 'krudo_done'])
+    expect(readOnly.map((t) => t.name)).toEqual(['krudo_claims', 'krudo_review', 'krudo_done'])
   })
 
-  it('the four read-only tools have readOnlyHint true', () => {
+  it('the three read-only tools have readOnlyHint true', () => {
     for (const tool of tools.filter((t) => t.readsOnly)) {
       expect(tool.annotations.readOnlyHint, tool.name).toBe(true)
     }
