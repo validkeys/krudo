@@ -78,6 +78,47 @@ it('a placement said to exist in a feature not in the dictionary is refused with
   expect(reasons.join(' ')).toContain('Missing Feature')
 })
 
+it('the refusal for a feature said to exist names the features the dictionary lists, so the retry can copy one', () => {
+  const output: AnalystOutput = {
+    ...goodOutput,
+    requirements: [
+      {
+        ...goodOutput.requirements[0]!,
+        placement: {
+          feature: 'Cart',
+          existing: true,
+          reason: 'claimed to exist'
+        }
+      }
+    ]
+  }
+  const input = makeInput({
+    dictionary: makeDictionary([{ id: 'shopping-cart', name: 'Shopping cart', claims: [] }])
+  })
+  const reasons = analyst.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('The features the dictionary lists: Shopping cart.')
+})
+
+it('with an empty dictionary, the refusal says the dictionary lists no features', () => {
+  const output: AnalystOutput = {
+    ...goodOutput,
+    requirements: [
+      {
+        ...goodOutput.requirements[0]!,
+        placement: {
+          feature: 'Cart',
+          existing: true,
+          reason: 'claimed to exist'
+        }
+      }
+    ]
+  }
+  const reasons = analyst.gate(output, makeInput())
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('The dictionary lists no features.')
+})
+
 it('a new placement with no reason is refused', () => {
   const output: AnalystOutput = {
     ...goodOutput,

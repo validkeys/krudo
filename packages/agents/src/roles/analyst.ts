@@ -39,9 +39,15 @@ export interface AnalystInput {
  * The placement of one requirement: where in the hierarchy it belongs.
  */
 export const AnalystPlacement = Schema.Struct({
-  /** The feature name. */
+  /**
+   * A feature the dictionary lists, copied exactly, or, with `existing` false,
+   * a feature the product does not have yet.
+   */
   feature: Schema.String,
-  /** Whether the feature already exists in the dictionary. */
+  /**
+   * Whether the dictionary lists the feature. False only when no feature of
+   * the dictionary covers the requirement's area.
+   */
   existing: Schema.Boolean,
   /** Why this placement was chosen. */
   reason: Schema.NonEmptyString,
@@ -128,9 +134,11 @@ Rules:
 - An unhappy path is its own claim.
 - "behaviour" says whether the product already does each thing: "existing" or "new".
   Give the reason: what in the codebase or dictionary tells you so.
-- "placement.feature" is the feature's name exactly as the dictionary gives it.
-  Use a new name only for a feature the dictionary does not have.
-- "placement.existing" is true when the dictionary lists that feature, and false when it does not.
+- "placement.feature" is a feature the dictionary lists, copied exactly.
+  Set "placement.existing" to false only when no feature of the dictionary
+  covers the requirement's area, so it belongs in a feature the product does
+  not have yet, and say in the reason what that area is. Never invent a
+  feature name, and never copy the look of a claim code into one.
 - "system" and "domain" are the names the dictionary gives for the feature's parents.
   Leave them out when it gives none. Never put a code there.
 - Name the claims in the dictionary that already cover part of this brief.
@@ -193,10 +201,16 @@ Respond with valid JSON matching the AnalystOutput schema:
       }
       names.add(req.name)
 
-      // A placement said to exist and not in the dictionary.
+      // A placement said to exist and not in the dictionary. The reason names
+      // the features available, so the retry can choose one and copy it.
       if (req.placement.existing && !dictionaryFeatures.has(req.placement.feature)) {
+        const listed = [...dictionaryFeatures]
+        const available =
+          listed.length > 0
+            ? ` The features the dictionary lists: ${listed.join(', ')}.`
+            : ' The dictionary lists no features.'
         reasons.push(
-          `Requirement "${req.name}" is placed in feature "${req.placement.feature}" which is said to exist but is not in the dictionary.`
+          `Requirement "${req.name}" is placed in feature "${req.placement.feature}" which is said to exist but is not in the dictionary.${available} Copy one exactly, or set existing to false only for a feature the product does not have yet.`
         )
       }
 
