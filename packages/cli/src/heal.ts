@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
-import { runRole, healer, type HealerInput } from '@krudo/agents'
+import { runRole, healer, renderHealerInput, type HealerInput } from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
@@ -342,8 +342,11 @@ Example:
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
-    // Run the Healer.
-    const proposal = await Effect.runPromise(runRole(healer, healerInput, ctx.context, modelPort))
+    // Run the Healer. runRole sends only the base prompt to the model and uses
+    // the input for its gate, so the input is rendered into the prompt here.
+    const proposal = await Effect.runPromise(
+      runRole(healer, healerInput, `${ctx.context}\n\n${renderHealerInput(healerInput)}`, modelPort)
+    )
 
     if (proposal.status === 'refused') {
       const msg = `krudo: the Healer refused: ${proposal.reasons.join('; ')}`

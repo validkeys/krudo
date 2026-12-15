@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 import { expect, it } from '@effect/vitest'
 import { runRole, type ModelPort } from '../../src/index.js'
-import { healer, type HealerInput, type HealerOutput } from '../../src/roles/healer.js'
+import { healer, renderHealerInput, type HealerInput, type HealerOutput } from '../../src/roles/healer.js'
 
 // ---------------------------------------------------------------------------
 // Test infrastructure: a scripted port and a minimal input
@@ -47,6 +47,22 @@ const goodRefusal: HealerOutput = {
 // ---------------------------------------------------------------------------
 // Gate tests (pure, no effects)
 // ---------------------------------------------------------------------------
+
+it('the rendered input carries what the Healer must see: the failure, the act, and the observe', () => {
+  const input = makeInput()
+  const rendered = renderHealerInput(input)
+  expect(rendered).toContain(input.failure)
+  expect(rendered).toContain(input.currentAct)
+  expect(rendered).toContain(input.observe)
+  expect(rendered).toContain(input.claim.name)
+  expect(rendered).toContain(input.claim.givens[0]!)
+  expect(rendered).toContain(input.executor.key)
+})
+
+it('the rendered input carries the builder request when there is one', () => {
+  const input = makeInput({ builderRequest: 'The button label changed' })
+  expect(renderHealerInput(input)).toContain('The button label changed')
+})
 
 it('a change that is different from the old act passes the gate', () => {
   const reasons = healer.gate(goodChange, makeInput())

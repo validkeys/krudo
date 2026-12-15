@@ -87,6 +87,50 @@ export const HealerOutput = Schema.Struct({
 export type HealerOutput = typeof HealerOutput.Type
 
 // ---------------------------------------------------------------------------
+// renderHealerInput
+// ---------------------------------------------------------------------------
+
+/**
+ * Renders the Healer's input as text for the prompt.
+ *
+ * runRole sends the caller's base prompt to the model and uses the input only
+ * for its gate, so the caller must render the input into the prompt itself.
+ * The claim, the executor, what the run showed, the act as it is now, and the
+ * observe are the data the Healer works on; the context already carries the
+ * rules and the brief.
+ */
+export const renderHealerInput = (input: HealerInput): string => {
+  const lines: Array<string> = [
+    '<!-- DATA: the failing test -->',
+    `Claim: ${input.claim.name}`,
+    `Givens: ${input.claim.givens.length > 0 ? input.claim.givens.join(', ') : '(none)'}`,
+    `Executor: ${input.executor.key}`,
+    '<!-- /DATA -->',
+    '',
+    '<!-- DATA: what the run showed -->',
+    input.failure,
+    '<!-- /DATA -->',
+    '',
+    '<!-- DATA: act as it is now, the only thing that may change -->',
+    input.currentAct,
+    '<!-- /DATA -->',
+    '',
+    '<!-- DATA: observe, which must stay exactly as it is -->',
+    input.observe,
+    '<!-- /DATA -->'
+  ]
+  if (input.builderRequest !== undefined) {
+    lines.push(
+      '',
+      '<!-- DATA: what changed in the product, as the builder said -->',
+      input.builderRequest,
+      '<!-- /DATA -->'
+    )
+  }
+  return lines.join('\n')
+}
+
+// ---------------------------------------------------------------------------
 // healer — the Role
 // ---------------------------------------------------------------------------
 
