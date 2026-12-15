@@ -515,6 +515,65 @@ describe('krudo agree <brief> proposal <n> (through agree.main)', () => {
 
     const updated = readBriefFn(pkg, briefId)
     expect(updated!.state).toBe('gap-check')
+    // Before the freeze, an agreed proposal is not an amendment.
+    expect(updated!.amendment).toBeUndefined()
+    expect(updated!.requirements.find((r) => r.name === 'A shopper cannot add more than the stock allows')?.amendment).toBeUndefined()
+  })
+
+  describe('on a frozen brief (an amendment)', () => {
+    /** Creates a frozen brief with one pending proposal. */
+    const makeFrozenBriefWithProposal = async (pkg: string): Promise<string> => {
+      const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+      let brief = openBrief(pkg, 'A brief', new Date())
+      brief = {
+        ...brief,
+        state: 'frozen' as const,
+        requirements: [
+          {
+            n: 1,
+            name: 'A shopper can add an item',
+            outcome: 'Item appears in the cart',
+            givens: [],
+            placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+            behaviour: 'new' as const,
+            covers: [],
+            agreed: true
+          }
+        ],
+        proposals: [
+          {
+            n: 1,
+            sentence: 'A shopper cannot add more than the stock allows',
+            kind: 'limit-reached',
+            feature: 'Shopping cart',
+            why: 'Stock limit is a business rule',
+            status: 'pending' as const
+          }
+        ]
+      }
+      saveBrief(pkg, brief)
+      return brief.id
+    }
+
+    it('agreeing a proposal on a frozen brief exits 0, marks the requirement and the brief as amendments, and goes back to gap-check', async () => {
+      const pkg = makePackageForBrief()
+      const briefId = await makeFrozenBriefWithProposal(pkg)
+      const { read: readBriefFn } = await import('../src/briefstore.js')
+
+      const exit = await run([briefId, 'proposal', '1', '--json'], pkg)
+      expect(exit, stderr + _stdout).toBe(0)
+
+      const updated = readBriefFn(pkg, briefId)
+      const newReq = updated!.requirements.find((r) => r.name === 'A shopper cannot add more than the stock allows')
+      expect(newReq).toBeDefined()
+      expect(newReq!.agreed).toBe(true)
+      expect(newReq!.amendment).toBe(true)
+      expect(updated!.amendment).toBe(true)
+      expect(updated!.state).toBe('gap-check')
+      // The requirement agreed before the freeze is untouched.
+      const kept = updated!.requirements.find((r) => r.name === 'A shopper can add an item')
+      expect(kept!.amendment).toBeUndefined()
+    })
   })
 })
 
@@ -593,6 +652,92 @@ describe('krudo agree <brief> tests (through agree.main)', () => {
     const exit = await run([brief.id, 'tests'], pkg)
     expect(exit).toBe(1)
     expect(stderr + _stdout).toContain('proposed')
+  })
+
+  it('freezing an amendment touches only the amendment: the lock entries of the claims already frozen are byte-identical', async () => {
+    const pkg = makePackageForBrief()
+    const { writeLock, LOCK_VERSION, fingerprint } = await import('../src/lock.js')
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    // The claim frozen before the amendment, with its lock entry.
+    const frozenClaim = join(pkg, 'krudo', 'SHOP-R.add-item.ts')
+    const frozenText = `import { Effect } from 'effect'\nimport { executor, requirement } from '@krudo/core'\nclass F { static readonly _tag = 'F'; static readonly slug = 'f' }\nconst ft = F as unknown as import('@krudo/core').Feature<typeof F>\nclass App { static readonly key = 'App'; static readonly _tag = 'App' }\nconst at = App as unknown as import('@krudo/core').ServiceTag<typeof App, App>\nexport const addItem = requirement('A shopper can add an item', ft).pipe(\n  executor(at, {\n    act: Effect.gen(function* () { return yield* at }),\n    observe: (r) => Effect.gen(function* () { const { assert } = yield* at; yield* assert.deepEqual(r, true) })\n  })\n)\n`
+    writeFileSync(frozenClaim, frozenText)
+    const { readClaimSource } = (await import('../src/source.js')) as typeof import('../src/source.js')
+    const frozenSrc = readClaimSource(frozenClaim, frozenText)
+    const frozenClaimSrc = 'claims' in frozenSrc ? frozenSrc.claims[0]! : undefined
+    expect(frozenClaimSrc).toBeDefined()
+    const frozenFp = fingerprint(
+      { id: 'addItem', name: 'A shopper can add an item', givens: [], executors: frozenClaimSrc!.executors.map((e) => e.tag) },
+      frozenClaimSrc!
+    )
+    writeLock(pkg, {
+      version: LOCK_VERSION,
+      claims: {
+        addItem: {
+          id: 'addItem',
+          file: 'krudo/SHOP-R.add-item.ts',
+          hash: frozenFp.hash,
+          name: frozenFp.name,
+          givens: frozenFp.givens,
+          registrations: frozenFp.registrations,
+          observes: frozenFp.observes,
+          agreed: { by: 'alice', at: '2026-01-01T00:00:00.000Z', through: 'terminal' as const },
+          history: [],
+          notProven: []
+        }
+      }
+    })
+    const lockBefore = (await import('../src/lock.js')).readLock(pkg)
+
+    // The amendment's claim file, placed by generate, is all the brief applied.
+    writeFileSync(
+      join(pkg, 'krudo', 'SHOP-R.remove-item.ts'),
+      `import { Effect } from 'effect'\nimport { executor, requirement } from '@krudo/core'\nclass F { static readonly _tag = 'F'; static readonly slug = 'f' }\nconst ft = F as unknown as import('@krudo/core').Feature<typeof F>\nclass App { static readonly key = 'App'; static readonly _tag = 'App' }\nconst at = App as unknown as import('@krudo/core').ServiceTag<typeof App, App>\nexport const removeItem = requirement('A shopper can remove an item', ft).pipe(\n  executor(at, {\n    act: Effect.gen(function* () { return yield* at }),\n    observe: (r) => Effect.gen(function* () { const { assert } = yield* at; yield* assert.deepEqual(r, true) })\n  })\n)\n`
+    )
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'test brief', new Date())
+    brief = {
+      ...brief,
+      amendment: true,
+      state: 'proposed' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item in cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        },
+        {
+          n: 2,
+          name: 'A shopper can remove an item',
+          outcome: 'Item gone',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'amendment' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true,
+          amendment: true
+        }
+      ],
+      applied: ['krudo/SHOP-R.remove-item.ts']
+    }
+    saveBrief(pkg, brief)
+
+    const exit = await run([brief.id, 'tests', '--json'], pkg)
+    expect(exit, stderr + _stdout).toBe(0)
+
+    // The frozen claim's lock entry is byte-identical.
+    const lockAfter = (await import('../src/lock.js')).readLock(pkg)
+    expect(JSON.stringify(lockAfter!.claims['addItem'])).toBe(JSON.stringify(lockBefore!.claims['addItem']))
+    // The amendment's claim was added.
+    expect(lockAfter!.claims['removeItem']).toBeDefined()
+    // The brief is frozen again.
+    expect(readBriefFn(pkg, brief.id)!.state).toBe('frozen')
   })
 })
 
@@ -714,6 +859,20 @@ describe('krudo agree <brief> change <n>', () => {
     const reqs = updated!.requirements
     const changeReq = reqs.find((r) => r.name.includes('new checkout button'))
     expect(changeReq).toBeDefined()
+  })
+
+  it('a change agreed on a frozen brief is an amendment: the brief and the new requirement are marked, and the claim describes what exists now', async () => {
+    const { pkg, briefId } = await makePackageWithChange()
+    await run([briefId, 'change', '1', '--json'], pkg)
+
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+    const updated = readBriefFn(pkg, briefId)
+    expect(updated!.amendment).toBe(true)
+    const changeReq = updated!.requirements.find((r) => r.name.includes('new checkout button'))
+    expect(changeReq!.amendment).toBe(true)
+    // The product already changed — the heal raised the request because of it —
+    // so the claim describes behaviour that exists and its test must pass.
+    expect(changeReq!.behaviour).toBe('existing')
   })
 
   it('a number that is not pending exits 1 and lists the pending ones', async () => {

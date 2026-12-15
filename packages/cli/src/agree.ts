@@ -638,6 +638,12 @@ const runBriefChange = async (
     writeLock(pkgPath, updatedLock)
   }
 
+  // A change agreed on a frozen brief is an amendment: the brief is marked,
+  // and the new requirement carries the mark so generate writes it alone. The
+  // product already changed — that is why the heal raised the request — so the
+  // claim describes behaviour that exists, and its test must pass.
+  const isAmendment = brief.state === 'frozen' || brief.amendment === true
+
   // Mark the change request as agreed.
   const updatedChangeRequests = changeRequests.map((r) =>
     r.n === n ? { ...r, status: 'agreed' as const, agreedBy: by, agreedAt: at, agreedThrough: through } : r
@@ -655,14 +661,16 @@ const runBriefChange = async (
       existing: false,
       reason: changeRequest.reason
     },
-    behaviour: 'new',
+    behaviour: isAmendment ? 'existing' : 'new',
     covers: [changeRequest.claim],
-    agreed: true
+    agreed: true,
+    ...(isAmendment ? { amendment: true } : {})
   }
 
   // The brief goes back to agreed so generate can run with the updated requirement.
   const updatedBrief: Brief = {
     ...brief,
+    ...(isAmendment ? { amendment: true } : {}),
     state: 'agreed',
     changeRequests: updatedChangeRequests,
     requirements: [...brief.requirements, newReq]
@@ -675,6 +683,7 @@ const runBriefChange = async (
   const observeLines = changeRequest.observeTexts.map((o) => `  ${o.boundary}: ${o.text}`).join('\n')
   const displayText = [
     `Change request ${n} approved for brief ${briefId}.`,
+    ...(isAmendment ? ['This is an amendment: the claims already frozen are not touched.'] : []),
     ``,
     `Claim: ${changeRequest.claimName}`,
     `New requirement: ${changeRequest.newRequirement}`,
@@ -768,14 +777,21 @@ const runBriefProposal = async (
     }
   }
 
-  if (brief.state !== 'gap-check') {
+  // A proposal can be agreed while the brief is in gap-check, or on a frozen
+  // brief: a gap found during the build is an amendment. Either way the new
+  // requirement joins the brief; on a frozen brief the brief is marked as
+  // amended and goes back to gap-check so generate can write the claim.
+  if (brief.state !== 'gap-check' && brief.state !== 'frozen') {
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
-      diagnostics: [`krudo: brief ${briefId} is in state "${brief.state}", not "gap-check"`]
+      diagnostics: [
+        `krudo: brief ${briefId} is in state "${brief.state}", not "gap-check"\n\nA gap can be agreed while the brief is in gap-check, or after it is frozen, as an amendment.`
+      ]
     }
   }
+  const isAmendment = brief.state === 'frozen' || brief.amendment === true
 
   const proposals = brief.proposals as ReadonlyArray<StoredProposal>
   const pendingProposals = proposals.filter((p) => p.status === 'pending')
@@ -825,7 +841,8 @@ const runBriefProposal = async (
     },
     behaviour: 'new',
     covers: [],
-    agreed: true
+    agreed: true,
+    ...(isAmendment ? { amendment: true } : {})
   }
 
   // Mark the proposal as agreed.
@@ -833,6 +850,8 @@ const runBriefProposal = async (
 
   const updatedBrief: Brief = {
     ...brief,
+    ...(isAmendment ? { amendment: true } : {}),
+    state: brief.state === 'frozen' ? 'gap-check' : brief.state,
     requirements: [...brief.requirements, newReq],
     proposals: updatedProposals
   }
@@ -846,13 +865,13 @@ const runBriefProposal = async (
       files: [briefFilePath],
       through,
       brief: briefId,
-      state: 'gap-check',
+      state: updatedBrief.state,
       requirement: newReq,
       report: briefFilePath,
       next: `Run \`krudo generate ${briefId}\` again when you have agreed all the gaps you want.`
     } as unknown as AgreeResult,
     text: [
-      `Proposal ${n} agreed as requirement ${newReq.n}.`,
+      ...(isAmendment ? [`Proposal ${n} agreed as amendment requirement ${newReq.n}.`] : [`Proposal ${n} agreed as requirement ${newReq.n}.`]),
       `  sentence: ${proposal.sentence}`,
       `  feature: ${proposal.feature}`,
       ``,

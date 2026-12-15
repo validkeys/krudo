@@ -15,6 +15,7 @@ import {
   toRequirements,
   toQuestions,
   type Brief,
+  type Requirement,
   type Round
 } from './briefstore.js'
 import { roleContext } from './rolecontext.js'
@@ -272,6 +273,137 @@ export const answerVerb: Verb<BriefResult> = {
         modelPort
       )
     )
+
+    // A frozen brief that is answered is being amended: a new requirement the
+    // user asks for mid-build. The requirements already agreed stay, and the
+    // Analyst's proposals join them as amendments the user has not agreed
+    // yet, so the brief goes back to requirements for the user to agree them.
+    // When krudo still needs answers first, the brief stays frozen and keeps
+    // its requirements.
+    if (brief.state === 'frozen') {
+      if (proposal.status === 'refused') {
+        const reasons = proposal.reasons
+        const reasonText = reasons.map((r) => `  - ${r}`).join('\n')
+        return {
+          exit: 1,
+          result: emptyResult(),
+          text: '',
+          diagnostics: [
+            `krudo: the Analyst refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${reasonText}`
+          ]
+        }
+      }
+
+      const output = proposal.output!
+
+      if (weighed.verdict === 'ask') {
+        const { questions: askedQuestions, overlapping, unanswered } = askedOnly(proposal, weighed.missing, now)
+        const agentRoundText = askedQuestions.length > 0 ? askedQuestions.map((q) => q.text).join('\n') : ''
+        const allRounds = agentRoundText
+          ? [...updatedRounds, { at: now.toISOString(), by: 'agent' as const, text: agentRoundText, afterMs: 0 }]
+          : updatedRounds
+        const stillFrozenBrief: Brief = {
+          ...briefWithRounds,
+          amendment: true,
+          rounds: allRounds,
+          questions: askedQuestions
+        }
+        const reportRelative = relative(workspace.root, saveBrief(pkg.path, stillFrozenBrief))
+        return {
+          exit: 0,
+          result: {
+            brief: stillFrozenBrief.id,
+            state: stillFrozenBrief.state,
+            requirements: [],
+            openQuestions: askedQuestions,
+            overlapping,
+            filesRead,
+            ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
+            report: reportRelative
+          },
+          text: askingText({
+            brief: stillFrozenBrief.id,
+            questions: askedQuestions,
+            filesRead,
+            report: reportRelative,
+            happened: `Brief ${stillFrozenBrief.id} is frozen; your words were kept and krudo needs more before it can propose the amendment.`
+          }),
+          diagnostics: unanswered === undefined ? [] : [`krudo: ${unanswered}`]
+        }
+      }
+
+      // Keep every requirement agreed before the freeze; drop proposals that
+      // repeat one by name, and number the rest after them.
+      const kept = brief.requirements
+      const keptNames = new Set(kept.map((r) => r.name))
+      const maxN = kept.length > 0 ? Math.max(...kept.map((r) => r.n)) : 0
+      const amendmentReqs = toRequirements(output)
+        .filter((r) => !keptNames.has(r.name))
+        .map((r, i): Requirement => ({ ...r, n: maxN + i + 1, amendment: true }))
+
+      const questions = toQuestions(output, now)
+      const agentRoundText = questions.length > 0 ? questions.map((q) => q.text).join('\n') : ''
+      const allRounds = agentRoundText
+        ? [...updatedRounds, { at: now.toISOString(), by: 'agent' as const, text: agentRoundText, afterMs: 0 }]
+        : updatedRounds
+
+      const amendedBrief: Brief = {
+        ...briefWithRounds,
+        amendment: true,
+        state: 'requirements',
+        rounds: allRounds,
+        requirements: [...kept, ...amendmentReqs],
+        questions
+      }
+
+      const reportRelative = relative(workspace.root, saveBrief(pkg.path, amendedBrief))
+
+      const textLines: Array<string> = [
+        `Brief ${amendedBrief.id} is frozen; your words open an amendment.`,
+        ''
+      ]
+      if (filesRead.length > 0) {
+        textLines.push(`Read for this brief: ${filesRead.join(', ')}`, '')
+      }
+      if (amendmentReqs.length > 0) {
+        textLines.push('New requirements, not agreed yet:')
+        for (const req of amendmentReqs) {
+          textLines.push(`  ${req.n}. ${req.name}`)
+        }
+        textLines.push('')
+      }
+      if (questions.length > 0) {
+        textLines.push('Open questions:')
+        for (const q of questions) {
+          textLines.push(`  ${q.id}: ${q.text}`)
+        }
+        textLines.push('')
+      }
+      textLines.push(`Report: ${reportRelative}`)
+      textLines.push('')
+      textLines.push(`Next steps:`)
+      if (amendmentReqs.length > 0) {
+        textLines.push(`  krudo agree ${amendedBrief.id} requirements`)
+      } else {
+        textLines.push(`  krudo answer ${amendedBrief.id} "<your words>"`)
+      }
+
+      return {
+        exit: 0,
+        result: {
+          brief: amendedBrief.id,
+          state: amendedBrief.state,
+          requirements: amendmentReqs,
+          openQuestions: questions,
+          overlapping: output.overlapping,
+          filesRead,
+          ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
+          report: reportRelative
+        },
+        text: textLines.join('\n'),
+        diagnostics: []
+      }
+    }
 
     // An `ask` verdict keeps no requirement, whatever the Analyst returned, and
     // saves the brief with the questions; the user's next answer goes on from there.

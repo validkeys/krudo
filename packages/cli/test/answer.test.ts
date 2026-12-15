@@ -405,3 +405,113 @@ it('an ask verdict on answer keeps no requirement, saves the questions the Analy
   expect(brief?.questions.map((q) => q.id)).toEqual(['q2'])
   expect(brief?.rounds.filter((r) => r.by === 'user').map((r) => r.text)).toEqual(['Only signed-in shoppers'])
 })
+
+// ---------------------------------------------------------------------------
+// Amendments: answering a frozen brief
+// ---------------------------------------------------------------------------
+
+/** Opens a frozen brief with one agreed requirement, as after `krudo agree tests`. */
+const makeFrozenBriefWithRequirement = async (pkg: string): Promise<string> => {
+  const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+  let brief = openBrief(pkg, 'Let a shopper manage their cart', new Date())
+  brief = {
+    ...brief,
+    state: 'frozen' as const,
+    requirements: [
+      {
+        n: 1,
+        name: 'A shopper can add an item',
+        outcome: 'Item appears in the cart',
+        givens: [],
+        placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+        behaviour: 'new' as const,
+        covers: [],
+        agreed: true
+      }
+    ]
+  }
+  saveBrief(pkg, brief)
+  return brief.id
+}
+
+it('answering a frozen brief keeps the agreed requirements and adds the Analyst proposals as amendments, not agreed', async () => {
+  const pkg = makePackage()
+  const replay = scratch()
+  writeReplay(replay, [updatedAnalystOutput])
+  writeDecisions([{ verdict: 'enough' }])
+  const briefId = await makeFrozenBriefWithRequirement(pkg)
+
+  const exit = await runAnswer([briefId, 'Let a shopper also remove an item', '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(0)
+
+  const brief = readBrief(pkg, briefId)
+  // The requirement agreed before the freeze stays.
+  const kept = brief!.requirements.find((r) => r.name === 'A shopper can add an item')
+  expect(kept).toBeDefined()
+  expect(kept!.agreed).toBe(true)
+  expect(kept!.amendment).toBeUndefined()
+  // The Analyst's proposal joined as an amendment, not agreed, numbered after it.
+  const amendment = brief!.requirements.find((r) => r.name === 'A signed-in shopper can remove an item')
+  expect(amendment).toBeDefined()
+  expect(amendment!.amendment).toBe(true)
+  expect(amendment!.agreed).toBe(false)
+  expect(amendment!.n).toBe(2)
+  // The brief is marked amended and waits for the user to agree the requirements.
+  expect(brief!.amendment).toBe(true)
+  expect(brief!.state).toBe('requirements')
+})
+
+it('answering a frozen brief whose proposal repeats an agreed requirement adds no amendment', async () => {
+  const pkg = makePackage()
+  const replay = scratch()
+  // The Analyst proposes the same requirement the brief already agreed.
+  writeReplay(replay, [
+    {
+      ...updatedAnalystOutput,
+      requirements: [
+        {
+          name: 'A shopper can add an item',
+          outcome: 'Item appears in the cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'Already agreed' },
+          behaviour: 'new',
+          covers: []
+        }
+      ]
+    }
+  ])
+  writeDecisions([{ verdict: 'enough' }])
+  const briefId = await makeFrozenBriefWithRequirement(pkg)
+
+  const exit = await runAnswer([briefId, 'Do it for signed-in shoppers', '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(0)
+
+  const brief = readBrief(pkg, briefId)
+  // Nothing new: the proposal repeated the kept requirement by name.
+  expect(brief!.requirements).toHaveLength(1)
+  expect(brief!.state).toBe('requirements')
+})
+
+it('an ask verdict on a frozen brief keeps the requirements and the brief frozen', async () => {
+  const pkg = makePackage()
+  mkdirSync(join(pkg, 'src'), { recursive: true })
+  writeFileSync(join(pkg, 'src', 'cart.ts'), 'export const addToCart = 1\n')
+  const replay = scratch()
+  const asked = {
+    ...updatedAnalystOutput,
+    openQuestions: [{ id: 'q2', text: 'May a guest remove items?', why: 'The answer did not say' }]
+  }
+  writeReplay(replay, [asked])
+  const briefId = await makeFrozenBriefWithRequirement(pkg)
+  writeDecisions([{ verdict: 'ask', missing: ['Who may remove items?'] }])
+
+  const exit = await runAnswer([briefId, 'Only signed-in shoppers', '--json'], pkg)
+
+  expect(exit, stderr + stdout).toBe(0)
+  const brief = readBrief(pkg, briefId)
+  // The brief is still frozen and keeps its agreed requirement.
+  expect(brief!.state).toBe('frozen')
+  expect(brief!.requirements).toHaveLength(1)
+  expect(brief!.requirements[0]!.agreed).toBe(true)
+  expect(brief!.questions.map((q) => q.id)).toEqual(['q2'])
+})

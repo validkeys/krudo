@@ -141,7 +141,7 @@ krudo heal <brief> <claim> [--executor <key>] [--request "<what changed>"]
   \`\`\`
   krudo agree <brief> change <n>
   \`\`\`
-  Then run \`krudo generate <brief>\` to rewrite the claim.
+  This is an amendment: the claims already frozen are not touched. Then run \`krudo generate <brief>\` to write the amended claim, and the user agrees the tests again with \`krudo agree <brief> tests\`.
 
 ### To check progress
 
@@ -159,9 +159,13 @@ Ask krudo which business situations are not yet claimed, for the whole product, 
 krudo gaps [<feature | brief>]
 \`\`\`
 
-Put each gap to the user. For each one the user accepts, run:
+On a frozen brief the gaps are saved and agreeing one is an amendment: krudo writes the claim for it, the gate proves it, and only the user freezes it again. Put each gap to the user. For each one the user accepts, run:
 \`\`\`
 krudo agree <brief> proposal <n>
+\`\`\`
+Then run \`krudo generate <brief>\`, and the user agrees the tests again:
+\`\`\`
+krudo agree <brief> tests
 \`\`\`
 
 ### Never

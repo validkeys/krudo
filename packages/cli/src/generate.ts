@@ -156,6 +156,10 @@ const extractBoundaries = (idx: Index): ReadonlyArray<string> => {
  * Runs the Author phase after the gap check passes.
  * Writes files to proposals dir, places them, records applied, moves to proposed.
  * If the Author is refused, undoes any placed files and returns to agreed.
+ *
+ * `inScope` is the requirements the Author writes: every requirement of the
+ * brief, or, on an amended brief, only the amendments — the claims already
+ * frozen are not touched.
  */
 const runAuthorPhase = async (
   brief: Brief,
@@ -164,7 +168,8 @@ const runAuthorPhase = async (
   idx: Index,
   dictionary: ReturnType<typeof toDictionary>,
   _ctxResult: Awaited<ReturnType<typeof roleContext>>,
-  deps: GenerateDeps
+  deps: GenerateDeps,
+  inScope: ReadonlyArray<Brief['requirements'][number]> = brief.requirements
 ): Promise<VerbResult<GenerateResult>> => {
   // Set state to generating before the Author runs, so an interrupted generate
   // is visible as unfinished (not as done).
@@ -176,7 +181,7 @@ const runAuthorPhase = async (
 
   // Build the Author input.
   const authorInput: AuthorInput = {
-    requirements: brief.requirements.map((r) => ({
+    requirements: inScope.map((r) => ({
       n: r.n,
       name: r.name,
       outcome: r.outcome,
@@ -188,7 +193,7 @@ const runAuthorPhase = async (
       }
     })),
     rewriteFiles: [],
-    requirementNumbers: brief.requirements.map((r) => r.n),
+    requirementNumbers: inScope.map((r) => r.n),
     boundaries: dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries)),
     patterns,
     existingClaimFiles: []
@@ -579,9 +584,12 @@ export const makeGenerate = (
     // -----------------------------------------------------------------------
     // State: agreed → run the Critic (gap check)
     // -----------------------------------------------------------------------
+    // On an amended brief the Critic judges only the amendments: the claims
+    // already frozen are settled, and a gap found there is an amendment too.
+    const inScope = brief.amendment === true ? brief.requirements.filter((r) => r.amendment === true) : brief.requirements
     if (brief.state === 'agreed') {
       const criticInput: CriticInput = {
-        requirements: brief.requirements.map((r) => ({
+        requirements: inScope.map((r) => ({
           n: r.n,
           name: r.name,
           placement: {
@@ -667,7 +675,7 @@ export const makeGenerate = (
       }
 
       // No gaps: move to the Author phase.
-      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult, deps)
+      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult, deps, inScope)
     }
 
     // -----------------------------------------------------------------------
@@ -719,7 +727,7 @@ export const makeGenerate = (
         return errResult(1, `krudo: ${msg}`, briefId)
       }
 
-      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult2, deps)
+      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult2, deps, inScope)
     }
 
     // -----------------------------------------------------------------------

@@ -69,6 +69,13 @@ export interface Requirement {
   readonly covers: ReadonlyArray<string>
   /** Whether the user agreed this requirement. */
   readonly agreed: boolean
+  /**
+   * True when this requirement was agreed after the brief was frozen: an
+   * amendment. The claims already frozen are not touched; `krudo generate`
+   * writes only the amendments, and `krudo agree <brief> tests` freezes only
+   * the claims they produced.
+   */
+  readonly amendment?: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -211,6 +218,12 @@ export interface Brief {
    * Set by done.ts (m9-010).
    */
   readonly closedAt?: string | undefined
+  /**
+   * True from the first agreement made after the brief was frozen: the brief
+   * is being amended. The requirements agreed from then on carry `amendment`
+   * on themselves, and the claims already frozen keep their lock entries.
+   */
+  readonly amendment?: boolean
 }
 
 // ---------------------------------------------------------------------------

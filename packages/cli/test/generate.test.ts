@@ -121,14 +121,16 @@ let runClaimsCallCount = 0
 const makeFakeDeps = () => {
   runClaimsCallCount = 0
   return {
-    runClaims: async (_codes: ReadonlyArray<string>) => {
+    runClaims: async (codes: ReadonlyArray<string>) => {
       runClaimsCallCount++
-      // Return evidence that passes the gate for new behaviour:
-      // real run failed (before feature exists) + vacuity run passed.
-      return [
-        { code: 'addItem', boundary: 'Api', passed: false, vacuous: false },
-        { code: 'addItem', boundary: 'Api', passed: true, vacuous: true }
-      ]
+      // Return evidence that passes the gate for new behaviour, for every
+      // claim generate asked about: real run failed (before feature exists)
+      // + vacuity run passed.
+      const requested = codes.length > 0 ? codes : ['addItem']
+      return requested.flatMap((code) => [
+        { code, boundary: 'Api', passed: false, vacuous: false },
+        { code, boundary: 'Api', passed: true, vacuous: true }
+      ])
     },
     lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
   }
@@ -452,6 +454,66 @@ describe('krudo generate — Author phase', () => {
     // All proposals should be agreed (we marked them all as agreed manually)
     const proposals = brief!.proposals as Array<{ n: number; status: string }>
     expect(proposals.every((p) => p.status === 'agreed')).toBe(true)
+  })
+
+  it('on an amended brief the Critic judges only the amendments: a disguised-test note about a frozen requirement is not reported', async () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+    // The brief was frozen once and a second requirement was agreed as an amendment.
+    const brief = readBrief(pkg, briefId)!
+    saveBrief(pkg, {
+      ...brief,
+      amendment: true,
+      requirements: [
+        ...brief.requirements,
+        {
+          n: 2,
+          name: 'A shopper can remove an item',
+          outcome: 'The item is gone from the cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'Amendment' },
+          behaviour: 'new',
+          covers: [],
+          agreed: true,
+          amendment: true
+        }
+      ]
+    })
+
+    // The Critic calls requirement 1 — the frozen one — a unit test in disguise.
+    // Scoped to the amendments, requirement 1 is not in scope, so the note is
+    // dropped, there are no gaps, and the Author writes requirement 2 alone.
+    writeReplay(pkg, [
+      {
+        missingClaims: [],
+        unitTestsInDisguise: [{ requirementNumber: 1, why: 'It checks internals, not a business outcome' }],
+        stubbedBoundaries: []
+      },
+      {
+        files: [
+          {
+            path: 'krudo/SHOP-R.remove-item.ts',
+            exportName: 'removeItem',
+            what: 'requirement',
+            requirementNumber: 2,
+            source: `import { requirement, executor } from '@krudo/core'\nexport const removeItem = requirement('A shopper can remove an item').pipe(executor(Api, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) }))\n`
+          }
+        ],
+        notes: []
+      }
+    ])
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit, stderr + stdout).toBe(0)
+
+    const result = JSON.parse(stdout) as GenerateResult
+    // No disguised-test note: the frozen requirement is not in scope.
+    expect(result.notes.join(' ')).not.toContain('unit test in disguise')
+    // Only the amendment's claim was placed.
+    const applied = (readBrief(pkg, briefId)!.applied as ReadonlyArray<string>).filter((p) =>
+      p.endsWith('.ts')
+    )
+    expect(applied).toEqual(['krudo/SHOP-R.remove-item.ts'])
   })
 })
 
