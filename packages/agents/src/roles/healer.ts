@@ -66,8 +66,24 @@ export const HealerRefusal = Schema.Struct({
 })
 export type HealerRefusal = typeof HealerRefusal.Type
 
-/** The full output the Healer returns: either a change to act or a refusal. */
-export const HealerOutput = Schema.Union([HealerChange, HealerRefusal])
+/**
+ * The full output the Healer returns: either a change to act or a refusal.
+ *
+ * One struct, not a union of the two: a structured-output endpoint requires
+ * the root of the JSON schema to be an object, and a union becomes `anyOf`,
+ * which the endpoint refuses before the model can answer. `kind` says which
+ * shape the answer takes; `act` is set for a change and `newRequirement` for
+ * a refusal. The gate refuses an answer whose shape does not fit its kind.
+ */
+export const HealerOutput = Schema.Struct({
+  kind: Schema.Union([Schema.Literal('change'), Schema.Literal('refusal')]),
+  /** The new act text, replacing the old one in the claim file. Set for a change. */
+  act: Schema.optional(Schema.String),
+  /** Why this change makes the test pass, or why the promise must change. */
+  reason: Schema.NonEmptyString,
+  /** The new requirement that this fix needs. Set for a refusal. */
+  newRequirement: Schema.optional(Schema.String)
+})
 export type HealerOutput = typeof HealerOutput.Type
 
 // ---------------------------------------------------------------------------
@@ -127,7 +143,7 @@ A refusal:
 
     if (output.kind === 'change') {
       // A change must actually change act.
-      if (!output.act.trim()) {
+      if (output.act === undefined || !output.act.trim()) {
         reasons.push('The proposed act is empty.')
       } else if (output.act === input.currentAct) {
         reasons.push('The proposed act is identical to the original; nothing changed.')
@@ -137,12 +153,15 @@ A refusal:
       // We check whether the act text introduces an observe variable/assignment,
       // or calls any observe-like function. The word "observe" appearing as a
       // declaration is the signal the instructions warn against.
-      if (/\bobserve\s*[=:(]/.test(output.act) || /\bconst\s+observe\b/.test(output.act)) {
+      if (
+        output.act !== undefined &&
+        (/\bobserve\s*[=:(]/.test(output.act) || /\bconst\s+observe\b/.test(output.act))
+      ) {
         reasons.push('The proposed act defines or references "observe". A change to act must not touch the observe.')
       }
     } else {
       // A refusal must name both a new requirement and a reason.
-      if (!output.newRequirement.trim()) {
+      if (output.newRequirement === undefined || !output.newRequirement.trim()) {
         reasons.push('A refusal must name the new requirement that the fix needs.')
       }
       if (!output.reason.trim()) {

@@ -354,6 +354,7 @@ Example:
 
     if (output.kind === 'refusal') {
       // A change to the promise: create a change request on the brief.
+      const newRequirement = output.newRequirement ?? ''
       const changeRequests = Array.isArray(brief.changeRequests) ? [...brief.changeRequests] : []
       const n = changeRequests.length + 1
       const changeRequest = {
@@ -361,7 +362,7 @@ Example:
         status: 'pending' as const,
         claim: claimTarget,
         claimName: claimSrc.name,
-        newRequirement: output.newRequirement,
+        newRequirement,
         reason: output.reason,
         observeTexts: claimSrc.executors.map((e) => ({ boundary: e.tag, text: e.observe }))
       }
@@ -369,7 +370,7 @@ Example:
       const updatedBrief: Brief = { ...brief, changeRequests }
       saveBrief(pkgPath, updatedBrief)
 
-      const msg = `The fix requires changing the promise:\n  ${output.newRequirement}\n  Reason: ${output.reason}\n\nApprove with: krudo agree ${briefId} change ${n}`
+      const msg = `The fix requires changing the promise:\n  ${newRequirement}\n  Reason: ${output.reason}\n\nApprove with: krudo agree ${briefId} change ${n}`
       return {
         exit: 1,
         result: {
@@ -388,6 +389,12 @@ Example:
     }
 
     // A proposed change to act.
+    if (output.act === undefined) {
+      // The gate refuses a change with no act, so this cannot be reached; the
+      // check keeps the type honest.
+      const msg = `krudo: the Healer proposed a change with no act`
+      return errResult(1, msg, briefId, claimTarget, targetBoundary)
+    }
     const newActText = output.act
 
     // Build the new file text with the act replaced.
