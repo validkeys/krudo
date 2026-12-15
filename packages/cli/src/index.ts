@@ -125,7 +125,9 @@ Scope: the repository is one unit. krudo keeps one folder, krudo/, at its root,
 and every command works there. The root is the nearest directory upward that
 uses krudo (a krudo.config.ts, or a krudo/ with an AGENTS.md or a .ts file),
 else the one package that uses krudo, else the repository root. So a krudo
-folder kept deeper down still works: run the command from inside it.
+folder kept deeper down still works: run the command from inside it. Every
+folder directly under examples/ at the repository root is its own krudo root,
+before or after it has krudo: a command inside it writes there.
 Exit codes: 0 when all is well, 1 when something needs attention, 2 for a usage error.`
 
 // ---------------------------------------------------------------------------

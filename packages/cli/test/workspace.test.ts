@@ -195,6 +195,68 @@ describe('the krudo root', () => {
     })
   )
 
+  describe('examples', () => {
+    /** A repository whose workspace also includes examples/*. Nothing in it uses krudo yet. */
+    const repositoryWithExamples = (examples: ReadonlyArray<string> = []): string => {
+      const root = scratch()
+      write(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n  - examples/*\n')
+      write(join(root, 'package.json'), '{ "private": true, "name": "repo" }\n')
+      for (const name of examples) write(join(root, 'examples', name, 'package.json'), `{ "name": "${name}" }\n`)
+      return root
+    }
+
+    it.effect('a folder directly under examples/ is its own krudo root, before it has krudo', () =>
+      Effect.gen(function* () {
+        const root = repositoryWithExamples(['cart'])
+        const example = join(root, 'examples', 'cart')
+        write(join(example, 'src', '.gitkeep'), '')
+        for (const start of [example, join(example, 'src')]) {
+          const w = yield* resolveWorkspace({ start })
+          expect(w.root).toBe(example)
+          expect(w.packages.map((p) => [p.name, p.dir])).toEqual([['cart', '']])
+        }
+        // From the top of the repository, nothing has changed yet.
+        const top = yield* resolveWorkspace({ start: root })
+        expect(top.root).toBe(root)
+      })
+    )
+
+    it.effect('an example that uses krudo is found from inside it and from the top', () =>
+      Effect.gen(function* () {
+        const root = repositoryWithExamples(['cart', 'other'])
+        write(join(root, 'examples', 'cart', 'krudo.config.ts'), 'export default {}\n')
+        const example = join(root, 'examples', 'cart')
+        const inside = yield* resolveWorkspace({ start: example })
+        expect(inside.root).toBe(example)
+        const top = yield* resolveWorkspace({ start: root })
+        expect(top.root).toBe(example)
+      })
+    )
+
+    it.effect('two examples that use krudo are refused from the top and named; inside one, it is found', () =>
+      Effect.gen(function* () {
+        const root = repositoryWithExamples(['cart', 'shop'])
+        write(join(root, 'examples', 'cart', 'krudo.config.ts'), 'export default {}\n')
+        write(join(root, 'examples', 'shop', 'krudo.config.ts'), 'export default {}\n')
+        const error = yield* Effect.flip(resolveWorkspace({ start: root }))
+        expect(error.message).toBe(
+          `several packages use krudo: examples/cart, examples/shop. ${oneFolder}; run from inside one of them to work there`
+        )
+        const cart = join(root, 'examples', 'cart')
+        const w = yield* resolveWorkspace({ start: cart })
+        expect(w.root).toBe(cart)
+      })
+    )
+
+    it.effect('a positional names a new example folder by path, before it has krudo', () =>
+      Effect.gen(function* () {
+        const root = repositoryWithExamples(['cart'])
+        const w = yield* resolveWorkspace({ start: root, target: 'examples/cart' })
+        expect(w.root).toBe(join(root, 'examples', 'cart'))
+      })
+    )
+  })
+
   it.effect('stale evidence at the top does not hide the one package that uses krudo', () =>
     Effect.gen(function* () {
       const root = repository(['shop'])

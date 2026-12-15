@@ -294,6 +294,53 @@ describe('krudo init -- where the krudo root is', () => {
       expect(existsSync(join(root, file)), file).toBe(false)
     }
   })
+
+  it('run inside a new example folder, before it has krudo, everything is written there and nothing at the top', async () => {
+    const root = makeWorkspace()
+    const example = join(root, 'examples', 'cart')
+    mkdirSync(example, { recursive: true })
+    expect(await run([], example)).toBe(0)
+    for (const file of ['krudo/AGENTS.md', 'AGENTS.md', '.mcp.json', '.agents/skills/krudo-done/SKILL.md']) {
+      expect(existsSync(join(example, file)), file).toBe(true)
+    }
+    for (const file of ['AGENTS.md', 'krudo', '.mcp.json', '.agents']) {
+      expect(existsSync(join(root, file)), file).toBe(false)
+    }
+  })
+
+  it('--dry-run inside a new example folder lists only paths under it and writes nothing', async () => {
+    const root = makeWorkspace()
+    const example = join(root, 'examples', 'cart')
+    mkdirSync(example, { recursive: true })
+    expect(await run(['--dry-run'], example)).toBe(0)
+    // Nothing was written, in the example or at the top.
+    expect(existsSync(join(example, 'krudo'))).toBe(false)
+    expect(existsSync(join(example, 'AGENTS.md'))).toBe(false)
+    expect(existsSync(join(root, 'krudo'))).toBe(false)
+    expect(existsSync(join(root, 'AGENTS.md'))).toBe(false)
+    expect(existsSync(join(root, '.mcp.json'))).toBe(false)
+    // The paths the dry run would write are relative to the example.
+    expect(stdout).toContain('krudo/AGENTS.md')
+    expect(stdout).toContain('.mcp.json')
+  })
+
+  it('run at the top with two examples that use krudo, both are named', async () => {
+    const root = scratch()
+    writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n  - examples/*\n')
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ private: true, name: 'ws-root' }) + '\n')
+    const useKrudoInExample = (name: string): string => {
+      const example = join(root, 'examples', name)
+      mkdirSync(join(example, 'krudo'), { recursive: true })
+      writeFileSync(join(example, 'package.json'), JSON.stringify({ name }) + '\n')
+      writeFileSync(join(example, 'krudo', 'index.ts'), 'export {}\n')
+      return example
+    }
+    useKrudoInExample('cart')
+    useKrudoInExample('shop')
+    await expect(run([], root)).rejects.toThrow(
+      'several packages use krudo: examples/cart, examples/shop. krudo keeps one folder, krudo/, at the root of the repository; run from inside one of them to work there'
+    )
+  })
 })
 
 // ---------------------------------------------------------------------------

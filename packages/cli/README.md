@@ -97,10 +97,11 @@ krudo treats the repository as one unit. It keeps one folder, `krudo/`, at the r
 The krudo root is found from the current directory:
 
 - The nearest directory upward that uses krudo: it has a `krudo.config.ts` (or `krudo.config.js`, or `dist/krudo.config.js`), or a `krudo/` folder with an `AGENTS.md` or a `.ts` file. A `krudo/` folder holding only evidence does not count. This is what keeps a krudo folder that already sits deeper down working: run the command from inside it.
+- Else, when the directory is directly under `examples/` at the repository root, that directory: every folder directly under `examples/` is its own krudo root, before or after it has krudo. `krudo init` inside a new example writes there and never at the top of the repository.
 - Else the one package of the workspace that uses krudo, when there is exactly one. With several, the command fails, names them, and asks you to run from inside one.
 - Else the root of the repository: the nearest directory upward with a `pnpm-workspace.yaml`, or a `package.json` with `workspaces`, else the nearest package. In a repository where nothing uses krudo yet, `krudo init` and `krudo scaffold` create the folder there. That is the rule.
 
-`--root <dir>` names the krudo root, and nothing else is searched. A package name or path names it too, when that directory uses krudo or is the repository root: `krudo done examples/cart`.
+`--root <dir>` names the krudo root, and nothing else is searched. A package name or path names it too, when that directory uses krudo, is directly under `examples/`, or is the repository root: `krudo done examples/cart`.
 
 ## What a claim is
 

@@ -172,16 +172,19 @@ const packageOf = (dir: string, base: string): string | undefined => {
  * The krudo root found from a directory inside the repository `base`.
  *
  * The rule: krudo keeps one folder at the root of the repository, so the root
- * is `base`. Two exceptions keep a folder that already sits deeper down
- * working: the nearest directory from `start` upward that uses krudo comes
- * first, so a command run inside such a directory works there; and when the
- * command runs at the top, the one package of the workspace that uses krudo
- * is chosen, so it is still found. Several such packages are refused, since
- * krudo cannot say which one was meant.
+ * is `base`. Three exceptions keep a folder that sits deeper down working:
+ * the nearest directory from `start` upward that uses krudo comes first, so a
+ * command run inside such a directory works there; every folder directly
+ * under `examples/` is its own krudo root, before or after it has krudo, so
+ * `krudo init` inside a new example writes there and never at the top; and
+ * when the command runs at the top, the one package of the workspace that
+ * uses krudo is chosen, so it is still found. Several such packages are
+ * refused, since krudo cannot say which one was meant.
  */
 const findKrudoRoot = (start: string, base: string, all: ReadonlyArray<WorkspacePackage>): string => {
   for (let dir = start; contains(base, dir); dir = dirname(dir)) {
     if (usesKrudo(dir)) return dir
+    if (dirname(dir) === join(base, 'examples') && dir !== base) return dir
     if (dir === base) break
   }
   const users = all.filter((pkg) => usesKrudo(pkg.path))
@@ -205,6 +208,9 @@ const namedRoot = (target: string, from: string, base: string, all: ReadonlyArra
   const pkg =
     all.find((p) => p.name === target)?.path ?? (existing === undefined ? undefined : packageOf(existing, base))
   if (pkg === undefined) throw new Error(`${target} is not a package of ${base}`)
+  // Every folder directly under examples/ is its own krudo root, before or
+  // after it has krudo.
+  if (dirname(pkg) === join(base, 'examples')) return pkg
   if (usesKrudo(pkg)) return pkg
   throw new Error(
     `${target} does not use krudo. ${oneFolder}: run from inside it, or name a directory that has krudo.config.ts or a krudo/ folder`
