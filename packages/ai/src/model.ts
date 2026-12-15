@@ -164,7 +164,13 @@ const buildProviderLayer = async (
     const clientLayer = OpenRouterClient.layer({ apiKey: key ? Redacted.make(key) : undefined }).pipe(
       Layer.provide(FetchHttpClient.layer)
     )
-    return OpenRouterLanguageModel.layer({ model: modelId as never }).pipe(Layer.provide(clientLayer))
+    // Route only to endpoints that enforce the response schema; without
+    // require_parameters OpenRouter may pick a provider that ignores
+    // structured outputs, and the answer arrives wrapped in a code fence.
+    return OpenRouterLanguageModel.layer({
+      model: modelId as never,
+      config: { strictJsonSchema: true, provider: { require_parameters: true } }
+    }).pipe(Layer.provide(clientLayer))
   }
 
   if (provider === 'amazon-bedrock') {
