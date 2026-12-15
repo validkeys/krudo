@@ -224,6 +224,19 @@ groups:
           - A new opencode.json starts with the opencode schema line
           - A second init run reports every file as skipped
 
+      - id: QA-2.11
+        title: The line krudo init prints about a new session
+        description: >
+          When a run of `krudo init` registered anything with an agent host — the
+          MCP entry, a hook, an entry the host reads on its next start — the last
+          line it prints says to start a new session in the agent host, because a
+          host loads tools when a session opens and one that is already open does
+          not get them. A run that writes nothing new does not say it.
+        assertions:
+          - 'A first run: the last line printed is exactly "Start a new session in your agent host for it to load the krudo tools."'
+          - A run that changes no entry does not print the line
+          - 'In --json mode the line is not printed: stdout is only the JSON document'
+
   - id: G3
     name: Agreed state and krudo guard
     milestone: M3
@@ -609,6 +622,43 @@ groups:
           - brief and answer appear after up
           - agree appears after answer
 
+      - id: QA-7.7
+        title: The decision step before requirements
+        description: >
+          Before the Analyst writes requirements, krudo decides whether it knows
+          enough from the brief, the dictionary and the map of the code. When it
+          does, the Analyst runs at once. When the code can answer what is missing,
+          krudo reads the files it names (whole, within limits that keep one prompt)
+          and decides again. When only the user can supply what is missing, the
+          Analyst is asked for questions only: no requirement is kept, the questions
+          are saved on the brief, and the user's next answer goes on from there.
+          The files that were read are named in the result. This decision runs in
+          `krudo brief` and in `krudo answer`.
+        assertions:
+          - An enough verdict runs the Analyst at once and no file is read for the brief
+          - A read verdict reads the files it names whole, then decides again
+          - A read verdict that ends in enough leads to requirements, and the files read are named in the result
+          - An ask verdict keeps no requirement and saves the questions the Analyst raised
+          - The questions name only what the code cannot answer
+          - The decision runs on krudo brief and on krudo answer alike
+
+      - id: QA-7.8
+        title: The code map, with its off switch
+        description: >
+          Every role is sent a map of the code: every source file of the krudo root,
+          in any folder and any language, with what each file exports, the first line
+          of the doc comment above each export, and the routes, pages and commands a
+          file declares outright. Its last line says how many files it leaves out.
+          Up to thirty thousand characters, unless `krudo.config.ts` sizes it with
+          `codeMap.maxChars` or turns it off with `codeMap: false`.
+        assertions:
+          - The map names every source file of the krudo root within its size
+          - Each export carries the first line of the doc comment above it
+          - Routes, pages and commands a file declares outright appear in the map
+          - The last line of the map says how many files were left out
+          - 'codeMap: false in krudo.config.ts removes the map from every role prompt'
+          - codeMap.maxChars caps the map at that many characters
+
   - id: G8
     name: krudo generate with the Critic and Author
     milestone: M8
@@ -708,6 +758,52 @@ groups:
           `krudo --help` lists `generate` after `agree`.
         assertions:
           - generate appears after agree in --help
+
+      - id: QA-8.8
+        title: The proof runs the tests on every path
+        description: >
+          `krudo generate` and `krudo heal` run the tests for real on every path,
+          through the same runner the project is bound to. The generate gate runs
+          each new claim and its vacuity check, and refuses when a claim did not
+          run, when a new claim passes before the feature exists, when an
+          existing-behaviour claim fails, or when a test is vacuous. Lint runs for
+          real too, and a lint error refuses the run with every placed file undone.
+          The heal rerun runs the healed claim for real: a rerun that still fails
+          puts the file back byte for byte, and a rerun that produced nothing is
+          reported as could not confirm, with the file put back.
+        assertions:
+          - generate runs each new claim at every boundary it is registered for, plus its vacuity check
+          - A claim that did not run refuses the generate and names it
+          - A new claim that already passes refuses the generate
+          - An existing-behaviour claim that fails refuses the generate
+          - A vacuous claim refuses the generate
+          - A lint error refuses the generate and every placed file is undone
+          - A heal change whose rerun still fails puts the claim file back byte for byte
+          - A heal rerun that ran nothing at the target boundary reports could not confirm and puts the file back
+
+      - id: QA-8.9
+        title: Amendments after agreement
+        description: >
+          An agreement can be amended afterwards: a gap found during the build, a
+          change to a promise, or a new requirement the user asks for mid-build.
+          An amendment follows the first agreement's rule, for the amended claim
+          only. Agreeing a gap or a change on a frozen brief marks the brief and
+          the new requirement as amendments; answering a frozen brief keeps every
+          requirement already agreed and adds the Analyst's proposals as amendments
+          the user has not agreed yet. `krudo generate` runs the Critic over the
+          amendments only and writes the amendments only. `krudo agree <brief>
+          tests` freezes the amendment's claims, and the lock entries of the
+          claims already frozen are byte-identical before and after.
+        assertions:
+          - Agreeing a gap on a frozen brief marks the requirement and the brief as amendments and goes back to gap-check
+          - Agreeing a change on a frozen brief marks the amendment, and the new requirement describes behaviour that exists
+          - Answering a frozen brief keeps the agreed requirements, adds the proposals as amendments not agreed, and goes back to requirements
+          - Answering a frozen brief when krudo still needs answers keeps the brief frozen with its requirements and saves the questions
+          - On an amended brief the Critic judges only the amendments
+          - On an amended brief the Author writes only the amendments
+          - Freezing an amendment adds only its claims to the lock
+          - The lock entries of the claims already frozen are byte-identical before and after
+          - The daemon and krudo guard keep enforcing the claims already frozen
 
   - id: G9
     name: krudo heal, review, and gaps
@@ -1007,6 +1103,24 @@ groups:
           - Sequence completes without error given a valid replay file
           - conversation.test.ts passes (confirmed by pnpm check)
 
+      - id: QA-11.7
+        title: Every folder directly under examples/ is its own krudo root
+        description: >
+          Every folder directly under `examples/` at the repository root is its own
+          krudo root, before or after it has krudo. A command run inside it — even
+          in a folder deeper in — works there, so `krudo init` inside a new example
+          writes there and never at the top of the repository. From the top, the
+          rule for the rest of the repository holds unchanged: one package that
+          uses krudo is chosen, several are named and refused.
+        assertions:
+          - From inside a new example folder that has no krudo yet, the krudo root is that folder
+          - From a folder deeper inside a new example, the krudo root is still the example folder
+          - krudo init inside a new example writes only paths under it, and git status at the top shows nothing new
+          - An example that uses krudo is found from the top when it is the only one
+          - From the top with several examples that use krudo, the command is refused and names them
+          - A positional names a new example folder by path, before it has krudo
+          - '--root still names any directory and skips the search'
+
 # End of user-stories.yaml
-# Total stories: 56 (QA-1.1 through QA-11.6)
+# Total stories: 62 (QA-1.1 through QA-11.7)
 # Open items: 1 (QA-8.6 — generate gate evidence filter)
