@@ -510,9 +510,7 @@ describe('krudo generate — Author phase', () => {
     // No disguised-test note: the frozen requirement is not in scope.
     expect(result.notes.join(' ')).not.toContain('unit test in disguise')
     // Only the amendment's claim was placed.
-    const applied = (readBrief(pkg, briefId)!.applied as ReadonlyArray<string>).filter((p) =>
-      p.endsWith('.ts')
-    )
+    const applied = (readBrief(pkg, briefId)!.applied as ReadonlyArray<string>).filter((p) => p.endsWith('.ts'))
     expect(applied).toEqual(['krudo/SHOP-R.remove-item.ts'])
   })
 })

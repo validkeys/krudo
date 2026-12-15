@@ -358,10 +358,7 @@ export const answerVerb: Verb<BriefResult> = {
 
       const reportRelative = relative(workspace.root, saveBrief(pkg.path, amendedBrief))
 
-      const textLines: Array<string> = [
-        `Brief ${amendedBrief.id} is frozen; your words open an amendment.`,
-        ''
-      ]
+      const textLines: Array<string> = [`Brief ${amendedBrief.id} is frozen; your words open an amendment.`, '']
       if (filesRead.length > 0) {
         textLines.push(`Read for this brief: ${filesRead.join(', ')}`, '')
       }

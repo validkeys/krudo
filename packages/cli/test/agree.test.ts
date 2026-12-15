@@ -517,7 +517,9 @@ describe('krudo agree <brief> proposal <n> (through agree.main)', () => {
     expect(updated!.state).toBe('gap-check')
     // Before the freeze, an agreed proposal is not an amendment.
     expect(updated!.amendment).toBeUndefined()
-    expect(updated!.requirements.find((r) => r.name === 'A shopper cannot add more than the stock allows')?.amendment).toBeUndefined()
+    expect(
+      updated!.requirements.find((r) => r.name === 'A shopper cannot add more than the stock allows')?.amendment
+    ).toBeUndefined()
   })
 
   describe('on a frozen brief (an amendment)', () => {
@@ -668,7 +670,12 @@ describe('krudo agree <brief> tests (through agree.main)', () => {
     const frozenClaimSrc = 'claims' in frozenSrc ? frozenSrc.claims[0]! : undefined
     expect(frozenClaimSrc).toBeDefined()
     const frozenFp = fingerprint(
-      { id: 'addItem', name: 'A shopper can add an item', givens: [], executors: frozenClaimSrc!.executors.map((e) => e.tag) },
+      {
+        id: 'addItem',
+        name: 'A shopper can add an item',
+        givens: [],
+        executors: frozenClaimSrc!.executors.map((e) => e.tag)
+      },
       frozenClaimSrc!
     )
     writeLock(pkg, {

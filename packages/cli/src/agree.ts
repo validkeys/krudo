@@ -871,7 +871,9 @@ const runBriefProposal = async (
       next: `Run \`krudo generate ${briefId}\` again when you have agreed all the gaps you want.`
     } as unknown as AgreeResult,
     text: [
-      ...(isAmendment ? [`Proposal ${n} agreed as amendment requirement ${newReq.n}.`] : [`Proposal ${n} agreed as requirement ${newReq.n}.`]),
+      ...(isAmendment
+        ? [`Proposal ${n} agreed as amendment requirement ${newReq.n}.`]
+        : [`Proposal ${n} agreed as requirement ${newReq.n}.`]),
       `  sentence: ${proposal.sentence}`,
       `  feature: ${proposal.feature}`,
       ``,

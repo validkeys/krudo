@@ -586,7 +586,8 @@ export const makeGenerate = (
     // -----------------------------------------------------------------------
     // On an amended brief the Critic judges only the amendments: the claims
     // already frozen are settled, and a gap found there is an amendment too.
-    const inScope = brief.amendment === true ? brief.requirements.filter((r) => r.amendment === true) : brief.requirements
+    const inScope =
+      brief.amendment === true ? brief.requirements.filter((r) => r.amendment === true) : brief.requirements
     if (brief.state === 'agreed') {
       const criticInput: CriticInput = {
         requirements: inScope.map((r) => ({
