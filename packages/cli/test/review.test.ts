@@ -92,6 +92,19 @@ const makeFrozenBrief = (pkg: string): Brief => {
   return brief
 }
 
+/** Evidence showing the claim passed, so review has no drift fact to ask about. */
+const makePassedEvidence = (pkg: string): void => {
+  const evidenceDir = join(pkg, 'krudo', 'evidence')
+  mkdirSync(evidenceDir, { recursive: true })
+  const latest = {
+    at: new Date().toISOString(),
+    root: pkg,
+    records: [{ id: 'I can do it', boundary: 'terminal', vacuous: false, status: 'passed' }],
+    known: {}
+  }
+  writeFileSync(join(evidenceDir, 'latest.json'), JSON.stringify(latest, null, 2) + '\n')
+}
+
 /** Agree the claim file (write a lock entry). */
 const agreeClaimFile = (pkg: string): void => {
   const claimPath = join(pkg, 'krudo', 'r.ts')
@@ -165,6 +178,8 @@ describe('krudo review', () => {
     const pkg = makePackage()
     const brief = makeFrozenBrief(pkg)
     agreeClaimFile(pkg)
+    // A claim with passed evidence raises no drift fact, so no Referee.
+    makePassedEvidence(pkg)
 
     const exit = await run([brief.id, '--json'], pkg)
     expect(exit).toBe(0)
@@ -239,6 +254,8 @@ describe('krudo review', () => {
     const pkg = makePackage()
     const brief = makeFrozenBrief(pkg)
     agreeClaimFile(pkg)
+    // A claim with passed evidence raises no drift fact, so no Referee.
+    makePassedEvidence(pkg)
 
     capture()
     const result = await reviewVerb.run([brief.id], pkg)
