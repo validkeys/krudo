@@ -50,6 +50,9 @@ export const DbLive = Layer.unwrap(
   Effect.gen(function* () {
     const client = new Client({ connectionString: databaseUrl })
     yield* Effect.promise(() => client.connect())
+    // An abrupt disconnect is surfaced through the query that was in flight,
+    // not as an unhandled error event that kills the runner process.
+    client.on('error', () => {})
     yield* Effect.addFinalizer(() => Effect.promise(() => client.end()))
     const schema = `krudo_${(yield* Random.nextIntBetween(0, 1_000_000)).toString(36)}_${Date.now().toString(36)}`
     const run = (text: string) => Effect.promise(() => client.query(text))
