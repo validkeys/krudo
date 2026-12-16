@@ -80,6 +80,18 @@ export const AnalystRequirement = Schema.Struct({
 export type AnalystRequirement = typeof AnalystRequirement.Type
 
 /**
+ * One choice a question offers. The user answers with the label, or in their
+ * own words.
+ */
+export const QuestionOption = Schema.Struct({
+  /** The choice, one line, as a business person would read it aloud. */
+  label: Schema.NonEmptyString,
+  /** What this choice implies, when it is not obvious. */
+  description: Schema.optional(Schema.String)
+})
+export type QuestionOption = typeof QuestionOption.Type
+
+/**
  * One open question the Analyst raises when it cannot place or define a
  * requirement without more information.
  */
@@ -89,7 +101,14 @@ export const AnalystQuestion = Schema.Struct({
   /** The question text. */
   text: Schema.NonEmptyString,
   /** Why the Analyst raised this question. */
-  why: Schema.NonEmptyString
+  why: Schema.NonEmptyString,
+  /**
+   * The choices offered, two to four, each concrete enough to answer with a
+   * word. Left out when the question is truly open.
+   */
+  options: Schema.optional(Schema.Array(QuestionOption)),
+  /** The label of the choice krudo recommends, when it can pick one. */
+  recommended: Schema.optional(Schema.String)
 })
 export type AnalystQuestion = typeof AnalystQuestion.Type
 
@@ -142,7 +161,10 @@ Rules:
 - "system" and "domain" are the names the dictionary gives for the feature's parents.
   Leave them out when it gives none. Never put a code there.
 - Name the claims in the dictionary that already cover part of this brief.
-- Ask what you cannot know from the brief and the dictionary alone.
+- Ask what you cannot know from the brief and the dictionary alone. Offer two to
+  four concrete options with each question, one of them your recommendation
+  (its label in "recommended"), each option one line a business person would
+  read aloud. A question that is truly open may have no options.
 - When a requirement needs something the codebase does not have, say so as a question.
 - You change nothing. You propose; the user agrees.
 
@@ -165,7 +187,15 @@ Respond with valid JSON matching the AnalystOutput schema:
     }
   ],
   "openQuestions": [
-    { "id": "q1", "text": "<question>", "why": "<why you need to know>" }
+    {
+      "id": "q1",
+      "text": "<question>",
+      "why": "<why you need to know>",
+      "options": [
+        { "label": "<choice>", "description": "<what it implies, or omit>" }
+      ],
+      "recommended": "<the label you recommend>"
+    }
   ],
   "overlapping": ["<claim id or code>"]
 }`,
@@ -239,6 +269,19 @@ Respond with valid JSON matching the AnalystOutput schema:
     for (const q of output.openQuestions) {
       if (!q.text.trim()) {
         reasons.push(`Question "${q.id}" has no text.`)
+      }
+      // A recommendation must name one of the options the question offers.
+      if (q.recommended !== undefined && !(q.options ?? []).some((option) => option.label === q.recommended)) {
+        reasons.push(`Question "${q.id}" recommends "${q.recommended}", which is not one of its options.`)
+      }
+      // An option that repeats itself is refused.
+      const labels = (q.options ?? []).map((option) => option.label)
+      const seen = new Set<string>()
+      for (const label of labels) {
+        if (seen.has(label)) {
+          reasons.push(`Question "${q.id}" offers "${label}" twice.`)
+        }
+        seen.add(label)
       }
     }
 

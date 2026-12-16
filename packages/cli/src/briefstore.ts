@@ -82,6 +82,14 @@ export interface Requirement {
 // Round — a question-and-answer exchange
 // ---------------------------------------------------------------------------
 
+/** One choice an open question offers; the user answers with its label or in their own words. */
+export interface QuestionOption {
+  /** The choice, one line, as a business person would read it aloud. */
+  readonly label: string
+  /** What this choice implies, when it is not obvious. */
+  readonly description?: string
+}
+
 /** One open question the Analyst raised. */
 export interface Question {
   /** Stable id within the brief, e.g. `'q1'`. */
@@ -92,6 +100,10 @@ export interface Question {
   readonly why: string
   /** ISO timestamp when the question was asked. */
   readonly askedAt: string
+  /** The choices offered, when the question is not truly open. */
+  readonly options?: ReadonlyArray<QuestionOption>
+  /** The label of the choice krudo recommends, when it can pick one. */
+  readonly recommended?: string
 }
 
 /**

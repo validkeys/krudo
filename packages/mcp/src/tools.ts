@@ -100,9 +100,19 @@ const krudo_brief: Tool = {
       .optional()
       .describe('Requirements proposed so far.'),
     openQuestions: z
-      .array(z.object({ id: z.string(), text: z.string() }))
+      .array(
+        z.object({
+          id: z.string(),
+          text: z.string(),
+          options: z
+            .array(z.object({ label: z.string(), description: z.string().optional() }))
+            .optional()
+            .describe('The choices offered, when the question is not truly open.'),
+          recommended: z.string().optional().describe('The label krudo recommends, when it can pick one.')
+        })
+      )
       .optional()
-      .describe('Open questions from the Analyst.')
+      .describe('Open questions from the Analyst. The user answers with an option or in their own words.')
   }),
   // Not idempotent: each call opens a new brief.
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
@@ -133,9 +143,19 @@ const krudo_answer: Tool = {
       .optional()
       .describe('Updated requirements.'),
     openQuestions: z
-      .array(z.object({ id: z.string(), text: z.string() }))
+      .array(
+        z.object({
+          id: z.string(),
+          text: z.string(),
+          options: z
+            .array(z.object({ label: z.string(), description: z.string().optional() }))
+            .optional()
+            .describe('The choices offered, when the question is not truly open.'),
+          recommended: z.string().optional().describe('The label krudo recommends, when it can pick one.')
+        })
+      )
       .optional()
-      .describe('Remaining open questions.')
+      .describe('Remaining open questions. The user answers with an option or in their own words.')
   }),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
   readsOnly: false,

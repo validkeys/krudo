@@ -226,13 +226,41 @@ const WHY = 'krudo needs this before it can write requirements'
 export const FALLBACK_QUESTION = 'What would you like this work to achieve?'
 
 /**
+ * One question rendered for the user: the text, then its options with the
+ * recommendation marked, then the reminder that their own words are always an
+ * answer.
+ */
+export const renderQuestion = (question: {
+  readonly id: string
+  readonly text: string
+  readonly options?: ReadonlyArray<{ readonly label: string; readonly description?: string }>
+  readonly recommended?: string
+}): ReadonlyArray<string> => {
+  const lines: Array<string> = [`  ${question.id}: ${question.text}`]
+  if (question.options !== undefined && question.options.length > 0) {
+    for (const option of question.options) {
+      const isRecommended = option.label === question.recommended
+      lines.push(
+        `    - ${option.label}${isRecommended ? '  (Recommended)' : ''}${option.description !== undefined ? ` — ${option.description}` : ''}`
+      )
+    }
+  }
+  return lines
+}
+
+/**
  * The text of a brief krudo could not write requirements for. It opens with
  * what krudo needs to know and the questions, then says what became of the
  * brief. The next step is the user's answer: there is nothing to agree.
  */
 export const askingText = (what: {
   readonly brief: string
-  readonly questions: ReadonlyArray<{ readonly id: string; readonly text: string }>
+  readonly questions: ReadonlyArray<{
+    readonly id: string
+    readonly text: string
+    readonly options?: ReadonlyArray<{ readonly label: string; readonly description?: string }>
+    readonly recommended?: string
+  }>
   readonly filesRead: ReadonlyArray<string>
   readonly report: string
   /** What happened to the brief: `Brief b_… opened.` or `Brief b_… updated.` */
@@ -240,14 +268,15 @@ export const askingText = (what: {
 }): string =>
   [
     'krudo cannot write requirements yet. It needs to know:',
-    ...what.questions.map((question) => `  ${question.id}: ${question.text}`),
+    ...what.questions.flatMap(renderQuestion),
+    '',
+    ...(what.questions.some((q) => (q.options?.length ?? 0) > 0)
+      ? ['Answer with an option or in your own words:', `  krudo answer ${what.brief} "<your words>"`]
+      : [`  krudo answer ${what.brief} "<your words>"`]),
     '',
     what.happened,
     ...(what.filesRead.length > 0 ? [`Read for this brief: ${what.filesRead.join(', ')}`] : []),
-    `Report: ${what.report}`,
-    '',
-    'Next steps:',
-    `  krudo answer ${what.brief} "<your words>"`
+    `Report: ${what.report}`
   ].join('\n')
 
 /**
@@ -263,6 +292,8 @@ export const askingAnalyst = (missing: ReadonlyArray<string>): Role<AnalystInput
     'krudo has weighed this brief: there is not enough information to write requirements yet.',
     'Return no requirements: "requirements" is an empty list.',
     'Ask, as your open questions, for exactly what is missing.',
+    'Each question offers two to four concrete options, one of them your recommendation,',
+    'so the user can answer with a word. Keep the list short: ask only what blocks requirements.',
     ...(missing.length > 0 ? ['What is missing:', ...missing.map((item) => `- ${item}`)] : [])
   ].join('\n')
 })
@@ -286,7 +317,21 @@ export const askedOnly = (
   const asked = proposal.output?.openQuestions ?? []
   const questions: ReadonlyArray<Question> =
     asked.length > 0
-      ? asked.map((q): Question => ({ id: q.id, text: q.text, why: q.why, askedAt }))
+      ? asked.map((q): Question => ({
+          id: q.id,
+          text: q.text,
+          why: q.why,
+          askedAt,
+          ...(q.options !== undefined && q.options.length > 0
+            ? {
+                options: q.options.map((option) => ({
+                  label: option.label,
+                  ...(option.description !== undefined ? { description: option.description } : {})
+                }))
+              }
+            : {}),
+          ...(q.recommended !== undefined ? { recommended: q.recommended } : {})
+        }))
       : (missing.length > 0 ? missing : [FALLBACK_QUESTION]).map((text, i): Question => ({
           id: `q${i + 1}`,
           text,

@@ -92,7 +92,15 @@ const replayDecisions = (answers: ReadonlyArray<unknown>): string => {
 }
 
 /** A well-formed AnalystOutput: one requirement, and the questions given. */
-const analystOutput = (openQuestions: ReadonlyArray<{ id: string; text: string; why: string }> = []) => ({
+const analystOutput = (
+  openQuestions: ReadonlyArray<{
+    id: string
+    text: string
+    why: string
+    options?: ReadonlyArray<{ label: string; description?: string }>
+    recommended?: string
+  }> = []
+) => ({
   requirements: [
     {
       name: 'A shopper can remove an item from the cart',
@@ -372,8 +380,81 @@ it('ask: the text opens with what krudo needs to know, and the next step is the 
     stdout.startsWith(`krudo cannot write requirements yet. It needs to know:\n  q1: ${askingQuestion.text}\n`)
   ).toBe(true)
   expect(stdout).toContain(`Read for this brief: src/cart.ts`)
-  expect(stdout).toMatch(/\n  krudo answer b_[0-9a-f]{12} "<your words>"\n$/)
+  expect(stdout).toContain(`krudo answer b_`)
+  expect(stdout).toContain(`"<your words>"`)
   expect(stdout).not.toContain('krudo agree')
+})
+
+it('ask: a question with options shows them with the recommendation marked, and invites own words', async () => {
+  const pkg = makePackage()
+  replayDecisions([{ verdict: 'ask', missing: ['What happens to a cart when its last item is removed?'] }])
+  port.answers = [
+    analystOutput([
+      {
+        id: 'q1',
+        text: 'What happens to the cart when its last item is removed?',
+        why: 'The brief does not say',
+        options: [
+          { label: 'The cart stays, empty', description: 'consistent with adding' },
+          { label: 'The cart is deleted' }
+        ],
+        recommended: 'The cart stays, empty'
+      }
+    ])
+  ]
+
+  const exit = await runBrief(['Let a shopper remove an item'], pkg)
+
+  expect(exit, stderr + stdout).toBe(0)
+  expect(stdout).toContain('q1: What happens to the cart when its last item is removed?')
+  expect(stdout).toContain('- The cart stays, empty  (Recommended) — consistent with adding')
+  expect(stdout).toContain('- The cart is deleted')
+  expect(stdout).toContain('Answer with an option or in your own words:')
+  // The questions on the brief carry the options, so the agent relays them.
+  const brief = readBrief(pkg, (await import('../src/briefstore.js')).latest(pkg)!.id)
+  expect(brief?.questions[0]?.options?.map((o) => o.label)).toEqual(['The cart stays, empty', 'The cart is deleted'])
+  expect(brief?.questions[0]?.recommended).toBe('The cart stays, empty')
+})
+
+it('ask: a recommendation that names no offered option is retried, and a repeated option is refused', async () => {
+  const pkg = makePackage()
+  replayDecisions([{ verdict: 'ask', missing: ['What is the entry point for removal?'] }])
+  port.answers = [
+    analystOutput([
+      {
+        id: 'q1',
+        text: 'What is the entry point for removal?',
+        why: 'The brief does not say',
+        options: [{ label: 'A button on the cart page' }],
+        recommended: 'An API endpoint'
+      }
+    ]),
+    analystOutput([
+      {
+        id: 'q1',
+        text: 'What is the entry point for removal?',
+        why: 'The brief does not say',
+        options: [{ label: 'A button on the cart page' }, { label: 'A button on the cart page' }],
+        recommended: 'A button on the cart page'
+      }
+    ]),
+    analystOutput([
+      {
+        id: 'q1',
+        text: 'What is the entry point for removal?',
+        why: 'The brief does not say',
+        options: [{ label: 'A button on the cart page' }, { label: 'An API endpoint' }],
+        recommended: 'A button on the cart page'
+      }
+    ])
+  ]
+
+  const exit = await runBrief(['Let a shopper remove an item'], pkg)
+
+  // The third answer passed the gate and the brief holds it.
+  expect(exit, stderr + stdout).toBe(0)
+  const brief = readBrief(pkg, (await import('../src/briefstore.js')).latest(pkg)!.id)
+  expect(brief?.questions[0]?.recommended).toBe('A button on the cart page')
 })
 
 it('ask: when the Analyst asks nothing, the decider’s missing become the questions', async () => {

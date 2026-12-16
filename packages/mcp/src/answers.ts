@@ -106,13 +106,32 @@ const numberField = (record: unknown, key: string): number => {
 
 /**
  * The questions of a brief as `{id, text}`: all the tools declare. A question
- * also carries why it was asked and when, which the door leaves out.
+ * also carries why it was asked and when, which the door leaves out, and the
+ * options it offers with krudo's recommendation, which it carries.
  */
-const questionsFrom = (result: unknown): ReadonlyArray<{ id: string; text: string }> =>
-  arrayFrom(result, 'openQuestions').map((question) => ({
-    id: stringField(question, 'id'),
-    text: stringField(question, 'text')
-  }))
+const questionsFrom = (
+  result: unknown
+): ReadonlyArray<{
+  id: string
+  text: string
+  options?: ReadonlyArray<{ label: string; description?: string }>
+  recommended?: string
+}> =>
+  arrayFrom(result, 'openQuestions').map((question) => {
+    const options = arrayFrom(question, 'options')
+      .map((option) => ({
+        label: stringField(option, 'label'),
+        ...(fieldOf(option, 'description') !== undefined ? { description: stringField(option, 'description') } : {})
+      }))
+      .filter((option) => option.label !== '')
+    const recommended = fieldOf(question, 'recommended')
+    return {
+      id: stringField(question, 'id'),
+      text: stringField(question, 'text'),
+      ...(options.length > 0 ? { options } : {}),
+      ...(typeof recommended === 'string' ? { recommended } : {})
+    }
+  })
 
 /** Pull an array from result, or empty. */
 const arrayFrom = (result: unknown, key: string): ReadonlyArray<unknown> => {
