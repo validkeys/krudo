@@ -172,6 +172,35 @@ it('--json with a brief argument exits 0 and prints the id, state, one requireme
   expect(result.report).toMatch(/krudo\/briefs\/b_/)
 })
 
+it('the brief records the host: the running one when the command runs inside it, else the first the project names', async () => {
+  // The project's own files name opencode (what init wrote there).
+  const pkg = makePackage()
+  writeFileSync(join(pkg, 'opencode.json'), '{}\n')
+  const replay = scratch()
+  writeReplay(replay, [goodAnalystOutput])
+
+  await run(['A brief', '--json'], pkg)
+  let brief = readBrief(pkg, (JSON.parse(stdout) as BriefResult).brief)
+  expect(brief?.agentHost).toBe('opencode')
+
+  // Running inside Claude Code wins over the files: the card is about the host
+  // that did the work.
+  const pkg2 = makePackage()
+  writeFileSync(join(pkg2, 'opencode.json'), '{}\n')
+  writeFileSync(join(pkg2, '.mcp.json'), '{}\n')
+  writeReplay(scratch(), [goodAnalystOutput])
+  const saved = process.env['CLAUDECODE']
+  process.env['CLAUDECODE'] = '1'
+  try {
+    await run(['A brief', '--json'], pkg2)
+    brief = readBrief(pkg2, (JSON.parse(stdout) as BriefResult).brief)
+    expect(brief?.agentHost).toBe('claude-code')
+  } finally {
+    if (saved === undefined) delete process.env['CLAUDECODE']
+    else process.env['CLAUDECODE'] = saved
+  }
+})
+
 it('the brief file exists and holds the text that was sent', async () => {
   const pkg = makePackage()
   const replay = scratch()

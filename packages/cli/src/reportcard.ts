@@ -150,7 +150,7 @@ export const reportCard = (brief: Brief, fouls: ReadonlyArray<Foul>): ReportCard
   const stoppedAtDone: boolean | 'unknown' = donePassedAt !== undefined ? true : 'unknown'
 
   // Agent host — derived from environment or brief metadata.
-  const agentHost = (brief as any).agentHost ?? 'unknown'
+  const agentHost = brief.agentHost ?? 'unknown'
 
   return {
     brief: brief.id,

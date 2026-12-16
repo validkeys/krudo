@@ -224,6 +224,14 @@ export interface Brief {
    * on themselves, and the claims already frozen keep their lock entries.
    */
   readonly amendment?: boolean
+  /**
+   * The agent host the brief was opened from, by its environment marker when
+   * the command ran inside one, else the first host the project's own files
+   * name. Recorded when the brief opens, so every report card carries the
+   * host whose skills or prompts produced the work. Absent for briefs opened
+   * before this was recorded.
+   */
+  readonly agentHost?: string
 }
 
 // ---------------------------------------------------------------------------

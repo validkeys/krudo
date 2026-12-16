@@ -21,6 +21,7 @@ import {
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
 import { askedOnly, askingAnalyst, askingText, weighBrief, type Sufficiency } from './sufficiency.js'
+import { detectHosts, runningHost } from './hosts.js'
 
 // ---------------------------------------------------------------------------
 // Result type
@@ -148,9 +149,15 @@ export const briefVerb: Verb<BriefResult> = {
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
     }
 
-    // Open a new brief.
+    // Open a new brief, naming the host it was opened from: the one this
+    // command runs inside when there is one, else the first host the project's
+    // own files name — what init wrote. The report cards read it.
     const now = new Date()
-    const brief = openBrief(pkg.path, briefText, now)
+    const host = runningHost() ?? detectHosts(pkg.path)[0]
+    const brief: Brief = {
+      ...openBrief(pkg.path, briefText, now),
+      ...(host !== undefined ? { agentHost: host } : {})
+    }
 
     // Weigh it first: is there enough information to write requirements?
     // When there is not, the Analyst is asked for questions only.

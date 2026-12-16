@@ -129,3 +129,12 @@ export const detectHosts = (root: string, env: NodeJS.ProcessEnv = process.env):
         host.env.some((key) => env[key] !== undefined) || host.signals.some((signal) => existsSync(join(root, signal)))
     )
     .map((host) => host.name)
+
+/**
+ * The host this command is running inside, by its environment marker, or
+ * undefined when the command runs in a plain terminal. The running host is
+ * what a report card is about, so it wins over the hosts the project's files
+ * name.
+ */
+export const runningHost = (env: NodeJS.ProcessEnv = process.env): HostName | undefined =>
+  hosts.find((host) => host.env.some((key) => env[key] !== undefined))?.name
