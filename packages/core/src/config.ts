@@ -63,6 +63,14 @@ export type AgentName = 'analyst' | 'critic' | 'author' | 'healer' | 'referee'
 export type Trigger = 'save' | 'commit' | 'stop' | 'schedule'
 
 /**
+ * How an agent's question is asked.
+ * `'model'` (the default) calls the model provider directly. `'headless-agent'`
+ * hands the question to a coding agent on this machine instead, and takes its
+ * reply as the proposal; the schema and the gate still check the answer.
+ */
+export type AgentRunner = 'model' | 'headless-agent'
+
+/**
  * When an agent runs in a project.
  * `on` lists the triggers; `every` gives the schedule interval in minutes.
  */
@@ -74,6 +82,19 @@ export interface AgentTriggers {
    * For example, `30` means every 30 minutes.
    */
   readonly every?: number
+  /**
+   * How this agent's question is asked. Unset: `'model'`, the model provider
+   * called directly. `'headless-agent'` runs a coding agent on this machine
+   * and takes its reply as the proposal.
+   */
+  readonly runner?: AgentRunner
+  /**
+   * For the `'headless-agent'` runner: the command to run, through the shell.
+   * `{promptFile}` is replaced by the path of a file holding the question, so
+   * a prompt with quotes survives. Unset:
+   * `opencode run "$(cat {promptFile})"`.
+   */
+  readonly command?: string
 }
 
 /**

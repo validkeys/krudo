@@ -473,6 +473,29 @@ export default defineConfig({
 
 Unset: no paid agent runs anywhere. A trigger's advice never changes an exit code; a foul always does.
 
+### Where an agent's answer comes from
+
+By default every agent is answered by the model provider krudo calls directly. A
+project can route one agent through a coding agent on this machine instead:
+
+```ts
+export default defineConfig({
+  runners: [...],
+  agents: {
+    analyst: {
+      runner: 'headless-agent',
+      // The command runs through the shell; {promptFile} is the file holding
+      // the question. Unset: opencode run "$(cat {promptFile})".
+      command: 'claude -p "$(cat {promptFile})"',
+    },
+  },
+})
+```
+
+The agent's reply is read back as JSON and treated the same way a model's
+answer is: a proposal, checked against the agent's schema and its gate, retried
+or refused like any other answer. The kernel still decides.
+
 ### krudo mcp
 
 `krudo mcp` starts the MCP server over stdio for a harness (such as Claude Code)

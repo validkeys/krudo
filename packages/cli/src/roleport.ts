@@ -1,24 +1,70 @@
 import { Effect } from 'effect'
 import { ask } from '@krudo/ai'
+import type { KrudoConfig } from '@krudo/core'
 import type { ModelPort, ModelRequest } from '@krudo/agents'
 import { openMemory, type Memory } from './memory.js'
 import { gitRemote, gitCommonDir, repositoryKey, memoryFile } from './repoid.js'
+import { headlessAgentAsk } from './headless.js'
+import { resolveWorkspace } from './workspace.js'
+import { loadKrudoConfig } from './krudoconfig.js'
 
 // ---------------------------------------------------------------------------
 // modelPort — the real ModelPort for packages/cli
 // ---------------------------------------------------------------------------
 
 /**
- * The real ModelPort. Bridges packages/agents to packages/ai.
+ * How a role's question is asked, read from the project's krudo.config.ts:
+ * `agents.<role>.runner` says `'headless-agent'` when the question goes to a
+ * coding agent on this machine instead of the model provider, with
+ * `agents.<role>.command` naming how. The config is loaded once per working
+ * directory; anything unreadable or unset falls back to the model.
+ */
+const configByCwd = new Map<string, Promise<KrudoConfig | undefined>>()
+
+const projectConfig = (cwd: string): Promise<KrudoConfig | undefined> => {
+  const cached = configByCwd.get(cwd)
+  if (cached !== undefined) return cached
+  const loaded = (async () => {
+    try {
+      const ws = await Effect.runPromise(resolveWorkspace({ start: cwd }))
+      const pkg = ws.packages[0]?.path ?? ws.root
+      const result = await loadKrudoConfig(pkg, ws.root)
+      return 'config' in result ? result.config : undefined
+    } catch {
+      return undefined
+    }
+  })()
+  configByCwd.set(cwd, loaded)
+  return loaded
+}
+
+const headlessCommandFor = async (role: string): Promise<string | undefined> => {
+  const config = await projectConfig(process.cwd())
+  const agents = config?.agents as Partial<Record<string, { runner?: string; command?: string }>> | undefined
+  const agent = agents?.[role]
+  if (agent?.runner !== 'headless-agent') return undefined
+  return agent.command ?? undefined
+}
+
+/**
+ * The real ModelPort. Bridges packages/agents to the answer engine.
  *
- * Every role generates with the default model: the decision model only
- * decides, and a model that only decides cannot write. The one question put to
- * the decision model goes through `decide`, not through this port. This is the
- * only place packages/cli joins packages/agents to packages/ai.
+ * By default every role generates with the default model: the decision model
+ * only decides, and a model that only decides cannot write. The one question
+ * put to the decision model goes through `decide`, not through this port.
+ *
+ * A project can route one agent through a headless coding agent instead, with
+ * `agents.<role>.runner: 'headless-agent'` in krudo.config.ts. The reply is
+ * still only a proposal: the schema and the gate check it either way. This is
+ * the only place packages/cli joins packages/agents to an answer engine.
  */
 export const modelPort: ModelPort = {
   ask: (request: ModelRequest) =>
     Effect.gen(function* () {
+      const command = yield* Effect.promise(() => headlessCommandFor(request.role))
+      if (command !== undefined) {
+        return yield* headlessAgentAsk(request, command)
+      }
       const result = yield* ask({
         model: 'default',
         instructions: '',
