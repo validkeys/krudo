@@ -126,8 +126,7 @@ export const config: Command = {
   help: `krudo config: manage AI provider credentials and model selection
 
 Stores API keys in the OS keychain and model selections in
-~/.config/krudo/config.json. The package argument, when given, is
-a path relative to the current directory.
+~/.config/krudo/config.json.
 
 Usage:
   krudo config ai:register <provider>

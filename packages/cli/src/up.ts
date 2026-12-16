@@ -23,11 +23,14 @@ CI never starts one (CI is set) and KRUDO_DAEMON=off disables routing through it
 Set KRUDO_SOCKET to a path to override the default socket location.
 
 Usage:
-  krudo up [--root <dir>]
+  krudo up
 
 Options:
-  --root <dir>   The workspace root. Default: found upward from the current directory
   -h, --help     Show what this command does
+
+The daemon serves every project on this machine; there is no per-project root
+to name, so up takes no --root. A project's session starts from that project's
+own node_modules when the first command needs it.
 
 Internals:
   --session <dir>   Host one session for the project at <dir> over stdio.
@@ -48,7 +51,6 @@ Example:
           args: [...args],
           allowPositionals: false,
           options: {
-            root: { type: 'string' },
             json: { type: 'boolean' },
             help: { type: 'boolean', short: 'h' },
             session: { type: 'string' }

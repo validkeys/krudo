@@ -122,8 +122,8 @@ Example:
   created  .claude/settings.json`,
 
   main: async (args, cwd) => {
-    // Parse the flags init adds on top of the shared set.
-    const positionals: string[] = []
+    // Parse the flags init adds on top of the shared set. It takes no positional:
+    // the krudo root is found from the current directory, or named with --root.
     let rootArg: string | undefined
     let hooks = false
     let dryRun = false
@@ -156,7 +156,7 @@ Example:
         out(init.help)
         return 0
       } else if (arg.startsWith('-')) throw new UsageError({ message: `unknown option: ${arg}` })
-      else positionals.push(arg)
+      else throw new UsageError({ message: `init takes no positional argument ("${arg}"); the krudo root is found from the current directory, or named with --root` })
     }
 
     const workspace = await runEffect(resolveWorkspace({ start: cwd, root: rootArg }))

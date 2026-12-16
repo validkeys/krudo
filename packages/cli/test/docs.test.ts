@@ -106,8 +106,11 @@ describe('the help texts say what krudo does (Doc1 to Doc4, O2, O4)', () => {
     expect(run.help).not.toContain("the test command's")
   })
 
-  it("every command's help says that a package path is relative to the current directory", () => {
+  it("every command's help that names a root or a package says the path is relative to the current directory", () => {
     for (const cmd of commands) {
+      // A command that takes no path at all (up, config) has nothing to say about one.
+      const takesPath = cmd.help.includes('--root') || /(^|\n)\s*package\b/m.test(cmd.help)
+      if (!takesPath) continue
       expect(cmd.help, cmd.name).toMatch(/relative to the current/i)
     }
   })
