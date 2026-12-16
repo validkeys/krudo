@@ -8,6 +8,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs'
+import { execSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -322,6 +323,35 @@ describe('krudo init -- where the krudo root is', () => {
     // The paths the dry run would write are relative to the example.
     expect(stdout).toContain('krudo/AGENTS.md')
     expect(stdout).toContain('.mcp.json')
+  })
+
+  it('an old krudo note at the repository top is warned about and left alone, when the krudo root sits deeper', async () => {
+    // A git repository whose top carries the managed note from an init run
+    // before the one-root rule, and whose krudo root is an example deeper down.
+    const root = scratch()
+    writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - packages/*\n  - examples/*\n')
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ private: true, name: 'ws-root' }) + '\n')
+    writeFileSync(
+      join(root, 'AGENTS.md'),
+      '# My repo\n\n<!-- krudo:pointer:begin -->\nold note content\n<!-- krudo:pointer:end -->\n'
+    )
+    const example = join(root, 'examples', 'cart')
+    mkdirSync(join(example, 'krudo'), { recursive: true })
+    writeFileSync(join(example, 'package.json'), JSON.stringify({ name: 'cart' }) + '\n')
+    writeFileSync(join(example, 'krudo', 'index.ts'), 'export {}\n')
+    execSync('git init', { cwd: root })
+    execSync('git -C ' + root + ' add -A', { cwd: root })
+    execSync('git -C ' + root + ' commit -q -m init', { cwd: root })
+
+    expect(await run([], example)).toBe(0)
+
+    // The warning names the stale note and the real krudo root.
+    expect(stderr).toContain('an old krudo note sits in')
+    expect(stderr).toContain('krudo left it alone')
+    // The note is untouched, byte for byte.
+    expect(readFileSync(join(root, 'AGENTS.md'), 'utf8')).toBe(
+      '# My repo\n\n<!-- krudo:pointer:begin -->\nold note content\n<!-- krudo:pointer:end -->\n'
+    )
   })
 
   it('run at the top with two examples that use krudo, both are named', async () => {

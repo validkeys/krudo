@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Command, UsageError, err, out, runEffect } from './command.js'
@@ -156,7 +157,10 @@ Example:
         out(init.help)
         return 0
       } else if (arg.startsWith('-')) throw new UsageError({ message: `unknown option: ${arg}` })
-      else throw new UsageError({ message: `init takes no positional argument ("${arg}"); the krudo root is found from the current directory, or named with --root` })
+      else
+        throw new UsageError({
+          message: `init takes no positional argument ("${arg}"); the krudo root is found from the current directory, or named with --root`
+        })
     }
 
     const workspace = await runEffect(resolveWorkspace({ start: cwd, root: rootArg }))
@@ -231,6 +235,29 @@ Example:
       const action: InitAction = updated === existing ? 'skipped' : 'updated'
       if (!dryRun && action !== 'skipped') writeFileSync(claudeAbs, updated, 'utf8')
       claudeEntry = { path: claudeRel, action }
+    }
+
+    // --- Stale note at the repository top ---
+    // When the krudo root sits deeper than the repository root, an init run
+    // from before the one-root rule may have left its managed note at the top.
+    // New sessions read that note and may look in the wrong place. Say so, and
+    // never touch the file.
+    {
+      const repoTop = (() => {
+        try {
+          return realpathSync(execSync('git rev-parse --show-toplevel', { cwd, encoding: 'utf8' }).trim())
+        } catch {
+          return undefined
+        }
+      })()
+      if (repoTop !== undefined && repoTop !== root) {
+        const topAgents = join(repoTop, 'AGENTS.md')
+        if (existsSync(topAgents) && readFileSync(topAgents, 'utf8').includes(POINTER_BEGIN)) {
+          err(
+            `krudo init: an old krudo note sits in ${relativeTo(root, topAgents)}, but the krudo root is ${relativeTo(repoTop, root)}. Update or remove that note by hand; krudo left it alone.`
+          )
+        }
+      }
     }
 
     // --- MCP entry, one per agent host ---
