@@ -24,8 +24,24 @@ export type { JudgeSentence, JudgeRecord, JudgeInput, GapVerdict, JudgeOutput, V
 export { judge, verdictFor, renderJudgeInput } from './roles/judge.js'
 export type { AuthorRequirement, AuthorInput, AuthorPatterns, AuthorOutput, AuthorFile } from './roles/author.js'
 export { author, renderAuthorInput } from './roles/author.js'
-export { rules, renderRulesInput, type RulesInput, type RulesOutput, type RulesPatterns, type RulesSection } from './roles/rules.js'
+export {
+  rules,
+  renderRulesInput,
+  type RulesInput,
+  type RulesOutput,
+  type RulesPatterns,
+  type RulesSection
+} from './roles/rules.js'
 export type { HealerInput, HealerChange, HealerRefusal, HealerOutput } from './roles/healer.js'
 export { healer, renderHealerInput } from './roles/healer.js'
 export type { RefereeInput, Rail, OutsideWork, ApprovalRequest, RefereeOutput } from './roles/referee.js'
 export { referee } from './roles/referee.js'
+export type {
+  GatekeeperGap,
+  GatekeeperRequirement,
+  GatekeeperRound,
+  GatekeeperInput,
+  GatekeeperRuling,
+  GatekeeperOutput
+} from './roles/gatekeeper.js'
+export { gatekeeper, rulingOf, renderGatekeeperInput } from './roles/gatekeeper.js'

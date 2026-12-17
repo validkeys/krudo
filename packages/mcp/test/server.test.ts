@@ -197,13 +197,7 @@ describe('the MCP server', () => {
       const { tools } = await client.listTools()
       const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true)
       const readOnlyNames = readOnly.map((t) => t.name).sort()
-      expect(readOnlyNames).toEqual([
-        'krudo_ai_check',
-        'krudo_briefs',
-        'krudo_claims',
-        'krudo_done',
-        'krudo_review'
-      ])
+      expect(readOnlyNames).toEqual(['krudo_ai_check', 'krudo_briefs', 'krudo_claims', 'krudo_done', 'krudo_review'])
     } finally {
       await stop()
     }

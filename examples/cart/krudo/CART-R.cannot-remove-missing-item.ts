@@ -28,9 +28,7 @@ export const cannotRemoveMissingItem = requirement(
         // Today the domain method dies (the seam is unbuilt), so the failure
         // is from the wrong cause. This assert checks the specific new
         // rejection variant — the goalpost.
-        const failure = Exit.isFailure(result)
-          ? Option.getOrUndefined(Cause.findErrorOption(result.cause))
-          : undefined
+        const failure = Exit.isFailure(result) ? Option.getOrUndefined(Cause.findErrorOption(result.cause)) : undefined
         yield* assert.equal(failure !== undefined, true)
         yield* assert.equal((failure as unknown as { reason: string }).reason, 'PRODUCT_NOT_IN_CART')
       })

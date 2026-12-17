@@ -188,7 +188,12 @@ const resolveRoot = async (cwd: string, root?: string): Promise<Resolved | VerbR
 const runRulesmith = async (
   deps: AiDeps,
   input: RulesInput
-): Promise<{ status: 'proposed' | 'refused'; output: RulesOutput | undefined; reasons: ReadonlyArray<string>; attempts: number }> => {
+): Promise<{
+  status: 'proposed' | 'refused'
+  output: RulesOutput | undefined
+  reasons: ReadonlyArray<string>
+  attempts: number
+}> => {
   const proposal = await runEffect(
     runRole(rules, input, `${rules.instructions}\n\n${renderRulesInput(input)}`, deps.modelPort ?? realModelPort)
   )
@@ -202,12 +207,25 @@ const runRulesmith = async (
 
 /** Writes section bodies into the rules page on disk. */
 const writePage = (pagePath: string, pageText: string | undefined, output: RulesOutput): void => {
-  const base = pageText ?? `# How this project tests\n\nThis page is how the project tests. Every agent reads it before writing or judging a claim.\n`
-  writeFileSync(pagePath, fillSections(base, output.sections.map((s) => ({ name: s.name, body: s.body }))))
+  const base =
+    pageText ??
+    `# How this project tests\n\nThis page is how the project tests. Every agent reads it before writing or judging a claim.\n`
+  writeFileSync(
+    pagePath,
+    fillSections(
+      base,
+      output.sections.map((s) => ({ name: s.name, body: s.body }))
+    )
+  )
 }
 
 /** Saves an agent round asking the given questions. */
-const askRound = (brief: Brief, pkgPath: string, questions: ReadonlyArray<{ section: string; text: string }>, now: Date): Brief => {
+const askRound = (
+  brief: Brief,
+  pkgPath: string,
+  questions: ReadonlyArray<{ section: string; text: string }>,
+  now: Date
+): Brief => {
   const saved: Brief = {
     ...brief,
     rounds: [
@@ -254,7 +272,13 @@ export const makeAiCheckVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
     if (gaps.length === 0) {
       return {
         exit: 0,
-        result: { page: resolved.pageRelative, sections, gaps: 0, next: 'Nothing to do: every section of the rules page holds content.', report: '' },
+        result: {
+          page: resolved.pageRelative,
+          sections,
+          gaps: 0,
+          next: 'Nothing to do: every section of the rules page holds content.',
+          report: ''
+        },
         text: `krudo ai check: the rules page is complete — all ${sections.length} sections hold content.`,
         diagnostics: []
       }
@@ -296,7 +320,13 @@ export const makeAiSetupRulesVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
     if (gaps.length === 0) {
       return {
         exit: 0,
-        result: { page: resolved.pageRelative, sections, gaps: 0, next: 'Nothing to do: the rules page is complete.', report: '' },
+        result: {
+          page: resolved.pageRelative,
+          sections,
+          gaps: 0,
+          next: 'Nothing to do: the rules page is complete.',
+          report: ''
+        },
         text: `krudo ai setup-rules: the rules page is already complete — nothing to interview about.`,
         diagnostics: []
       }
@@ -306,7 +336,10 @@ export const makeAiSetupRulesVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
     // rulesmith owns this brief's rounds.
     const openRules = listBriefs(resolved.pkgPath).find((b) => b.kind === 'rules' && b.state !== 'closed')
     const now = new Date()
-    const opened = openRules ?? { ...openBrief(resolved.pkgPath, 'The testing rules page', now), kind: 'rules' as const }
+    const opened = openRules ?? {
+      ...openBrief(resolved.pkgPath, 'The testing rules page', now),
+      kind: 'rules' as const
+    }
     const brief: Brief = opened
     saveBrief(resolved.pkgPath, brief)
     const briefRelative = relative(resolved.root, join(resolved.pkgPath, 'krudo', 'briefs', `${brief.id}.json`))
@@ -386,7 +419,10 @@ const finishRulesTurn = (
       brief: closed.id,
       state: closed.state,
       written,
-      next: gapsLeft > 0 ? `Run krudo ai setup-rules again: ${gapsLeft} section(s) still need writing.` : `krudo ai check to confirm.`,
+      next:
+        gapsLeft > 0
+          ? `Run krudo ai setup-rules again: ${gapsLeft} section(s) still need writing.`
+          : `krudo ai check to confirm.`,
       report: briefRelative
     },
     text: [
@@ -419,7 +455,10 @@ export const answerRules = async (
   const pageText = existsSync(pagePath) ? readFileSync(pagePath, 'utf8') : undefined
   const pageRelative = relative(root, pagePath)
   const now = new Date()
-  const afterMs = brief.rounds.length > 0 ? Math.max(0, now.getTime() - new Date(brief.rounds[brief.rounds.length - 1]!.at).getTime()) : 0
+  const afterMs =
+    brief.rounds.length > 0
+      ? Math.max(0, now.getTime() - new Date(brief.rounds[brief.rounds.length - 1]!.at).getTime())
+      : 0
   const userRound = {
     at: now.toISOString(),
     by: 'user' as const,
@@ -451,7 +490,13 @@ export const answerRules = async (
     )
   }
 
-  return finishRulesTurn({ root, pkgPath, pagePath, pageRelative, pageText }, withRound, pkgPath, proposal.output, relative(root, join(pkgPath, 'krudo', 'briefs', `${brief.id}.json`)))
+  return finishRulesTurn(
+    { root, pkgPath, pagePath, pageRelative, pageText },
+    withRound,
+    pkgPath,
+    proposal.output,
+    relative(root, join(pkgPath, 'krudo', 'briefs', `${brief.id}.json`))
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -459,7 +504,9 @@ export const answerRules = async (
 // ---------------------------------------------------------------------------
 
 /** Creates the `krudo ai` command with its two verbs. */
-export const makeAi = (deps: AiDeps = {}): { cmd: Command; checkVerb: Verb<RulesResult>; setupRulesVerb: Verb<RulesResult> } => {
+export const makeAi = (
+  deps: AiDeps = {}
+): { cmd: Command; checkVerb: Verb<RulesResult>; setupRulesVerb: Verb<RulesResult> } => {
   const checkVerb = makeAiCheckVerb(deps)
   const setupRulesVerb = makeAiSetupRulesVerb(deps)
 

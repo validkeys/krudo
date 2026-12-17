@@ -8,18 +8,29 @@ import {
   kindOf,
   renderCriticInput,
   renderAuthorInput,
+  renderGatekeeperInput,
   runRole,
   critic,
   author,
+  gatekeeper,
+  rulingOf,
   type CriticInput,
   type AuthorInput,
-  type AuthorFile
+  type AuthorFile,
+  type GatekeeperInput
 } from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace, claimFiles, type Workspace } from './workspace.js'
 import { index as indexWorkspace, type Index } from './claims.js'
-import { read as readBrief, save as saveBrief, proposalsDir, archivedNote, type Brief } from './briefstore.js'
+import {
+  read as readBrief,
+  save as saveBrief,
+  proposalsDir,
+  archivedNote,
+  type Brief,
+  type Requirement
+} from './briefstore.js'
 import { toDictionary } from './dictionary.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
@@ -51,8 +62,8 @@ export interface LintReport {
 }
 
 /** The external dependencies makeGenerate needs.
-  * Tests pass their own; the real deps drive the runner.
-  */
+ * Tests pass their own; the real deps drive the runner.
+ */
 export interface GenerateDeps {
   /**
    * Runs the given claim codes and returns evidence.
@@ -214,6 +225,40 @@ const extractBoundaries = (idx: Index): ReadonlyArray<string> => {
     }
   }
   return [...boundaries]
+}
+
+/**
+ * Converts an auto-approved gap proposal into an agreed requirement, numbered
+ * after those already on the brief. Used by the Gatekeeper path to agree gaps
+ * without user interaction.
+ */
+const requirementOfProposal = (proposal: GapProposal, requirements: Brief['requirements']): Requirement => ({
+  n: (requirements.length > 0 ? Math.max(...requirements.map((r) => r.n)) : 0) + 1,
+  name: proposal.sentence,
+  outcome: 'constrained',
+  givens: [],
+  placement: {
+    feature: proposal.feature,
+    existing: false,
+    reason: proposal.why
+  },
+  behaviour: 'new',
+  covers: [],
+  agreed: true
+})
+
+/**
+ * Formats the auto-approved gap section for the gap-check output text.
+ * Shows the user which gaps were silently agreed and why.
+ */
+const formatAutoApprovedText = (autoProposals: ReadonlyArray<GapProposal & { reason: string }>): string => {
+  if (autoProposals.length === 0) return ''
+  const lines: Array<string> = [quiet('Auto-agreed:')]
+  for (const p of autoProposals) {
+    lines.push(`  ${quiet('✓')} ${p.sentence}`)
+    lines.push(`    ${quiet('Reason:')} ${quiet(p.reason)}`)
+  }
+  return lines.join('\n')
 }
 
 /**
@@ -379,12 +424,7 @@ const runAuthorPhase = async (
             .join('\n')}\nFix every named reason in this attempt.`
         : ''
     const authorProposal = await Effect.runPromise(
-      runRole(
-        author,
-        batchInput,
-        `${authorCtx.context}\n\n${renderAuthorInput(batchInput)}${refusalNote}`,
-        modelPort
-      )
+      runRole(author, batchInput, `${authorCtx.context}\n\n${renderAuthorInput(batchInput)}${refusalNote}`, modelPort)
     )
 
     if (authorProposal.status === 'refused') {
@@ -489,9 +529,7 @@ const runAuthorPhase = async (
     // code the Author gave the claim, or by the export name. The Author's own
     // meta code is never known here in advance, so the id decides when codes
     // differ.
-    const reqEvidence = evidence.filter(
-      (e) => e.code === reqCode || e.code === dotPathId || e.id === dotPathId
-    )
+    const reqEvidence = evidence.filter((e) => e.code === reqCode || e.code === dotPathId || e.id === dotPathId)
 
     // A claim needs evidence per boundary.
     for (const boundary of reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => e.boundary))] : ['']) {
@@ -991,6 +1029,66 @@ export const makeGenerate = (
           status: 'pending' as const
         }))
 
+        // Run the Gatekeeper: ask the model whether each gap follows clearly
+        // from the brief's Q&A history, or needs the user's attention.
+        const gatekeeperInput: GatekeeperInput = {
+          gaps: proposals.map((p) => ({
+            n: p.n,
+            sentence: p.sentence,
+            kind: p.kind,
+            feature: p.feature,
+            why: p.why
+          })),
+          requirements: inScope.map((r) => ({ n: r.n, name: r.name })),
+          rounds: (brief.rounds ?? [])
+            .filter((r) => r.by === 'agent' || r.by === 'user')
+            .map((r) => ({
+              question: r.by === 'agent' ? r.text : '',
+              answer: r.by === 'user' ? r.text : ''
+            }))
+            .filter((r) => r.question || r.answer)
+        }
+
+        const gatekeeperProposal = await Effect.runPromise(
+          runRole(gatekeeper, gatekeeperInput, renderGatekeeperInput(gatekeeperInput), modelPort)
+        )
+
+        // Split proposals into auto-approved and needs-review.
+        // On Gatekeeper refusal, fall back to surfacing everything to the user.
+        type AutoProposal = GapProposal & { reason: string }
+        const autoProposals: Array<AutoProposal> = []
+        let pendingProposals = proposals
+
+        if (gatekeeperProposal.status === 'proposed' && gatekeeperProposal.output !== undefined) {
+          const output = gatekeeperProposal.output
+          const autoSet = new Set<number>()
+          const reasonMap = new Map<number, string>()
+          for (const ruling of output.rulings) {
+            if (rulingOf(ruling.ruling) === 'auto') {
+              autoSet.add(ruling.n)
+              reasonMap.set(ruling.n, ruling.reason)
+            }
+          }
+
+          for (const p of proposals) {
+            if (autoSet.has(p.n)) {
+              autoProposals.push({ ...p, reason: reasonMap.get(p.n) ?? '' })
+            }
+          }
+          pendingProposals = proposals.filter((p) => !autoSet.has(p.n))
+        }
+
+        // Turn auto-approved proposals into agreed requirements immediately.
+        let currentRequirements = [...brief.requirements]
+        const agreedProposals: Array<GapProposal> = []
+        for (const ap of autoProposals) {
+          const req = requirementOfProposal(ap, currentRequirements)
+          currentRequirements = [...currentRequirements, req]
+          agreedProposals.push({ ...ap, status: 'agreed' as const })
+        }
+
+        const allNewProposals: ReadonlyArray<GapProposal> = [...agreedProposals, ...pendingProposals]
+
         const notes: ReadonlyArray<string> = [
           ...dropped,
           ...disguisedTestsInScope(criticOutput, criticInput).map(
@@ -999,26 +1097,43 @@ export const makeGenerate = (
           ...criticOutput.stubbedBoundaries.map((s) => `Boundary "${s.boundary}" was stubbed: ${s.why}`)
         ]
 
+        // If every gap was auto-approved, continue straight to the Author.
+        if (pendingProposals.length === 0) {
+          const autoApprovedBrief: Brief = {
+            ...brief,
+            requirements: currentRequirements,
+            proposals: [...existingProposals, ...allNewProposals]
+          }
+          saveBrief(pkg.path, autoApprovedBrief)
+          return runAuthorPhase(autoApprovedBrief, pkg.path, workspace.root, idx, dictionary, ctxResult, deps)
+        }
+
+        // Some gaps need the user's attention.
         const updatedBrief: Brief = {
           ...brief,
           state: 'gap-check',
-          proposals: [...existingProposals, ...proposals]
+          requirements: currentRequirements,
+          proposals: [...existingProposals, ...allNewProposals]
         }
         const briefFilePath = saveBrief(pkg.path, updatedBrief)
         const briefFileRelative = relative(workspace.root, briefFilePath)
+
+        const autoText = formatAutoApprovedText(autoProposals)
+        const reviewText = formatGapCheckText(briefId, pendingProposals, notes)
+        const combinedText = autoText ? `${autoText}\n\n${reviewText}` : reviewText
 
         return {
           exit: 0,
           result: {
             brief: briefId,
             state: 'gap-check',
-            proposals,
+            proposals: pendingProposals,
             notes,
             ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
             report: briefFileRelative,
-            next: settleNext(briefId, proposals)
+            next: settleNext(briefId, pendingProposals)
           },
-          text: formatGapCheckText(briefId, proposals, notes),
+          text: combinedText,
           diagnostics: []
         }
       }

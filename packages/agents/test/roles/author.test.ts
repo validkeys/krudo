@@ -228,7 +228,7 @@ it('every pattern the input carries is rendered into the prompt', () => {
   expect(rendered).toContain('executor(Api, ...)')
   expect(rendered).toContain('defineConfig({ runners: [...] })')
   // The patterns are the project's own code: the prompt must say to follow, not change.
-  expect(rendered).toContain("follow it, do not change it")
+  expect(rendered).toContain('follow it, do not change it')
 })
 
 it('pattern parts that are undefined are left out of the prompt', () => {

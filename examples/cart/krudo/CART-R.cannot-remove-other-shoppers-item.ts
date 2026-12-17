@@ -29,9 +29,7 @@ export const cannotRemoveOtherShoppersItem = requirement(
         const { assert } = yield* App
         // Must fail — the domain must reject with PRODUCT_NOT_IN_CART
         // because the item is not in the other shopper's cart
-        const failure = Exit.isFailure(result)
-          ? Option.getOrUndefined(Cause.findErrorOption(result.cause))
-          : undefined
+        const failure = Exit.isFailure(result) ? Option.getOrUndefined(Cause.findErrorOption(result.cause)) : undefined
         yield* assert.equal(failure !== undefined, true)
         yield* assert.equal((failure as unknown as { reason: string }).reason, 'PRODUCT_NOT_IN_CART')
       })

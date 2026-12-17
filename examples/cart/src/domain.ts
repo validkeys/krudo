@@ -154,10 +154,10 @@ export const CartsLive = Layer.succeed(Carts, {
       )
       return yield* cartOf(userId)
     }),
-    removeItem: (_userId, _productId) =>
-      // The removal seam is declared but not built: every removal dies until the
-      // domain implements it, so claims written against this seam stay red.
-      Effect.die('Carts.removeItem is not implemented yet')
+  removeItem: (_userId, _productId) =>
+    // The removal seam is declared but not built: every removal dies until the
+    // domain implements it, so claims written against this seam stay red.
+    Effect.die('Carts.removeItem is not implemented yet')
 })
 
 export interface SessionsService {

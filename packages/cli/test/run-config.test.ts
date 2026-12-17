@@ -563,7 +563,10 @@ export const addToCart = requirement('I can add', Cart)
       .filter((name) => name.startsWith('CART-R.'))
       .map((name) => {
         const text = readFileSync(join(dir, name), 'utf8')
-        return { claim: /requirement\(\s*(['"])((?:(?!\1).)+)\1/.exec(text)?.[2], code: /code: '([^']+)'/.exec(text)?.[1] }
+        return {
+          claim: /requirement\(\s*(['"])((?:(?!\1).)+)\1/.exec(text)?.[2],
+          code: /code: '([^']+)'/.exec(text)?.[1]
+        }
       })
     expect(coded.length).toBeGreaterThan(0)
     for (const { claim, code } of coded) {

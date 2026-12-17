@@ -133,7 +133,14 @@ export const answerVerb: Verb<BriefResult> = {
     // join the interview, and it either asks the next questions or writes the
     // testing-rules page.
     if (brief.kind === 'rules') {
-      return (await answerRules(pkg.path, workspace.root, brief, answerText, {}, context)) as unknown as VerbResult<BriefResult>
+      return (await answerRules(
+        pkg.path,
+        workspace.root,
+        brief,
+        answerText,
+        {},
+        context
+      )) as unknown as VerbResult<BriefResult>
     }
 
     // A brief in state `proposed` means the user is declining tests.

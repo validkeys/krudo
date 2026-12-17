@@ -327,6 +327,160 @@ describe('krudo generate — gap check', () => {
     expect(exit).toBe(1)
     expect(stderr + stdout).toContain('krudo agree')
   })
+
+  // -------------------------------------------------------------------------
+  // Gatekeeper: auto-approve paths
+  // -------------------------------------------------------------------------
+
+  /** A Gatekeeper output that marks all gaps as needs-review (no auto-approve). */
+  const gatekeeperNeedsReview = (count: number): unknown => ({
+    rulings: Array.from({ length: count }, (_, i) => ({
+      n: i + 1,
+      ruling: 'needs-review',
+      reason: 'Ambiguous edge case that the Q&A history does not settle.'
+    }))
+  })
+
+  /** A Gatekeeper output that marks all gaps as auto. */
+  const gatekeeperAutoAll = (count: number): unknown => ({
+    rulings: Array.from({ length: count }, (_, i) => ({
+      n: i + 1,
+      ruling: 'auto',
+      reason: 'Follows directly from the Q&A history.'
+    }))
+  })
+
+  it('when the Gatekeeper marks all gaps needs-review, all proposals remain pending and state is gap-check', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticWithGaps, judgeKeepsAll(2), gatekeeperNeedsReview(2)])
+    const briefId = makeAgreedBrief(pkg)
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const result = JSON.parse(stdout) as GenerateResult
+    expect(result.state).toBe('gap-check')
+    expect(result.proposals).toHaveLength(2)
+    expect(result.proposals.every((p) => p.status === 'pending')).toBe(true)
+
+    const brief = readBrief(pkg, briefId)
+    const proposals = brief!.proposals as Array<{ n: number; status: string }>
+    expect(proposals).toHaveLength(2)
+    expect(proposals.every((p) => p.status === 'pending')).toBe(true)
+  })
+
+  it('when the Gatekeeper marks all gaps auto, they become agreed requirements, state moves to proposed, and runClaims is called', async () => {
+    const pkg = makePackage()
+    const featureSource = `import { feature } from '@krudo/core'\nexport const ShoppingCart = feature('Shopping cart')\n`
+    const req1Source = `import { requirement, executor } from '@krudo/core'\nexport const addItem = requirement('A shopper can add an item 1', ShoppingCart).pipe(executor(Api, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) }))\n`
+    const req2Source = `import { requirement, executor } from '@krudo/core'\nexport const stockLimit = requirement('A shopper cannot add more items than the stock allows', ShoppingCart).pipe(executor(Api, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) }))\n`
+    const req3Source = `import { requirement, executor } from '@krudo/core'\nexport const emptyCart = requirement('A signed-out shopper sees an empty cart', ShoppingCart).pipe(executor(Api, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) }))\n`
+    const authorWithFiles = {
+      files: [
+        {
+          path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+          exportName: 'ShoppingCart',
+          what: 'feature',
+          source: featureSource
+        },
+        {
+          path: 'krudo/SHOP-R.add-item.ts',
+          exportName: 'addItem',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: req1Source
+        },
+        {
+          path: 'krudo/SHOP-R.stock-limit.ts',
+          exportName: 'stockLimit',
+          what: 'requirement',
+          requirementNumber: 2,
+          source: req2Source
+        },
+        {
+          path: 'krudo/SHOP-R.empty-cart.ts',
+          exportName: 'emptyCart',
+          what: 'requirement',
+          requirementNumber: 3,
+          source: req3Source
+        }
+      ],
+      notes: []
+    }
+    writeReplay(pkg, [criticWithGaps, judgeKeepsAll(2), gatekeeperAutoAll(2), authorWithFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    // The brief skipped gap-check and moved to proposed.
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('proposed')
+
+    // The auto-approved proposals were written to the brief as agreed.
+    const proposals = brief!.proposals as Array<{ n: number; status: string }>
+    expect(proposals).toHaveLength(2)
+    expect(proposals.every((p) => p.status === 'agreed')).toBe(true)
+
+    // The auto-approved gaps became requirements on the brief.
+    expect(brief!.requirements.length).toBeGreaterThanOrEqual(3) // 1 original + 2 auto-agreed
+
+    // runClaims was called (Author phase ran).
+    expect(runClaimsCallCount).toBeGreaterThan(0)
+  })
+
+  it('when the Gatekeeper marks one gap auto and one needs-review, the auto one is agreed and only the needs-review one is pending', async () => {
+    const pkg = makePackage()
+    const mixedGatekeeper = {
+      rulings: [
+        { n: 1, ruling: 'auto', reason: 'Follows from agreed Q&A history.' },
+        { n: 2, ruling: 'needs-review', reason: 'Introduces new scope not in the brief.' }
+      ]
+    }
+    writeReplay(pkg, [criticWithGaps, judgeKeepsAll(2), mixedGatekeeper])
+    const briefId = makeAgreedBrief(pkg)
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const result = JSON.parse(stdout) as GenerateResult
+    // Only the needs-review gap is in the result proposals.
+    expect(result.state).toBe('gap-check')
+    expect(result.proposals).toHaveLength(1)
+    expect(result.proposals[0]!.sentence).toBe('A signed-out shopper sees an empty cart')
+
+    // The brief holds both proposals: one agreed, one pending.
+    const brief = readBrief(pkg, briefId)
+    const allProposals = brief!.proposals as Array<{ n: number; sentence: string; status: string }>
+    expect(allProposals).toHaveLength(2)
+    const agreed = allProposals.filter((p) => p.status === 'agreed')
+    const pending = allProposals.filter((p) => p.status === 'pending')
+    expect(agreed).toHaveLength(1)
+    expect(agreed[0]!.sentence).toBe('A shopper cannot add more items than the stock allows')
+    expect(pending).toHaveLength(1)
+    expect(pending[0]!.sentence).toBe('A signed-out shopper sees an empty cart')
+
+    // The auto-agreed gap is now a requirement.
+    expect(brief!.requirements.length).toBe(2) // 1 original + 1 auto-agreed
+    expect(brief!.requirements[1]!.name).toBe('A shopper cannot add more items than the stock allows')
+  })
+
+  it('when the Gatekeeper is refused (bad model answer), all gaps surface as pending — safe fallback', async () => {
+    const pkg = makePackage()
+    // Invalid gatekeeper output: missing rulings
+    const badGatekeeperOutput = { rulings: [] }
+    writeReplay(pkg, [criticWithGaps, judgeKeepsAll(2), badGatekeeperOutput, badGatekeeperOutput, badGatekeeperOutput])
+    const briefId = makeAgreedBrief(pkg)
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const result = JSON.parse(stdout) as GenerateResult
+    expect(result.state).toBe('gap-check')
+    // Both gaps surface as pending — safe fallback when Gatekeeper fails.
+    expect(result.proposals).toHaveLength(2)
+    expect(result.proposals.every((p) => p.status === 'pending')).toBe(true)
+  })
 })
 
 // ---------------------------------------------------------------------------

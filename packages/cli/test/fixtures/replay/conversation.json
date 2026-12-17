@@ -64,6 +64,15 @@
       ]
     },
     {
+      "rulings": [
+        {
+          "n": 1,
+          "ruling": "needs-review",
+          "reason": "The brief does not explicitly settle what happens when removing a non-existent item."
+        }
+      ]
+    },
+    {
       "files": [
         {
           "path": "krudo/CONV-F.shopping-cart.feature.ts",

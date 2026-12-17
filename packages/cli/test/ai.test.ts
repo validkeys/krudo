@@ -141,7 +141,9 @@ describe('krudo ai', () => {
   })
 
   it('check on a complete page exits 0', async () => {
-    const root = scratch('# Test\n\n## Boundaries\n\nDomain, api.\n\n## Real and stubbed\n\nNothing.\n\n## Driving the app\n\nHTTP.\n\n## Environment\n\nPostgres.\n\n## House rules\n\nNone.\n\n## Approval\n\nOwner.\n')
+    const root = scratch(
+      '# Test\n\n## Boundaries\n\nDomain, api.\n\n## Real and stubbed\n\nNothing.\n\n## Driving the app\n\nHTTP.\n\n## Environment\n\nPostgres.\n\n## House rules\n\nNone.\n\n## Approval\n\nOwner.\n'
+    )
     const { checkVerb } = makeAi({ modelPort: scriptedPort([]) })
     const result = await checkVerb.run([], root)
     expect(result.exit).toBe(0)
@@ -192,9 +194,7 @@ describe('krudo ai', () => {
   it('answering through the loop writes the page and closes the rules brief', async () => {
     const root = scratch(SKELETON)
     const { setupRulesVerb } = makeAi({
-      modelPort: scriptedPort([
-        { questions: [{ section: 'Boundaries', text: 'Which executors?' }], sections: [] }
-      ])
+      modelPort: scriptedPort([{ questions: [{ section: 'Boundaries', text: 'Which executors?' }], sections: [] }])
     })
     const opened = await setupRulesVerb.run([], root)
     const briefId = (opened.result as RulesResult).brief!

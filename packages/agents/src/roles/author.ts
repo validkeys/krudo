@@ -248,9 +248,10 @@ Respond with valid JSON matching the AuthorOutput schema:
       const parsed = parseSync(file.path, file.source, { lang: 'ts' })
       if (parsed.errors.length > 0) {
         const first = parsed.errors[0]!
-        const message = typeof first === 'object' && first !== null && 'message' in first
-          ? String((first as { message: unknown }).message)
-          : String(first)
+        const message =
+          typeof first === 'object' && first !== null && 'message' in first
+            ? String((first as { message: unknown }).message)
+            : String(first)
         reasons.push(`File "${file.path}" does not parse: ${message}`)
       }
 
@@ -304,7 +305,9 @@ export const renderAuthorInput = (input: AuthorInput): string => {
   // not start over. Claims the refusal does not name were already right.
   if (input.previousFiles !== undefined && input.previousFiles.length > 0) {
     lines.push('')
-    lines.push('## Your previous attempt (refused — revise it, keep every file the refusal does not name exactly as it is)')
+    lines.push(
+      '## Your previous attempt (refused — revise it, keep every file the refusal does not name exactly as it is)'
+    )
     for (const f of input.previousFiles) {
       lines.push('')
       lines.push(`### ${f.path}`)
