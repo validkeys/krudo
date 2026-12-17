@@ -25,6 +25,10 @@ It is a devDependency of the repo it serves, because it loads that repo's own fe
    the tests. `krudo generate <brief>` then writes the claims. The `krudo-brief` and
    `krudo-goalposts` skills have each step.
 
+   The Author reads `krudo/AGENTS.md` before it writes any claim. `krudo ai check` says
+   what that page is missing or empty; `krudo ai setup-rules` interviews you through the
+   same brief/answer loop and writes it.
+
 3. Build until `krudo done` passes.
 
 `krudo scaffold` creates the folder structure at the root of a fresh repository:
@@ -55,6 +59,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `codes`    | Assigns frozen codes to requirements and features that have none                                                                         |
 | `scaffold` | Generates the krudo folder structure at the repository root                                                                              |
 | `config`   | Manages krudo configuration and AI provider credentials (keychain + models)                                                              |
+| `ai`       | Checks the testing-rules page for missing sections, or fills them through a guided interview                                             |
 | `lint`     | Checks the claims for completeness: outcomes, context, executors, duplicates                                                             |
 | `run`      | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                       |
 | `done`     | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open                                         |
@@ -69,7 +74,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `gaps`     | Finds the business situations not claimed yet in a feature, a brief or the whole product; saves them only on an agreed brief             |
 | `heal`     | Changes act in one failing test, checked against the original observe                                                                    |
 | `review`   | Answers "am I on course?" with the fouls, the guard rails and the report card                                                            |
-| `mcp`      | Starts the MCP server over stdio for a harness; nine tools, with instructions that say what krudo is, where to start, and the five rules |
+| `mcp`      | Starts the MCP server over stdio for a harness; twelve tools, with instructions that say what krudo is, where to start, and the five rules |
 
 ```text
 $ pnpm krudo done

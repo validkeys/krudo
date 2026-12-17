@@ -21,7 +21,7 @@ export const makeMcp = (runVerbByName: RunVerbByName): Command => ({
   name: 'mcp',
   summary: 'Start the MCP server over stdio, for a harness to call the same verbs the CLI runs',
 
-  help: `krudo mcp: serve nine krudo tools over stdio for a harness
+  help: `krudo mcp: serve twelve krudo tools over stdio for a harness
 
 For a harness (such as Claude Code) to start, over stdio, in the project
 folder. krudo finds the krudo root from that folder, as every krudo command

@@ -17,6 +17,7 @@ import { generateDeps, generateVerb, makeGenerate } from './generate.js'
 import { gaps, gapsVerb } from './gaps.js'
 import { healDeps, healVerb, makeHeal } from './heal.js'
 import { review, reviewVerb } from './review.js'
+import { makeAi } from './ai.js'
 import { makeMcp } from './mcp.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
@@ -27,6 +28,7 @@ import { call, defaultSocket, ensureDaemon } from './daemon.js'
 const generateCmd: Command = makeGenerate(generateDeps).cmd
 const healCmd: Command = makeHeal(healDeps).cmd
 const briefsCmd: Command = makeBriefs().cmd
+const { cmd: aiCmd, checkVerb: aiCheckVerb, setupRulesVerb: aiSetupRulesVerb } = makeAi()
 
 /**
  * The verbs the daemon and the MCP door call directly. Each verb takes the
@@ -46,7 +48,9 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [generateVerb.name]: generateVerb,
   [gapsVerb.name]: gapsVerb,
   [healVerb.name]: healVerb,
-  [reviewVerb.name]: reviewVerb
+  [reviewVerb.name]: reviewVerb,
+  [aiCheckVerb.name]: aiCheckVerb as Verb<unknown>,
+  [aiSetupRulesVerb.name]: aiSetupRulesVerb as Verb<unknown>
 }
 
 /**
@@ -89,6 +93,7 @@ export const commands: ReadonlyArray<Command> = [
   codes,
   scaffold,
   config,
+  aiCmd,
   lint,
   run,
   done,

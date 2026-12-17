@@ -176,6 +176,12 @@ export interface Brief {
   readonly state: BriefState
   /** The original text the user sent. */
   readonly text: string
+  /**
+   * What the brief drives. `requirements` (the default) runs the Analyst and
+   * the Author; `rules` interviews the user about the testing-rules page and
+   * is answered by the rulesmith, never by the Analyst.
+   */
+  readonly kind?: 'requirements' | 'rules' | undefined
   /** Every round of the conversation, in order. */
   readonly rounds: ReadonlyArray<Round>
   /** The open questions the Analyst raised. Updated on each answer. */

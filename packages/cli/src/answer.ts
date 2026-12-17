@@ -23,6 +23,7 @@ import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
 import { askedOnly, askingAnalyst, askingText, weighBrief, type Sufficiency } from './sufficiency.js'
 import { undoFiles, type AppliedEntry } from './apply.js'
+import { answerRules } from './ai.js'
 import type { BriefResult } from './brief.js'
 
 // ---------------------------------------------------------------------------
@@ -126,6 +127,13 @@ export const answerVerb: Verb<BriefResult> = {
     const archived = archivedNote(brief)
     if (archived !== undefined) {
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${archived}`] }
+    }
+
+    // A rules brief is answered by the rulesmith, not the Analyst: the words
+    // join the interview, and it either asks the next questions or writes the
+    // testing-rules page.
+    if (brief.kind === 'rules') {
+      return (await answerRules(pkg.path, workspace.root, brief, answerText, {}, context)) as unknown as VerbResult<BriefResult>
     }
 
     // A brief in state `proposed` means the user is declining tests.

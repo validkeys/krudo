@@ -29,7 +29,7 @@ krudo/
 │   ├── vitest/      # @krudo/vitest — registers requirements as vitest tests
 │   ├── playwright/  # @krudo/playwright — registers requirements as Playwright tests
 │   ├── mcp/         # @krudo/mcp — ten tools over stdio; transport and schemas only, no krudo dep
-│   ├── cli/         # @krudo/cli — nineteen commands: claims, codes, scaffold, config, lint, run,
+│   ├── cli/         # @krudo/cli — twenty commands: claims, codes, scaffold, config, ai, lint, run,
 │                    #              done, init, guard, up, brief, briefs, answer, agree, generate,
 │                    #              gaps, heal, review, mcp
 ├── examples/
@@ -115,6 +115,8 @@ pnpm krudo claims                # list all claims, read from the claim files
 pnpm krudo codes examples/cart   # assign codes to requirements and features
 pnpm krudo scaffold examples/cart # generate the krudo folder structure
 pnpm krudo config ai:register anthropic # register an AI provider credential
+pnpm krudo ai check              # what the testing-rules page is missing or empty
+pnpm krudo ai setup-rules        # interview the user and write the rules page
 pnpm krudo lint examples/cart     # check the claims for completeness
 pnpm krudo run examples/cart     # run the example's tests
 pnpm krudo done examples/cart    # check which claims are satisfied
