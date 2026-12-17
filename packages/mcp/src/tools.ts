@@ -427,7 +427,50 @@ const krudo_done: Tool = {
   }
 }
 
-/** The ten MCP tools, in the order of the spec. */
+/** Checks the project's testing-rules page for missing or empty sections. */
+const krudo_ai_check: Tool = {
+  name: 'krudo_ai_check',
+  title: 'Are the testing rules complete?',
+  description:
+    'Check krudo/AGENTS.md — the page the Author reads before writing claims — for sections that are missing or still hold only scaffold guidance.',
+  inputSchema: z.object({}),
+  outputSchema: z.object({
+    ...baseOutput,
+    gaps: z.number().optional().describe('How many sections still need writing.'),
+    sections: z
+      .array(z.object({ title: z.string(), status: z.enum(['ok', 'empty', 'missing']) }))
+      .optional()
+      .describe('One row per canonical section of the rules page.')
+  }),
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  readsOnly: true,
+  toArgs: () => ['check']
+}
+
+/** Interviews the user and writes the missing sections of the testing-rules page. */
+const krudo_ai_setup_rules: Tool = {
+  name: 'krudo_ai_setup_rules',
+  title: 'Write the testing rules with the user',
+  description:
+    'Run a guided interview about the sections the testing-rules page is missing, then write them. Questions reach the user through krudo_answer on the brief it opens.',
+  inputSchema: z.object({}),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The rules brief driving the interview.'),
+    state: z.string().optional().describe('The rules brief state after this call.'),
+    questions: z
+      .array(z.object({ section: z.string(), text: z.string() }))
+      .optional()
+      .describe('The questions waiting for the user. Relay them; the user answers through krudo_answer.'),
+    written: z.array(z.string()).optional().describe('The sections written this call.'),
+    gaps: z.number().optional().describe('How many sections still need writing.')
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+  readsOnly: false,
+  toArgs: () => ['setup-rules']
+}
+
+/** The twelve MCP tools, in the order of the spec. */
 export const tools: ReadonlyArray<Tool> = [
   krudo_claims,
   krudo_brief,
@@ -438,5 +481,7 @@ export const tools: ReadonlyArray<Tool> = [
   krudo_heal,
   krudo_review,
   krudo_gaps,
-  krudo_done
+  krudo_done,
+  krudo_ai_check,
+  krudo_ai_setup_rules
 ]
