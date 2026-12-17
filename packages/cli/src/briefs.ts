@@ -4,6 +4,7 @@ import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace, relativeTo } from './workspace.js'
 import { list as listBriefs, type Brief } from './briefstore.js'
+import { head, quiet, good, caution, cmd } from './style.js'
 
 // ---------------------------------------------------------------------------
 // BriefsDeps — the seam tests inject into
@@ -76,10 +77,20 @@ const nextFor = (brief: Brief, pendingGaps: number): string => {
 }
 
 /** The text of one listed brief: who it is, where it stands, how to go on. */
+/** The state tag: yellow when the brief waits on the user, green when its tests are ready to agree. */
+const stateTag = (b: BriefSummary): string => {
+  const tag = `[${b.state}${b.archived ? ', archived' : ''}]`
+  if (b.pendingGaps > 0 || b.state === 'requirements') return caution(tag)
+  if (b.state === 'proposed') return good(tag)
+  return quiet(tag)
+}
+
 const briefLines = (b: BriefSummary): ReadonlyArray<string> => [
-  `  ${b.id}  [${b.state}${b.archived ? ', archived' : ''}] ${b.text}`,
-  `      opened ${b.openedAt.slice(0, 10)}, ${b.requirementsAgreed}/${b.requirementsTotal} requirements agreed, ${b.pendingGaps} gap${b.pendingGaps === 1 ? '' : 's'} pending`,
-  `      next: ${b.next}`,
+  `  ${b.id}  ${stateTag(b)} ${b.text}`,
+  quiet(
+    `      opened ${b.openedAt.slice(0, 10)}, ${b.requirementsAgreed}/${b.requirementsTotal} requirements agreed, ${b.pendingGaps} gap${b.pendingGaps === 1 ? '' : 's'} pending`
+  ),
+  `      ${quiet('next:')} ${b.next.startsWith('krudo') ? cmd(b.next) : quiet(b.next)}`,
   ''
 ]
 
@@ -201,7 +212,7 @@ Example:
     const text =
       summaries.length === 0
         ? `Briefs at ${at}: none yet.\n\nStart one: krudo brief "<what you want>"`
-        : [`Briefs at ${at}:`, '', ...summaries.flatMap(briefLines)].join('\n').trimEnd()
+        : [head(`Briefs at ${at}:`), '', ...summaries.flatMap(briefLines)].join('\n').trimEnd()
 
     return {
       exit: 0,

@@ -455,7 +455,7 @@ describe('krudo gaps on a brief', () => {
 
     // The Critic read the requirement although it is not agreed.
     expect(given().requirements).toHaveLength(1)
-    expect(stdout.split('\n')[0]).toBe(`Brief ${brief.id}: 1 gap found.`)
+    expect(stdout.split('\n')[1]).toBe(`Brief ${brief.id}: 1 gap found.`)
     expect(stdout).toContain('  1. [limit-reached] A shopper cannot add more items than the stock allows')
     expect(stdout.trimEnd().split('\n').slice(-2)).toEqual([notSaved, takeUp])
 
@@ -526,7 +526,7 @@ describe('krudo gaps on a feature', () => {
         asClaim(2, cannotAddOutOfStock.name, 'Shopping cart')
       ])
       expect(given().dictionary.features.map((f) => f.name)).toEqual(['Shopping cart', 'Stock'])
-      expect(stdout.split('\n')[0]).toBe('Feature Shopping cart: 1 gap found.')
+      expect(stdout.split('\n')[1]).toBe('Feature Shopping cart: 1 gap found.')
       expect(stdout.trimEnd().split('\n').slice(-2)).toEqual([
         'Nothing was saved: there is no brief to save to.',
         takeUp
@@ -600,7 +600,7 @@ describe('krudo gaps on the whole product', () => {
       asClaim(2, cannotAddOutOfStock.name, 'Shopping cart'),
       asClaim(3, seeStock.name, 'Stock')
     ])
-    expect(stdout.split('\n')[0]).toBe('Product: 1 gap found.')
+    expect(stdout.split('\n')[1]).toBe('Product: 1 gap found.')
     expect(stdout.trimEnd().split('\n').slice(-2)).toEqual(['Nothing was saved: there is no brief to save to.', takeUp])
     expect(filesUnder(dir)).toEqual(before)
 
@@ -635,7 +635,7 @@ describe('krudo gaps on the whole product', () => {
 
     const exit = await run([], pkg)
     expect(exit).toBe(0)
-    expect(stdout.trimEnd().split('\n')).toEqual(['Product: 0 gaps found.', '', 'No gaps found.'])
+    expect(stdout.trimEnd().split('\n')).toEqual(['', 'Product: 0 gaps found.', '', 'No gaps found.'])
 
     writeReplay([criticWithNoGap])
     await run(['--json'], pkg)

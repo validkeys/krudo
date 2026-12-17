@@ -71,10 +71,13 @@ export interface Verb<R> {
  * Print a verb result and return the exit code. Diagnostics go to stderr first
  * so stdout stays parseable; the result follows on stdout. When `json` is true
  * the result is printed as two-space-indented JSON; otherwise the text is used.
+ *
+ * A text block of more than one line gets a blank line of its own before it,
+ * so it never sits flush against the prompt or the output before it.
  */
 export const emit = <A>(answer: VerbResult<A>, json: boolean): number => {
   for (const line of answer.diagnostics) err(line)
   if (json) out(JSON.stringify(answer.result, null, 2))
-  else if (answer.text !== '') out(answer.text)
+  else if (answer.text !== '') out(answer.text.includes('\n') ? `\n${answer.text}` : answer.text)
   return answer.exit
 }

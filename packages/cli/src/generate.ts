@@ -24,6 +24,7 @@ import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
 import { patternsOf } from './patterns.js'
 import { applyFiles, undoFiles, type AppliedEntry } from './apply.js'
+import { head, quiet, caution, cmd as runCmd } from './style.js'
 import { lintLines, runTests } from './prove.js'
 import { dedupeGaps } from './gapdedupe.js'
 
@@ -150,7 +151,9 @@ const alreadyGenerating = (briefId: string, startedAt: string, report: string): 
     report,
     next: `Run \`krudo generate ${briefId}\` again to get the result.`
   },
-  text: `Brief ${briefId} is already generating (started ${startedAt}). Run \`krudo generate ${briefId}\` again to get the result.`,
+  text: `Brief ${briefId} is already generating ${quiet(`(started ${startedAt})`)}. Run ${runCmd(
+    `\`krudo generate ${briefId}\``
+  )} again to get the result.`,
   diagnostics: []
 })
 
@@ -161,9 +164,10 @@ const alreadyGenerating = (briefId: string, startedAt: string, report: string): 
  */
 export const settleNext = (briefId: string, gaps: ReadonlyArray<{ readonly n: number }>): string => {
   const nums = gaps.map((p) => p.n).join(', ')
-  return `Settle them in one batch with \`krudo agree ${briefId} proposals\` (bare \`proposals\` closes every gap${
-    nums === '' ? '' : `: ${nums}`
-  }), then run \`krudo generate ${briefId}\` again.`
+  const gapsNote = nums === '' ? '' : `: ${nums}`
+  return `Settle them in one batch with ${runCmd(`\`krudo agree ${briefId} proposals\``)} (bare ${runCmd(
+    '`proposals`'
+  )} closes every gap${gapsNote}), then run ${runCmd(`\`krudo generate ${briefId}\``)} again.`
 }
 
 const formatGapCheckText = (
@@ -172,17 +176,17 @@ const formatGapCheckText = (
   notes: ReadonlyArray<string>
 ): string => {
   const lines: Array<string> = [
-    `Brief ${briefId}: gap check — ${proposals.length} gap${proposals.length === 1 ? '' : 's'} found.`,
+    head(`Brief ${briefId}: gap check — ${proposals.length} gap${proposals.length === 1 ? '' : 's'} found.`),
     ''
   ]
   for (const p of proposals) {
-    lines.push(`  ${p.n}. [${p.kind}] ${p.sentence}`)
-    lines.push(`     Feature: ${p.feature}`)
-    lines.push(`     Why: ${p.why}`)
+    lines.push(`  ${p.n}. ${caution(`[${p.kind}]`)} ${p.sentence}`)
+    lines.push(`     ${quiet('Feature:')} ${p.feature}`)
+    lines.push(`     ${quiet('Why:')} ${quiet(p.why)}`)
     lines.push('')
   }
   if (notes.length > 0) {
-    lines.push('Notes:')
+    lines.push(quiet('Notes:'))
     for (const note of notes) {
       lines.push(`  - ${note}`)
     }
@@ -528,18 +532,18 @@ const runAuthorPhase = async (
       next: `krudo agree ${brief.id} tests`
     },
     text: [
-      `Brief ${brief.id}: tests proposed.`,
+      head(`Brief ${brief.id}: tests proposed.`),
       ...(priorRefusal !== undefined
-        ? ['', `The previous attempt was refused at ${priorRefusal.stage}: ${priorRefusal.reasons.join('; ')}`]
+        ? ['', caution(`The previous attempt was refused at ${priorRefusal.stage}: ${priorRefusal.reasons.join('; ')}`)]
         : []),
       ...(batches.length > 1
-        ? ['', `Written in ${batches.length} Author batches of up to ${AUTHOR_BATCH_SIZE} requirements each.`]
+        ? ['', quiet(`Written in ${batches.length} Author batches of up to ${AUTHOR_BATCH_SIZE} requirements each.`)]
         : []),
       '',
       `${appliedPaths.length} file${appliedPaths.length === 1 ? '' : 's'} placed:`,
       ...appliedPaths.map((p) => `  ${p}`),
       '',
-      `Next: krudo agree ${brief.id} tests`
+      `${quiet('Next:')} ${runCmd(`krudo agree ${brief.id} tests`)}`
     ].join('\n'),
     diagnostics: []
   }
@@ -774,7 +778,7 @@ export const makeGenerate = (
                 report: briefFile,
                 next: `Run \`krudo generate ${briefId}\` again to get the result.`
               },
-              text: `Brief ${briefId} is still generating. Run \`krudo generate ${briefId}\` again to get the result.`,
+              text: `Brief ${briefId} is still generating. Run ${runCmd(`\`krudo generate ${briefId}\``)} again to get the result.`,
               diagnostics: []
             }
           }
@@ -813,7 +817,7 @@ export const makeGenerate = (
               report: briefFile,
               next: `Run \`krudo generate ${briefId}\` again to get the result.`
             },
-            text: `Brief ${briefId} started generating. Run \`krudo generate ${briefId}\` again to get the result.`,
+            text: `Brief ${briefId} started generating. Run ${runCmd(`\`krudo generate ${briefId}\``)} again to get the result.`,
             diagnostics: []
           }
         }
@@ -1019,7 +1023,7 @@ export const makeGenerate = (
           report: briefFileRelative,
           next: `krudo agree ${briefId} tests`
         },
-        text: `Brief ${briefId} is in state proposed.\n\nRun: krudo agree ${briefId} tests`,
+        text: `Brief ${briefId} is in state proposed.\n\nRun: ${runCmd(`krudo agree ${briefId} tests`)}`,
         diagnostics: []
       }
     }

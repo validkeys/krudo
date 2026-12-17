@@ -417,6 +417,7 @@ describe('the command', () => {
     expect(await run(['lint', '--root', join(fixtures, 'single')], workspace)).toBe(0)
     expect(stdout).toBe(
       [
+        '',
         '  WARN  i-can-sign-in',
         '        features/sign-in.feature.ts',
         '        no requirements — add one, or remove the feature',

@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util'
 import { Data, Effect } from 'effect'
+import { bad, coloursOn } from './style.js'
 
 /**
  * What a command is. `index.ts` routes to one; each command lives in its own file.
@@ -56,7 +57,10 @@ export const out = (text: string): void => {
 
 /** Writes a diagnostic to stderr. */
 export const err = (text: string): void => {
-  process.stderr.write(text + '\n')
+  // The krudo: prefix in red when the terminal can show it: a diagnostic
+  // should be findable in a scroll of output.
+  const styled = coloursOn() && text.startsWith('krudo:') ? `${bad('krudo:')}${text.slice('krudo:'.length)}` : text
+  process.stderr.write(styled + '\n')
 }
 
 /** Runs an effect, turning its error into a rejected `CliError` for the dispatcher to report. */

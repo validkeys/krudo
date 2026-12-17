@@ -23,6 +23,7 @@ import { modelPort } from './roleport.js'
 import { index as indexWorkspace } from './claims.js'
 import { dedupeGaps } from './gapdedupe.js'
 import { settleNext } from './generate.js'
+import { head, quiet, caution } from './style.js'
 
 // ---------------------------------------------------------------------------
 // GapsDeps — the seam tests inject into
@@ -121,9 +122,9 @@ const requirementsOfClaims = (features: ReadonlyArray<DictionaryFeature>): Reado
 /** The lines that list gaps: each numbered, with its kind, its feature and why. */
 const gapLines = (gaps: ReadonlyArray<GapProposal>): ReadonlyArray<string> =>
   gaps.flatMap((p) => [
-    `  ${p.n}. [${p.kind}] ${p.sentence}`,
-    `     Feature: ${p.feature}${p.newFeature === true ? ' [new feature]' : ''}`,
-    `     Why: ${p.why}`,
+    `  ${p.n}. ${caution(`[${p.kind}]`)} ${p.sentence}`,
+    `     ${quiet('Feature:')} ${p.feature}${p.newFeature === true ? caution(' [new feature]') : ''}`,
+    `     ${quiet('Why:')} ${quiet(p.why)}`,
     ''
   ])
 
@@ -134,10 +135,10 @@ const listing = (
   notes: ReadonlyArray<string>,
   closing: ReadonlyArray<string>
 ): string => {
-  const lines: Array<string> = [`${heading}: ${gaps.length} gap${gaps.length === 1 ? '' : 's'} found.`, '']
+  const lines: Array<string> = [head(`${heading}: ${gaps.length} gap${gaps.length === 1 ? '' : 's'} found.`), '']
   lines.push(...gapLines(gaps))
   if (notes.length > 0) {
-    lines.push('Notes:')
+    lines.push(quiet('Notes:'))
     for (const note of notes) lines.push(`  - ${note}`)
     lines.push('')
   }

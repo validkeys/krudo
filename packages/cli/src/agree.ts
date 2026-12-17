@@ -4,6 +4,7 @@ import { relative } from 'node:path'
 import { userInfo } from 'node:os'
 import { parseArgs } from 'node:util'
 import { type Command, err, parse, runEffect, UsageError } from './command.js'
+import { head, quiet, good, caution, cmd } from './style.js'
 import { claimFiles, relativeTo, resolveWorkspace } from './workspace.js'
 import {
   type AgreeRecord,
@@ -317,12 +318,12 @@ const runBriefRequirements = async (
       ...result
     } as unknown as AgreeResult,
     text: [
-      `Brief ${briefId} requirements agreed.`,
-      `  by: ${agreementRecord.by}`,
-      `  through: ${through}`,
-      `  afterMs: ${afterMs}`,
+      head(`Brief ${briefId} requirements agreed.`),
+      quiet(`  by: ${agreementRecord.by}`),
+      quiet(`  through: ${through}`),
+      quiet(`  afterMs: ${afterMs}`),
       ``,
-      `Next: krudo generate ${briefId}`
+      `${quiet('Next:')} ${cmd(`krudo generate ${briefId}`)}`
     ].join('\n'),
     diagnostics: []
   }
@@ -581,10 +582,10 @@ const runBriefTests = async (
       next: 'krudo done'
     } as unknown as AgreeResult,
     text: [
-      `Brief ${briefId}: tests frozen.`,
+      head(`Brief ${briefId}: tests frozen.`),
       `  agreed: ${entries.length} claim${entries.length === 1 ? '' : 's'}`,
       ``,
-      `Next: krudo done`
+      `${quiet('Next:')} ${cmd('krudo done')}`
     ].join('\n'),
     diagnostics: []
   }
@@ -732,8 +733,8 @@ const runBriefChange = async (
   // Build the display text: show the old observe texts beside the new requirement.
   const observeLines = changeRequest.observeTexts.map((o) => `  ${o.boundary}: ${o.text}`).join('\n')
   const displayText = [
-    `Change request ${n} approved for brief ${briefId}.`,
-    ...(isAmendment ? ['This is an amendment: the claims already frozen are not touched.'] : []),
+    head(`Change request ${n} approved for brief ${briefId}.`),
+    ...(isAmendment ? [quiet('This is an amendment: the claims already frozen are not touched.')] : []),
     ``,
     `Claim: ${changeRequest.claimName}`,
     `New requirement: ${changeRequest.newRequirement}`,
@@ -744,7 +745,7 @@ const runBriefChange = async (
     ``,
     `Agreed by: ${by} (${through})`,
     ``,
-    `Next: krudo generate ${briefId}`
+    `${quiet('Next:')} ${cmd(`krudo generate ${briefId}`)}`
   ].join('\n')
 
   return {
@@ -943,8 +944,10 @@ const runBriefProposal = async (
   saveBrief(pkgPath, updatedBrief)
 
   const next = pendingRemain
-    ? `Settle the rest in one batch: \`krudo agree ${briefId} proposals --pass <n,n>\`, then run \`krudo generate ${briefId}\`.`
-    : `Every gap is settled. Run \`krudo generate ${briefId}\` to write the claims.`
+    ? `Settle the rest in one batch: ${cmd(`\`krudo agree ${briefId} proposals --pass <n,n>\``)}, then run ${cmd(
+        `\`krudo generate ${briefId}\``
+      )}.`
+    : `${good('Every gap is settled.')} Run ${cmd(`\`krudo generate ${briefId}\``)} to write the claims.`
 
   return {
     exit: 0,
@@ -960,10 +963,10 @@ const runBriefProposal = async (
     } as unknown as AgreeResult,
     text: [
       ...(isAmendment
-        ? [`Proposal ${n} agreed as amendment requirement ${newReq.n}.`]
-        : [`Proposal ${n} agreed as requirement ${newReq.n}.`]),
-      `  sentence: ${proposal.sentence}`,
-      `  feature: ${proposal.feature}`,
+        ? [head(`Proposal ${n} agreed as amendment requirement ${newReq.n}.`)]
+        : [head(`Proposal ${n} agreed as requirement ${newReq.n}.`)]),
+      quiet(`  sentence: ${proposal.sentence}`),
+      quiet(`  feature: ${proposal.feature}`),
       ``,
       next
     ].join('\n'),
@@ -1105,8 +1108,8 @@ const runBriefPass = async (
   saveBrief(pkgPath, updatedBrief)
 
   const next = pendingRemain
-    ? `Run \`krudo generate ${briefId}\` again when you have settled every gap.`
-    : `Every gap is settled. Run \`krudo generate ${briefId}\` to write the claims.`
+    ? `Run ${cmd(`\`krudo generate ${briefId}\``)} again when you have settled every gap.`
+    : `${good('Every gap is settled.')} Run ${cmd(`\`krudo generate ${briefId}\``)} to write the claims.`
 
   return {
     exit: 0,
@@ -1120,7 +1123,7 @@ const runBriefPass = async (
       next
     } as unknown as AgreeResult,
     text: [
-      `Proposal ${n} passed over.`,
+      caution(`Proposal ${n} passed over.`),
       `  sentence: ${proposal.sentence}`,
       ...(reason !== undefined ? [`  reason: ${reason}`] : []),
       ``,
@@ -1308,8 +1311,8 @@ const runBriefProposals = async (
   saveBrief(pkgPath, updatedBrief)
 
   const next = pendingRemain
-    ? `Run \`krudo generate ${briefId}\` again when you have settled every gap.`
-    : `Every gap is settled. Run \`krudo generate ${briefId}\` to write the claims.`
+    ? `Run ${cmd(`\`krudo generate ${briefId}\``)} again when you have settled every gap.`
+    : `${good('Every gap is settled.')} Run ${cmd(`\`krudo generate ${briefId}\``)} to write the claims.`
 
   const closedDesc =
     toClose.length > 0
@@ -1337,10 +1340,13 @@ const runBriefProposals = async (
       next
     } as unknown as AgreeResult,
     text: [
-      `Batch settled: proposals ${closedDesc} closed${
-        newRequirements.length > 0 ? ` as requirement${newRequirements.length === 1 ? '' : 's'} ${reqDesc}` : ''
-      }${passNumbers.length > 0 ? `; proposals ${passDesc} passed over${reason !== undefined ? ` (${reason})` : ''}` : ''}.`,
-      ...newRequirements.flatMap((r) => [`  requirement ${r.n}: ${r.name}`]),
+      good(
+        `Batch settled: proposals ${closedDesc} closed${
+          newRequirements.length > 0 ? ` as requirement${newRequirements.length === 1 ? '' : 's'} ${reqDesc}` : ''
+        }${passNumbers.length > 0 ? `; proposals ${passDesc} passed over${reason !== undefined ? ` (${reason})` : ''}` : ''}.`
+      ),
+      '',
+      ...newRequirements.flatMap((r) => [quiet(`  requirement ${r.n}: ${r.name}`)]),
       ``,
       next
     ].join('\n'),

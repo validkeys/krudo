@@ -377,7 +377,7 @@ it('ask: the text opens with what krudo needs to know, and the next step is the 
 
   expect(exit, stderr + stdout).toBe(0)
   expect(
-    stdout.startsWith(`krudo cannot write requirements yet. It needs to know:\n  q1: ${askingQuestion.text}\n`)
+    stdout.startsWith(`\nkrudo cannot write requirements yet. It needs to know:\n  q1: ${askingQuestion.text}\n`)
   ).toBe(true)
   expect(stdout).toContain(`Read for this brief: src/cart.ts`)
   expect(stdout).toContain(`krudo answer b_`)
@@ -496,7 +496,7 @@ it('ask: when nothing says what is missing, one question is asked', async () => 
   expect(exit, stderr + stdout).toBe(0)
   expect(
     stdout.startsWith(
-      'krudo cannot write requirements yet. It needs to know:\n  q1: What would you like this work to achieve?\n'
+      '\nkrudo cannot write requirements yet. It needs to know:\n  q1: What would you like this work to achieve?\n'
     )
   ).toBe(true)
   expect(savedBrief(pkg)?.questions).toEqual([

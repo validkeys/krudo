@@ -448,7 +448,7 @@ it('ask: no requirement is kept though the Analyst’s answer has some, its ques
   expect(exit, stderr + stdout).toBe(0)
   expect(
     stdout.startsWith(
-      `krudo cannot write requirements yet. It needs to know:\n  q1: ${goodAnalystOutput.openQuestions[0]!.text}\n`
+      `\nkrudo cannot write requirements yet. It needs to know:\n  q1: ${goodAnalystOutput.openQuestions[0]!.text}\n`
     )
   ).toBe(true)
   expect(stdout).toContain('krudo answer')
