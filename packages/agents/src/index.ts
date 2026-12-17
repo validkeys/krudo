@@ -23,7 +23,7 @@ export { critic, disguisedTestsInScope, kindOf, renderCriticInput } from './role
 export type { JudgeSentence, JudgeRecord, JudgeInput, GapVerdict, JudgeOutput, Verdict } from './roles/judge.js'
 export { judge, verdictFor, renderJudgeInput } from './roles/judge.js'
 export type { AuthorRequirement, AuthorInput, AuthorPatterns, AuthorOutput, AuthorFile } from './roles/author.js'
-export { author } from './roles/author.js'
+export { author, renderAuthorInput } from './roles/author.js'
 export type { HealerInput, HealerChange, HealerRefusal, HealerOutput } from './roles/healer.js'
 export { healer, renderHealerInput } from './roles/healer.js'
 export type { RefereeInput, Rail, OutsideWork, ApprovalRequest, RefereeOutput } from './roles/referee.js'

@@ -95,23 +95,21 @@ const makePackage = (name = '@test/pkg'): string => {
 }
 
 /** Opens a brief with one agreed requirement and returns the brief id. */
-const makeAgreedBrief = (pkg: string): string => {
+const makeAgreedBrief = (pkg: string, count = 1): string => {
   let brief = openBrief(pkg, 'Let a shopper manage their cart', new Date())
   brief = {
     ...brief,
     state: 'agreed',
-    requirements: [
-      {
-        n: 1,
-        name: 'A shopper can add an item',
-        outcome: 'Item appears in the cart',
-        givens: [],
-        placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
-        behaviour: 'new',
-        covers: [],
-        agreed: true
-      }
-    ]
+    requirements: Array.from({ length: count }, (_, i) => ({
+      n: i + 1,
+      name: `A shopper can add an item ${i + 1}`,
+      outcome: 'Item appears in the cart',
+      givens: [],
+      placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+      behaviour: 'new',
+      covers: [],
+      agreed: true
+    }))
   }
   saveBrief(pkg, brief)
   return brief.id
@@ -505,6 +503,115 @@ describe('krudo generate — Author phase', () => {
     const done = readBrief(pkg, briefId)
     expect(done!.state).toBe('proposed')
     expect(done!.generatingFrom).toBeUndefined()
+  })
+
+  it('a six-requirement brief is written in two Author batches, each batch only its own requirements', async () => {
+    const { existsSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const pkg = makePackage()
+
+    /** An Author output for one batch: the feature once, then the requirement files. */
+    const authorBatchFor = (numbers: ReadonlyArray<number>, withFeature: boolean) => ({
+      files: [
+        ...(withFeature
+          ? [
+              {
+                path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+                exportName: 'ShoppingCart',
+                what: 'feature',
+                source: featureSource
+              }
+            ]
+          : []),
+        ...numbers.map((n) => ({
+          path: `krudo/SHOP-R.add-item-${n}.ts`,
+          exportName: `addItem${n}`,
+          what: 'requirement',
+          requirementNumber: n,
+          source: requirementSource.replaceAll('addItem', `addItem${n}`)
+        }))
+      ],
+      notes: []
+    })
+
+    const briefId = makeAgreedBrief(pkg, 6)
+    // Batch 1: requirements 1-5 with the feature. Batch 2: requirement 6 only —
+    // the feature already exists, so the Author must not write it again.
+    writeReplay(pkg, [criticNoGaps, authorBatchFor([1, 2, 3, 4, 5], true), authorBatchFor([6], false)])
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      expect(existsSync(join(pkg, 'krudo', `SHOP-R.add-item-${n}.ts`))).toBe(true)
+    }
+    expect(existsSync(join(pkg, 'krudo', 'SHOP-F.shopping-cart.feature.ts'))).toBe(true)
+
+    const result = JSON.parse(stdout) as GenerateResult
+    expect(result.state).toBe('proposed')
+    expect(result.notes.join('\n')).toContain('2 Author batches')
+
+    const done = readBrief(pkg, briefId)
+    expect(done!.state).toBe('proposed')
+  })
+
+  it('a refusal in a later batch undoes the earlier batches too: nothing is left behind', async () => {
+    const { existsSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    const pkg = makePackage()
+
+    const authorBatchFor = (numbers: ReadonlyArray<number>, withFeature: boolean) => ({
+      files: [
+        ...(withFeature
+          ? [
+              {
+                path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+                exportName: 'ShoppingCart',
+                what: 'feature',
+                source: featureSource
+              }
+            ]
+          : []),
+        ...numbers.map((n) => ({
+          path: `krudo/SHOP-R.add-item-${n}.ts`,
+          exportName: `addItem${n}`,
+          what: 'requirement',
+          requirementNumber: n,
+          source: requirementSource.replaceAll('addItem', `addItem${n}`)
+        }))
+      ],
+      notes: []
+    })
+
+    // Batch 2's answer has no executor in the requirement file: the role gate
+    // refuses it, three attempts in a row.
+    const badBatch2 = {
+      files: [
+        {
+          path: 'krudo/SHOP-R.add-item-6.ts',
+          exportName: 'addItem6',
+          what: 'requirement',
+          requirementNumber: 6,
+          source: `import { requirement } from '@krudo/core'\nexport const addItem6 = requirement('A shopper can add an item 6')\n`
+        }
+      ],
+      notes: []
+    }
+
+    const briefId = makeAgreedBrief(pkg, 6)
+    writeReplay(pkg, [criticNoGaps, authorBatchFor([1, 2, 3, 4, 5], true), badBatch2, badBatch2, badBatch2])
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(1)
+
+    // Batch 1's files were undone along with the refusal.
+    expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-F.shopping-cart.feature.ts'))).toBe(false)
+    expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item-1.ts'))).toBe(false)
+
+    // The refusal names the batch, is on the record, and the brief stays retryable.
+    expect(stderr + stdout).toContain('batch 2 of 2')
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('gap-check')
+    expect(brief!.lastRefusal!.stage).toBe('author')
+    expect(existsSync(pathJoin(pkg, 'krudo', 'proposals', briefId))).toBe(false)
   })
 
   it('a pending gap that was never agreed is marked passed-over after the Author runs', async () => {

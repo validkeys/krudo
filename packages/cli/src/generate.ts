@@ -6,22 +6,24 @@ import {
   disguisedTestsInScope,
   kindOf,
   renderCriticInput,
+  renderAuthorInput,
   runRole,
   critic,
   author,
   type CriticInput,
-  type AuthorInput
+  type AuthorInput,
+  type AuthorFile
 } from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
-import { resolveWorkspace, type Workspace } from './workspace.js'
+import { resolveWorkspace, claimFiles, type Workspace } from './workspace.js'
 import { index as indexWorkspace, type Index } from './claims.js'
 import { read as readBrief, save as saveBrief, proposalsDir, archivedNote, type Brief } from './briefstore.js'
 import { toDictionary } from './dictionary.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
 import { patternsOf } from './patterns.js'
-import { applyFiles, undoFiles } from './apply.js'
+import { applyFiles, undoFiles, type AppliedEntry } from './apply.js'
 import { lintLines, runTests } from './prove.js'
 import { dedupeGaps } from './gapdedupe.js'
 
@@ -94,6 +96,23 @@ export interface GenerateResult {
   readonly report: string
   /** What to do next. */
   readonly next: string
+}
+
+/**
+ * How many requirements one Author call writes. A call that must produce a
+ * file for every requirement of a large brief in one answer refuses on its
+ * own weight — a twenty-requirement brief is ordinary, and no single answer
+ * reliably carries twenty claim files. Batching keeps each call small enough
+ * to succeed: one call for a brief within the size, several calls for
+ * anything larger, each gated before the next goes out.
+ */
+const AUTHOR_BATCH_SIZE = 5
+
+/** Splits a list into consecutive batches of at most `size`. */
+const chunk = <T>(list: ReadonlyArray<T>, size: number): ReadonlyArray<ReadonlyArray<T>> => {
+  const out: Array<Array<T>> = []
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
+  return out
 }
 
 // ---------------------------------------------------------------------------
@@ -225,24 +244,14 @@ const runAuthorPhase = async (
   // Gather the patterns to show the Author.
   const patterns = await patternsOf(pkgPath)
 
-  // Build the Author input.
-  const authorInput: AuthorInput = {
-    requirements: inScope.map((r) => ({
-      n: r.n,
-      name: r.name,
-      outcome: r.outcome,
-      behaviour: r.behaviour,
-      placement: {
-        feature: r.placement.feature,
-        existing: r.placement.existing,
-        reason: r.placement.reason
-      }
-    })),
-    rewriteFiles: [],
-    requirementNumbers: inScope.map((r) => r.n),
-    boundaries: dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries)),
-    patterns,
-    existingClaimFiles: []
+  // The claim and feature files the package already has: the Author imports
+  // from them and may not write them again. Unreadable package: proceed
+  // without the list — the gate stays blind but the run goes on.
+  let preExisting: ReadonlyArray<string> = []
+  try {
+    preExisting = (await Effect.runPromise(claimFiles(join(pkgPath, 'krudo')))).map((f) => relative(pkgPath, f))
+  } catch {
+    preExisting = []
   }
 
   // Build the Author's prompt via roleContext (uses the author role).
@@ -263,38 +272,86 @@ const runAuthorPhase = async (
     return refused('author', [msg], `krudo: ${msg}`)
   }
 
-  // Run the Author (up to 3 attempts).
-  const authorProposal = await Effect.runPromise(runRole(author, authorInput, authorCtx.context, modelPort))
+  // -------------------------------------------------------------------------
+  // The queue: the requirements in batches, one Author call each
+  // -------------------------------------------------------------------------
 
-  if (authorProposal.status === 'refused') {
-    return refused(
-      'author',
-      authorProposal.reasons,
-      `krudo: the Author refused (${authorProposal.attempts} attempt${authorProposal.attempts === 1 ? '' : 's'}):\n${authorProposal.reasons.map((r) => `  - ${r}`).join('\n')}`
+  // Everything this run placed, so a refusal anywhere undoes all of it: a
+  // refused run leaves nothing behind.
+  const applied: Array<AppliedEntry> = []
+  // The relative paths on disk from this run: each later batch sees them as
+  // existing files to import from, never to write again.
+  const written = new Set<string>()
+  // Every file the batches produced, for the evidence gate.
+  const authorFiles: Array<AuthorFile> = []
+  const authorNotes: Array<string> = []
+
+  const batches = chunk(inScope, AUTHOR_BATCH_SIZE)
+
+  for (const [bi, batch] of batches.entries()) {
+    // Build the Author input for this batch.
+    const batchInput: AuthorInput = {
+      requirements: batch.map((r) => ({
+        n: r.n,
+        name: r.name,
+        outcome: r.outcome,
+        behaviour: r.behaviour,
+        placement: {
+          feature: r.placement.feature,
+          existing: r.placement.existing,
+          reason: r.placement.reason
+        }
+      })),
+      rewriteFiles: [],
+      requirementNumbers: batch.map((r) => r.n),
+      boundaries: dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries)),
+      patterns,
+      existingClaimFiles: [...preExisting, ...written]
+    }
+
+    // Run the Author for this batch (up to 3 attempts).
+    const authorProposal = await Effect.runPromise(
+      runRole(author, batchInput, `${authorCtx.context}\n\n${renderAuthorInput(batchInput)}`, modelPort)
     )
+
+    if (authorProposal.status === 'refused') {
+      undoFiles(pkgPath, applied)
+      return refused(
+        'author',
+        authorProposal.reasons,
+        `krudo: the Author refused (batch ${bi + 1} of ${batches.length}, ${authorProposal.attempts} attempt${authorProposal.attempts === 1 ? '' : 's'}):\n${authorProposal.reasons.map((r) => `  - ${r}`).join('\n')}`
+      )
+    }
+
+    const authorOutput = authorProposal.output!
+
+    // Write files to krudo/proposals/<briefId>/ first (proposal on disk).
+    const propDir = proposalsDir(pkgPath, brief.id)
+    mkdirSync(propDir, { recursive: true })
+    for (const file of authorOutput.files) {
+      const dest = join(propDir, file.path)
+      mkdirSync(dirname(dest), { recursive: true })
+      writeFileSync(dest, file.source, 'utf8')
+    }
+
+    // Build plans from the Author's exact paths (no path recomputation).
+    // The Author has already chosen the right file names; we just place them.
+    const plan = authorOutput.files.map((f) => ({
+      path: f.path,
+      action: 'create' as const,
+      exportName: f.exportName,
+      source: f.source
+    }))
+
+    const batchApplied = applyFiles(pkgPath, plan)
+    applied.push(...batchApplied)
+    for (const entry of batchApplied) {
+      written.add(entry.path)
+    }
+
+    authorFiles.push(...authorOutput.files)
+    authorNotes.push(...authorOutput.notes)
   }
-
-  const authorOutput = authorProposal.output!
-
-  // Write files to krudo/proposals/<briefId>/ first (proposal on disk).
-  const propDir = proposalsDir(pkgPath, brief.id)
-  mkdirSync(propDir, { recursive: true })
-  for (const file of authorOutput.files) {
-    const dest = join(propDir, file.path)
-    mkdirSync(dirname(dest), { recursive: true })
-    writeFileSync(dest, file.source, 'utf8')
-  }
-
-  // Build plans from the Author's exact paths (no path recomputation).
-  // The Author has already chosen the right file names; we just place them.
-  const plan = authorOutput.files.map((f) => ({
-    path: f.path,
-    action: 'create' as const,
-    exportName: f.exportName,
-    source: f.source
-  }))
-
-  const applied = applyFiles(pkgPath, plan)
 
   // -------------------------------------------------------------------------
   // Gate: lint then run
@@ -313,8 +370,8 @@ const runAuthorPhase = async (
   }
 
   // Run: check each new claim's evidence.
-  // The codes of the placed requirement files.
-  const newClaimCodes = authorOutput.files.filter((f) => f.what === 'requirement').map((f) => f.exportName) // Using exportName as the code for now.
+  // The codes of the placed requirement files, across every batch.
+  const newClaimCodes = authorFiles.filter((f) => f.what === 'requirement').map((f) => f.exportName) // Using exportName as the code for now.
 
   const evidence = await deps.runClaims(newClaimCodes, wsRoot)
 
@@ -324,7 +381,7 @@ const runAuthorPhase = async (
 
   for (const req of brief.requirements) {
     // Find evidence for this requirement (by exportName or dot-path id).
-    const reqFile = authorOutput.files.find((f) => f.what === 'requirement' && f.requirementNumber === req.n)
+    const reqFile = authorFiles.find((f) => f.what === 'requirement' && f.requirementNumber === req.n)
     if (!reqFile) continue
 
     const reqCode = reqFile.exportName
@@ -394,7 +451,13 @@ const runAuthorPhase = async (
   }
 
   // Gate passed: record the brief run time.
-  const gateNotesAll: Array<string> = [...gateNotes, ...authorOutput.notes]
+  const gateNotesAll: Array<string> = [
+    ...gateNotes,
+    ...(batches.length > 1
+      ? [`Written in ${batches.length} Author batches of up to ${AUTHOR_BATCH_SIZE} requirements each.`]
+      : []),
+    ...authorNotes
+  ]
 
   // Record this gate run on the brief: what it showed (failed/passed/vacuous).
   const gateRanAt = new Date().toISOString()
@@ -439,6 +502,9 @@ const runAuthorPhase = async (
       `Brief ${brief.id}: tests proposed.`,
       ...(priorRefusal !== undefined
         ? ['', `The previous attempt was refused at ${priorRefusal.stage}: ${priorRefusal.reasons.join('; ')}`]
+        : []),
+      ...(batches.length > 1
+        ? ['', `Written in ${batches.length} Author batches of up to ${AUTHOR_BATCH_SIZE} requirements each.`]
         : []),
       '',
       `${appliedPaths.length} file${appliedPaths.length === 1 ? '' : 's'} placed:`,

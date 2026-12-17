@@ -176,6 +176,21 @@ Respond with valid JSON matching the AuthorOutput schema:
       }
     }
 
+    // A requirement file belongs to the requirements this call was asked to
+    // write. A file numbered outside the list writes someone else's
+    // requirement, which a batched run must never do.
+    for (const file of output.files) {
+      if (
+        file.what === 'requirement' &&
+        file.requirementNumber !== undefined &&
+        !input.requirementNumbers.includes(file.requirementNumber)
+      ) {
+        reasons.push(
+          `Requirement file "${file.path}" writes requirement ${file.requirementNumber}, which was not asked for.`
+        )
+      }
+    }
+
     // Check each file.
     for (const file of output.files) {
       // Path must be under krudo/.
@@ -218,4 +233,40 @@ Respond with valid JSON matching the AuthorOutput schema:
 
     return reasons
   }
+}
+
+// ---------------------------------------------------------------------------
+// renderAuthorInput
+// ---------------------------------------------------------------------------
+
+/**
+ * Renders the Author's input as prompt text. The Author's context carries the
+ * project's rules and dictionary; this carries the work itself: the
+ * requirements to write, which numbers this call owns, the boundaries, and
+ * the files that already exist so the Author imports from them instead of
+ * writing them again.
+ */
+export const renderAuthorInput = (input: AuthorInput): string => {
+  const lines: Array<string> = ['## Requirements', '']
+  for (const r of input.requirements) {
+    lines.push(`${r.n}. ${r.name}`)
+    lines.push(`   outcome: ${r.outcome}`)
+    lines.push(`   behaviour: ${r.behaviour}`)
+    lines.push(`   feature: ${r.placement.feature} (${r.placement.existing ? 'existing' : 'new'})`)
+    lines.push(`   why here: ${r.placement.reason}`)
+  }
+  lines.push('')
+  lines.push(`Write one file of your own for each requirement numbered: ${input.requirementNumbers.join(', ')}`)
+  lines.push('')
+  lines.push(`Boundaries the project has: ${input.boundaries.length > 0 ? input.boundaries.join(', ') : 'none'}`)
+  if (input.rewriteFiles.length > 0) {
+    lines.push('')
+    lines.push(`Files you may rewrite (replacing the named export): ${input.rewriteFiles.join(', ')}`)
+  }
+  if (input.existingClaimFiles.length > 0) {
+    lines.push('')
+    lines.push('Files that already exist in the package. Import from them; never write them again:')
+    for (const f of input.existingClaimFiles) lines.push(`  ${f}`)
+  }
+  return lines.join('\n')
 }
