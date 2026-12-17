@@ -73,7 +73,12 @@ export const register = (
             try {
               const effect = t.effect.pipe(Effect.provide(fixturesLayer({ browser, context, page })))
               // The context is erased, so it is named as a Scope for `scoped` to settle to none before running.
-              await Effect.runPromise(Effect.scoped(effect as Effect.Effect<void, any, Scope.Scope>))
+              // The timeout sits below the runner's per-test kill: a hung act
+              // must settle and be recorded, not be interrupted with nothing
+              // written.
+              await Effect.runPromise(
+                Effect.scoped(effect as Effect.Effect<void, any, Scope.Scope>).pipe(Effect.timeout('90 seconds'))
+              )
               status = 'passed'
             } catch (e) {
               // Keep the failure's message so the Healer can read it.

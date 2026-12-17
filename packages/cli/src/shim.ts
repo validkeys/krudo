@@ -225,15 +225,18 @@ const binding = config.runners.find(b => b.tags.some(t => ${tagKeys.map((k) => `
 ${registerCalls}
 `
 
-    // Runner-specific config text that includes only the shim.
+    // Runner-specific config text that includes only the shim. The per-test
+    // timeouts sit above a red test's own waits: a browser act waiting on a
+    // control that does not exist yet must fail and be recorded, not be
+    // killed by the runner before it can record anything.
     let configText: string
     let configFile_: string
     if (binding.runner === 'vitest') {
       configFile_ = join(shimDir, 'vitest.config.ts')
-      configText = `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { include: [${JSON.stringify(shimFile)}] } })\n`
+      configText = `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { include: [${JSON.stringify(shimFile)}], testTimeout: 90_000 } })\n`
     } else {
       configFile_ = join(shimDir, 'playwright.config.ts')
-      configText = `import { defineConfig } from '@playwright/test'\nexport default defineConfig({ testDir: ${JSON.stringify(shimDir)}, testMatch: ${JSON.stringify(basename(shimFile))}, fullyParallel: false, workers: 1, reporter: 'list', use: { headless: true } })\n`
+      configText = `import { defineConfig } from '@playwright/test'\nexport default defineConfig({ testDir: ${JSON.stringify(shimDir)}, testMatch: ${JSON.stringify(basename(shimFile))}, fullyParallel: false, workers: 1, reporter: 'list', timeout: 120_000, use: { headless: true } })\n`
     }
 
     sources.push({

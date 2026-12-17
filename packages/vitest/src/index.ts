@@ -51,7 +51,9 @@ export const register = (
     describe(feature.name, () => {
       for (const req of requirements) {
         for (const t of plan(req, options)) {
-          it.effect(t.name, () => Effect.onExit(t.effect, (exit) => record(t, exit)))
+          // The timeout sits below the runner's per-test kill: a hung act must
+          // settle and be recorded, not be interrupted with nothing written.
+          it.effect(t.name, () => Effect.onExit(Effect.timeout('60 seconds')(t.effect), (exit) => record(t, exit)))
         }
       }
     })
