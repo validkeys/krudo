@@ -280,7 +280,7 @@ describe('krudo gaps on a brief', () => {
     expect(out.proposals[0]!.status).toBe('pending')
     expect(out.proposals[0]!.newFeature).toBeUndefined()
     expect(out.next).toBe(
-      `Settle them in one batch with \`krudo agree ${brief.id} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${brief.id}\`.`
+      `Settle them in one batch with \`krudo agree ${brief.id} proposals\` (bare \`proposals\` closes every gap: 2), then run \`krudo generate ${brief.id}\` again.`
     )
 
     // The brief moved to gap-check and holds the proposal.
@@ -340,7 +340,7 @@ describe('krudo gaps on a brief', () => {
     expect(out.proposals).toHaveLength(1)
     expect(out.proposals[0]!.sentence).toBe('An open gap')
     expect(out.next).toBe(
-      `Settle them in one batch with \`krudo agree ${brief.id} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${brief.id}\`.`
+      `Settle them in one batch with \`krudo agree ${brief.id} proposals\` (bare \`proposals\` closes every gap: 1), then run \`krudo generate ${brief.id}\` again.`
     )
     // Nothing was added to the brief.
     const saved = readBrief(pkg, brief.id)!

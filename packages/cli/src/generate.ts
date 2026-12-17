@@ -154,6 +154,18 @@ const alreadyGenerating = (briefId: string, startedAt: string, report: string): 
   diagnostics: []
 })
 
+/**
+ * The next-step line after a gap check: it names the gaps actually waiting on
+ * the brief, never a made-up example numbering. Bare `proposals` closes them
+ * all; the help example shows how to close or pass over named ones.
+ */
+export const settleNext = (briefId: string, gaps: ReadonlyArray<{ readonly n: number }>): string => {
+  const nums = gaps.map((p) => p.n).join(', ')
+  return `Settle them in one batch with \`krudo agree ${briefId} proposals\` (bare \`proposals\` closes every gap${
+    nums === '' ? '' : `: ${nums}`
+  }), then run \`krudo generate ${briefId}\` again.`
+}
+
 const formatGapCheckText = (
   briefId: string,
   proposals: ReadonlyArray<GapProposal>,
@@ -176,9 +188,7 @@ const formatGapCheckText = (
     }
     lines.push('')
   }
-  lines.push(
-    `Settle them in one batch with \`krudo agree ${briefId} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${briefId}\` again.`
-  )
+  lines.push(settleNext(briefId, proposals))
   return lines.join('\n')
 }
 
@@ -937,7 +947,7 @@ export const makeGenerate = (
             notes,
             ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
             report: briefFileRelative,
-            next: `Settle them in one batch with \`krudo agree ${briefId} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${briefId}\` again.`
+            next: settleNext(briefId, proposals)
           },
           text: formatGapCheckText(briefId, proposals, notes),
           diagnostics: []
@@ -966,7 +976,7 @@ export const makeGenerate = (
             notes: [],
             ruleOverrides: [],
             report: briefFileRelative,
-            next: `Settle them in one batch with \`krudo agree ${briefId} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${briefId}\` again.`
+            next: settleNext(briefId, pendingProposals)
           },
           text: formatGapCheckText(briefId, pendingProposals, []),
           diagnostics: []

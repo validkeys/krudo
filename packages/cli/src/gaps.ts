@@ -22,6 +22,7 @@ import { toDictionary } from './dictionary.js'
 import { modelPort } from './roleport.js'
 import { index as indexWorkspace } from './claims.js'
 import { dedupeGaps } from './gapdedupe.js'
+import { settleNext } from './generate.js'
 
 // ---------------------------------------------------------------------------
 // GapsDeps — the seam tests inject into
@@ -306,7 +307,7 @@ Examples:
       brief !== undefined && brief.requirements.length > 0 && brief.requirements.every((r) => r.agreed)
     const pendingProposals = existingProposals.filter((p) => p.status === 'pending')
     if (agreedBrief && pendingProposals.length > 0 && parsed.values.again !== true) {
-      const nextCmd = `Settle them in one batch with \`krudo agree ${briefId} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${briefId}\`.`
+      const nextCmd = settleNext(briefId, pendingProposals)
       return {
         exit: 0,
         result: {
@@ -438,7 +439,7 @@ Examples:
 
       const nextCmd =
         newProposals.length > 0
-          ? `Settle them in one batch with \`krudo agree ${brief.id} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${brief.id}\`.`
+          ? settleNext(brief.id, newProposals)
           : `No gaps found. Run \`krudo generate ${brief.id}\` to proceed.`
 
       return {
