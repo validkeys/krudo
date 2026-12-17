@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs'
-import { relative } from 'node:path'
+import { readFileSync, rmSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
 import { runRole } from '@krudo/agents'
@@ -12,6 +12,9 @@ import { givenNames } from './dictionary.js'
 import {
   open as openBrief,
   save as saveBrief,
+  read as readBrief,
+  briefsDir,
+  proposalsDir,
   toRequirements,
   toQuestions,
   type Brief,
@@ -70,13 +73,33 @@ export const briefVerb: Verb<BriefResult> = {
             root: { type: 'string' },
             json: { type: 'boolean' },
             help: { type: 'boolean', short: 'h' },
-            file: { type: 'string' }
+            file: { type: 'string' },
+            force: { type: 'boolean' }
           }
         })
       } catch (e) {
         throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
       }
     })()
+
+    // The lifecycle forms: `krudo brief <id> archive | unarchive | delete`.
+    // A brief id is never brief text, so the shape is unambiguous.
+    const first = positionals[0]
+    const second = positionals[1]
+    if (
+      first !== undefined &&
+      /^b_[0-9a-f]{12}$/.test(first) &&
+      second !== undefined &&
+      ['archive', 'unarchive', 'delete'].includes(second)
+    ) {
+      return runBriefLife(
+        first,
+        second as 'archive' | 'unarchive' | 'delete',
+        values['force'] === true,
+        values['root'] as string | undefined,
+        cwd
+      )
+    }
 
     // Read the brief text from: positional argument, --file, or stdin (-).
     let briefText: string
@@ -349,6 +372,101 @@ const readStdin = (): Promise<string> =>
   })
 
 // ---------------------------------------------------------------------------
+// Lifecycle forms — archive, unarchive, delete
+// ---------------------------------------------------------------------------
+
+/**
+ * Handles `krudo brief <id> archive`, `unarchive` and `delete [--force]`.
+ *
+ * Archive keeps the brief for the record but krudo never uses or lists it.
+ * Delete removes the brief file and its proposals directory; a frozen or
+ * closed brief has claims placed and agreed in the repository, so its record
+ * is refused without --force.
+ */
+const runBriefLife = async (
+  briefId: string,
+  word: 'archive' | 'unarchive' | 'delete',
+  force: boolean,
+  root: string | undefined,
+  cwd: string
+): Promise<VerbResult<BriefResult>> => {
+  let pkgPath: string | undefined
+  try {
+    const ws = await Effect.runPromise(resolveWorkspace({ start: cwd, root }))
+    pkgPath = ws.packages[0]?.path
+  } catch (e) {
+    return {
+      exit: 1,
+      result: emptyResult(),
+      text: '',
+      diagnostics: [`krudo: ${e instanceof Error ? e.message : String(e)}`]
+    }
+  }
+  if (pkgPath === undefined) {
+    return { exit: 1, result: emptyResult(), text: '', diagnostics: ['krudo: no package found'] }
+  }
+
+  const brief = readBrief(pkgPath, briefId)
+  if (brief === undefined) {
+    return {
+      exit: 1,
+      result: emptyResult(),
+      text: '',
+      diagnostics: [`krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`]
+    }
+  }
+
+  const lifeResult = (text: string): VerbResult<BriefResult> => ({
+    exit: 0,
+    result: {
+      brief: briefId,
+      state: brief.state,
+      requirements: [],
+      openQuestions: [],
+      overlapping: [],
+      filesRead: [],
+      ruleOverrides: [],
+      report: `krudo/briefs/${briefId}.json`
+    },
+    text,
+    diagnostics: []
+  })
+
+  if (word === 'archive') {
+    if (brief.archived === true) {
+      return lifeResult(`Brief ${briefId} is already archived.`)
+    }
+    saveBrief(pkgPath, { ...brief, archived: true })
+    return lifeResult(
+      `Brief ${briefId} archived.\n\nkrudo will not use it, list it, or answer for it.\nBring it back: krudo brief ${briefId} unarchive`
+    )
+  }
+
+  if (word === 'unarchive') {
+    if (brief.archived !== true) {
+      return lifeResult(`Brief ${briefId} is not archived.`)
+    }
+    saveBrief(pkgPath, { ...brief, archived: false })
+    return lifeResult(`Brief ${briefId} unarchived. It is on the books again: krudo briefs`)
+  }
+
+  // delete
+  if ((brief.state === 'frozen' || brief.state === 'closed') && !force) {
+    return {
+      exit: 1,
+      result: emptyResult(),
+      text: '',
+      diagnostics: [
+        `krudo: brief ${briefId} is ${brief.state}; its claims are placed and agreed in the repository, and this record is why they exist\n\nDelete it anyway with: krudo brief ${briefId} delete --force`
+      ]
+    }
+  }
+  rmSync(join(briefsDir(pkgPath), `${briefId}.json`), { force: true })
+  rmSync(proposalsDir(pkgPath, briefId), { recursive: true, force: true })
+  return lifeResult(`Brief ${briefId} deleted.`)
+}
+
+// ---------------------------------------------------------------------------
 // Command
 // ---------------------------------------------------------------------------
 
@@ -377,6 +495,8 @@ Usage:
   krudo brief "<text>" [package]
   krudo brief --file=<path> [package]
   krudo brief - [package]
+  krudo brief <brief-id> archive | unarchive
+  krudo brief <brief-id> delete [--force]
 
 Options:
   "<text>"           The brief text, as a positional argument
@@ -387,6 +507,12 @@ Options:
   --root <dir>       The krudo root. Default: found upward from the current directory
   --json             Print JSON instead of text
   -h, --help         Show what this command does
+
+The lifecycle forms:
+  archive            Keep the brief for the record; krudo never uses or lists it again
+  unarchive          Bring an archived brief back
+  delete             Remove the brief file and its proposals. A frozen or closed
+                     brief is refused without --force: its claims live in the repository
 
 Exit codes:
   0  The brief was opened: with requirements, or with the questions krudo needs answered first

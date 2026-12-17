@@ -4,8 +4,8 @@ import { Effect, Schema } from 'effect'
 // RoleName and RoleKind
 // ---------------------------------------------------------------------------
 
-/** The five agent names. Each corresponds to a role in the krudo method. */
-export type RoleName = 'analyst' | 'critic' | 'author' | 'healer' | 'referee'
+/** The agent names. Each corresponds to a role in the krudo method. */
+export type RoleName = 'analyst' | 'critic' | 'author' | 'healer' | 'referee' | 'judge'
 
 /**
  * Whether the role produces a judgment (high-stakes decision: Analyst, Critic,

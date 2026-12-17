@@ -12,6 +12,7 @@ import { givenNames } from './dictionary.js'
 import {
   read as readBrief,
   save as saveBrief,
+  archivedNote,
   toRequirements,
   toQuestions,
   type Brief,
@@ -119,6 +120,12 @@ export const answerVerb: Verb<BriefResult> = {
         text: '',
         diagnostics: [`krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`]
       }
+    }
+
+    // An archived brief is kept for the record, but krudo never acts on it.
+    const archived = archivedNote(brief)
+    if (archived !== undefined) {
+      return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${archived}`] }
     }
 
     // A brief in state `proposed` means the user is declining tests.
@@ -444,6 +451,24 @@ export const answerVerb: Verb<BriefResult> = {
     const requirements = toRequirements(output)
     const questions = toQuestions(output, now)
 
+    // The Analyst's fresh list replaces the one on the brief. A brief that had
+    // moved past requirements goes back to requirements: the goalposts are
+    // being redrawn, so the user re-agrees them. Proposals left pending from
+    // the old list are passed over — they name situations the redrawn list
+    // settles or drops, and a pending gap would block the next generate.
+    const backToRequirements = brief.state === 'agreed' || brief.state === 'gap-check' || brief.state === 'generating'
+    const proposalsPast = backToRequirements
+      ? (briefWithRounds.proposals as ReadonlyArray<{ status: string }>).map((p) =>
+          p.status === 'pending'
+            ? {
+                ...p,
+                status: 'passed-over' as const,
+                passedOverReason: 'The requirements were redrawn by a later answer.'
+              }
+            : p
+        )
+      : briefWithRounds.proposals
+
     // Append the agent's round with the new questions.
     const agentRoundText = questions.length > 0 ? questions.map((q) => q.text).join('\n') : ''
     const allRounds = agentRoundText
@@ -453,9 +478,11 @@ export const answerVerb: Verb<BriefResult> = {
     // Save the updated brief.
     const updatedBrief: Brief = {
       ...briefWithRounds,
+      state: backToRequirements ? 'requirements' : briefWithRounds.state,
       rounds: allRounds,
       requirements,
-      questions
+      questions,
+      proposals: proposalsPast
     }
 
     const reportPath = saveBrief(pkg.path, updatedBrief)
@@ -473,6 +500,9 @@ export const answerVerb: Verb<BriefResult> = {
     }
 
     const textLines: Array<string> = [`Brief ${updatedBrief.id} updated.`, '']
+    if (backToRequirements) {
+      textLines.push('The requirements were redrawn: the goalposts go back to the start.', '')
+    }
     if (filesRead.length > 0) {
       textLines.push(`Read for this brief: ${filesRead.join(', ')}`, '')
     }

@@ -1,0 +1,221 @@
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { makeBriefs, type BriefsResult } from '../src/briefs.js'
+import { open as openBrief, save as saveBrief, type Brief } from '../src/briefstore.js'
+
+// ---------------------------------------------------------------------------
+// Environment
+// ---------------------------------------------------------------------------
+
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  vi.restoreAllMocks()
+})
+
+beforeEach(() => {
+  process.env['KRUDO_DAEMON'] = 'off'
+})
+
+const scratch = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-briefs-')))
+  dirs.push(dir)
+  return dir
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+let stdout = ''
+let _stderr = ''
+
+const capture = (): void => {
+  stdout = ''
+  _stderr = ''
+  vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+    stdout += String(text)
+    return true
+  })
+  vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+    _stderr += String(text)
+    return true
+  })
+}
+
+const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+  capture()
+  const briefs = makeBriefs()
+  return briefs.cmd.main([...args], cwd)
+}
+
+const result = (): BriefsResult => JSON.parse(stdout) as BriefsResult
+
+const makePackage = (): string => {
+  const dir = scratch()
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+  return dir
+}
+
+/** Opens a brief with the given state shape and saves it. */
+const openBriefWith = (pkg: string, text: string, openedAt: string, mutate: (b: Brief) => Brief): string => {
+  let brief = openBrief(pkg, text, new Date(openedAt))
+  brief = { ...mutate(brief), openedAt }
+  saveBrief(pkg, brief)
+  return brief.id
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+describe('krudo briefs', () => {
+  it('lists the briefs most recent first, with the command that resumes each', async () => {
+    const pkg = makePackage()
+
+    // The older brief: agreed, waiting for generate.
+    openBriefWith(pkg, 'An older piece of work', '2026-12-01T10:00:00.000Z', (b) => ({
+      ...b,
+      state: 'agreed',
+      requirements: [
+        {
+          n: 1,
+          name: 'R1',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'F', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        },
+        {
+          n: 2,
+          name: 'R2',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'F', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: false
+        }
+      ],
+      proposals: []
+    }))
+
+    // The newer brief: gap-check with one proposal agreed and one pending.
+    const newerId = openBriefWith(pkg, 'Remove an item from the cart', '2026-12-16T12:00:00.000Z', (b) => ({
+      ...b,
+      state: 'gap-check',
+      requirements: [
+        {
+          n: 1,
+          name: 'R1',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'F', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ],
+      proposals: [
+        { n: 1, sentence: 'Settled gap', kind: 'other', feature: 'F', why: 'w', status: 'agreed' },
+        { n: 2, sentence: 'Open gap', kind: 'other', feature: 'F', why: 'w', status: 'pending' }
+      ]
+    }))
+
+    const exit = await run(['--json'], pkg)
+    expect(exit).toBe(0)
+
+    const out = result()
+    expect(out.briefs).toHaveLength(2)
+    expect(out.briefs[0]!.id).toBe(newerId)
+    expect(out.at).toBe('.')
+
+    const newer = out.briefs[0]!
+    expect(newer.state).toBe('gap-check')
+    expect(newer.text).toBe('Remove an item from the cart')
+    expect(newer.pendingGaps).toBe(1)
+    expect(newer.requirementsAgreed).toBe(1)
+    expect(newer.requirementsTotal).toBe(1)
+    expect(newer.next).toBe(`krudo agree ${newerId} proposals --pass <n,n>`)
+    // The top brief drives the result's next.
+    expect(out.next).toBe(newer.next)
+
+    const older = out.briefs[1]!
+    expect(older.state).toBe('agreed')
+    expect(older.requirementsAgreed).toBe(1)
+    expect(older.requirementsTotal).toBe(2)
+    expect(older.next).toBe(`krudo generate ${older.id}`)
+  })
+
+  it('a brief still in requirements points at answering, or agreeing when the last round was the user', async () => {
+    const pkg = makePackage()
+    const askingId = openBriefWith(pkg, 'New work', '2026-12-15T09:00:00.000Z', (b) => ({
+      ...b,
+      rounds: [{ at: '2026-12-15T09:01:00.000Z', by: 'agent', text: 'Who can do this?', afterMs: 1000 }]
+    }))
+    const answeredId = openBriefWith(pkg, 'Newer work', '2026-12-16T09:00:00.000Z', (b) => ({
+      ...b,
+      rounds: [
+        { at: '2026-12-16T09:01:00.000Z', by: 'agent', text: 'Who can do this?', afterMs: 1000 },
+        { at: '2026-12-16T09:02:00.000Z', by: 'user', text: 'A signed-in shopper', afterMs: 1000 }
+      ]
+    }))
+
+    const exit = await run(['--json'], pkg)
+    expect(exit).toBe(0)
+
+    const out = result()
+    expect(out.briefs[0]!.id).toBe(answeredId)
+    expect(out.briefs[0]!.next).toBe(`krudo agree ${answeredId} requirements`)
+    expect(out.briefs[1]!.id).toBe(askingId)
+    expect(out.briefs[1]!.next).toBe(`krudo answer ${askingId} "<your words>"`)
+  })
+
+  it('every other state names the command that goes on: proposed, frozen, generating, closed', async () => {
+    const pkg = makePackage()
+    const proposedId = openBriefWith(pkg, 'A', '2026-12-10T09:00:00.000Z', (b) => ({ ...b, state: 'proposed' }))
+    const frozenId = openBriefWith(pkg, 'B', '2026-12-11T09:00:00.000Z', (b) => ({ ...b, state: 'frozen' }))
+    const generatingId = openBriefWith(pkg, 'C', '2026-12-12T09:00:00.000Z', (b) => ({ ...b, state: 'generating' }))
+    const closedId = openBriefWith(pkg, 'D', '2026-12-13T09:00:00.000Z', (b) => ({ ...b, state: 'closed' }))
+
+    const exit = await run(['--json'], pkg)
+    expect(exit).toBe(0)
+
+    const byId = new Map(result().briefs.map((b) => [b.id, b]))
+    expect(byId.get(proposedId)!.next).toBe(`krudo agree ${proposedId} tests`)
+    expect(byId.get(frozenId)!.next).toBe('krudo done')
+    expect(byId.get(generatingId)!.next).toBe(`krudo generate ${generatingId}`)
+    expect(byId.get(closedId)!.next).toBe('— closed')
+  })
+
+  it('with no briefs, it says none yet and points at krudo brief', async () => {
+    const pkg = makePackage()
+
+    const exit = await run([], pkg)
+    expect(exit).toBe(0)
+    expect(stdout).toContain('none yet')
+    expect(stdout).toContain('krudo brief')
+
+    await run(['--json'], pkg)
+    expect(result().briefs).toHaveLength(0)
+    expect(result().next).toBe('krudo brief "<what you want>"')
+  })
+
+  it('the text form shows one block per brief with the next line', async () => {
+    const pkg = makePackage()
+    openBriefWith(pkg, 'Remove an item from the cart', '2026-12-16T12:00:00.000Z', (b) => ({
+      ...b,
+      state: 'gap-check',
+      proposals: [{ n: 1, sentence: 'An open gap', kind: 'other', feature: 'F', why: 'w', status: 'pending' }]
+    }))
+
+    const exit = await run([], pkg)
+    expect(exit).toBe(0)
+    expect(stdout).toContain('[gap-check] Remove an item from the cart')
+    expect(stdout).toMatch(/next: krudo agree b_[0-9a-f]{12} proposals --pass <n,n>/)
+  })
+})

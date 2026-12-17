@@ -77,6 +77,11 @@ const criticNoGaps = {
   stubbedBoundaries: []
 }
 
+/** A Judge output that keeps every sentence asked about. */
+const judgeKeepsAll = (count: number): unknown => ({
+  verdicts: Array.from({ length: count }, (_, i) => ({ n: i + 1, duplicate: 'no', reason: 'a new situation' }))
+})
+
 // ---------------------------------------------------------------------------
 // Package helpers
 // ---------------------------------------------------------------------------
@@ -169,7 +174,7 @@ const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> =>
 describe('krudo generate — gap check', () => {
   it('with a replay of two gaps, --json exits 0, state is gap-check, proposals are numbered 1 and 2, disguised unit test is in notes, runClaims was not called', async () => {
     const pkg = makePackage()
-    writeReplay(pkg, [criticWithGaps])
+    writeReplay(pkg, [criticWithGaps, judgeKeepsAll(2)])
     const briefId = makeAgreedBrief(pkg)
 
     const exit = await run([briefId, '--json'], pkg)
@@ -190,7 +195,7 @@ describe('krudo generate — gap check', () => {
 
   it('the brief file holds the two proposals as pending', async () => {
     const pkg = makePackage()
-    writeReplay(pkg, [criticWithGaps])
+    writeReplay(pkg, [criticWithGaps, judgeKeepsAll(2)])
     const briefId = makeAgreedBrief(pkg)
 
     await run([briefId, '--json'], pkg)
@@ -202,6 +207,55 @@ describe('krudo generate — gap check', () => {
     const proposals = brief!.proposals as Array<{ n: number; status: string }>
     expect(proposals).toHaveLength(2)
     expect(proposals.every((p) => p.status === 'pending')).toBe(true)
+  })
+
+  it('a gap the Judge names a duplicate of an agreed requirement is dropped; the rest is proposed', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [
+      {
+        missingClaims: [
+          {
+            // A rewording of the agreed requirement 1, not word for word.
+            sentence: 'Add an item to the cart',
+            kind: 'other',
+            feature: 'Shopping cart',
+            why: 'Says the agreed requirement again'
+          },
+          {
+            sentence: 'A shopper cannot add more items than the stock allows',
+            kind: 'limit-reached',
+            feature: 'Shopping cart',
+            why: 'Stock limit'
+          }
+        ],
+        unitTestsInDisguise: [],
+        stubbedBoundaries: []
+      },
+      {
+        verdicts: [
+          { n: 1, duplicate: 'yes', matchedTo: 'requirement 1', reason: 'the same situation' },
+          { n: 2, duplicate: 'no', reason: 'a new situation' }
+        ]
+      }
+    ])
+    const briefId = makeAgreedBrief(pkg)
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const result = JSON.parse(stdout) as GenerateResult
+    expect(result.state).toBe('gap-check')
+    expect(result.proposals).toHaveLength(1)
+    expect(result.proposals[0]!.sentence).toBe('A shopper cannot add more items than the stock allows')
+    // The drop is recorded with its reason.
+    expect(result.notes.join(' ')).toContain('requirement 1')
+
+    const brief = readBrief(pkg, briefId)
+    const proposals = brief!.proposals as Array<{ n: number; sentence: string; status: string }>
+    expect(proposals).toHaveLength(1)
+    expect(proposals[0]!.sentence).toBe('A shopper cannot add more items than the stock allows')
+    expect(proposals[0]!.status).toBe('pending')
+    expect(brief!.state).toBe('gap-check')
   })
 
   it('with no gap in the answer, the state moves on and runClaims is called', async () => {
@@ -355,7 +409,7 @@ describe('krudo generate — Author phase', () => {
     expect(result.state).toBe('proposed')
   })
 
-  it('an Author answer refused by its gate leaves no file behind, state agreed, and exits 1 with the reasons', async () => {
+  it('an Author answer refused by its gate leaves no file behind, stays retryable in gap-check with the refusal recorded, and exits 1 with the reasons', async () => {
     const { existsSync } = await import('node:fs')
     const { join } = await import('node:path')
     const pkg = makePackage()
@@ -382,9 +436,75 @@ describe('krudo generate — Author phase', () => {
     // No file was placed
     expect(existsSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
 
-    // State went back to agreed
+    // State stays where the Author can be retried, and the refusal is on the record
     const brief = readBrief(pkg, briefId)
-    expect(brief!.state).toBe('agreed')
+    expect(brief!.state).toBe('gap-check')
+    expect(brief!.lastRefusal).toBeDefined()
+    expect(brief!.lastRefusal!.stage).toBe('author')
+    expect(brief!.lastRefusal!.reasons.length).toBeGreaterThan(0)
+  })
+
+  it('an Author refusal stays retryable: the refusal is on the record and the next generate retries the Author instead of re-running the gap check', async () => {
+    const { existsSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const pkg = makePackage()
+    const badAuthorOutput = {
+      files: [
+        {
+          path: 'krudo/SHOP-R.add-item.ts',
+          exportName: 'addItem',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: `import { requirement } from '@krudo/core'\nexport const addItem = requirement('A shopper can add an item')\n`
+        }
+      ],
+      notes: []
+    }
+    writeReplay(pkg, [criticNoGaps, badAuthorOutput, badAuthorOutput, badAuthorOutput])
+    const briefId = makeAgreedBrief(pkg)
+
+    const firstExit = await run([briefId, '--json'], pkg)
+    expect(firstExit).toBe(1)
+    expect(existsSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
+
+    // The refusal is on the record, and the brief stays where the Author can
+    // be retried — not back at agreed, which would re-run the gap check and
+    // start the gap treadmill over.
+    const refusedBrief = readBrief(pkg, briefId)
+    expect(refusedBrief!.state).toBe('gap-check')
+    expect(refusedBrief!.lastRefusal).toBeDefined()
+    expect(refusedBrief!.lastRefusal!.stage).toBe('author')
+
+    // The next generate goes straight back to the Author with a good answer.
+    // If the gap check ran again instead, this answer would be consumed as a
+    // Critic reply and the run would fail.
+    writeReplay(pkg, [authorTwoFiles])
+    const secondExit = await run([briefId, '--json'], pkg)
+    expect(secondExit).toBe(0)
+
+    const done = readBrief(pkg, briefId)
+    expect(done!.state).toBe('proposed')
+    expect(done!.lastRefusal).toBeUndefined()
+    expect(done!.proposals).toEqual([])
+  })
+
+  it('a run interrupted during the Author phase is recovered into the Author phase, not the gap check', async () => {
+    const pkg = makePackage()
+    // A brief interrupted while the Author ran: state generating, and it came
+    // from gap-check with every gap already settled.
+    const briefId = makeAgreedBrief(pkg)
+    const base = readBrief(pkg, briefId)!
+    saveBrief(pkg, { ...base, state: 'generating', generatingFrom: 'gap-check' })
+
+    // Only an Author answer is on the tape. If recovery went back to agreed,
+    // the Critic would consume it and the run would fail.
+    writeReplay(pkg, [authorTwoFiles])
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const done = readBrief(pkg, briefId)
+    expect(done!.state).toBe('proposed')
+    expect(done!.generatingFrom).toBeUndefined()
   })
 
   it('a pending gap that was never agreed is marked passed-over after the Author runs', async () => {
@@ -393,7 +513,7 @@ describe('krudo generate — Author phase', () => {
     // agrees all they want and runs generate again with none pending, the
     // remaining ones are marked passed-over.
     const pkg = makePackage()
-    writeReplay(pkg, [criticWithGaps])
+    writeReplay(pkg, [criticWithGaps, judgeKeepsAll(2)])
     const briefId = makeAgreedBrief(pkg)
 
     // First generate: 2 proposals
@@ -645,9 +765,10 @@ describe('krudo generate — gate', () => {
     // No file left behind
     expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
 
-    // State back to agreed
+    // State stays retryable with the refusal recorded
     const brief = readBrief(pkg, briefId)
-    expect(brief!.state).toBe('agreed')
+    expect(brief!.state).toBe('gap-check')
+    expect(brief!.lastRefusal!.stage).toBe('gate')
   })
 
   it('a boundary with no record is refused with a reason that says it did not run', async () => {
@@ -668,7 +789,8 @@ describe('krudo generate — gate', () => {
 
     expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
     const brief = readBrief(pkg, briefId)
-    expect(brief!.state).toBe('agreed')
+    expect(brief!.state).toBe('gap-check')
+    expect(brief!.lastRefusal!.stage).toBe('gate')
   })
 
   it('a vacuous pass is refused', async () => {
@@ -712,9 +834,14 @@ describe('krudo generate — gate', () => {
     // Files removed
     expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
 
-    // State back to agreed
+    // The proposal dir holds the refused output — broken TypeScript that the
+    // project's typecheck reads. A refusal removes it.
+    expect(existsSync(pathJoin(pkg, 'krudo', 'proposals', briefId))).toBe(false)
+
+    // State stays retryable with the refusal recorded
     const brief = readBrief(pkg, briefId)
-    expect(brief!.state).toBe('agreed')
+    expect(brief!.state).toBe('gap-check')
+    expect(brief!.lastRefusal!.stage).toBe('lint')
   })
 
   it('a lint warning is kept as a note and exit is 0', async () => {

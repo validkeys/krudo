@@ -69,6 +69,12 @@ describe('skills', () => {
     expect(briefSkill.text).toContain('krudo agree')
     // Says only the user agrees.
     expect(briefSkill.text).toMatch(/only the user/i)
+    // Hands an in-flight brief to the goalposts skill instead of reopening it.
+    expect(briefSkill.text).toContain('krudo-goalposts')
+    expect(briefSkill.text).toContain('krudo briefs')
+    // Relays one question at a time, through the harness's question UI when there is one.
+    expect(briefSkill.text).toContain('built-in question UI')
+    expect(briefSkill.text).toContain('One question at a time')
     // Covers new features, bug fixes and changes (not only building).
     expect(briefSkill.description).toMatch(/feature/i)
     expect(briefSkill.description).toMatch(/bug fix/i)
@@ -80,6 +86,9 @@ describe('skills', () => {
     expect(goalposts.text).toContain('krudo generate')
     expect(goalposts.text).toContain('krudo agree')
     expect(goalposts.text).toMatch(/only the user/i)
+    // The walkthrough ends in one batch command, not one command per gap.
+    expect(goalposts.text).toContain('proposals 1,3 --pass 2,5')
+    expect(goalposts.text).toContain('closes every pending gap')
   })
 
   it('the krudo-build skill text names krudo heal, krudo review and krudo gaps', () => {

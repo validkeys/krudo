@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { briefCmd } from '../src/brief.js'
 import type { BriefResult } from '../src/brief.js'
 import { read as readBrief } from '../src/briefstore.js'
@@ -482,4 +482,122 @@ it('ask: when the Analyst asks nothing, the questions are the decider’s missin
   expect(stdout).toContain(
     'krudo cannot write requirements yet. It needs to know:\n  q1: What would you like this work to achieve?'
   )
+})
+
+// ---------------------------------------------------------------------------
+// Lifecycle forms — archive, unarchive, delete
+// ---------------------------------------------------------------------------
+
+describe('krudo brief <id> archive | unarchive | delete', () => {
+  const runBriefMain = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+    let _out = ''
+    let _err = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      _out += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+      _err += String(t)
+      return true
+    })
+    const exit = await briefCmd.main([...args], cwd)
+    vi.restoreAllMocks()
+    return exit
+  }
+
+  /** Opens a plain brief with no model call: state agreed, one requirement. */
+  const openAgreedBrief = async (pkg: string): Promise<string> => {
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'Remove an item', new Date())
+    brief = {
+      ...brief,
+      state: 'agreed' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'R',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'F', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  it('archive flags the brief, briefs hides it, and unarchive brings it back', async () => {
+    const pkg = makePackage()
+    const briefId = await openAgreedBrief(pkg)
+
+    expect(await runBriefMain([briefId, 'archive'], pkg)).toBe(0)
+    let brief = readBrief(pkg, briefId)
+    expect(brief!.archived).toBe(true)
+
+    // briefs hides archived briefs unless --all.
+    const { makeBriefs } = await import('../src/briefs.js')
+    let out = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      out += String(t)
+      return true
+    })
+    const briefs = makeBriefs()
+    await briefs.cmd.main(['--json'], pkg)
+    expect((JSON.parse(out) as { briefs: Array<{ id: string }> }).briefs).toHaveLength(0)
+    out = ''
+    await briefs.cmd.main(['--all', '--json'], pkg)
+    const all = JSON.parse(out) as { briefs: Array<{ id: string; archived: boolean; next: string }> }
+    expect(all.briefs).toHaveLength(1)
+    expect(all.briefs[0]!.archived).toBe(true)
+    expect(all.briefs[0]!.next).toBe('— archived')
+    vi.restoreAllMocks()
+
+    expect(await runBriefMain([briefId, 'unarchive'], pkg)).toBe(0)
+    brief = readBrief(pkg, briefId)
+    expect(brief!.archived).toBe(false)
+  })
+
+  it('delete removes the brief file, and refuses for a frozen brief without --force', async () => {
+    const pkg = makePackage()
+    const briefId = await openAgreedBrief(pkg)
+
+    expect(await runBriefMain([briefId, 'delete'], pkg)).toBe(0)
+    expect(existsSync(join(pkg, 'krudo', 'briefs', `${briefId}.json`))).toBe(false)
+    expect(readBrief(pkg, briefId)).toBeUndefined()
+  })
+
+  it('a frozen brief is refused without --force and deleted with it', async () => {
+    const pkg = makePackage()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'Frozen work', new Date())
+    brief = { ...brief, state: 'frozen' as const }
+    saveBrief(pkg, brief)
+
+    expect(await runBriefMain([brief.id, 'delete'], pkg)).toBe(1)
+    expect(existsSync(join(pkg, 'krudo', 'briefs', `${brief.id}.json`))).toBe(true)
+
+    expect(await runBriefMain([brief.id, 'delete', '--force'], pkg)).toBe(0)
+    expect(existsSync(join(pkg, 'krudo', 'briefs', `${brief.id}.json`))).toBe(false)
+  })
+
+  it('krudo agrees nothing on an archived brief', async () => {
+    const pkg = makePackage()
+    const briefId = await openAgreedBrief(pkg)
+    expect(await runBriefMain([briefId, 'archive'], pkg)).toBe(0)
+
+    const { agree } = await import('../src/agree.js')
+    let _err = ''
+    vi.spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+      _err += String(t)
+      return true
+    })
+    const exit = await agree.main([briefId, 'requirements'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+    expect(_err).toContain('archived')
+    expect(_err).toContain(`krudo brief ${briefId} unarchive`)
+  })
 })

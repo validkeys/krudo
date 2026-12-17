@@ -15,12 +15,13 @@ import {
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
-import { read as readBrief, save as saveBrief } from './briefstore.js'
+import { read as readBrief, save as saveBrief, archivedNote } from './briefstore.js'
 import type { Brief } from './briefstore.js'
 import { roleContext } from './rolecontext.js'
 import { toDictionary } from './dictionary.js'
 import { modelPort } from './roleport.js'
 import { index as indexWorkspace } from './claims.js'
+import { dedupeGaps } from './gapdedupe.js'
 
 // ---------------------------------------------------------------------------
 // GapsDeps — the seam tests inject into
@@ -50,6 +51,8 @@ export interface GapProposal {
   readonly status: 'pending' | 'agreed' | 'passed-over'
   /** True when no feature of the product covers this gap: it belongs in a feature the product does not have yet. */
   readonly newFeature?: boolean | undefined
+  /** Why the proposal was passed over. Said only on one that was. */
+  readonly passedOverReason?: string | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -169,21 +172,27 @@ You choose what it judges:
 
 Gaps are saved only where they can be used. For a brief whose requirements are
 all agreed, they are added as pending proposals on the brief, numbered after
-the ones it already has. In every other case nothing is saved: the gaps are
-listed, and krudo brief "<the gap>" starts a brief to take one up.
+the ones it already has, and each is checked against what is already recorded
+so nothing is proposed twice. In every other case nothing is saved: the gaps
+are listed, and krudo brief "<the gap>" starts a brief to take one up.
 
-Usage:
-  krudo gaps [feature | brief] [--json]
-  krudo gaps --help
+When the brief already holds pending proposals, they are listed and the Critic
+is not called again: settle them first, agreeing each one or passing it over.
+--again asks the Critic to look once more despite the pending ones.
 
-Arguments:
-  feature | brief   A brief by its id, as krudo brief prints it; else a feature
-                     by its name or its code, as krudo claims lists them, without
-                     regard to case. With neither: the whole product.
+  Usage:
+    krudo gaps [feature | brief] [--again] [--json]
+    krudo gaps --help
 
-Options:
-  --root <path>    The krudo root (resolved from the current directory when absent)
-  --json           Print JSON instead of text
+  Arguments:
+    feature | brief   A brief by its id, as krudo brief prints it; else a feature
+                       by its name or its code, as krudo claims lists them, without
+                       regard to case. With neither: the whole product.
+
+  Options:
+    --root <path>    The krudo root (resolved from the current directory when absent)
+    --again          Run the Critic even when the brief holds pending proposals
+    --json           Print JSON instead of text
 
 Exit codes:
   0  Gaps listed (or none found), saved or not
@@ -212,7 +221,7 @@ Examples:
        Feature: Shopping cart
        Why: Stock limit is a business rule
 
-  Agree ones with \`krudo agree b_a1b2c3d4e5f6 proposal <n>\`, then run \`krudo generate b_a1b2c3d4e5f6\`.
+  Settle them in one batch with \`krudo agree b_a1b2c3d4e5f6 proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate b_a1b2c3d4e5f6\`.
 
   $ krudo gaps
   Product: 1 gap found.
@@ -226,14 +235,15 @@ Examples:
 (--root is a path relative to the current directory)`
 
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<GapsResult>> => {
-    let parsed: { values: { root?: string; json?: boolean }; positionals: string[] }
+    let parsed: { values: { root?: string; json?: boolean; again?: boolean }; positionals: string[] }
     try {
       parsed = parseArgs({
         args: [...args],
         allowPositionals: true,
         options: {
           root: { type: 'string' },
-          json: { type: 'boolean' }
+          json: { type: 'boolean' },
+          again: { type: 'boolean' }
         }
       })
     } catch (e) {
@@ -266,6 +276,13 @@ Examples:
     // Find the scope. A brief comes by its id; anything else names a feature of
     // the dictionary. With no positional, the scope is the whole product.
     const brief = target === undefined ? undefined : readBrief(pkgPath, target)
+    // An archived brief is kept for the record, but krudo never acts on it.
+    if (brief !== undefined) {
+      const archived = archivedNote(brief)
+      if (archived !== undefined) {
+        return errResult(1, `krudo: ${archived}`, 'brief', brief.id)
+      }
+    }
     const features =
       brief === undefined && target !== undefined ? featuresNamed(toDictionary(indexed, pkg.dir), target) : []
     if (target !== undefined && brief === undefined && features.length === 0) {
@@ -279,6 +296,33 @@ Examples:
     }
     const feature = features[0]
     const scope: GapsScope = brief !== undefined ? 'brief' : feature !== undefined ? 'feature' : 'product'
+    const briefId = brief?.id ?? ''
+    const existingProposals = brief !== undefined ? ((brief.proposals ?? []) as ReadonlyArray<GapProposal>) : []
+
+    // A brief whose requirements are all agreed and that already holds
+    // pending proposals: list them and stop. Settling what is on the table
+    // costs no model call; --again asks the Critic to look once more.
+    const agreedBrief =
+      brief !== undefined && brief.requirements.length > 0 && brief.requirements.every((r) => r.agreed)
+    const pendingProposals = existingProposals.filter((p) => p.status === 'pending')
+    if (agreedBrief && pendingProposals.length > 0 && parsed.values.again !== true) {
+      const nextCmd = `Settle them in one batch with \`krudo agree ${briefId} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${briefId}\`.`
+      return {
+        exit: 0,
+        result: {
+          scope,
+          brief: briefId,
+          proposals: pendingProposals,
+          notes: [],
+          ruleOverrides: [],
+          report: `krudo/briefs/${briefId}.json`,
+          saved: true,
+          next: nextCmd
+        },
+        text: listing(`Brief ${briefId}`, pendingProposals, [], [nextCmd]),
+        diagnostics: []
+      }
+    }
 
     // Build role context.
     let ctx: Awaited<ReturnType<typeof roleContext>>
@@ -305,6 +349,7 @@ Examples:
         brief !== undefined
           ? requirementsOfBrief(brief)
           : requirementsOfClaims(feature !== undefined ? [feature] : dictionary.features),
+      proposals: existingProposals.map((p) => ({ n: p.n, sentence: p.sentence, status: p.status })),
       dictionary,
       boundaries: dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries))
     }
@@ -338,7 +383,6 @@ Examples:
     // become proposals the user can agree. Everywhere else there is nothing to
     // save them to, so they are listed and no file is touched.
     const saved = brief !== undefined && brief.requirements.length > 0 && brief.requirements.every((r) => r.agreed)
-    const briefId = brief?.id ?? ''
     const ruleOverrides = ctx.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason }))
     const heading =
       scope === 'brief' ? `Brief ${briefId}` : feature !== undefined ? `Feature ${feature.name}` : 'Product'
@@ -347,14 +391,19 @@ Examples:
     // Saved: a brief whose requirements are all agreed
     // -----------------------------------------------------------------------
     if (brief !== undefined && saved) {
+      // Dedup: what an agreed requirement or an existing proposal already
+      // says is not proposed again, word for word or in other words.
+      const recorded = [
+        ...brief.requirements.map((r) => ({ kind: 'requirement' as const, n: r.n, sentence: r.name })),
+        ...existingProposals.map((p) => ({ kind: 'proposal' as const, n: p.n, sentence: p.sentence }))
+      ]
+      const { kept, dropped } = await dedupeGaps(criticOutput.missingClaims, recorded, deps)
+      notes.push(...dropped)
+
       // Number the new proposals after the ones the brief already has.
-      const existingProposals = (brief.proposals ?? []) as ReadonlyArray<GapProposal>
       let n = existingProposals.length > 0 ? Math.max(...existingProposals.map((p) => p.n)) : 0
       const newProposals: Array<GapProposal> = []
-      for (const gap of criticOutput.missingClaims) {
-        // Avoid adding a duplicate.
-        const isDuplicate = existingProposals.some((p) => p.sentence === gap.sentence && p.status === 'pending')
-        if (isDuplicate) continue
+      for (const gap of kept) {
         n++
         newProposals.push(proposalOf(gap, n))
       }
@@ -389,7 +438,7 @@ Examples:
 
       const nextCmd =
         newProposals.length > 0
-          ? `Agree ones with \`krudo agree ${brief.id} proposal <n>\`, then run \`krudo generate ${brief.id}\`.`
+          ? `Settle them in one batch with \`krudo agree ${brief.id} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${brief.id}\`.`
           : `No gaps found. Run \`krudo generate ${brief.id}\` to proceed.`
 
       return {

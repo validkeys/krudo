@@ -12,6 +12,7 @@ import { scaffold } from './scaffold.js'
 import { up } from './up.js'
 import { briefCmd, briefVerb } from './brief.js'
 import { answerCmd, answerVerb } from './answer.js'
+import { briefsVerb, makeBriefs } from './briefs.js'
 import { generateDeps, generateVerb, makeGenerate } from './generate.js'
 import { gaps, gapsVerb } from './gaps.js'
 import { healDeps, healVerb, makeHeal } from './heal.js'
@@ -25,6 +26,7 @@ import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
 const generateCmd: Command = makeGenerate(generateDeps).cmd
 const healCmd: Command = makeHeal(healDeps).cmd
+const briefsCmd: Command = makeBriefs().cmd
 
 /**
  * The verbs the daemon and the MCP door call directly. Each verb takes the
@@ -38,6 +40,7 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [doneVerb.name]: doneVerb,
   [guardVerb.name]: guardVerb,
   [briefVerb.name]: briefVerb,
+  [briefsVerb.name]: briefsVerb,
   [answerVerb.name]: answerVerb,
   [agreeVerb.name]: agreeVerb,
   [generateVerb.name]: generateVerb,
@@ -93,6 +96,7 @@ export const commands: ReadonlyArray<Command> = [
   guard,
   up,
   briefCmd,
+  briefsCmd,
   answerCmd,
   agree,
   generateCmd,

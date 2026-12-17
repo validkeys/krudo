@@ -1,10 +1,11 @@
 // Public surface — exports added as modules are built.
 export type { Tool } from './tools.js'
 export { tools } from './tools.js'
-export type { VerbAnswer, ToolError } from './answers.js'
+export type { VerbAnswer, ToolError, BriefsAnswer } from './answers.js'
 export {
   claimsAnswer,
   briefAnswer,
+  briefsAnswer,
   answerAnswer,
   agreeAnswer,
   generateAnswer,

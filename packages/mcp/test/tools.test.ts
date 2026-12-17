@@ -4,6 +4,7 @@ import { tools } from '../src/tools.js'
 const EXPECTED_NAMES = [
   'krudo_claims',
   'krudo_brief',
+  'krudo_briefs',
   'krudo_answer',
   'krudo_agree',
   'krudo_generate',
@@ -13,14 +14,14 @@ const EXPECTED_NAMES = [
   'krudo_done'
 ] as const
 
-describe('the nine tools', () => {
-  it('the names are the nine, in the order of the spec', () => {
+describe('the ten tools', () => {
+  it('the names are the ten, in the order of the spec', () => {
     expect(tools.map((t) => t.name)).toEqual([...EXPECTED_NAMES])
   })
 
-  it('exactly three tools read only: krudo_claims, krudo_review, krudo_done', () => {
+  it('exactly four tools read only: krudo_claims, krudo_briefs, krudo_review, krudo_done', () => {
     const readOnly = tools.filter((t) => t.readsOnly)
-    expect(readOnly.map((t) => t.name)).toEqual(['krudo_claims', 'krudo_review', 'krudo_done'])
+    expect(readOnly.map((t) => t.name)).toEqual(['krudo_claims', 'krudo_briefs', 'krudo_review', 'krudo_done'])
   })
 
   it('the three read-only tools have readOnlyHint true', () => {
@@ -54,7 +55,7 @@ describe('the nine tools', () => {
     }
   })
 
-  it('krudo_agree input asks which agreement it is: requirements, tests, one proposal or one change', () => {
+  it('krudo_agree input asks which agreement it is: requirements, tests, one proposal, a batch of gaps, or one change', () => {
     const agree = tools.find((t) => t.name === 'krudo_agree')!
     // Should have brief and what fields
     const schema = agree.inputSchema
@@ -63,6 +64,12 @@ describe('the nine tools', () => {
     // Also accepts tests
     const testsResult = schema.safeParse({ brief: 'b_a1b2c3d4e5f6', what: 'tests' })
     expect(testsResult.success).toBe(true)
+    // The batch form, bare or with numbers, with what to pass over
+    expect(schema.safeParse({ brief: 'b_a1b2c3d4e5f6', what: 'proposals' }).success).toBe(true)
+    expect(schema.safeParse({ brief: 'b_a1b2c3d4e5f6', what: 'proposals 1,3', pass: '2' }).success).toBe(true)
+    expect(
+      schema.safeParse({ brief: 'b_a1b2c3d4e5f6', what: 'proposals 1', pass: '2,5', reason: 'not worth it' }).success
+    ).toBe(true)
   })
 
   it('krudo_agree toArgs spells each form as the command line takes it', () => {
@@ -73,6 +80,16 @@ describe('the nine tools', () => {
     expect(agree.toArgs({ brief: 'b_abc', what: 'tests' })).toEqual(['b_abc', 'tests'])
     // proposal form
     expect(agree.toArgs({ brief: 'b_abc', what: 'proposal 2' })).toEqual(['b_abc', 'proposal', '2'])
+    // batch form with a pass-over list and a reason
+    expect(agree.toArgs({ brief: 'b_abc', what: 'proposals 1,3', pass: '2', reason: 'no' })).toEqual([
+      'b_abc',
+      'proposals',
+      '1,3',
+      '--pass',
+      '2',
+      '--reason',
+      'no'
+    ])
     // change form
     expect(agree.toArgs({ brief: 'b_abc', what: 'change 1' })).toEqual(['b_abc', 'change', '1'])
   })

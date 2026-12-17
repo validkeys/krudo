@@ -4,6 +4,7 @@ import type { Tool } from './tools.js'
 import {
   claimsAnswer,
   briefAnswer,
+  briefsAnswer,
   answerAnswer,
   agreeAnswer,
   generateAnswer,
@@ -54,6 +55,8 @@ const answerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
       return claimsAnswer(verbAnswer)
     case 'krudo_brief':
       return briefAnswer(verbAnswer)
+    case 'krudo_briefs':
+      return briefsAnswer(verbAnswer)
     case 'krudo_answer':
       return answerAnswer(verbAnswer)
     case 'krudo_agree':
@@ -82,11 +85,12 @@ const confirmJsonSchema = {
   required: ['confirmed']
 }
 
-/** Builds the agree elicitation question from the args. */
+/** Builds the agree elicitation question from the args. A batch names the closed and passed-over numbers, so one question covers the whole decision. */
 const agreeQuestion = (args: Record<string, unknown>): string => {
   const brief = typeof args['brief'] === 'string' ? args['brief'] : 'this brief'
   const what = typeof args['what'] === 'string' ? args['what'] : 'the requirements'
-  return `Do you, the user, agree ${what} of brief ${brief}? Only the user agrees.`
+  const pass = typeof args['pass'] === 'string' && args['pass'] !== '' ? ` and pass ${args['pass']} over` : ''
+  return `Do you, the user, agree ${what}${pass} of brief ${brief}? Only the user agrees.`
 }
 
 /**

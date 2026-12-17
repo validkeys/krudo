@@ -141,6 +141,11 @@ const criticWithUnitTest = {
   stubbedBoundaries: []
 }
 
+/** A Judge output that keeps every sentence asked about. */
+const judgeKeepsAll = (count: number): unknown => ({
+  verdicts: Array.from({ length: count }, (_, i) => ({ n: i + 1, duplicate: 'no', reason: 'a new situation' }))
+})
+
 // ---------------------------------------------------------------------------
 // Claims: nodes served by a loader, so no file has to import @krudo/core
 // ---------------------------------------------------------------------------
@@ -259,7 +264,7 @@ describe('krudo gaps on a brief', () => {
       ]
     }
     saveBrief(pkg, brief)
-    writeReplay([criticWithOneGap])
+    writeReplay([criticWithOneGap, judgeKeepsAll(1)])
 
     const exit = await run([brief.id, '--json'], pkg)
     expect(exit).toBe(0)
@@ -275,7 +280,7 @@ describe('krudo gaps on a brief', () => {
     expect(out.proposals[0]!.status).toBe('pending')
     expect(out.proposals[0]!.newFeature).toBeUndefined()
     expect(out.next).toBe(
-      `Agree ones with \`krudo agree ${brief.id} proposal <n>\`, then run \`krudo generate ${brief.id}\`.`
+      `Settle them in one batch with \`krudo agree ${brief.id} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${brief.id}\`.`
     )
 
     // The brief moved to gap-check and holds the proposal.
@@ -303,7 +308,7 @@ describe('krudo gaps on a brief', () => {
   it('a disguised unit test in the answer is in notes', async () => {
     const pkg = makePackage()
     const brief = makeAgreedBrief(pkg)
-    writeReplay([criticWithUnitTest])
+    writeReplay([criticWithUnitTest, judgeKeepsAll(1)])
 
     const exit = await run([brief.id, '--json'], pkg)
     expect(exit).toBe(0)
@@ -313,13 +318,41 @@ describe('krudo gaps on a brief', () => {
     expect(out.notes.join(' ')).toContain('1')
   })
 
-  it('a proposal that is already pending is not added twice', async () => {
+  it('a brief with pending proposals lists them and calls no model', async () => {
     const pkg = makePackage()
     let brief = makeAgreedBrief(pkg)
-
-    // Add an existing pending proposal.
     brief = {
       ...brief,
+      state: 'gap-check',
+      proposals: [
+        { n: 1, sentence: 'An open gap', kind: 'other', feature: 'Shopping cart', why: 'Open', status: 'pending' }
+      ]
+    }
+    saveBrief(pkg, brief)
+    // An empty replay: any model call would fail the test.
+    writeReplay([])
+
+    const exit = await run([brief.id, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const out = result()
+    expect(out.saved).toBe(true)
+    expect(out.proposals).toHaveLength(1)
+    expect(out.proposals[0]!.sentence).toBe('An open gap')
+    expect(out.next).toBe(
+      `Settle them in one batch with \`krudo agree ${brief.id} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${brief.id}\`.`
+    )
+    // Nothing was added to the brief.
+    const saved = readBrief(pkg, brief.id)!
+    expect(saved.proposals as GapsResult['proposals']).toHaveLength(1)
+  })
+
+  it('--again runs the Critic despite pending proposals, and a word-for-word repeat is dropped without the judge', async () => {
+    const pkg = makePackage()
+    let brief = makeAgreedBrief(pkg)
+    brief = {
+      ...brief,
+      state: 'gap-check',
       proposals: [
         {
           n: 1,
@@ -332,22 +365,67 @@ describe('krudo gaps on a brief', () => {
       ]
     }
     saveBrief(pkg, brief)
+    // The Critic re-proposes the same sentence; the exact-match net drops it
+    // and the judge is never called.
     writeReplay([criticWithOneGap])
 
-    const exit = await run([brief.id, '--json'], pkg)
+    const exit = await run([brief.id, '--json', '--again'], pkg)
     expect(exit).toBe(0)
 
     const out = result()
-    // No new proposals were added (the one already exists and is pending).
     expect(out.proposals).toHaveLength(0)
     expect(out.saved).toBe(true)
     expect(out.next).toBe(`No gaps found. Run \`krudo generate ${brief.id}\` to proceed.`)
   })
 
+  it('a reworded restatement the Judge names a duplicate is dropped, with the reason in notes', async () => {
+    const pkg = makePackage()
+    let brief = makeAgreedBrief(pkg)
+    brief = {
+      ...brief,
+      proposals: [
+        {
+          n: 1,
+          sentence: 'An older gap about stock',
+          kind: 'limit-reached',
+          feature: 'Shopping cart',
+          why: 'Old',
+          status: 'agreed'
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+    // The Critic rewords the agreed proposal; the Judge says it duplicates it.
+    writeReplay([
+      {
+        ...criticWithOneGap,
+        missingClaims: [
+          {
+            ...criticWithOneGap.missingClaims[0]!,
+            sentence: 'The shopper cannot add more items than the stock permits'
+          }
+        ]
+      },
+      { verdicts: [{ n: 1, duplicate: 'yes', matchedTo: 'proposal 1', reason: 'the same stock limit' }] }
+    ])
+
+    const exit = await run([brief.id, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const out = result()
+    expect(out.proposals).toHaveLength(0)
+    expect(out.notes.join(' ')).toContain('Duplicate dropped')
+    expect(out.notes.join(' ')).toContain('proposal 1')
+    expect(out.next).toBe(`No gaps found. Run \`krudo generate ${brief.id}\` to proceed.`)
+    // The brief gained no proposal.
+    const saved = readBrief(pkg, brief.id)!
+    expect(saved.proposals as GapsResult['proposals']).toHaveLength(1)
+  })
+
   it('a gap with newFeature is saved with the flag and shown as [new feature]', async () => {
     const pkg = makePackage()
     const brief = makeAgreedBrief(pkg)
-    writeReplay([criticWithNewFeature])
+    writeReplay([criticWithNewFeature, judgeKeepsAll(1)])
 
     const exit = await run([brief.id], pkg)
     expect(exit).toBe(0)
@@ -358,7 +436,7 @@ describe('krudo gaps on a brief', () => {
     expect(saved).toEqual({ ...saved, newFeature: true })
 
     const other = makeBrief(pkg, 'agreed', true)
-    writeReplay([criticWithNewFeature])
+    writeReplay([criticWithNewFeature, judgeKeepsAll(1)])
     await run([other.id, '--json'], pkg)
     expect(result().proposals[0]!.newFeature).toBe(true)
   })
@@ -411,7 +489,7 @@ describe('krudo gaps on a brief', () => {
   it('no claim file changes', async () => {
     const pkg = makePackage()
     const brief = makeAgreedBrief(pkg)
-    writeReplay([criticWithOneGap])
+    writeReplay([criticWithOneGap, judgeKeepsAll(1)])
 
     // Record krudo/ files before.
     const krudoDir = join(pkg, 'krudo')

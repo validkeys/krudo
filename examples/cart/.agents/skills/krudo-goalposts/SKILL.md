@@ -21,13 +21,14 @@ The user has run `krudo agree <brief> requirements`. The goalposts phase writes 
 
 ### Steps
 
-1. Run `krudo generate <brief>` to start the gap check.
-2. Read each gap the Critic proposes. Put each one to the user, one at a time.
-3. For each gap the user accepts, run:
+1. Run `krudo generate <brief>` to start the gap check. It prints the gaps the Critic proposes.
+2. Walk the user through the gaps. Put each one to the user, one at a time, through your harness's built-in question UI when there is one — with two options: close it, or pass on it — and record the answer. Change nothing yet — no command runs during the walkthrough.
+3. When every gap is settled, tell the user the full decision list. Only the user settles it, in one command that closes the named gaps and passes the rest over:
    ```
-   krudo agree <brief> proposal <n>
+   krudo agree <brief> proposals 1,3 --pass 2,5
    ```
-4. When all gaps are settled, run `krudo generate <brief>` again to have the Author write the claims.
+   Bare `proposals` closes every pending gap; with `--pass` and no numbers, it only passes the named gaps over. An optional `--reason "<why>"` records why the passed-over gaps were declined.
+4. Run `krudo generate <brief>` again to have the Author write the claims.
 5. When the tests are proposed, tell the user and ask them to review and approve. Only the user runs:
    ```
    krudo agree <brief> tests

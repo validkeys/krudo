@@ -580,6 +580,306 @@ describe('krudo agree <brief> proposal <n> (through agree.main)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Brief pass form — `krudo agree <brief> pass <n>`
+// ---------------------------------------------------------------------------
+
+describe('krudo agree <brief> pass <n> (through agree.main)', () => {
+  const makePackageForBrief = (): string => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    return dir
+  }
+
+  /** Creates a brief in gap-check state with two pending proposals. */
+  const makeGapCheckBrief = async (pkg: string): Promise<string> => {
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = {
+      ...brief,
+      state: 'gap-check' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item appears in the cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ],
+      proposals: [
+        {
+          n: 1,
+          sentence: 'A shopper cannot add more than the stock allows',
+          kind: 'limit-reached',
+          feature: 'Shopping cart',
+          why: 'Stock limit is a business rule',
+          status: 'pending'
+        },
+        {
+          n: 2,
+          sentence: 'A signed-out shopper sees an empty cart',
+          kind: 'empty-state',
+          feature: 'Shopping cart',
+          why: 'Cart is empty when not signed in',
+          status: 'pending'
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  it('passing proposal 1 marks it passed-over, writes no requirement, and leaves proposal 2 pending', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    const exit = await run([briefId, 'pass', '1', '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const updated = readBriefFn(pkg, briefId)
+    expect(updated).toBeDefined()
+
+    // No requirement was written for the passed-over sentence.
+    expect(
+      updated!.requirements.find((r) => r.name === 'A shopper cannot add more than the stock allows')
+    ).toBeUndefined()
+
+    // Proposal 1 is passed over; proposal 2 is still pending.
+    const proposals = updated!.proposals as Array<{ n: number; status: string }>
+    expect(proposals.find((p) => p.n === 1)?.status).toBe('passed-over')
+    expect(proposals.find((p) => p.n === 2)?.status).toBe('pending')
+
+    // The brief stays in gap-check: proposal 2 still needs settling.
+    expect(updated!.state).toBe('gap-check')
+  })
+
+  it('a reason given with --reason is stored on the proposal', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    const exit = await run([briefId, 'pass', '1', '--reason', 'Not worth a claim', '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const updated = readBriefFn(pkg, briefId)
+    const proposals = updated!.proposals as Array<{ n: number; passedOverReason?: string }>
+    expect(proposals.find((p) => p.n === 1)?.passedOverReason).toBe('Not worth a claim')
+  })
+
+  it('passing every pending proposal leaves all of them passed-over', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    await run([briefId, 'pass', '2'], pkg)
+    // Proposal 1 is still pending after passing proposal 2.
+    const afterOne = readBriefFn(pkg, briefId)
+    const mid = afterOne!.proposals as Array<{ n: number; status: string }>
+    expect(mid.find((p) => p.n === 1)?.status).toBe('pending')
+    expect(mid.find((p) => p.n === 2)?.status).toBe('passed-over')
+
+    await run([briefId, 'pass', '1'], pkg)
+    const afterPass = readBriefFn(pkg, briefId)
+    expect(
+      (afterPass!.proposals as Array<{ n: number; status: string }>).every((p) => p.status === 'passed-over')
+    ).toBe(true)
+    // No requirement was ever written for a passed-over gap.
+    expect(afterPass!.requirements).toHaveLength(1)
+  })
+
+  it('number 9 exits 1 and lists the pending numbers', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+
+    const exit = await run([briefId, 'pass', '9'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toMatch(/1/)
+    expect(stderr + _stdout).toMatch(/2/)
+  })
+
+  it('passing an agreed proposal exits 1 because it is not pending', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+
+    await run([briefId, 'proposal', '2'], pkg)
+    const exit = await run([briefId, 'pass', '2'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('pending')
+  })
+
+  it('a brief whose requirements are not agreed exits 1', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = { ...brief, state: 'requirements' as const }
+    saveBrief(pkg, brief)
+
+    const exit = await run([brief.id, 'pass', '1'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('gap-check')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Brief proposals form — `krudo agree <brief> proposals [n,n] [--pass n,n]`
+// ---------------------------------------------------------------------------
+
+describe('krudo agree <brief> proposals (through agree.main)', () => {
+  const makePackageForBrief = (): string => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    return dir
+  }
+
+  /** Creates a brief in gap-check state with three pending proposals. */
+  const makeGapCheckBrief = async (pkg: string): Promise<string> => {
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = {
+      ...brief,
+      state: 'gap-check' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item appears in the cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ],
+      proposals: [
+        { n: 1, sentence: 'Gap one', kind: 'other', feature: 'Shopping cart', why: 'Why one', status: 'pending' },
+        { n: 2, sentence: 'Gap two', kind: 'other', feature: 'Shopping cart', why: 'Why two', status: 'pending' },
+        { n: 3, sentence: 'Gap three', kind: 'other', feature: 'Shopping cart', why: 'Why three', status: 'pending' }
+      ]
+    }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  it('bare `proposals` closes every pending gap as a requirement, numbered in order', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    const exit = await run([briefId, 'proposals', '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const updated = readBriefFn(pkg, briefId)
+    const proposals = updated!.proposals as Array<{ n: number; status: string }>
+    expect(proposals.every((p) => p.status === 'agreed')).toBe(true)
+
+    // One requirement per gap, numbered after the original.
+    const names = updated!.requirements.map((r) => r.name)
+    expect(names).toEqual(['A shopper can add an item', 'Gap one', 'Gap two', 'Gap three'])
+    expect(updated!.requirements[1]!.n).toBe(2)
+    expect(updated!.requirements[3]!.n).toBe(4)
+    expect(updated!.requirements.every((r) => r.agreed)).toBe(true)
+  })
+
+  it('`proposals 1 --pass 2 --reason` closes the named ones, passes the named ones with the reason, and leaves the rest pending', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    const exit = await run([briefId, 'proposals', '1,3', '--pass', '2', '--reason', 'Not worth a claim', '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const updated = readBriefFn(pkg, briefId)
+    const proposals = updated!.proposals as Array<{ n: number; status: string; passedOverReason?: string }>
+    expect(proposals.find((p) => p.n === 1)?.status).toBe('agreed')
+    expect(proposals.find((p) => p.n === 3)?.status).toBe('agreed')
+    expect(proposals.find((p) => p.n === 2)?.status).toBe('passed-over')
+    expect(proposals.find((p) => p.n === 2)?.passedOverReason).toBe('Not worth a claim')
+
+    // Only the closed gaps became requirements.
+    const names = updated!.requirements.map((r) => r.name)
+    expect(names).toEqual(['A shopper can add an item', 'Gap one', 'Gap three'])
+  })
+
+  it('`--pass` with no close list passes only the named gaps over and writes no requirement', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    const exit = await run([briefId, 'proposals', '--pass', '1,2', '--reason', 'unseen duplicates', '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const updated = readBriefFn(pkg, briefId)
+    const proposals = updated!.proposals as Array<{ n: number; status: string; passedOverReason?: string }>
+    expect(proposals.find((p) => p.n === 1)?.status).toBe('passed-over')
+    expect(proposals.find((p) => p.n === 1)?.passedOverReason).toBe('unseen duplicates')
+    expect(proposals.find((p) => p.n === 2)?.status).toBe('passed-over')
+    expect(proposals.find((p) => p.n === 3)?.status).toBe('pending')
+
+    // No requirement was written for a passed-over gap.
+    expect(updated!.requirements).toHaveLength(1)
+  })
+
+  it('a number that is both closed and passed over is a usage error and nothing is applied', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    const exit = await run([briefId, 'proposals', '1,2', '--pass', '2', '--json'], pkg)
+    expect(exit).toBe(2)
+
+    // The batch is atomic: the brief is untouched.
+    const updated = readBriefFn(pkg, briefId)
+    expect((updated!.proposals as Array<{ n: number; status: string }>).every((p) => p.status === 'pending')).toBe(true)
+    expect(updated!.requirements).toHaveLength(1)
+  })
+
+  it('an unknown number exits 1, lists the pending numbers, and nothing is applied', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    const exit = await run([briefId, 'proposals', '1,9', '--json'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('no pending proposal 9')
+
+    const updated = readBriefFn(pkg, briefId)
+    expect((updated!.proposals as Array<{ n: number; status: string }>).every((p) => p.status === 'pending')).toBe(true)
+    expect(updated!.requirements).toHaveLength(1)
+  })
+
+  it('a settled number that is not pending exits 1', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+
+    await run([briefId, 'pass', '3'], pkg)
+    const exit = await run([briefId, 'proposals', '3', '--json'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('not pending')
+  })
+
+  it('closing and passing the same number is a usage error and nothing is applied', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+
+    const exit = await run([briefId, 'proposals', '1,2', '--pass', '2', '--json'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toContain('both closed and passed over')
+
+    // The batch is atomic: the brief is untouched.
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+    const updated = readBriefFn(pkg, briefId)
+    expect((updated!.proposals as Array<{ n: number; status: string }>).every((p) => p.status === 'pending')).toBe(true)
+    expect(updated!.requirements).toHaveLength(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Brief tests form — `krudo agree <brief> tests`
 // ---------------------------------------------------------------------------
 

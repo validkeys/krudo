@@ -11,6 +11,7 @@ export type { AnalystInput, AnalystRequirement, AnalystQuestion, AnalystOutput }
 export { analyst } from './roles/analyst.js'
 export type {
   CriticRequirement,
+  CriticProposal,
   CriticInput,
   CriticGap,
   DisguisedUnitTest,
@@ -19,6 +20,8 @@ export type {
   GapKind
 } from './roles/critic.js'
 export { critic, disguisedTestsInScope, kindOf, renderCriticInput } from './roles/critic.js'
+export type { JudgeSentence, JudgeRecord, JudgeInput, GapVerdict, JudgeOutput, Verdict } from './roles/judge.js'
+export { judge, verdictFor, renderJudgeInput } from './roles/judge.js'
 export type { AuthorRequirement, AuthorInput, AuthorPatterns, AuthorOutput, AuthorFile } from './roles/author.js'
 export { author } from './roles/author.js'
 export type { HealerInput, HealerChange, HealerRefusal, HealerOutput } from './roles/healer.js'

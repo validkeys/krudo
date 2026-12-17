@@ -210,6 +210,21 @@ export interface GapsAnswer {
   gaps?: ReadonlyArray<unknown>
 }
 
+export interface BriefsAnswer {
+  next: string
+  report: string
+  briefs?: ReadonlyArray<unknown>
+}
+
+export interface GenerateAnswer {
+  next: string
+  report: string
+  brief?: string
+  state?: string
+  /** The pending gaps, when the brief is in gap-check. */
+  gaps?: ReadonlyArray<unknown>
+}
+
 // ---------------------------------------------------------------------------
 // Answer functions — one per tool
 // ---------------------------------------------------------------------------
@@ -293,18 +308,43 @@ export const agreeAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
   return result
 }
 
-/** `generateAnswer`: the brief id and state. */
-export const generateAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
+/**
+ * `generateAnswer`: the brief id and state.
+ *
+ * When the gap check found gaps (state gap-check), the pending gaps are
+ * surfaced with a next that points at agreeing them: hiding them sent the
+ * builder back to `krudo gaps`, which ran the Critic all over again.
+ */
+export const generateAnswer = (answer: VerbAnswer): GenerateAnswer | ToolError => {
   const err = failureOf(answer, 'krudo generate <brief>')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
-  const result: AgreeAnswer = {
+  const state = stringFrom(answer.result, 'state')
+  const result: GenerateAnswer = {
     next: briefId ? `krudo agree ${briefId} tests` : 'krudo done',
     report: reportFrom(answer.result)
   }
   if (briefId) result.brief = briefId
-  const state = stringFrom(answer.result, 'state')
   if (state) result.state = state
+  if (state === 'gap-check') {
+    // The verb calls them proposals; the tool declares n, sentence and feature.
+    const gaps = arrayFrom(answer.result, 'proposals').map((proposal) => ({
+      n: numberField(proposal, 'n'),
+      sentence: stringField(proposal, 'sentence'),
+      feature: stringField(proposal, 'feature')
+    }))
+    result.gaps = gaps
+    result.next =
+      gaps.length > 0 && briefId
+        ? `krudo agree ${briefId} proposals ${gaps.map((g) => g.n).join(',')}`
+        : briefId
+          ? `krudo generate ${briefId}`
+          : 'krudo done'
+  } else if (state !== 'proposed') {
+    // Not waiting on the user: keep the verb's own next, when it said one.
+    const fromVerb = stringFrom(answer.result, 'next')
+    if (fromVerb) result.next = fromVerb
+  }
   return result
 }
 
@@ -348,6 +388,29 @@ export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
   return result
 }
 
+/**
+ * `briefsAnswer`: the briefs of the project, most recent first, each with the
+ * command that resumes it. A restarted session asks this once and knows where
+ * the work stands — no digging through brief files.
+ */
+export const briefsAnswer = (answer: VerbAnswer): BriefsAnswer | ToolError => {
+  const err = failureOf(answer, 'krudo briefs')
+  if (err) return err
+  const briefs = arrayFrom(answer.result, 'briefs').map((brief) => ({
+    id: stringField(brief, 'id'),
+    state: stringField(brief, 'state'),
+    text: stringField(brief, 'text'),
+    pendingGaps: numberField(brief, 'pendingGaps'),
+    next: stringField(brief, 'next')
+  }))
+  const first = briefs[0]
+  return {
+    next: first !== undefined ? first.next : 'krudo brief "<text>"',
+    report: reportFrom(answer.result),
+    briefs
+  }
+}
+
 /** `gapsAnswer`: the gaps the Critic found. */
 export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
   const err = failureOf(answer, 'krudo gaps [feature | brief]')
@@ -360,12 +423,15 @@ export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
     feature: stringField(proposal, 'feature')
   }))
   // Only gaps saved on a brief can be agreed as proposals. Listed ones have no
-  // brief, so the verb says what to do with them.
+  // brief, so the verb says what to do with them. One batch command settles
+  // them all: the numbers are spelled, so the user edits the list rather than
+  // agreeing one gap at a time.
   const saved = fieldOf(answer.result, 'saved') === true
+  const numbers = gaps.map((g) => g.n).join(',')
   const result: GapsAnswer = {
     next: saved
       ? gaps.length > 0
-        ? `krudo agree ${briefId} proposal 1`
+        ? `krudo agree ${briefId} proposals ${numbers}`
         : `krudo generate ${briefId}`
       : stringFrom(answer.result, 'next') || 'krudo brief "<text>"',
     report: reportFrom(answer.result),

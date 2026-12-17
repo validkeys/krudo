@@ -62,6 +62,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `guard`    | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                                         |
 | `up`       | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                   |
 | `brief`    | Opens a brief and runs the Analyst to propose requirements, questions and placements                                                     |
+| `briefs`   | Lists the briefs, most recent first, each with its state and the command that resumes it                                                 |
 | `answer`   | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                             |
 | `agree`    | Writes the agreed state for the claims in scope; `--not-proven` for a known gap                                                          |
 | `generate` | Runs the gap check and writes the claims and their executors for a brief                                                                 |
@@ -495,6 +496,16 @@ export default defineConfig({
 The agent's reply is read back as JSON and treated the same way a model's
 answer is: a proposal, checked against the agent's schema and its gate, retried
 or refused like any other answer. The kernel still decides.
+
+### krudo briefs
+
+`krudo briefs` lists the briefs of the project, most recent first, so a restarted session — or a new day — finds the brief that was in flight without digging through `krudo/briefs/`. Each brief shows its id, its state, its opening text, how many of its requirements are agreed, how many gaps are still pending, and the command that resumes it:
+
+- **A brief in `requirements`** with an open question points at `krudo answer`; without one, at `krudo agree <brief> requirements`.
+- **A brief in `gap-check`** with pending gaps points at the batch settle command; without pending gaps, at `krudo generate`.
+- **A brief in `proposed`** points at `krudo agree <brief> tests`; **frozen**, at `krudo done`.
+
+With `--json`, the same list comes back structured, so an agent can take the `next` of the first brief and go.
 
 ### krudo mcp
 

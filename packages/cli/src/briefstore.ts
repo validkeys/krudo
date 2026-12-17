@@ -205,6 +205,11 @@ export interface Brief {
   /** Project rules narrowed for this brief only, by the user. */
   readonly ruleOverrides: ReadonlyArray<RuleNarrowing>
   /**
+   * True when the brief is archived: kept for the record, but never used or
+   * listed. Set by `krudo brief <id> archive`, cleared by `unarchive`.
+   */
+  readonly archived?: boolean | undefined
+  /**
    * The git commit HEAD named when the brief was opened.
    * Used by drift.ts to find what changed since the work started.
    * Absent when there is no git repository.
@@ -220,6 +225,26 @@ export interface Brief {
         readonly showed: 'failed' | 'passed' | 'vacuous' | 'did-not-run'
       }>
     | undefined
+  /**
+   * The last refusal of the generate pipeline: which stage refused and why.
+   * Set when the Author is refused or the gate rejects the tests, so the
+   * reasons stay on the record even when the response was lost (a timed-out
+   * call). Cleared when a later generate succeeds.
+   */
+  readonly lastRefusal?:
+    | {
+        readonly stage: 'author' | 'lint' | 'gate'
+        readonly reasons: ReadonlyArray<string>
+        readonly at: string
+      }
+    | undefined
+  /**
+   * The state the brief was in when a generate run marked it generating.
+   * Recovery restores it, so a crash during the Author phase retries the
+   * Author instead of re-running the gap check. Absent on briefs saved
+   * before this field existed.
+   */
+  readonly generatingFrom?: BriefState | undefined
   /**
    * When krudo done passed for the first time for this brief.
    * Set by done.ts (m9-010).
@@ -407,7 +432,12 @@ export const save = (pkgPath: string, brief: Brief): string => {
  * Lists all briefs in `krudo/briefs/`, newest first.
  * Unreadable files are silently skipped.
  */
-export const list = (pkgPath: string): ReadonlyArray<Brief> => {
+/**
+ * Lists the briefs of the package, newest first by openedAt.
+ * Archived briefs are left out unless `all` is set: they are kept for the
+ * record, but krudo never uses or names them on its own.
+ */
+export const list = (pkgPath: string, options?: { readonly all?: boolean }): ReadonlyArray<Brief> => {
   const dir = briefsDir(pkgPath)
   if (!existsSync(dir)) return []
   const names = (() => {
@@ -423,7 +453,9 @@ export const list = (pkgPath: string): ReadonlyArray<Brief> => {
     if (!name.endsWith('.json')) continue
     const id = name.slice(0, -'.json'.length)
     const brief = read(pkgPath, id)
-    if (brief !== undefined) briefs.push(brief)
+    if (brief === undefined) continue
+    if (brief.archived === true && options?.all !== true) continue
+    briefs.push(brief)
   }
 
   // Sort newest first by openedAt.
@@ -436,7 +468,21 @@ export const list = (pkgPath: string): ReadonlyArray<Brief> => {
 // ---------------------------------------------------------------------------
 
 /**
- * Returns the most recently opened brief that is not `closed`, or `undefined`
- * when all briefs are closed or there are none.
+ * Returns the most recently opened brief that is not `closed` — or archived,
+ * which krudo never uses — or `undefined` when there is none.
  */
 export const latest = (pkgPath: string): Brief | undefined => list(pkgPath).find((b) => b.state !== 'closed')
+
+// ---------------------------------------------------------------------------
+// archived
+// ---------------------------------------------------------------------------
+
+/**
+ * The refusal for an archived brief, or undefined when the brief is not
+ * archived. Every verb that acts on a brief refuses with this: an archived
+ * brief is kept for the record, but krudo never uses or references it.
+ */
+export const archivedNote = (brief: Brief): string | undefined =>
+  brief.archived === true
+    ? `brief ${brief.id} is archived and krudo will not use it\n\nBring it back: krudo brief ${brief.id} unarchive`
+    : undefined

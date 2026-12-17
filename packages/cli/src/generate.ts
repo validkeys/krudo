@@ -1,5 +1,5 @@
 import { Effect } from 'effect'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
@@ -16,13 +16,14 @@ import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace, type Workspace } from './workspace.js'
 import { index as indexWorkspace, type Index } from './claims.js'
-import { read as readBrief, save as saveBrief, proposalsDir, type Brief } from './briefstore.js'
+import { read as readBrief, save as saveBrief, proposalsDir, archivedNote, type Brief } from './briefstore.js'
 import { toDictionary } from './dictionary.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
 import { patternsOf } from './patterns.js'
 import { applyFiles, undoFiles } from './apply.js'
 import { lintLines, runTests } from './prove.js'
+import { dedupeGaps } from './gapdedupe.js'
 
 // ---------------------------------------------------------------------------
 // GenerateDeps — the seam tests inject into
@@ -70,6 +71,8 @@ export interface GapProposal {
   readonly newFeature?: boolean | undefined
   readonly why: string
   readonly status: 'pending' | 'agreed' | 'passed-over'
+  /** Why the proposal was passed over. Said only on one that was. */
+  readonly passedOverReason?: string | undefined
 }
 
 /** The JSON result of krudo generate. */
@@ -136,7 +139,7 @@ const formatGapCheckText = (
     lines.push('')
   }
   lines.push(
-    `Agree the ones you want with \`krudo agree ${briefId} proposal <n>\`, then run \`krudo generate ${briefId}\` again.`
+    `Settle them in one batch with \`krudo agree ${briefId} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${briefId}\` again.`
   )
   return lines.join('\n')
 }
@@ -155,7 +158,12 @@ const extractBoundaries = (idx: Index): ReadonlyArray<string> => {
 /**
  * Runs the Author phase after the gap check passes.
  * Writes files to proposals dir, places them, records applied, moves to proposed.
- * If the Author is refused, undoes any placed files and returns to agreed.
+ * If the Author is refused or the gate rejects the tests, any placed files are
+ * undone, the refusal is recorded on the brief (lastRefusal), and the brief
+ * stays where the next generate retries the Author (gap-check). It does not
+ * go back to agreed: that would re-run the gap check, and a re-run after a
+ * refusal is how the gap treadmill starts — every retry proposes new gaps
+ * beside the ones just closed.
  *
  * `inScope` is the requirements the Author writes: every requirement of the
  * brief, or, on an amended brief, only the amendments — the claims already
@@ -171,10 +179,48 @@ const runAuthorPhase = async (
   deps: GenerateDeps,
   inScope: ReadonlyArray<Brief['requirements'][number]> = brief.requirements
 ): Promise<VerbResult<GenerateResult>> => {
+  // A refusal an earlier attempt left on the brief: carried into the result
+  // so a retry shows why the last one failed, even when that response was
+  // lost (a timed-out call).
+  const priorRefusal = brief.lastRefusal
+
   // Set state to generating before the Author runs, so an interrupted generate
-  // is visible as unfinished (not as done).
-  const generatingBrief: Brief = { ...brief, state: 'generating' }
+  // is visible as unfinished (not as done). generatingFrom records the state
+  // to restore after an interruption, so recovery retries the Author rather
+  // than re-running the gap check.
+  const generatingBrief: Brief = { ...brief, state: 'generating', generatingFrom: brief.state }
   saveBrief(pkgPath, generatingBrief)
+
+  /**
+   * Records a refusal and leaves the brief where the next generate retries
+   * the Author. The brief on disk is re-read first — the Author ran for a
+   * while, and saving this stale snapshot must not drag newer state
+   * backwards. The state goes to gap-check with no pending proposals, the
+   * state that re-enters the Author; agreed would re-run the gap check.
+   */
+  const refused = (
+    stage: 'author' | 'lint' | 'gate',
+    reasons: ReadonlyArray<string>,
+    message: string
+  ): VerbResult<GenerateResult> => {
+    const fresh = readBrief(pkgPath, brief.id) ?? brief
+    const retryable = fresh.state === 'generating' || fresh.state === 'gap-check' || fresh.state === 'agreed'
+    saveBrief(pkgPath, {
+      ...fresh,
+      ...(retryable ? { state: 'gap-check' as const } : {}),
+      lastRefusal: { stage, reasons, at: new Date().toISOString() },
+      generatingFrom: undefined
+    })
+    // A refusal leaves nothing behind: the proposal dir holds the refused
+    // output, which is broken TypeScript — it is gitignored but the project's
+    // typecheck reads krudo/, so leaving it turns every later check red.
+    rmSync(proposalsDir(pkgPath, brief.id), { recursive: true, force: true })
+    return errResult(
+      1,
+      `${message}\n\nRun krudo generate ${brief.id} again to retry; if the plan itself is wrong, say so with krudo answer ${brief.id} "<what is wrong>".`,
+      brief.id
+    )
+  }
 
   // Gather the patterns to show the Author.
   const patterns = await patternsOf(pkgPath)
@@ -212,24 +258,19 @@ const runAuthorPhase = async (
       author
     )
   } catch (e) {
-    // If role context fails, go back to agreed.
-    const failedBrief: Brief = { ...brief, state: 'agreed' }
-    saveBrief(pkgPath, failedBrief)
+    // If role context fails, stay retryable.
     const msg = e instanceof Error ? e.message : String(e)
-    return errResult(1, `krudo: ${msg}`, brief.id)
+    return refused('author', [msg], `krudo: ${msg}`)
   }
 
   // Run the Author (up to 3 attempts).
   const authorProposal = await Effect.runPromise(runRole(author, authorInput, authorCtx.context, modelPort))
 
   if (authorProposal.status === 'refused') {
-    // Go back to agreed and exit 1.
-    const failedBrief: Brief = { ...brief, state: 'agreed' }
-    saveBrief(pkgPath, failedBrief)
-    return errResult(
-      1,
-      `krudo: the Author refused (${authorProposal.attempts} attempt${authorProposal.attempts === 1 ? '' : 's'}):\n${authorProposal.reasons.map((r) => `  - ${r}`).join('\n')}`,
-      brief.id
+    return refused(
+      'author',
+      authorProposal.reasons,
+      `krudo: the Author refused (${authorProposal.attempts} attempt${authorProposal.attempts === 1 ? '' : 's'}):\n${authorProposal.reasons.map((r) => `  - ${r}`).join('\n')}`
     )
   }
 
@@ -264,12 +305,10 @@ const runAuthorPhase = async (
   if (lintReport.errors.length > 0) {
     // Undo everything placed.
     undoFiles(pkgPath, applied)
-    const failedBrief2: Brief = { ...brief, state: 'agreed' }
-    saveBrief(pkgPath, failedBrief2)
-    return errResult(
-      1,
-      `krudo: lint errors after placing the tests:\n${lintReport.errors.map((e) => `  - ${e}`).join('\n')}`,
-      brief.id
+    return refused(
+      'lint',
+      lintReport.errors,
+      `krudo: lint errors after placing the tests:\n${lintReport.errors.map((e) => `  - ${e}`).join('\n')}`
     )
   }
 
@@ -347,9 +386,11 @@ const runAuthorPhase = async (
   if (gateErrors.length > 0) {
     // Undo everything placed.
     undoFiles(pkgPath, applied)
-    const failedBrief3: Brief = { ...brief, state: 'agreed' }
-    saveBrief(pkgPath, failedBrief3)
-    return errResult(1, `krudo: the gate refused the tests:\n${gateErrors.map((e) => `  - ${e}`).join('\n')}`, brief.id)
+    return refused(
+      'gate',
+      gateErrors,
+      `krudo: the gate refused the tests:\n${gateErrors.map((e) => `  - ${e}`).join('\n')}`
+    )
   }
 
   // Gate passed: record the brief run time.
@@ -372,7 +413,9 @@ const runAuthorPhase = async (
     ...brief,
     state: 'proposed',
     applied: appliedPaths,
-    runs: updatedRuns
+    runs: updatedRuns,
+    lastRefusal: undefined,
+    generatingFrom: undefined
   }
   saveBrief(pkgPath, proposedBrief)
 
@@ -394,6 +437,9 @@ const runAuthorPhase = async (
     },
     text: [
       `Brief ${brief.id}: tests proposed.`,
+      ...(priorRefusal !== undefined
+        ? ['', `The previous attempt was refused at ${priorRefusal.stage}: ${priorRefusal.reasons.join('; ')}`]
+        : []),
       '',
       `${appliedPaths.length} file${appliedPaths.length === 1 ? '' : 's'} placed:`,
       ...appliedPaths.map((p) => `  ${p}`),
@@ -469,6 +515,12 @@ export const makeGenerate = (
       return errResult(1, `krudo: no brief ${briefId} here\n\nTo start a new brief: krudo brief "<text>"`, briefId)
     }
 
+    // An archived brief is kept for the record, but krudo never acts on it.
+    const archived = archivedNote(brief)
+    if (archived !== undefined) {
+      return errResult(1, `krudo: ${archived}`, briefId)
+    }
+
     // Guard: a brief must be in a valid state.
     if (brief.state === 'requirements') {
       return errResult(
@@ -532,7 +584,11 @@ export const makeGenerate = (
         // No in-flight work: check if brief is in generating state (interrupted).
         if (brief.state === 'generating') {
           err(`krudo: brief ${briefId} was interrupted in the generating state; restarting`)
-          const restartedBrief: Brief = { ...brief, state: 'agreed' }
+          const restartedBrief: Brief = {
+            ...brief,
+            state: brief.generatingFrom ?? 'agreed',
+            generatingFrom: undefined
+          }
           saveBrief(pkg.path, restartedBrief)
           brief = readBrief(pkg.path, briefId)!
         }
@@ -549,7 +605,7 @@ export const makeGenerate = (
         inFlightRegistry.set(briefId, workDone)
 
         // Save the brief in generating state so the caller sees it.
-        const generatingBrief: Brief = { ...brief, state: 'generating' }
+        const generatingBrief: Brief = { ...brief, state: 'generating', generatingFrom: brief.state }
         saveBrief(pkg.path, generatingBrief)
 
         const briefFileRelative = `${pkg.path}/krudo/briefs/${briefId}.json`
@@ -589,6 +645,7 @@ export const makeGenerate = (
     const inScope =
       brief.amendment === true ? brief.requirements.filter((r) => r.amendment === true) : brief.requirements
     if (brief.state === 'agreed') {
+      const existingProposals = (brief.proposals ?? []) as ReadonlyArray<GapProposal>
       const criticInput: CriticInput = {
         requirements: inScope.map((r) => ({
           n: r.n,
@@ -599,6 +656,7 @@ export const makeGenerate = (
             reason: r.placement.reason
           }
         })),
+        proposals: existingProposals.map((p) => ({ n: p.n, sentence: p.sentence, status: p.status })),
         dictionary,
         boundaries: extractBoundaries(idx)
       }
@@ -633,9 +691,19 @@ export const makeGenerate = (
 
       const criticOutput = proposal.output!
 
-      if (criticOutput.missingClaims.length > 0) {
-        const proposals: ReadonlyArray<GapProposal> = criticOutput.missingClaims.map((gap, i) => ({
-          n: i + 1,
+      // Dedup: what an agreed requirement or an existing proposal already says
+      // is not proposed again, word for word or in other words.
+      const recorded = [
+        ...inScope.map((r) => ({ kind: 'requirement' as const, n: r.n, sentence: r.name })),
+        ...existingProposals.map((p) => ({ kind: 'proposal' as const, n: p.n, sentence: p.sentence }))
+      ]
+      const { kept, dropped } = await dedupeGaps(criticOutput.missingClaims, recorded)
+
+      if (kept.length > 0) {
+        // Number the new proposals after the ones the brief already has.
+        let n = existingProposals.length > 0 ? Math.max(...existingProposals.map((p) => p.n)) : 0
+        const proposals: ReadonlyArray<GapProposal> = kept.map((gap) => ({
+          n: ++n,
           sentence: gap.sentence,
           kind: kindOf(gap.kind),
           feature: gap.feature,
@@ -645,6 +713,7 @@ export const makeGenerate = (
         }))
 
         const notes: ReadonlyArray<string> = [
+          ...dropped,
           ...disguisedTestsInScope(criticOutput, criticInput).map(
             (u) => `Requirement ${u.requirementNumber} may be a unit test in disguise: ${u.why}`
           ),
@@ -654,7 +723,7 @@ export const makeGenerate = (
         const updatedBrief: Brief = {
           ...brief,
           state: 'gap-check',
-          proposals: [...(brief.proposals as ReadonlyArray<GapProposal>), ...proposals]
+          proposals: [...existingProposals, ...proposals]
         }
         const briefFilePath = saveBrief(pkg.path, updatedBrief)
         const briefFileRelative = relative(workspace.root, briefFilePath)
@@ -668,7 +737,7 @@ export const makeGenerate = (
             notes,
             ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
             report: briefFileRelative,
-            next: `Agree the ones you want with \`krudo agree ${briefId} proposal <n>\`, then run \`krudo generate ${briefId}\` again.`
+            next: `Settle them in one batch with \`krudo agree ${briefId} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${briefId}\` again.`
           },
           text: formatGapCheckText(briefId, proposals, notes),
           diagnostics: []
@@ -697,7 +766,7 @@ export const makeGenerate = (
             notes: [],
             ruleOverrides: [],
             report: briefFileRelative,
-            next: `Agree the ones you want with \`krudo agree ${briefId} proposal <n>\`, then run \`krudo generate ${briefId}\` again.`
+            next: `Settle them in one batch with \`krudo agree ${briefId} proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate ${briefId}\` again.`
           },
           text: formatGapCheckText(briefId, pendingProposals, []),
           diagnostics: []
@@ -705,13 +774,6 @@ export const makeGenerate = (
       }
 
       // All proposals agreed or passed over: move to the Author phase.
-      const updatedProposals = allProposals.map((p) =>
-        p.status === 'pending' ? { ...p, status: 'passed-over' as const } : p
-      )
-      const updatedBrief: Brief = { ...brief, proposals: updatedProposals }
-      saveBrief(pkg.path, updatedBrief)
-      brief = readBrief(pkg.path, briefId)!
-
       let ctxResult2: Awaited<ReturnType<typeof roleContext>>
       try {
         ctxResult2 = await roleContext(
@@ -732,11 +794,15 @@ export const makeGenerate = (
     }
 
     // -----------------------------------------------------------------------
-    // State: generating → was interrupted; restart
+    // State: generating → was interrupted; restore where it came from
     // -----------------------------------------------------------------------
     if (brief.state === 'generating') {
       err(`krudo: brief ${briefId} was interrupted in the generating state; restarting`)
-      const restartedBrief: Brief = { ...brief, state: 'agreed' }
+      const restartedBrief: Brief = {
+        ...brief,
+        state: brief.generatingFrom ?? 'agreed',
+        generatingFrom: undefined
+      }
       saveBrief(pkg.path, restartedBrief)
       return run(args, cwd)
     }
@@ -780,11 +846,16 @@ export const makeGenerate = (
   ): Promise<void> => {
     // Run with --wait to force the synchronous path.
     const argsWithWait = originalArgs.includes('--wait') ? originalArgs : [...originalArgs, '--wait']
-    // Reset the brief to agreed so the work can proceed.
+    // Restore where the interrupted run came from, so the work resumes at the
+    // same phase (a crash during the Author phase retries the Author).
     const currentBrief = readBrief(pkgPath, briefId)
     if (currentBrief && currentBrief.state === 'generating') {
-      const agreedBrief: Brief = { ...currentBrief, state: 'agreed' }
-      saveBrief(pkgPath, agreedBrief)
+      const restartedBrief: Brief = {
+        ...currentBrief,
+        state: currentBrief.generatingFrom ?? 'agreed',
+        generatingFrom: undefined
+      }
+      saveBrief(pkgPath, restartedBrief)
     }
     // Run the full flow.
     try {
@@ -856,9 +927,11 @@ export const generateVerb: Verb<GenerateResult> = {
 export const generateHelp = `krudo generate: run the gap check and write the claims for a brief
 
 The gap check always runs first. The Critic proposes the business situations
-not yet claimed. You agree each one with \`krudo agree <brief> proposal <n>\`,
-or pass it over by moving on. When every gap is settled, the Author writes
-the claims and their executors, following the project's own patterns.
+not yet claimed. You settle them in one batch with
+\`krudo agree <brief> proposals 1,3 --pass 2,5\` (bare \`proposals\` closes
+every gap; \`--pass\` names the ones to decline). When every gap is settled,
+the Author writes the claims and their executors, following the project's
+own patterns.
 
 The gate checks every test: lint must be clean, a new test must fail before
 the feature exists, and an existing one must pass and must not be vacuous.

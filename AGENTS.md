@@ -28,10 +28,10 @@ krudo/
 │   ├── agents/      # @krudo/agents — the rules, the roles and their gates; no krudo dep
 │   ├── vitest/      # @krudo/vitest — registers requirements as vitest tests
 │   ├── playwright/  # @krudo/playwright — registers requirements as Playwright tests
-│   ├── mcp/         # @krudo/mcp — nine tools over stdio; transport and schemas only, no krudo dep
-│   └── cli/         # @krudo/cli — eighteen commands: claims, codes, scaffold, config, lint, run,
-│                    #              done, init, guard, up, brief, answer, agree, generate, gaps,
-│                    #              heal, review, mcp
+│   ├── mcp/         # @krudo/mcp — ten tools over stdio; transport and schemas only, no krudo dep
+│   ├── cli/         # @krudo/cli — nineteen commands: claims, codes, scaffold, config, lint, run,
+│                    #              done, init, guard, up, brief, briefs, answer, agree, generate,
+│                    #              gaps, heal, review, mcp
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
 └── scripts/         # Dev tooling
@@ -122,6 +122,7 @@ pnpm krudo init                  # install skills, scaffold project rules, confi
 pnpm krudo guard examples/cart   # check the agreed state and scan for cheating
 pnpm krudo up                    # run the daemon in the foreground
 pnpm krudo brief "Let a shopper remove an item" # open a brief and get requirements
+pnpm krudo briefs                 # list briefs, most recent first, with the next step for each
 pnpm krudo answer <brief> "<your words>" # answer the Analyst's questions
 pnpm krudo agree <brief> requirements # agree the requirements list (user only)
 pnpm krudo agree examples/cart   # write the agreed state for the claims

@@ -515,3 +515,75 @@ it('an ask verdict on a frozen brief keeps the requirements and the brief frozen
   expect(brief!.requirements[0]!.agreed).toBe(true)
   expect(brief!.questions.map((q) => q.id)).toEqual(['q2'])
 })
+
+it('answering a brief that is past requirements redraws them: state goes back to requirements and pending gaps are passed over', async () => {
+  const pkg = makePackage()
+  const replay = scratch()
+  const redrawn = {
+    requirements: [
+      {
+        name: 'A shopper can remove an item from the cart',
+        outcome: 'The item is no longer in the cart',
+        givens: ['a signed-in shopper'],
+        placement: { feature: 'Shopping cart', existing: false, reason: 'The core of the brief' },
+        behaviour: 'new',
+        covers: []
+      }
+    ],
+    openQuestions: [],
+    overlapping: []
+  }
+  writeReplay(replay, [redrawn])
+
+  // An agreed brief with one pending gap proposal left over from an old round.
+  const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+  let brief = openBrief(pkg, 'Remove an item', new Date())
+  brief = {
+    ...brief,
+    state: 'agreed' as const,
+    requirements: [
+      {
+        n: 1,
+        name: 'Old requirement',
+        outcome: 'x',
+        givens: [],
+        placement: { feature: 'F', existing: false, reason: 'r' },
+        behaviour: 'new' as const,
+        covers: [],
+        agreed: true
+      },
+      {
+        n: 2,
+        name: 'Old requirement two',
+        outcome: 'x',
+        givens: [],
+        placement: { feature: 'F', existing: false, reason: 'r' },
+        behaviour: 'new' as const,
+        covers: [],
+        agreed: true
+      }
+    ],
+    proposals: [
+      { n: 1, sentence: 'A stale pending gap', kind: 'other', feature: 'F', why: 'w', status: 'pending' },
+      { n: 2, sentence: 'An agreed gap', kind: 'other', feature: 'F', why: 'w', status: 'agreed' }
+    ]
+  }
+  saveBrief(pkg, brief)
+  writeDecisions([{ verdict: 'enough' }])
+
+  const exit = await runAnswer([brief.id, 'Collapse this to the core: just the removal'], pkg)
+  expect(exit).toBe(0)
+
+  const updated = readBrief(pkg, brief.id)
+  // The brief went back to requirements so the fresh list can be agreed.
+  expect(updated!.state).toBe('requirements')
+  // The Analyst's fresh list replaced the old one.
+  expect(updated!.requirements.map((r) => r.name)).toEqual(['A shopper can remove an item from the cart'])
+  // The stale pending proposal was passed over; settled history stays.
+  const proposals = updated!.proposals as Array<{ n: number; status: string; passedOverReason?: string }>
+  expect(proposals.find((p) => p.n === 1)?.status).toBe('passed-over')
+  expect(proposals.find((p) => p.n === 1)?.passedOverReason).toContain('redrawn')
+  expect(proposals.find((p) => p.n === 2)?.status).toBe('agreed')
+  // The next step is agreeing the requirements.
+  expect(stdout).toContain(`krudo agree ${brief.id} requirements`)
+})

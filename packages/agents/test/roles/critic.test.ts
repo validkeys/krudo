@@ -72,6 +72,7 @@ const makeInput = (overrides?: Partial<CriticInput>): CriticInput => ({
     }
   ]),
   boundaries: ['Api'],
+  proposals: [],
   ...overrides
 })
 
@@ -136,6 +137,49 @@ it('a duplicate sentence is refused', () => {
   const reasons = critic.gate(output, makeInput())
   expect(reasons.length).toBeGreaterThan(0)
   expect(reasons.join(' ')).toContain('sentence')
+})
+
+it('a gap that names one of the boundaries is refused, with the word named', () => {
+  const output: CriticOutput = {
+    ...goodOutput,
+    missingClaims: [
+      {
+        ...goodOutput.missingClaims[0]!,
+        sentence: 'The Api returns a specific error code when the item is not in the cart'
+      }
+    ]
+  }
+  const reasons = critic.gate(output, makeInput({ boundaries: ['App', 'Api', 'Web'] }))
+  expect(reasons.join(' ')).toContain('"api"')
+  expect(reasons.join(' ')).toContain('one business situation')
+})
+
+it('a gap that says an infrastructure word is refused, even when it names no boundary of the project', () => {
+  const output: CriticOutput = {
+    ...goodOutput,
+    missingClaims: [
+      {
+        ...goodOutput.missingClaims[0]!,
+        sentence: 'The browser shows an error toast using the message from the response body'
+      }
+    ]
+  }
+  const reasons = critic.gate(output, makeInput())
+  expect(reasons.join(' ')).toContain('"browser"')
+  // no change needed here
+})
+
+it('a business sentence that says no boundary word passes', () => {
+  const output: CriticOutput = {
+    ...goodOutput,
+    missingClaims: [
+      {
+        ...goodOutput.missingClaims[0]!,
+        sentence: 'A shopper cannot remove an item that is not in their cart'
+      }
+    ]
+  }
+  expect(critic.gate(output, makeInput({ boundaries: ['App', 'Api', 'Web'] }))).toEqual([])
 })
 
 it('a disguised unit test naming no requirement in scope does not lose the gaps: the gate accepts, and it is dropped', () => {
@@ -223,6 +267,24 @@ it('renderCriticInput says so when nothing is in scope', () => {
   const text = renderCriticInput({ ...makeInput(), requirements: [], boundaries: [] })
   expect(text).toContain('(none)\n<!-- /DATA -->')
   expect(text).toContain('<!-- DATA: boundaries -->\n(none)\n<!-- /DATA -->')
+})
+
+it('renderCriticInput lists the recorded proposals with their status', () => {
+  const text = renderCriticInput({
+    ...makeInput(),
+    proposals: [
+      { n: 1, sentence: 'An older gap', status: 'pending' },
+      { n: 2, sentence: 'A settled gap', status: 'passed-over' }
+    ]
+  })
+  expect(text).toContain('<!-- DATA: gap proposals already recorded -->')
+  expect(text).toContain('1. [pending] An older gap')
+  expect(text).toContain('2. [passed-over] A settled gap')
+})
+
+it('renderCriticInput says none when no proposal is recorded', () => {
+  const text = renderCriticInput(makeInput())
+  expect(text).toContain('<!-- DATA: gap proposals already recorded -->\n(none)\n<!-- /DATA -->')
 })
 
 it('a kind outside the eight reads as other, so an invented category does not cost the gaps', () => {

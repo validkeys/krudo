@@ -6,7 +6,7 @@ import { runRole, healer, renderHealerInput, type HealerInput } from '@krudo/age
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
-import { read as readBrief, save as saveBrief } from './briefstore.js'
+import { read as readBrief, save as saveBrief, archivedNote } from './briefstore.js'
 import type { Brief } from './briefstore.js'
 import { readLatest } from './evidence.js'
 import { runTests, type RunRecord } from './prove.js'
@@ -242,6 +242,12 @@ Example:
     if (!brief) {
       const msg = `krudo: brief ${briefId} not found`
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
+    }
+
+    // An archived brief is kept for the record, but krudo never acts on it.
+    const archived = archivedNote(brief)
+    if (archived !== undefined) {
+      return errResult(1, `krudo: ${archived}`, briefId, claimTarget, executorKey ?? '')
     }
 
     // The brief must be frozen.

@@ -125,6 +125,41 @@ const krudo_brief: Tool = {
   }
 }
 
+/** Lists the briefs of the project, most recent first, each with the command that resumes it. */
+const krudo_briefs: Tool = {
+  name: 'krudo_briefs',
+  title: 'Where were we?',
+  description:
+    'List the briefs of this project, most recent first, each with its state, its opening text, its pending gaps, and the command that resumes it. To resume a brief that is past requirements, follow the krudo-goalposts skill.',
+  inputSchema: z.object({
+    package: z.string().optional().describe('A package name or a path relative to the working directory.'),
+    all: z.boolean().optional().describe('Show archived briefs too. Archived briefs are never used by krudo.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    briefs: z
+      .array(
+        z.object({
+          id: z.string().describe('The brief id.'),
+          state: z.string().describe('The brief lifecycle state.'),
+          text: z.string().describe('The opening text the user gave.'),
+          pendingGaps: z.number().describe('How many gap proposals are still pending.'),
+          next: z.string().describe('The command that resumes this brief.')
+        })
+      )
+      .optional()
+      .describe('The briefs, most recent first.')
+  }),
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  readsOnly: true,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['package'] === 'string' && args['package']) a.push(args['package'])
+    if (args['all'] === true) a.push('--all')
+    return a
+  }
+}
+
 /** Sends the user's words back to the Analyst, round by round. */
 const krudo_answer: Tool = {
   name: 'krudo_answer',
@@ -171,13 +206,14 @@ const krudo_answer: Tool = {
  * Records the user's agreement.
  *
  * The input says which agreement it is: `requirements`, `tests`,
- * `proposal <n>`, or `change <n>`. The toArgs maps each form to the
- * command line the verb parses.
+ * `proposal <n>`, the `proposals [n,n]` batch, `pass <n>`, or `change <n>`.
+ * The toArgs maps each form to the command line the verb parses.
  */
 const krudo_agree: Tool = {
   name: 'krudo_agree',
   title: 'The user agrees',
-  description: 'Record that the user has agreed the requirements, tests, a proposal, or a change to a claim.',
+  description:
+    'Record that the user has agreed the requirements, tests, a proposal, a batch of gaps, or a change to a claim.',
   inputSchema: z.object({
     brief: z.string().describe('The brief id.'),
     what: z
@@ -191,10 +227,30 @@ const krudo_agree: Tool = {
       .or(
         z
           .string()
+          .regex(/^proposals( \d+(?:,\d+)*)?$/)
+          .describe('proposals [n,n] — bare proposals closes every pending gap')
+      )
+      .or(
+        z
+          .string()
+          .regex(/^pass \d+$/)
+          .describe('pass <n>')
+      )
+      .or(
+        z
+          .string()
           .regex(/^change \d+$/)
           .describe('change <n>')
       )
-      .describe('Which agreement this is: requirements | tests | proposal <n> | change <n>. Only the user agrees.')
+      .describe(
+        'Which agreement this is: requirements | tests | proposal <n> | proposals [n,n] | pass <n> | change <n>. Only the user agrees.'
+      ),
+    pass: z
+      .string()
+      .regex(/^\d+(?:,\d+)*$/)
+      .optional()
+      .describe('Proposal numbers to pass over, e.g. "2,5". With no close list, only these are passed over.'),
+    reason: z.string().optional().describe('Why the passed-over gaps are declined. Used with the pass forms.')
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -209,10 +265,16 @@ const krudo_agree: Tool = {
     const what = typeof args['what'] === 'string' ? args['what'] : ''
     a.push(brief)
     // "proposal 2" -> ['b_...', 'proposal', '2']
-    // "change 1"   -> ['b_...', 'change', '1']
+    // "proposals 1,3" -> ['b_...', 'proposals', '1,3']
     // "requirements" -> ['b_...', 'requirements']
     // "tests"        -> ['b_...', 'tests']
-    for (const part of what.split(' ')) a.push(part)
+    for (const part of what.split(' ')) {
+      if (part !== '') a.push(part)
+    }
+    const pass = typeof args['pass'] === 'string' ? args['pass'] : ''
+    if (pass !== '') a.push('--pass', pass)
+    const reason = typeof args['reason'] === 'string' ? args['reason'] : ''
+    if (reason !== '') a.push('--reason', reason)
     return a
   }
 }
@@ -222,7 +284,7 @@ const krudo_generate: Tool = {
   name: 'krudo_generate',
   title: 'Write tests from agreed requirements',
   description:
-    'Run the gap check and then write the claims and their executors from the agreed requirements. Returns the state at once.',
+    'Run the gap check and then write the claims and their executors from the agreed requirements. In gap-check the answer carries the pending gaps and the next step is settling them in one batch; only when every gap is settled does the Author write.',
   inputSchema: z.object({
     brief: z.string().describe('The brief id.'),
     wait: z
@@ -233,7 +295,11 @@ const krudo_generate: Tool = {
   outputSchema: z.object({
     ...baseOutput,
     brief: z.string().optional().describe('The brief id.'),
-    state: z.string().optional().describe('The brief lifecycle state.')
+    state: z.string().optional().describe('The brief lifecycle state.'),
+    gaps: z
+      .array(z.object({ n: z.number(), sentence: z.string(), feature: z.string() }))
+      .optional()
+      .describe('The pending gaps, when the brief is in gap-check.')
   }),
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
   readsOnly: false,
@@ -297,14 +363,17 @@ const krudo_gaps: Tool = {
   name: 'krudo_gaps',
   title: 'Any gaps?',
   description:
-    'Judge a feature, the requirements of a brief, or the whole product, and list the business situations not yet claimed.',
+    'Judge a feature, the requirements of a brief, or the whole product, and list the business situations not yet claimed. When the brief already holds pending gaps, they are listed and the Critic is not run again; give again to run it once more.',
   inputSchema: z
     .object({
       brief: z.string().optional().describe('The brief id, in any state. Its requirements are judged, agreed or not.'),
       feature: z
         .string()
         .optional()
-        .describe('A feature, by its name or its code. Its claims are judged. Give neither to judge the whole product.')
+        .describe(
+          'A feature, by its name or its code. Its claims are judged. Give neither to judge the whole product.'
+        ),
+      again: z.boolean().optional().describe('Run the Critic even when the brief holds pending gaps. Default: false.')
     })
     .refine((value) => value.brief === undefined || value.feature === undefined, {
       message: 'Give a brief or a feature, not both. Give neither to judge the whole product.'
@@ -326,7 +395,9 @@ const krudo_gaps: Tool = {
     // the command line would read a brief id before a feature name.
     const brief = typeof args['brief'] === 'string' ? args['brief'] : ''
     const feature = typeof args['feature'] === 'string' ? args['feature'] : ''
-    return brief !== '' ? [brief] : feature !== '' ? [feature] : []
+    const a = brief !== '' ? [brief] : feature !== '' ? [feature] : []
+    if (args['again'] === true) a.push('--again')
+    return a
   }
 }
 
@@ -356,10 +427,11 @@ const krudo_done: Tool = {
   }
 }
 
-/** The nine MCP tools, in the order of the spec. */
+/** The ten MCP tools, in the order of the spec. */
 export const tools: ReadonlyArray<Tool> = [
   krudo_claims,
   krudo_brief,
+  krudo_briefs,
   krudo_answer,
   krudo_agree,
   krudo_generate,

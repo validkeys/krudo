@@ -6,7 +6,7 @@ import { runRole, referee, type RefereeInput } from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
-import { read as readBrief, save as saveBrief, latest as latestBrief } from './briefstore.js'
+import { read as readBrief, save as saveBrief, latest as latestBrief, archivedNote } from './briefstore.js'
 import type { Brief } from './briefstore.js'
 import { readLatest } from './evidence.js'
 import { fouls as computeFouls, type FoulsInput } from './guard.js'
@@ -174,6 +174,12 @@ Example:
         const msg = `krudo: no open brief — start one with \`krudo brief "<text>"\``
         return errResult(1, msg, '')
       }
+    }
+
+    // An archived brief is kept for the record, but krudo never acts on it.
+    const archived = archivedNote(brief)
+    if (archived !== undefined) {
+      return errResult(1, `krudo: ${archived}`, brief.id)
     }
 
     // Load the index.

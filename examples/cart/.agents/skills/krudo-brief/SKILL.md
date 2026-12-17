@@ -19,6 +19,10 @@ The user typed a brief — a new feature, a bug fix or a change. Hand it to krud
 
 **Only the user agrees.** Never run `krudo agree` yourself.
 
+**How to relay a question:** when your harness has a built-in question UI with options, put the question through it — krudo's options as given, the recommended one shown first or marked. One question at a time; krudo asks them one per round. Fall back to formatted text only when there is no such UI.
+
+**A brief that already exists and is past requirements** — in gap-check, generating, proposed or frozen — is not this skill: the goalposts phase or the build is under way. Find it with `krudo briefs` and follow the krudo-goalposts skill.
+
 ### Steps
 
 1. Send the whole brief to krudo with `krudo brief "<text>"` (or `--file=<path>`).

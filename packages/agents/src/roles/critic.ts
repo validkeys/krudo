@@ -25,15 +25,36 @@ export interface CriticRequirement {
 }
 
 /**
+ * One gap proposal already recorded on a brief, as the Critic sees it. An
+ * agreed proposal is a requirement too; it is listed as a proposal so the
+ * Critic knows it arrived as a gap.
+ */
+export interface CriticProposal {
+  /** The proposal's number on the brief. */
+  readonly n: number
+  /** The sentence the proposal keeps. */
+  readonly sentence: string
+  /** Where the proposal stands: waiting, agreed, or passed over. */
+  readonly status: 'pending' | 'agreed' | 'passed-over'
+}
+
+/**
  * What the Critic is given.
  *
  * The Critic reads the requirements in scope (the claims of a feature or of
- * the whole product, or a brief's requirements), the dictionary of the
- * product, and the project's boundaries. It is never given the implementation.
+ * the whole product, or a brief's requirements), the gap proposals already
+ * recorded, the dictionary of the product, and the project's boundaries.
+ * It is never given the implementation.
  */
 export interface CriticInput {
   /** The requirements in scope, agreed or not, with their placement. */
   readonly requirements: ReadonlyArray<CriticRequirement>
+  /**
+   * The gap proposals already recorded, e.g. the ones a brief holds, each
+   * with its status. The Critic must not restate them. Empty when there
+   * are none.
+   */
+  readonly proposals: ReadonlyArray<CriticProposal>
   /** The dictionary: what the product does, feature by feature. */
   readonly dictionary: Dictionary
   /** The executor boundary names the project has. */
@@ -126,6 +147,38 @@ export const StubbedBoundary = Schema.Struct({
 export type StubbedBoundary = typeof StubbedBoundary.Type
 
 /**
+ * The infrastructure words a business sentence does not say. A gap that says
+ * one is boundary detail — how one situation shows at one executor — not a
+ * business situation of its own.
+ */
+const INFRASTRUCTURE_WORDS: ReadonlyArray<string> = [
+  'api',
+  'http',
+  'https',
+  'endpoint',
+  'url',
+  'ui',
+  'browser',
+  'database',
+  'json',
+  'status code'
+]
+
+/**
+ * The first boundary or infrastructure word the sentence says, if any. The
+ * project's own executor names count: a sentence that says "the Api" is
+ * talking about one executor, not about the business.
+ */
+const boundaryWordIn = (sentence: string, boundaries: ReadonlyArray<string>): string | undefined => {
+  const lower = sentence.toLowerCase()
+  const words = [...boundaries.map((b) => b.toLowerCase()), ...INFRASTRUCTURE_WORDS]
+  for (const word of words) {
+    if (new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(lower)) return word
+  }
+  return undefined
+}
+
+/**
  * The full output the Critic returns.
  */
 export const CriticOutput = Schema.Struct({
@@ -161,6 +214,11 @@ export const renderCriticInput = (input: CriticInput): string => {
     )
   ]
   if (input.requirements.length === 0) lines.push('(none)')
+  lines.push('<!-- /DATA -->', '', '<!-- DATA: gap proposals already recorded -->')
+  if (input.proposals.length === 0) lines.push('(none)')
+  for (const proposal of input.proposals) {
+    lines.push(`${proposal.n}. [${proposal.status}] ${proposal.sentence}`)
+  }
   lines.push(
     '<!-- /DATA -->',
     '',
@@ -194,8 +252,9 @@ export const critic: Role<CriticInput, CriticOutput> = {
 
 You are given the requirements in scope, agreed or not: the requirements of a
 brief, the claims of one feature, or every claim of the product. With them come
-the dictionary and the boundaries. Your job is to find the business situations
-that are not yet claimed — the gaps in the goalposts.
+the gap proposals already recorded, the dictionary and the boundaries. Your job
+is to find the business situations that are not yet claimed — the gaps in the
+goalposts.
 
 Specifically, propose:
 1. **Missing claims**: business situations not covered by the requirements in scope.
@@ -215,11 +274,13 @@ Specifically, propose:
 3. **Stubbed boundaries**: boundaries that are described as driven end-to-end but
    are actually stubbed. Name the boundary and say why stubbing weakens the claim.
 
-Rules:
-- Each missing claim is one sentence only.
-- Each sentence is unique.
-- Every feature you name is in the dictionary, was placed by the requirements, or is a new feature (newFeature: true).
-- You change nothing. You propose; the user agrees.
+  Rules:
+  - Each missing claim is one sentence only.
+  - Each sentence is unique.
+  - Do not restate a requirement in scope or a gap proposal already recorded, even in different words.
+  - A gap is one business situation. Do not name a boundary — an executor, an API, a browser — in the sentence. Which boundaries prove it is decided later, by executors.
+  - Every feature you name is in the dictionary, was placed by the requirements, or is a new feature (newFeature: true).
+  - You change nothing. You propose; the user agrees.
 
 ${renderRules(testRules)}
 
@@ -278,6 +339,16 @@ Respond with valid JSON matching the CriticOutput schema:
       // A gap that calls a feature new, when the dictionary has it, contradicts itself.
       if (dictionaryFeatures.has(gap.feature) && gap.newFeature === true) {
         reasons.push(`Missing claim "${gap.sentence}" calls feature "${gap.feature}" new, but the dictionary has it.`)
+      }
+
+      // A gap that names a boundary or infrastructure is executor detail,
+      // not a business situation. The retry asks for the situation underneath.
+      const word = boundaryWordIn(gap.sentence, input.boundaries)
+      if (word !== undefined) {
+        reasons.push(
+          `Missing claim "${gap.sentence}" names "${word}". A gap is one business situation; which boundary shows it is decided later, by executors. Say the situation without naming the boundary.`
+        )
+        continue
       }
 
       // Two gaps with the same sentence are refused.

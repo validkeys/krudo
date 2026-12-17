@@ -165,6 +165,9 @@ Rules:
   four concrete options with each question, one of them your recommendation
   (its label in "recommended"), each option one line a business person would
   read aloud. A question that is truly open may have no options.
+- Ask at most one question per round: the one whose answer most shapes the
+  requirements. The user answers it, and the next round asks the next. The
+  interview is a conversation, not a form.
 - When a requirement needs something the codebase does not have, say so as a question.
 - You change nothing. You propose; the user agrees.
 

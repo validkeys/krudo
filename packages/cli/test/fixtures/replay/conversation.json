@@ -55,6 +55,15 @@
       "stubbedBoundaries": []
     },
     {
+      "verdicts": [
+        {
+          "n": 1,
+          "duplicate": "no",
+          "reason": "a new situation"
+        }
+      ]
+    },
+    {
       "files": [
         {
           "path": "krudo/CONV-F.shopping-cart.feature.ts",
@@ -90,6 +99,15 @@
       ],
       "unitTestsInDisguise": [],
       "stubbedBoundaries": []
+    },
+    {
+      "verdicts": [
+        {
+          "n": 1,
+          "duplicate": "no",
+          "reason": "a new situation"
+        }
+      ]
     }
   ]
 }

@@ -3,6 +3,7 @@ import { tools, type Tool } from '../src/tools.js'
 import {
   claimsAnswer,
   briefAnswer,
+  briefsAnswer,
   answerAnswer,
   agreeAnswer,
   generateAnswer,
@@ -108,6 +109,7 @@ describe('every answer function gives next and report', () => {
   const cases = [
     { name: 'claimsAnswer', fn: claimsAnswer, useBase: true },
     { name: 'briefAnswer', fn: briefAnswer, useBase: true },
+    { name: 'briefsAnswer', fn: briefsAnswer, useBase: true },
     { name: 'answerAnswer', fn: answerAnswer, useBase: true },
     { name: 'agreeAnswer', fn: agreeAnswer, useBase: true },
     { name: 'generateAnswer', fn: generateAnswer, useBase: true },
@@ -174,7 +176,16 @@ describe('usage error becomes ToolError', () => {
       text: '',
       diagnostics: ['krudo: the Analyst refused: no model configured']
     }
-    for (const fn of [briefAnswer, answerAnswer, agreeAnswer, generateAnswer, healAnswer, reviewAnswer, gapsAnswer]) {
+    for (const fn of [
+      briefAnswer,
+      briefsAnswer,
+      answerAnswer,
+      agreeAnswer,
+      generateAnswer,
+      healAnswer,
+      reviewAnswer,
+      gapsAnswer
+    ]) {
       const answer = fn(failed)
       expect(isError(answer)).toBe(true)
       expect((answer as ToolError).message).toContain('no model configured')
@@ -342,7 +353,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo agree b_a1b2c3d4e5f6 proposal 1',
+      next: 'krudo agree b_a1b2c3d4e5f6 proposals 1',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       gaps: [{ n: 1, sentence: 'A shopper cannot add more than the stock allows', feature: 'Cart' }]
@@ -422,6 +433,40 @@ describe('every answer has exactly the shape its tool declares', () => {
     ] as const) {
       expectDeclaredShapeOnly(verb, fn(result))
     }
+  })
+
+  it('krudo_generate in gap-check surfaces the pending gaps and points at agreeing them', () => {
+    const answer = generateAnswer(
+      ok({
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'gap-check',
+        proposals: [
+          { n: 3, sentence: 'A shopper cannot add more than the stock allows', kind: 'limit-reached', feature: 'Cart' }
+        ],
+        report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
+      })
+    )
+    expect(answer).toEqual({
+      next: 'krudo agree b_a1b2c3d4e5f6 proposals 3',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      brief: 'b_a1b2c3d4e5f6',
+      state: 'gap-check',
+      gaps: [{ n: 3, sentence: 'A shopper cannot add more than the stock allows', feature: 'Cart' }]
+    })
+    expectDeclaredShapeOnly('generate', answer)
+  })
+
+  it('krudo_generate in proposed state points at agreeing the tests', () => {
+    const answer = generateAnswer(
+      ok({ brief: 'b_a1b2c3d4e5f6', state: 'proposed', report: 'krudo/briefs/b_a1b2c3d4e5f6.json' })
+    )
+    expect(answer).toEqual({
+      next: 'krudo agree b_a1b2c3d4e5f6 tests',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      brief: 'b_a1b2c3d4e5f6',
+      state: 'proposed'
+    })
+    expectDeclaredShapeOnly('generate', answer)
   })
 
   it('krudo_done keeps next, report, done, evidenceAt and notDone', () => {
