@@ -11,17 +11,25 @@ const EXPECTED_NAMES = [
   'krudo_heal',
   'krudo_review',
   'krudo_gaps',
-  'krudo_done'
+  'krudo_done',
+  'krudo_ai_check',
+  'krudo_ai_setup_rules'
 ] as const
 
-describe('the ten tools', () => {
-  it('the names are the ten, in the order of the spec', () => {
+describe('the twelve tools', () => {
+  it('the names are the twelve, in the order of the spec', () => {
     expect(tools.map((t) => t.name)).toEqual([...EXPECTED_NAMES])
   })
 
-  it('exactly four tools read only: krudo_claims, krudo_briefs, krudo_review, krudo_done', () => {
+  it('exactly five tools read only: krudo_claims, krudo_briefs, krudo_review, krudo_done, krudo_ai_check', () => {
     const readOnly = tools.filter((t) => t.readsOnly)
-    expect(readOnly.map((t) => t.name)).toEqual(['krudo_claims', 'krudo_briefs', 'krudo_review', 'krudo_done'])
+    expect(readOnly.map((t) => t.name)).toEqual([
+      'krudo_claims',
+      'krudo_briefs',
+      'krudo_review',
+      'krudo_done',
+      'krudo_ai_check'
+    ])
   })
 
   it('the three read-only tools have readOnlyHint true', () => {
