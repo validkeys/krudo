@@ -94,9 +94,9 @@ describe('runTests', () => {
       known: {}
     })
     expect(shown).toEqual([
-      { code: 'cart.a', boundary: 'Api', passed: true, vacuous: false },
-      { code: 'cart.a', boundary: 'Api', passed: false, vacuous: true },
-      { code: 'cart.b', boundary: 'Api', passed: false, vacuous: false }
+      { id: 'cart.a', code: 'cart.a', boundary: 'Api', passed: true, vacuous: false },
+      { id: 'cart.a', code: 'cart.a', boundary: 'Api', passed: false, vacuous: true },
+      { id: 'cart.b', code: 'cart.b', boundary: 'Api', passed: false, vacuous: false }
     ])
   })
 })

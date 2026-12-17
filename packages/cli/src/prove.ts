@@ -13,6 +13,8 @@ import { assess } from './lint.js'
 
 /** What one run of one claim at one boundary showed. */
 export interface RunRecord {
+  /** The claim's stable dot-path id, e.g. `shopping-cart.i-can-add-a-product`. */
+  readonly id?: string | undefined
   /** The claim's code, or its dot-path id when it has no code. */
   readonly code: string
   readonly boundary: string
@@ -42,6 +44,7 @@ const krudoBinary = (): string => {
 /** What the evidence of one run showed, record by record. */
 export const shownBy = (evidence: EvidenceFile): ReadonlyArray<RunRecord> =>
   evidence.records.map((record) => ({
+    id: record.id,
     code: record.code ?? record.id,
     boundary: record.boundary,
     passed: record.status === 'passed',
@@ -74,7 +77,21 @@ export const runTests = async (workspaceRoot: string): Promise<ReadonlyArray<Run
 
   const evidence = readLatest(workspaceRoot)
   if (evidence === undefined || evidence.at === before) {
-    err('krudo: the tests recorded nothing, so nothing is proven by this run')
+    // The child's own output is the only record of why it recorded nothing (a
+    // claim file that could not load, a runner that refused); carry its last
+    // lines into the diagnostic so the caller is not left guessing.
+    const tail = [result.stdout, result.stderr]
+      .filter((s) => s !== null && s.trim().length > 0)
+      .join('\n')
+      .trimEnd()
+      .split('\n')
+      .slice(-15)
+      .join('\n')
+    err(
+      tail.length > 0
+        ? `krudo: the tests recorded nothing, so nothing is proven by this run\n\nThe runner's last output:\n${tail}`
+        : 'krudo: the tests recorded nothing, so nothing is proven by this run'
+    )
     return []
   }
   return shownBy(evidence)

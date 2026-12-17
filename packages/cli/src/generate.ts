@@ -1,5 +1,6 @@
 import { Effect } from 'effect'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
@@ -34,6 +35,9 @@ import { dedupeGaps } from './gapdedupe.js'
 
 /** Evidence from one claim run, keyed by claim code. */
 export interface ClaimEvidence {
+  /** The claim's stable dot-path id. Absent in older producers. */
+  readonly id?: string | undefined
+  /** The claim's code, or its dot-path id when it has no code. */
   readonly code: string
   readonly boundary: string
   readonly passed: boolean
@@ -46,10 +50,9 @@ export interface LintReport {
   readonly warnings: ReadonlyArray<string>
 }
 
-/**
- * The external dependencies makeGenerate needs.
- * Tests pass their own; the real deps drive the runner.
- */
+/** The external dependencies makeGenerate needs.
+  * Tests pass their own; the real deps drive the runner.
+  */
 export interface GenerateDeps {
   /**
    * Runs the given claim codes and returns evidence.
@@ -58,6 +61,12 @@ export interface GenerateDeps {
   readonly runClaims: (codes: ReadonlyArray<string>, workspaceRoot: string) => Promise<ReadonlyArray<ClaimEvidence>>
   /** Returns the lint report for the given index. */
   readonly lintOf: (index: Index) => Promise<LintReport>
+  /**
+   * Typechecks the package after placement, when it can. The runner strips
+   * types, so a claim that misuses the project's own API runs red and still
+   * lies; this is what catches it. Absent: the stage is skipped.
+   */
+  readonly typecheckOf?: ((pkgPath: string) => Promise<LintReport>) | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +260,7 @@ const runAuthorPhase = async (
    * state that re-enters the Author; agreed would re-run the gap check.
    */
   const refused = (
-    stage: 'author' | 'lint' | 'gate',
+    stage: 'author' | 'lint' | 'typecheck' | 'gate',
     reasons: ReadonlyArray<string>,
     message: string
   ): VerbResult<GenerateResult> => {
@@ -263,10 +272,10 @@ const runAuthorPhase = async (
       lastRefusal: { stage, reasons, at: new Date().toISOString() },
       generatingFrom: undefined
     })
-    // A refusal leaves nothing behind: the proposal dir holds the refused
-    // output, which is broken TypeScript — it is gitignored but the project's
-    // typecheck reads krudo/, so leaving it turns every later check red.
-    rmSync(proposalsDir(pkgPath, brief.id), { recursive: true, force: true })
+    // The proposal dir survives the refusal: it sits outside krudo/ (typecheck
+    // never reads it), and the next attempt reads its files as the previous
+    // attempt's output, so a retry fixes what the refusal names instead of
+    // re-rolling every claim. `krudo answer` clears it; a placed run does too.
     return errResult(
       1,
       `${message}\n\nRun krudo generate ${brief.id} again to retry; if the plan itself is wrong, say so with krudo answer ${brief.id} "<what is wrong>".`,
@@ -319,6 +328,23 @@ const runAuthorPhase = async (
   const authorFiles: Array<AuthorFile> = []
   const authorNotes: Array<string> = []
 
+  // The previous attempt's output, when a refused run left it behind. The
+  // Author revises it instead of starting over, so a retry converges on the
+  // named reasons instead of re-rolling claims that were already right.
+  const propDir = proposalsDir(pkgPath, brief.id)
+  const previousFiles: Array<{ readonly path: string; readonly source: string }> = []
+  if (existsSync(propDir)) {
+    const walk = (dir: string, prefix: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const child = join(dir, entry.name)
+        const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+        if (entry.isDirectory()) walk(child, rel)
+        else if (entry.isFile()) previousFiles.push({ path: rel, source: readFileSync(child, 'utf8') })
+      }
+    }
+    walk(propDir, '')
+  }
+
   const batches = chunk(inScope, AUTHOR_BATCH_SIZE)
 
   for (const [bi, batch] of batches.entries()) {
@@ -339,12 +365,26 @@ const runAuthorPhase = async (
       requirementNumbers: batch.map((r) => r.n),
       boundaries: dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries)),
       patterns,
+      previousFiles,
       existingClaimFiles: [...preExisting, ...written]
     }
 
-    // Run the Author for this batch (up to 3 attempts).
+    // Run the Author for this batch (up to 3 attempts). A gate refusal a
+    // previous attempt left on the brief rides along, so the retry fixes the
+    // named claims instead of re-rolling the same coin.
+    const refusalNote =
+      priorRefusal !== undefined
+        ? `\n\nThe previous attempt was refused at the ${priorRefusal.stage}. Its reasons:\n${priorRefusal.reasons
+            .map((r) => `- ${r}`)
+            .join('\n')}\nFix every named reason in this attempt.`
+        : ''
     const authorProposal = await Effect.runPromise(
-      runRole(author, batchInput, `${authorCtx.context}\n\n${renderAuthorInput(batchInput)}`, modelPort)
+      runRole(
+        author,
+        batchInput,
+        `${authorCtx.context}\n\n${renderAuthorInput(batchInput)}${refusalNote}`,
+        modelPort
+      )
     )
 
     if (authorProposal.status === 'refused') {
@@ -358,8 +398,9 @@ const runAuthorPhase = async (
 
     const authorOutput = authorProposal.output!
 
-    // Write files to krudo/proposals/<briefId>/ first (proposal on disk).
-    const propDir = proposalsDir(pkgPath, brief.id)
+    // Refresh the proposal on disk with this batch's output (each batch
+    // replaces the files it owns; the dir is outside krudo/ so no typecheck
+    // reads it).
     mkdirSync(propDir, { recursive: true })
     for (const file of authorOutput.files) {
       const dest = join(propDir, file.path)
@@ -406,6 +447,22 @@ const runAuthorPhase = async (
   // The codes of the placed requirement files, across every batch.
   const newClaimCodes = authorFiles.filter((f) => f.what === 'requirement').map((f) => f.exportName) // Using exportName as the code for now.
 
+  // Typecheck: the runner strips types, so a claim that misuses the project's
+  // own API still runs. A placed file that does not typecheck is refused here,
+  // before a test run is spent, with the compiler's own words for the Author
+  // to fix on the next attempt.
+  if (deps.typecheckOf !== undefined) {
+    const typecheckReport = await deps.typecheckOf(pkgPath)
+    if (typecheckReport.errors.length > 0) {
+      undoFiles(pkgPath, applied)
+      return refused(
+        'typecheck',
+        typecheckReport.errors,
+        `krudo: typecheck errors after placing the tests:\n${typecheckReport.errors.map((e) => `  - ${e}`).join('\n')}`
+      )
+    }
+  }
+
   const evidence = await deps.runClaims(newClaimCodes, wsRoot)
 
   // For each new claim, check evidence.
@@ -428,7 +485,13 @@ const runAuthorPhase = async (
     const featureSlug = slugify(req.placement.feature)
     const reqSlug = slugify(req.name)
     const dotPathId = `${featureSlug}.${reqSlug}`
-    const reqEvidence = evidence.filter((e) => e.code === reqCode || e.code === dotPathId)
+    // A record joins the brief's requirement by its stable id, by the meta
+    // code the Author gave the claim, or by the export name. The Author's own
+    // meta code is never known here in advance, so the id decides when codes
+    // differ.
+    const reqEvidence = evidence.filter(
+      (e) => e.code === reqCode || e.code === dotPathId || e.id === dotPathId
+    )
 
     // A claim needs evidence per boundary.
     for (const boundary of reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => e.boundary))] : ['']) {
@@ -452,7 +515,7 @@ const runAuthorPhase = async (
         // New behaviour: real run must have failed.
         if (realRun.passed) {
           gateErrors.push(
-            `Claim "${req.name}" at "${boundary}": a new test must fail before the feature exists. This one already passes.`
+            `Claim "${req.name}" at "${boundary}": a new test must fail before the feature exists. This one already passes — today's product fails differently from the design (a missing endpoint answers 404, an unauthenticated page redirects), so an observe that accepts any failure passes by accident. Assert the outcome the design calls for: the new rejection reason or status, the new UI text — the thing that does not exist yet.`
           )
         }
       } else {
@@ -483,7 +546,9 @@ const runAuthorPhase = async (
     )
   }
 
-  // Gate passed: record the brief run time.
+  // Gate passed: record the brief run time. The proposal dir has served its
+  // purpose: every file is placed, so the next brief starts clean.
+  rmSync(propDir, { recursive: true, force: true })
   const gateNotesAll: Array<string> = [
     ...gateNotes,
     ...(batches.length > 1
@@ -1091,7 +1156,25 @@ export const makeGenerate = (
  */
 export const generateDeps: GenerateDeps = {
   runClaims: (_codes, workspaceRoot) => runTests(workspaceRoot),
-  lintOf: async (indexed) => lintLines(indexed)
+  lintOf: async (indexed) => lintLines(indexed),
+  // The package's own typecheck, when it has one. The compiler's errors name
+  // the placed file and the misuse, which is exactly what the Author needs.
+  typecheckOf: async (pkgPath) => {
+    if (!existsSync(join(pkgPath, 'tsconfig.json'))) return { errors: [], warnings: [] }
+    const result = spawnSync('pnpm', ['exec', 'tsc', '--noEmit'], {
+      cwd: pkgPath,
+      encoding: 'utf8',
+      timeout: 180_000
+    })
+    if (result.error !== undefined) {
+      return { errors: [`could not run tsc: ${result.error.message}`], warnings: [] }
+    }
+    if (result.status === null) {
+      return { errors: [`tsc timed out or was killed (signal=${result.signal})`], warnings: [] }
+    }
+    const out = `${result.stdout ?? ''}\n${result.stderr ?? ''}`
+    return { errors: out.split('\n').filter((line) => /error TS\d+/.test(line)), warnings: [] }
+  }
 }
 
 /**

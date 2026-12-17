@@ -233,7 +233,7 @@ export interface Brief {
    */
   readonly lastRefusal?:
     | {
-        readonly stage: 'author' | 'lint' | 'gate'
+        readonly stage: 'author' | 'lint' | 'typecheck' | 'gate'
         readonly reasons: ReadonlyArray<string>
         readonly at: string
       }
@@ -279,7 +279,7 @@ export interface Brief {
 export const briefsDir = (pkgPath: string): string => join(pkgPath, 'krudo', 'briefs')
 
 /** Absolute path of the proposals directory for one brief. */
-export const proposalsDir = (pkgPath: string, id: string): string => join(pkgPath, 'krudo', 'proposals', id)
+export const proposalsDir = (pkgPath: string, id: string): string => join(pkgPath, '.krudo-proposals', id)
 
 // ---------------------------------------------------------------------------
 // Analyst output mapping

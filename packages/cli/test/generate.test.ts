@@ -891,6 +891,40 @@ describe('krudo generate — gate', () => {
     expect(brief!.state).toBe('proposed')
   })
 
+  it('evidence whose code is a meta code the Author invented still joins the brief by its dot-path id', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    // The Author gave the claim a meta code the gate has never seen; the
+    // record's stable dot-path id is what joins it to the brief's requirement.
+    const evidence = [
+      {
+        id: 'shopping-cart.a-shopper-can-add-an-item-1',
+        code: 'CART-R.remove-item-api',
+        boundary: 'Api',
+        passed: false, // real: failed ✓ (new behaviour)
+        vacuous: false
+      },
+      {
+        id: 'shopping-cart.a-shopper-can-add-an-item-1',
+        code: 'CART-R.remove-item-api',
+        boundary: 'Api',
+        passed: true, // vacuity: passed ✓
+        vacuous: true
+      }
+    ]
+    const deps = makeGateDeps(evidence)
+    const { run: gateRun } = makeGateRun(deps)
+
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('proposed')
+  })
+
   it('an existing-behaviour claim whose real run passed and whose vacuity run passed is accepted', async () => {
     const pkg = makePackage()
     writeReplay(pkg, [criticNoGaps, authorTwoFiles])

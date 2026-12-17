@@ -90,10 +90,10 @@ it('save leaves no temporary file behind', () => {
   expect(tmpFiles).toHaveLength(0)
 })
 
-it('proposalsDir gives a path under krudo/proposals', () => {
+it('proposalsDir gives a path in its own dot-folder, outside krudo and outside the runner shim folder', () => {
   const pkg = tempPkg()
   const dir = proposalsDir(pkg, 'b_abc123def456')
-  expect(dir).toBe(join(pkg, 'krudo', 'proposals', 'b_abc123def456'))
+  expect(dir).toBe(join(pkg, '.krudo-proposals', 'b_abc123def456'))
 })
 
 it('a brief opened on a git repository records its base commit', () => {
