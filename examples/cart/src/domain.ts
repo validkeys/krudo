@@ -121,6 +121,7 @@ export const ProductsLive = Layer.succeed(Products, {
 export interface CartsService {
   readonly addItem: (userId: string, productId: string, quantity: number) => Effect.Effect<Cart, CartError, Db>
   readonly getCart: (userId: string) => Effect.Effect<Cart, never, Db>
+  readonly removeItem: (userId: string, productId: string) => Effect.Effect<Cart, CartError, Db>
 }
 
 export class Carts extends Context.Service<Carts, CartsService>()('cart/Carts') {}
@@ -152,7 +153,11 @@ export const CartsLive = Layer.succeed(Carts, {
         [userId, productId, quantity]
       )
       return yield* cartOf(userId)
-    })
+    }),
+    removeItem: (_userId, _productId) =>
+      // The removal seam is declared but not built: every removal dies until the
+      // domain implements it, so claims written against this seam stay red.
+      Effect.die('Carts.removeItem is not implemented yet')
 })
 
 export interface SessionsService {
