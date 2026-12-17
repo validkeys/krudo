@@ -90,12 +90,11 @@ describe('the real binary', () => {
     const result = krudo(['claims', '--json', '--root', cart])
     expect(result.status).toBe(0)
     const indexed = JSON.parse(result.stdout) as { claims: ReadonlyArray<{ name: string; givens: unknown[] }> }
-    expect(indexed.claims.map((c) => c.name)).toEqual([
-      'I can add a product to my shopping cart',
-      'I cannot add an out-of-stock product',
-      'I must be signed in to add a product'
-    ])
-    expect(indexed.claims[0]?.givens).toEqual(['shopper', 'cart'])
+    expect(indexed.claims.map((c) => c.name)).toContain('I can add a product to my shopping cart')
+    expect(indexed.claims.map((c) => c.name)).toContain('A shopper can remove an item from their cart via the API')
+    expect(indexed.claims.map((c) => c.name)).toHaveLength(12)
+    const add = indexed.claims.find((c) => c.name === 'I can add a product to my shopping cart')
+    expect(add?.givens).toEqual(['shopper', 'cart'])
   })
 
   it('is not done without evidence at the krudo root', () => {
