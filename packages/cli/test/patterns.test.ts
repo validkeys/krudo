@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
-import { patternsOf, renderPatterns, type Patterns } from '../src/patterns.js'
+import { patternsOf } from '../src/patterns.js'
 
 // ---------------------------------------------------------------------------
 // Scratch package helpers
@@ -86,32 +86,9 @@ describe('patternsOf — scratch package', () => {
     const patterns = await patternsOf(dir)
 
     // The src content must not appear in any patterns output.
-    const rendered = renderPatterns(patterns)
-    expect(rendered).not.toContain('SECRET_UNIQUE_VALUE_12345')
+    const all = JSON.stringify(patterns)
+    expect(all).not.toContain('SECRET_UNIQUE_VALUE_12345')
     // The handles should contain the executor file content.
     expect(patterns.handles).toContain('export class Api {}')
-  })
-})
-
-// ---------------------------------------------------------------------------
-// renderPatterns
-// ---------------------------------------------------------------------------
-
-describe('renderPatterns', () => {
-  it('labels every part', () => {
-    const patterns: Patterns = {
-      handles: 'export class Api {}',
-      factories: 'export const createUser = ...',
-      exampleClaim: 'export const addItem = ...',
-      config: 'defineConfig(...)'
-    }
-    const rendered = renderPatterns(patterns)
-    expect(rendered).toContain('handles')
-    expect(rendered).toContain('factories')
-    expect(rendered).toContain('exampleClaim')
-    expect(rendered).toContain('config')
-    // Each part should contain its content.
-    expect(rendered).toContain('export class Api {}')
-    expect(rendered).toContain('createUser')
   })
 })

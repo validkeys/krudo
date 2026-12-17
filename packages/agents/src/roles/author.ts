@@ -1,4 +1,5 @@
 import { Schema } from 'effect'
+import { parseSync } from 'oxc-parser'
 import type { Role } from '../role.js'
 import { testRules, renderRules } from '../rules.js'
 
@@ -61,6 +62,11 @@ export interface AuthorInput {
   readonly patterns: AuthorPatterns
   /** The claim files that already exist in the package. */
   readonly existingClaimFiles: ReadonlyArray<string>
+  /**
+   * The previous attempt's output, when a refused run left it behind. The
+   * Author revises it: every file not named by the refusal stays as it was.
+   */
+  readonly previousFiles?: ReadonlyArray<{ readonly path: string; readonly source: string }> | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -123,8 +129,20 @@ Rules:
 - Write one file per requirement (and one for any new feature it needs).
 - Every file goes under krudo/.
 - Every requirement file must have at least one executor.
-- An executor for new behaviour must fail before the feature exists. Its act
-  does the real thing; its observe checks the real outcome.
+- Inside Effect.gen(function* (...)) use yield*, never await. Drive a promise
+  with yield* Effect.promise(() => ...), exactly as the example claim does.
+- An executor for new behaviour must fail before the feature exists, and it
+  must fail for the right reason: the observe checks the intended end state,
+  so it cannot pass through some accident of the product today. Today a
+  missing endpoint answers 404 and an unauthenticated page redirects, so an
+  observe that accepts any error or any redirect passes by accident. Assert
+  the specific outcome the design calls for: the new rejection reason, the
+  new status code, the new UI text — the thing that does not exist yet.
+- Act attempts the designed interaction even when the control it needs does
+  not exist yet: at the browser, click the button the design calls for. Its
+  absence fails the test — that failure is the goalpost, and the runner
+  records it. What act must never do is wait forever or observe nothing: an
+  observe that inspects a page the act never acted on passes by accident.
 - An executor for existing behaviour must pass now and must not be vacuous.
 - Follow the project's own handle, factory and claim conventions exactly.
 - Write only what the requirements ask. Do not add extra requirements.
@@ -223,6 +241,19 @@ Respond with valid JSON matching the AuthorOutput schema:
         }
       }
 
+      // The source must parse. A file that does not parse loads for nobody:
+      // the runner refuses it, every claim reports as never run, and a whole
+      // test run is wasted. Caught here, the parse error goes back to the
+      // model on the next attempt.
+      const parsed = parseSync(file.path, file.source, { lang: 'ts' })
+      if (parsed.errors.length > 0) {
+        const first = parsed.errors[0]!
+        const message = typeof first === 'object' && first !== null && 'message' in first
+          ? String((first as { message: unknown }).message)
+          : String(first)
+        reasons.push(`File "${file.path}" does not parse: ${message}`)
+      }
+
       // An existing claim file (not in rewriteFiles) must not be proposed.
       if (input.existingClaimFiles.includes(file.path) && !input.rewriteFiles.includes(file.path)) {
         reasons.push(
@@ -267,6 +298,38 @@ export const renderAuthorInput = (input: AuthorInput): string => {
     lines.push('')
     lines.push('Files that already exist in the package. Import from them; never write them again:')
     for (const f of input.existingClaimFiles) lines.push(`  ${f}`)
+  }
+
+  // The previous attempt, when a refused run left one behind: revise it, do
+  // not start over. Claims the refusal does not name were already right.
+  if (input.previousFiles !== undefined && input.previousFiles.length > 0) {
+    lines.push('')
+    lines.push('## Your previous attempt (refused — revise it, keep every file the refusal does not name exactly as it is)')
+    for (const f of input.previousFiles) {
+      lines.push('')
+      lines.push(`### ${f.path}`)
+      lines.push('')
+      lines.push(f.source)
+    }
+  }
+
+  // The patterns: the project's own code the Author must follow. Without them
+  // the Author has never seen a worked claim, so it invents shapes that do not
+  // run — the gate then refuses every file for having no executor.
+  const patterns: Array<[string, string | undefined]> = [
+    ['Handles (the executors a claim may pipe)', input.patterns.handles],
+    ['Factories (krudo/env.ts)', input.patterns.factories],
+    ['Example claim (follow this shape exactly)', input.patterns.exampleClaim],
+    ['Runner config (which executors each runner runs)', input.patterns.config]
+  ]
+  for (const [label, text] of patterns) {
+    if (text === undefined) continue
+    lines.push('')
+    lines.push(`## ${label}`)
+    lines.push('')
+    lines.push(`This is the project's own code — follow it, do not change it.`)
+    lines.push('')
+    lines.push(text)
   }
   return lines.join('\n')
 }

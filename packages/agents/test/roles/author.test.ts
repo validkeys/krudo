@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 import { expect, it } from '@effect/vitest'
 import { runRole, type ModelPort } from '../../src/index.js'
-import { author, type AuthorInput, type AuthorOutput } from '../../src/roles/author.js'
+import { author, renderAuthorInput, type AuthorInput, type AuthorOutput } from '../../src/roles/author.js'
 
 // ---------------------------------------------------------------------------
 // Test infrastructure
@@ -164,6 +164,29 @@ it('a requirement file with no executor is refused', () => {
   expect(reasons.join(' ')).toMatch(/executor/)
 })
 
+it('a file with await inside a non-async generator is refused with the parse error', () => {
+  const output: AuthorOutput = {
+    files: [
+      {
+        path: 'krudo/SHOP-R.remove-item.ts',
+        exportName: 'removeItem',
+        what: 'requirement',
+        requirementNumber: 1,
+        source: `import { Effect } from 'effect'\nimport { requirement, executor } from '@krudo/core'\nimport { ShoppingCart } from './SHOP-F.shopping-cart.feature.js'\nexport const removeItem = requirement('A shopper can remove an item', ShoppingCart).pipe(\n  executor(Api, {\n    act: Effect.gen(function* () {\n      await page.goto('/cart')\n      return page\n    }),\n    observe: () => Effect.void\n  })\n)\n`
+      }
+    ],
+    notes: []
+  }
+  const reasons = author.gate(output, makeInput())
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toMatch(/does not parse/)
+})
+
+it('a file that parses cleanly is not refused for parsing', () => {
+  const reasons = author.gate(goodOutput, makeInput())
+  expect(reasons.join(' ')).not.toMatch(/does not parse/)
+})
+
 it('a path that is an existing claim file is refused when it was not given to rewrite', () => {
   const inputWithExisting = makeInput({
     existingClaimFiles: ['krudo/SHOP-R.add-item.ts']
@@ -184,6 +207,39 @@ it('a path that is an existing claim file is accepted when it was given to rewri
   })
   const reasons = author.gate(goodOutput, inputWithRewrite)
   expect(reasons).toHaveLength(0)
+})
+
+// ---------------------------------------------------------------------------
+// renderAuthorInput — the patterns must reach the prompt
+// ---------------------------------------------------------------------------
+
+it('every pattern the input carries is rendered into the prompt', () => {
+  const input = makeInput({
+    patterns: {
+      handles: 'export class Api extends Context.Service',
+      factories: 'export const createUser = (name: string)',
+      exampleClaim: 'export const addItem = requirement(...).pipe(executor(Api, ...))',
+      config: 'defineConfig({ runners: [...] })'
+    }
+  })
+  const rendered = renderAuthorInput(input)
+  expect(rendered).toContain('export class Api extends Context.Service')
+  expect(rendered).toContain('export const createUser = (name: string)')
+  expect(rendered).toContain('executor(Api, ...)')
+  expect(rendered).toContain('defineConfig({ runners: [...] })')
+  // The patterns are the project's own code: the prompt must say to follow, not change.
+  expect(rendered).toContain("follow it, do not change it")
+})
+
+it('pattern parts that are undefined are left out of the prompt', () => {
+  const input = makeInput({
+    patterns: { handles: 'export class Api', factories: undefined, exampleClaim: undefined, config: undefined }
+  })
+  const rendered = renderAuthorInput(input)
+  expect(rendered).toContain('export class Api')
+  expect(rendered).not.toContain('Factories')
+  expect(rendered).not.toContain('Example claim')
+  expect(rendered).not.toContain('Runner config')
 })
 
 // ---------------------------------------------------------------------------

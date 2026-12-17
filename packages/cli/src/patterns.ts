@@ -108,11 +108,14 @@ export const patternsOf = async (pkgPath: string): Promise<Patterns> => {
   const envFile = join(krudoDir, 'env.ts')
   const factories = safeRead(envFile)
 
-  // Example claim: first .ts file (not index.ts, not env.ts) under krudo/.
+  // Example claim: the first `-R.` claim file (not index.ts, not env.ts) under
+  // krudo/, so the Author sees a requirement piped with executors. A feature or
+  // application file sorted earlier is not a claim and teaches the wrong shape.
   let exampleClaim: string | undefined
   const claimFiles = krudoClaimFiles(krudoDir)
-  if (claimFiles.length > 0) {
-    exampleClaim = safeRead(claimFiles[0]!)
+  const example = claimFiles.find((f) => f.includes('-R.')) ?? claimFiles[0]
+  if (example !== undefined) {
+    exampleClaim = safeRead(example)
   }
 
   // Config: krudo.config.ts at the package root.
@@ -120,30 +123,4 @@ export const patternsOf = async (pkgPath: string): Promise<Patterns> => {
   const config = safeRead(configFile)
 
   return { handles, factories, exampleClaim, config }
-}
-
-// ---------------------------------------------------------------------------
-// renderPatterns
-// ---------------------------------------------------------------------------
-
-/**
- * Renders the patterns as a labelled block of text for a model's context.
- *
- * Each non-undefined part is wrapped in a named section that says the code
- * is the project's own and is to be followed, not changed.
- */
-export const renderPatterns = (patterns: Patterns): string => {
-  const sections: Array<string> = []
-
-  const addSection = (label: string, text: string | undefined): void => {
-    if (text === undefined) return
-    sections.push(`## ${label} (this is the project's own code — follow it, do not change it)\n\n${text}`)
-  }
-
-  addSection('handles', patterns.handles)
-  addSection('factories', patterns.factories)
-  addSection('exampleClaim', patterns.exampleClaim)
-  addSection('config', patterns.config)
-
-  return sections.join('\n\n')
 }
