@@ -505,6 +505,83 @@ describe('krudo generate — Author phase', () => {
     expect(done!.generatingFrom).toBeUndefined()
   })
 
+  it('a fresh lock held by a live run says so and starts nothing', async () => {
+    const { writeFileSync, existsSync, mkdirSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+
+    // A live run (this process) holds the lock.
+    mkdirSync(pathJoin(pkg, 'krudo', 'briefs'), { recursive: true })
+    writeFileSync(
+      pathJoin(pkg, 'krudo', 'briefs', `${briefId}.lock`),
+      JSON.stringify({ pid: process.pid, at: new Date().toISOString() })
+    )
+    // Replay has an Author answer: if the work started anyway, it would be
+    // consumed and the run would end differently.
+    writeReplay(pkg, [authorTwoFiles])
+
+    capture()
+    const generate = makeGenerate(makeFakeDeps())
+    const exit = await generate.cmd.main([briefId], pkg)
+    vi.restoreAllMocks()
+
+    expect(exit).toBe(0)
+    expect(stdout).toContain('already generating')
+
+    // The brief was not touched and the foreign lock is still there.
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('agreed')
+    expect(existsSync(pathJoin(pkg, 'krudo', 'briefs', `${briefId}.lock`))).toBe(true)
+  })
+
+  it('a stale lock is taken over: the run proceeds and the lock is released at the end', async () => {
+    const { writeFileSync, existsSync, mkdirSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+
+    // A lock whose holder is long gone: older than the stale window.
+    mkdirSync(pathJoin(pkg, 'krudo', 'briefs'), { recursive: true })
+    writeFileSync(
+      pathJoin(pkg, 'krudo', 'briefs', `${briefId}.lock`),
+      JSON.stringify({ pid: process.pid, at: new Date(Date.now() - 31 * 60 * 1000).toISOString() })
+    )
+
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const result = JSON.parse(stdout) as GenerateResult
+    expect(result.state).toBe('proposed')
+    expect(existsSync(pathJoin(pkg, 'krudo', 'briefs', `${briefId}.lock`))).toBe(false)
+  })
+
+  it('a refusal releases the lock too', async () => {
+    const { existsSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    const pkg = makePackage()
+    const badAuthorOutput = {
+      files: [
+        {
+          path: 'krudo/SHOP-R.add-item.ts',
+          exportName: 'addItem',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: `import { requirement } from '@krudo/core'\nexport const addItem = requirement('A shopper can add an item')\n`
+        }
+      ],
+      notes: []
+    }
+    writeReplay(pkg, [criticNoGaps, badAuthorOutput, badAuthorOutput, badAuthorOutput])
+    const briefId = makeAgreedBrief(pkg)
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(1)
+
+    expect(existsSync(pathJoin(pkg, 'krudo', 'briefs', `${briefId}.lock`))).toBe(false)
+  })
+
   it('a six-requirement brief is written in two Author batches, each batch only its own requirements', async () => {
     const { existsSync } = await import('node:fs')
     const { join } = await import('node:path')
@@ -1047,11 +1124,32 @@ describe('krudo generate — async', () => {
     const firstResult = JSON.parse(_stdout) as GenerateResult
     expect(firstResult.state).toBe('generating')
 
+    // While the background work runs, the lock is held: a second call says so
+    // and does not start another run.
+    const { existsSync: existsSync2 } = await import('node:fs')
+    const { join: pathJoin2 } = await import('node:path')
+    expect(existsSync2(pathJoin2(pkg, 'krudo', 'briefs', `${briefId}.lock`))).toBe(true)
+
+    _stdout = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      _stdout += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const busyExit = await generateCmd2.cmd.main([briefId], pkg)
+    vi.restoreAllMocks()
+    expect(busyExit).toBe(0)
+    expect(_stdout).toContain('already generating')
+    expect(existsSync2(pathJoin2(pkg, 'krudo', 'briefs', `${briefId}.lock`))).toBe(true)
+
     // Release the claims gate so work finishes.
     releaseClaims()
 
     // Wait for the background work to complete.
     await new Promise((r) => setTimeout(r, 2000))
+
+    // The lock went with the work.
+    expect(existsSync2(pathJoin2(pkg, 'krudo', 'briefs', `${briefId}.lock`))).toBe(false)
 
     // Second call: should return the settled result.
     _stdout = ''

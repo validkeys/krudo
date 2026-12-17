@@ -1,5 +1,5 @@
 import { Effect } from 'effect'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
@@ -133,6 +133,25 @@ const errResult = (exit: 1 | 2, message: string, briefId: string): VerbResult<Ge
   },
   text: '',
   diagnostics: [message]
+})
+
+/**
+ * The result when another live run holds the brief lock: say so, and ask for
+ * a poll. Nothing was started here; the running run owns the brief.
+ */
+const alreadyGenerating = (briefId: string, startedAt: string, report: string): VerbResult<GenerateResult> => ({
+  exit: 0,
+  result: {
+    brief: briefId,
+    state: 'generating',
+    proposals: [],
+    notes: [],
+    ruleOverrides: [],
+    report,
+    next: `Run \`krudo generate ${briefId}\` again to get the result.`
+  },
+  text: `Brief ${briefId} is already generating (started ${startedAt}). Run \`krudo generate ${briefId}\` again to get the result.`,
+  diagnostics: []
 })
 
 const formatGapCheckText = (
@@ -527,6 +546,78 @@ const runAuthorPhase = async (
  */
 export const inFlightRegistry = new Map<string, Promise<void>>()
 
+// ---------------------------------------------------------------------------
+// The brief lock — one generate run at a time per brief
+// ---------------------------------------------------------------------------
+
+/** How long a lock may sit before it is taken over, even if its process lives. */
+const BRIEF_LOCK_STALE_MS = 30 * 60 * 1000
+
+/** What a brief lock holds: who started the run and when. */
+export interface BriefLock {
+  /** The process id of the run that took the lock. */
+  readonly pid: number
+  /** ISO timestamp when the lock was taken. */
+  readonly at: string
+}
+
+/** The lock file for a brief, beside its brief JSON. */
+export const briefLockFile = (pkgPath: string, id: string): string => join(pkgPath, 'krudo', 'briefs', `${id}.lock`)
+
+/** Reads a brief lock, or undefined when it is absent or unreadable. */
+export const readBriefLock = (file: string): BriefLock | undefined => {
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<BriefLock>
+    if (typeof raw.pid !== 'number' || typeof raw.at !== 'string') return undefined
+    return { pid: raw.pid, at: raw.at }
+  } catch {
+    return undefined
+  }
+}
+
+/** True when the process holding the lock is gone, or the lock is too old. */
+export const briefLockStale = (lock: BriefLock): boolean => {
+  if (Date.now() - new Date(lock.at).getTime() > BRIEF_LOCK_STALE_MS) return true
+  try {
+    // Signal 0 asks whether the process can be signalled: it throws ESRCH
+    // when it is gone. EPERM means it lives under another user: alive.
+    process.kill(lock.pid, 0)
+    return false
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ESRCH'
+  }
+}
+
+/**
+ * Takes the brief lock. A stale lock is removed first. Returns the lock when
+ * taken, or undefined when another live run holds it — including a racer that
+ * took it between this call's read and write.
+ */
+export const acquireBriefLock = (pkgPath: string, id: string): BriefLock | undefined => {
+  const file = briefLockFile(pkgPath, id)
+  const existing = readBriefLock(file)
+  if (existing !== undefined) {
+    if (!briefLockStale(existing)) return undefined
+    rmSync(file, { force: true })
+  }
+  const lock: BriefLock = { pid: process.pid, at: new Date().toISOString() }
+  try {
+    // The exclusive flag makes the take atomic: a second racer's write fails.
+    writeFileSync(file, JSON.stringify(lock), { flag: 'wx' })
+    return lock
+  } catch {
+    return undefined
+  }
+}
+
+/** Releases the brief lock. Only ever releases a take of our own process. */
+export const releaseBriefLock = (pkgPath: string, id: string): void => {
+  const file = briefLockFile(pkgPath, id)
+  const lock = readBriefLock(file)
+  if (lock !== undefined && lock.pid !== process.pid) return
+  rmSync(file, { force: true })
+}
+
 export const makeGenerate = (
   deps: GenerateDeps
 ): { cmd: Command; run: (args: ReadonlyArray<string>, cwd: string) => Promise<VerbResult<GenerateResult>> } => {
@@ -601,31 +692,106 @@ export const makeGenerate = (
     }
 
     // -----------------------------------------------------------------------
-    // Async dispatch: inside a session without --wait, start work in background
+    // The brief lock: one generate run at a time per brief
     // -----------------------------------------------------------------------
+    // A timed-out call keeps running while the caller retries: without a
+    // lock, two runs work the same brief at once — double model spend and
+    // interleaved writes. A fresh lock says so and asks for a poll; a stale
+    // one (its process gone, or too old) is taken over.
 
-    const isSession = process.env['KRUDO_SESSION'] === '1'
-    const shouldWait = (values['wait'] as boolean | undefined) ?? false
+    const briefFile = `${pkg.path}/krudo/briefs/${briefId}.json`
+    const heldLock = readBriefLock(briefLockFile(pkg.path, briefId))
+    if (heldLock !== undefined && !briefLockStale(heldLock)) {
+      return alreadyGenerating(briefId, heldLock.at, briefFile)
+    }
+    if (acquireBriefLock(pkg.path, briefId) === undefined) {
+      // A racer took it between the read and the take.
+      return alreadyGenerating(briefId, 'just now', briefFile)
+    }
 
-    // Only use async dispatch when in a session, not waiting, and the brief
-    // needs new work (not already proposed or in gap-check).
-    if (isSession && !shouldWait && brief.state !== 'proposed' && brief.state !== 'gap-check') {
-      const existing = inFlight.get(briefId)
+    // The lock is ours, so the previous holder is gone: a brief left in
+    // generating is an interrupted run — restore where it came from and
+    // carry on (a crash during the Author phase retries the Author).
+    if (brief.state === 'generating') {
+      err(`krudo: brief ${briefId} was interrupted in the generating state; restarting`)
+      const restartedBrief: Brief = {
+        ...brief,
+        state: brief.generatingFrom ?? 'agreed',
+        generatingFrom: undefined
+      }
+      saveBrief(pkg.path, restartedBrief)
+      brief = readBrief(pkg.path, briefId)!
+    }
 
-      if (existing !== undefined) {
-        // Work is in flight (or just settled).
-        // We need to know if it's done. Check using a 1ms race.
-        let settled = false
-        const settledPromise = existing.then(() => {
-          settled = true
-        })
-        // If settled, the then() runs synchronously in the next microtask.
-        // We race against a brief delay to detect if it's truly pending.
-        await Promise.race([settledPromise, new Promise<void>((resolve) => setTimeout(resolve, 0))])
+    // Everything from here on is the one run's work. An async dispatch hands
+    // the lock to the background work; every other exit releases it.
+    let transferred = false
+    try {
+      // -------------------------------------------------------------------
+      // Async dispatch: inside a session without --wait, start work in background
+      // -------------------------------------------------------------------
 
-        if (!settled) {
-          // Still running: return generating immediately.
-          const briefFileRelative = `${pkg.path}/krudo/briefs/${briefId}.json`
+      const isSession = process.env['KRUDO_SESSION'] === '1'
+      const shouldWait = (values['wait'] as boolean | undefined) ?? false
+
+      // Only use async dispatch when in a session, not waiting, and the brief
+      // needs new work (not already proposed or in gap-check).
+      if (isSession && !shouldWait && brief.state !== 'proposed' && brief.state !== 'gap-check') {
+        const existing = inFlight.get(briefId)
+
+        if (existing !== undefined) {
+          // Work is in flight (or just settled).
+          // We need to know if it's done. Check using a 1ms race.
+          let settled = false
+          const settledPromise = existing.then(() => {
+            settled = true
+          })
+          // If settled, the then() runs synchronously in the next microtask.
+          // We race against a brief delay to detect if it's truly pending.
+          await Promise.race([settledPromise, new Promise<void>((resolve) => setTimeout(resolve, 0))])
+
+          if (!settled) {
+            // Still running: return generating immediately. The lock check
+            // above normally catches this first; this is the safety net.
+            return {
+              exit: 0,
+              result: {
+                brief: briefId,
+                state: 'generating',
+                proposals: [],
+                notes: [],
+                ruleOverrides: [],
+                report: briefFile,
+                next: `Run \`krudo generate ${briefId}\` again to get the result.`
+              },
+              text: `Brief ${briefId} is still generating. Run \`krudo generate ${briefId}\` again to get the result.`,
+              diagnostics: []
+            }
+          }
+
+          // Settled: remove from inFlight, re-read brief, fall through.
+          inFlight.delete(briefId)
+          brief = readBrief(pkg.path, briefId) ?? brief
+          // Fall through to the state-specific handling below.
+        } else {
+          // Start work in background, record in inFlight and the module registry.
+          const workDone = runWork(briefId, pkg, workspace, deps)
+            .then(() => {
+              inFlightRegistry.delete(briefId)
+            })
+            .catch(() => {
+              inFlightRegistry.delete(briefId)
+            })
+          inFlight.set(briefId, workDone)
+          inFlightRegistry.set(briefId, workDone)
+
+          // Save the brief in generating state so the caller sees it.
+          const generatingBrief: Brief = { ...brief, state: 'generating', generatingFrom: brief.state }
+          saveBrief(pkg.path, generatingBrief)
+
+          // The lock now belongs to the background work: it releases it.
+          transferred = true
+
           return {
             exit: 0,
             result: {
@@ -634,64 +800,32 @@ export const makeGenerate = (
               proposals: [],
               notes: [],
               ruleOverrides: [],
-              report: briefFileRelative,
+              report: briefFile,
               next: `Run \`krudo generate ${briefId}\` again to get the result.`
             },
-            text: `Brief ${briefId} is still generating. Run \`krudo generate ${briefId}\` again to get the result.`,
+            text: `Brief ${briefId} started generating. Run \`krudo generate ${briefId}\` again to get the result.`,
             diagnostics: []
           }
         }
-
-        // Settled: remove from inFlight, re-read brief, fall through.
-        inFlight.delete(briefId)
-        brief = readBrief(pkg.path, briefId) ?? brief
-        // Fall through to the state-specific handling below.
-      } else {
-        // No in-flight work: check if brief is in generating state (interrupted).
-        if (brief.state === 'generating') {
-          err(`krudo: brief ${briefId} was interrupted in the generating state; restarting`)
-          const restartedBrief: Brief = {
-            ...brief,
-            state: brief.generatingFrom ?? 'agreed',
-            generatingFrom: undefined
-          }
-          saveBrief(pkg.path, restartedBrief)
-          brief = readBrief(pkg.path, briefId)!
-        }
-
-        // Start work in background, record in inFlight and the module registry.
-        const workDone = runWork(briefId, args, cwd, pkg.path, workspace, deps, inFlight)
-          .then(() => {
-            inFlightRegistry.delete(briefId)
-          })
-          .catch(() => {
-            inFlightRegistry.delete(briefId)
-          })
-        inFlight.set(briefId, workDone)
-        inFlightRegistry.set(briefId, workDone)
-
-        // Save the brief in generating state so the caller sees it.
-        const generatingBrief: Brief = { ...brief, state: 'generating', generatingFrom: brief.state }
-        saveBrief(pkg.path, generatingBrief)
-
-        const briefFileRelative = `${pkg.path}/krudo/briefs/${briefId}.json`
-        return {
-          exit: 0,
-          result: {
-            brief: briefId,
-            state: 'generating',
-            proposals: [],
-            notes: [],
-            ruleOverrides: [],
-            report: briefFileRelative,
-            next: `Run \`krudo generate ${briefId}\` again to get the result.`
-          },
-          text: `Brief ${briefId} started generating. Run \`krudo generate ${briefId}\` again to get the result.`,
-          diagnostics: []
-        }
       }
-    }
 
+      return runLocked(briefId, brief, pkg, workspace, deps)
+    } finally {
+      if (!transferred) releaseBriefLock(pkg.path, briefId)
+    }
+  }
+
+  /**
+   * The one run's work: the claims index, then the state machine. The caller
+   * holds the brief lock, so nothing else touches the brief while this runs.
+   */
+  const runLocked = async (
+    briefId: string,
+    brief: Brief,
+    pkg: Workspace['packages'][number],
+    workspace: Workspace,
+    deps: GenerateDeps
+  ): Promise<VerbResult<GenerateResult>> => {
     // Build the claims index.
     let idx: Index
     try {
@@ -860,20 +994,6 @@ export const makeGenerate = (
     }
 
     // -----------------------------------------------------------------------
-    // State: generating → was interrupted; restore where it came from
-    // -----------------------------------------------------------------------
-    if (brief.state === 'generating') {
-      err(`krudo: brief ${briefId} was interrupted in the generating state; restarting`)
-      const restartedBrief: Brief = {
-        ...brief,
-        state: brief.generatingFrom ?? 'agreed',
-        generatingFrom: undefined
-      }
-      saveBrief(pkg.path, restartedBrief)
-      return run(args, cwd)
-    }
-
-    // -----------------------------------------------------------------------
     // State: proposed → waiting for user action
     // -----------------------------------------------------------------------
     if (brief.state === 'proposed') {
@@ -898,36 +1018,24 @@ export const makeGenerate = (
   }
 
   /**
-   * Runs the full generate work synchronously (using --wait) and saves the
-   * result to the brief. Called from the async dispatch path.
+   * Runs the full generate work in the background. Called from the async
+   * dispatch path, which has already taken the brief lock: the work holds it
+   * and releases it when done, whatever the outcome.
    */
   const runWork = async (
     briefId: string,
-    originalArgs: ReadonlyArray<string>,
-    cwd: string,
-    pkgPath: string,
-    _workspace: Workspace,
-    _deps: GenerateDeps,
-    _inFlight: Map<string, Promise<void>>
+    pkg: Workspace['packages'][number],
+    workspace: Workspace,
+    deps: GenerateDeps
   ): Promise<void> => {
-    // Run with --wait to force the synchronous path.
-    const argsWithWait = originalArgs.includes('--wait') ? originalArgs : [...originalArgs, '--wait']
-    // Restore where the interrupted run came from, so the work resumes at the
-    // same phase (a crash during the Author phase retries the Author).
-    const currentBrief = readBrief(pkgPath, briefId)
-    if (currentBrief && currentBrief.state === 'generating') {
-      const restartedBrief: Brief = {
-        ...currentBrief,
-        state: currentBrief.generatingFrom ?? 'agreed',
-        generatingFrom: undefined
-      }
-      saveBrief(pkgPath, restartedBrief)
-    }
-    // Run the full flow.
     try {
-      await run(argsWithWait, cwd)
+      const brief = readBrief(pkg.path, briefId)
+      if (brief === undefined) return
+      await runLocked(briefId, brief, pkg, workspace, deps)
     } catch {
-      // Errors are saved to the brief via the internal run function.
+      // Errors are saved to the brief via runLocked.
+    } finally {
+      releaseBriefLock(pkg.path, briefId)
     }
   }
 
@@ -1002,6 +1110,10 @@ own patterns.
 The gate checks every test: lint must be clean, a new test must fail before
 the feature exists, and an existing one must pass and must not be vacuous.
 No test is shown to you until the gate says it is ready.
+
+Only one generate runs at a time for a brief. While one is running, another
+call — from a retry after a timeout, or another terminal — says so and asks
+you to run it again for the result, instead of starting a second run.
 
 Freeze the tests with \`krudo agree <brief> tests\`. To start over, answer
 \`krudo answer <brief> "<what is wrong>"\`.
