@@ -47,6 +47,16 @@ export type FilePlan =
     }
   | {
       readonly path: string
+      /**
+       * Like `create`, but the file is known to already exist and may be
+       * overwritten. The previous content is preserved for undo.
+       */
+      readonly action: 'overwrite'
+      readonly exportName: string
+      readonly source: string
+    }
+  | {
+      readonly path: string
       readonly action: 'edit'
       /** The export name being replaced. */
       readonly exportName: string
@@ -76,6 +86,17 @@ export type AppliedEntry =
       readonly exportName: string
       /** The barrel line that was appended. */
       readonly barrelLine: string
+    }
+  | {
+      readonly path: string
+      /**
+       * An existing file that was overwritten. The previous content is stored
+       * so undoFiles can restore the file byte for byte.
+       */
+      readonly action: 'overwrite'
+      readonly exportName: string
+      /** The previous file content. */
+      readonly previousText: string
     }
   | {
       readonly path: string
@@ -272,6 +293,8 @@ const findExportRange = (
  * Executes a plan returned by `planFiles`.
  *
  * - `create`: writes the file, then appends one re-export line to the barrel.
+ * - `overwrite`: writes the file unconditionally (even if it exists), records
+ *   the previous content for undo. Does not touch the barrel.
  * - `edit`: reads the existing file text, records it, then splices in the new
  *   source for the named export's range (the rest of the file is unchanged).
  * - `exists`: records the entry without touching any file.
@@ -330,6 +353,15 @@ export const applyFiles = (pkgPath: string, plan: ReadonlyArray<FilePlan>): Read
 
       applied.push({ path: p.path, action: 'create', exportName: p.exportName, barrelLine: line })
     }
+
+    // action === 'overwrite'
+    if (p.action === 'overwrite') {
+      const absPath = join(pkgPath, p.path)
+      const previousText = existsSync(absPath) ? readFileSync(absPath, 'utf8') : ''
+      mkdirSync(dirname(absPath), { recursive: true })
+      writeFileSync(absPath, p.source, 'utf8')
+      applied.push({ path: p.path, action: 'overwrite', exportName: p.exportName, previousText })
+    }
   }
 
   return applied
@@ -343,6 +375,7 @@ export const applyFiles = (pkgPath: string, plan: ReadonlyArray<FilePlan>): Read
  * Reverses exactly what `applyFiles` did.
  *
  * - `create`: removes the file and removes exactly the barrel line that was appended.
+ * - `overwrite`: restores the previous file content byte for byte.
  * - `edit`: overwrites the file with the previous text.
  * - `exists`: nothing.
  */
@@ -354,6 +387,12 @@ export const undoFiles = (pkgPath: string, applied: ReadonlyArray<AppliedEntry>)
     if (entry.action === 'exists') continue
 
     if (entry.action === 'edit') {
+      const absPath = join(pkgPath, entry.path)
+      writeFileSync(absPath, entry.previousText, 'utf8')
+      continue
+    }
+
+    if (entry.action === 'overwrite') {
       const absPath = join(pkgPath, entry.path)
       writeFileSync(absPath, entry.previousText, 'utf8')
       continue

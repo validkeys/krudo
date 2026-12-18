@@ -10,7 +10,8 @@ import { join } from 'node:path'
  *
  * The Author is shown these so it can follow the project's own conventions:
  * its handles (executor interfaces and classes), its factories (env.ts),
- * one example claim, and the config that binds executors to runners.
+ * up to two example claims (one fulfilled, one constrained when both exist),
+ * and the config that binds executors to runners.
  *
  * Each is optional because a project may not have any yet.
  */
@@ -22,7 +23,12 @@ export interface Patterns {
   readonly handles: string | undefined
   /** The text of krudo/env.ts (factories). */
   readonly factories: string | undefined
-  /** The text of one claim file (the first by path). */
+  /**
+   * One or two example claim files (fulfilled and constrained), joined with a
+   * separator. Showing both outcomes ensures the Author has a pattern for
+   * error-path claims (`Effect.exit` + `Cause`/`Exit`/`Option`) in addition
+   * to happy-path ones.
+   */
   readonly exampleClaim: string | undefined
   /** The text of krudo.config.ts. */
   readonly config: string | undefined
@@ -81,8 +87,10 @@ const krudoClaimFiles = (krudoDir: string): ReadonlyArray<string> => {
  * - `handles`: the text of up to six executor files in krudo/executors/,
  *   each capped at TEXT_CAP characters, joined together.
  * - `factories`: the text of krudo/env.ts, capped at TEXT_CAP.
- * - `exampleClaim`: the text of the first claim file (not index.ts, not env.ts)
- *   under krudo/, capped at TEXT_CAP.
+ * - `exampleClaim`: one or two claim files joined together. When both a
+ *   fulfilled and a constrained claim exist, both are included so the Author
+ *   has a pattern for error-path claims (`Effect.exit`, `Cause`/`Exit`/`Option`)
+ *   as well as happy-path ones. Each file is capped at TEXT_CAP characters.
  * - `config`: the text of krudo.config.ts, capped at TEXT_CAP.
  *
  * Nothing under src/ is ever read.
@@ -108,14 +116,58 @@ export const patternsOf = async (pkgPath: string): Promise<Patterns> => {
   const envFile = join(krudoDir, 'env.ts')
   const factories = safeRead(envFile)
 
-  // Example claim: the first `-R.` claim file (not index.ts, not env.ts) under
-  // krudo/, so the Author sees a requirement piped with executors. A feature or
-  // application file sorted earlier is not a claim and teaches the wrong shape.
+  // Example claims: one fulfilled and one constrained (when both exist).
+  //
+  // A fulfilled claim (happy path) teaches the standard shape. A constrained
+  // claim (error path) teaches the `Effect.exit` + Cause/Exit/Option pattern
+  // the Author needs for rejection scenarios. Without a constrained example
+  // the Author invents incorrect patterns like `Effect.either`.
+  //
+  // Detection: a file containing `'constrained'` as a literal is constrained
+  // (from `meta({ outcome: 'constrained' })`). The first `-R.` file alphabetically
+  // that does NOT contain the word is the fulfilled example.
   let exampleClaim: string | undefined
   const claimFiles = krudoClaimFiles(krudoDir)
-  const example = claimFiles.find((f) => f.includes('-R.')) ?? claimFiles[0]
-  if (example !== undefined) {
-    exampleClaim = safeRead(example)
+  const requirementFiles = claimFiles.filter((f) => f.includes('-R.'))
+
+  const readText = (f: string): string | undefined => {
+    try {
+      return readFileSync(f, 'utf8')
+    } catch {
+      return undefined
+    }
+  }
+
+  let fulfilledFile: string | undefined
+  let constrainedFile: string | undefined
+  for (const f of requirementFiles) {
+    const text = readText(f)
+    if (text === undefined) continue
+    if (constrainedFile === undefined && text.includes("'constrained'")) {
+      constrainedFile = f
+    } else if (fulfilledFile === undefined && !text.includes("'constrained'")) {
+      fulfilledFile = f
+    }
+    if (fulfilledFile !== undefined && constrainedFile !== undefined) break
+  }
+
+  // Fall back to any claim file when no -R. files exist.
+  const primaryFile = fulfilledFile ?? constrainedFile ?? claimFiles[0]
+
+  if (primaryFile !== undefined) {
+    const primaryText = safeRead(primaryFile)
+    if (primaryText !== undefined) {
+      if (constrainedFile !== undefined && constrainedFile !== primaryFile) {
+        const constrainedText = safeRead(constrainedFile)
+        // Join both examples with a separator so the Author sees both shapes.
+        exampleClaim =
+          constrainedText !== undefined
+            ? `${primaryText}\n\n// --- constrained (error-path) example ---\n\n${constrainedText}`
+            : primaryText
+      } else {
+        exampleClaim = primaryText
+      }
+    }
   }
 
   // Config: krudo.config.ts at the package root.

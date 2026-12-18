@@ -146,6 +146,9 @@ Rules:
 - An executor for existing behaviour must pass now and must not be vacuous.
 - Follow the project's own handle, factory and claim conventions exactly.
 - Write only what the requirements ask. Do not add extra requirements.
+- A Given is a Context.Key — yield it directly with \`yield* myGiven\`, never
+  cast it to Effect or any other type. \`yield* (myGiven as Effect<...>)\` is
+  always wrong. The correct form is always \`const data = yield* myGiven\`.
 
 ${renderRules(testRules)}
 

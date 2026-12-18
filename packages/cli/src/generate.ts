@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
+import { readClaimSource } from './source.js'
 import {
   disguisedTestsInScope,
   kindOf,
@@ -261,6 +262,67 @@ const formatAutoApprovedText = (autoProposals: ReadonlyArray<GapProposal & { rea
   return lines.join('\n')
 }
 
+// ---------------------------------------------------------------------------
+// Conflict detection: compare existing claim files against brief requirements
+// ---------------------------------------------------------------------------
+
+/**
+ * For each path in `preExisting`, reads the file and extracts the
+ * `requirement("...")` name from the first exported claim.
+ * Returns a map from relative path → requirement name (or undefined when
+ * the file is unreadable or has no parseable claim).
+ */
+const readExistingClaimNames = (
+  pkgPath: string,
+  preExisting: ReadonlyArray<string>
+): ReadonlyMap<string, string | undefined> => {
+  const result = new Map<string, string | undefined>()
+  for (const relPath of preExisting) {
+    try {
+      const text = readFileSync(join(pkgPath, relPath), 'utf8')
+      const parsed = readClaimSource(relPath, text)
+      if ('error' in parsed || parsed.claims.length === 0) {
+        result.set(relPath, undefined)
+      } else {
+        result.set(relPath, parsed.claims[0]!.name)
+      }
+    } catch {
+      result.set(relPath, undefined)
+    }
+  }
+  return result
+}
+
+/**
+ * Partitions `preExisting` into:
+ * - `rewriteFiles`: paths whose existing requirement name exactly matches a
+ *   requirement name in `inScope`. These are stale and may be rewritten.
+ * - `importOnly`: all other paths (unrelated existing claims the Author must
+ *   import from, never rewrite).
+ * - `nameByPath`: map from relative path → requirement name, for per-batch use.
+ */
+const resolveConflicts = (
+  pkgPath: string,
+  preExisting: ReadonlyArray<string>,
+  inScope: ReadonlyArray<{ readonly name: string }>
+): { rewriteFiles: ReadonlyArray<string>; importOnly: ReadonlyArray<string>; nameByPath: ReadonlyMap<string, string> } => {
+  const inScopeNames = new Set(inScope.map((r) => r.name))
+  const existingNames = readExistingClaimNames(pkgPath, preExisting)
+  const rewriteFiles: Array<string> = []
+  const importOnly: Array<string> = []
+  const nameByPath = new Map<string, string>()
+  for (const relPath of preExisting) {
+    const name = existingNames.get(relPath)
+    if (name !== undefined) nameByPath.set(relPath, name)
+    if (name !== undefined && inScopeNames.has(name)) {
+      rewriteFiles.push(relPath)
+    } else {
+      importOnly.push(relPath)
+    }
+  }
+  return { rewriteFiles, importOnly, nameByPath }
+}
+
 /**
  * Runs the Author phase after the gap check passes.
  * Writes files to proposals dir, places them, records applied, moves to proposed.
@@ -331,9 +393,12 @@ const runAuthorPhase = async (
   // Gather the patterns to show the Author.
   const patterns = await patternsOf(pkgPath)
 
-  // The claim and feature files the package already has: the Author imports
-  // from them and may not write them again. Unreadable package: proceed
-  // without the list — the gate stays blind but the run goes on.
+  // The claim and feature files the package already has. Files whose
+  // requirement name exactly matches a brief requirement in scope are
+  // stale copies of that requirement: the Author may overwrite them
+  // (rewriteFiles). All other existing files the Author imports from but
+  // must not write again (importOnly). Unreadable package: proceed without
+  // the list — the gate stays blind but the run goes on.
   let preExisting: ReadonlyArray<string> = []
   try {
     preExisting = (await Effect.runPromise(claimFiles(join(pkgPath, 'krudo')))).map((f) => relative(pkgPath, f))
@@ -341,7 +406,18 @@ const runAuthorPhase = async (
     preExisting = []
   }
 
+  const { rewriteFiles, importOnly, nameByPath } = resolveConflicts(pkgPath, preExisting, inScope)
+
+  if (rewriteFiles.length > 0) {
+    // Surface the auto-rewrite decision to the user so it is not invisible.
+    const fileList = rewriteFiles.map((f) => `  ${f}`).join('\n')
+    err(
+      `krudo: ${rewriteFiles.length} existing claim file${rewriteFiles.length === 1 ? '' : 's'} match the brief — rewriting:\n${fileList}`
+    )
+  }
+
   // Build the Author's prompt via roleContext (uses the author role).
+  err(quiet(`krudo: preparing context…`))
   let authorCtx: Awaited<ReturnType<typeof roleContext>>
   try {
     authorCtx = await roleContext(
@@ -393,6 +469,7 @@ const runAuthorPhase = async (
   const batches = chunk(inScope, AUTHOR_BATCH_SIZE)
 
   for (const [bi, batch] of batches.entries()) {
+    err(quiet(`krudo: writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`))
     // Build the Author input for this batch.
     const batchInput: AuthorInput = {
       requirements: batch.map((r) => ({
@@ -406,12 +483,16 @@ const runAuthorPhase = async (
           reason: r.placement.reason
         }
       })),
-      rewriteFiles: [],
+      rewriteFiles: rewriteFiles.filter((f) =>
+        // Narrow to files whose existing requirement name matches a requirement
+        // in this specific batch — the Author only writes this batch's claims.
+        batch.some((r) => nameByPath.get(f) === r.name)
+      ),
       requirementNumbers: batch.map((r) => r.n),
       boundaries: dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries)),
       patterns,
       previousFiles,
-      existingClaimFiles: [...preExisting, ...written]
+      existingClaimFiles: [...importOnly, ...written]
     }
 
     // Run the Author for this batch (up to 3 attempts). A gate refusal a
@@ -450,9 +531,15 @@ const runAuthorPhase = async (
 
     // Build plans from the Author's exact paths (no path recomputation).
     // The Author has already chosen the right file names; we just place them.
+    // A file in `rewriteFiles` for this batch is an overwrite: the Author was
+    // explicitly allowed to replace it, so we use 'overwrite' so the existing
+    // content is recorded for undo and the file is written regardless.
+    const batchRewriteSet = new Set(
+      rewriteFiles.filter((f) => batch.some((r) => nameByPath.get(f) === r.name))
+    )
     const plan = authorOutput.files.map((f) => ({
       path: f.path,
-      action: 'create' as const,
+      action: (batchRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
       exportName: f.exportName,
       source: f.source
     }))
@@ -492,6 +579,7 @@ const runAuthorPhase = async (
   // before a test run is spent, with the compiler's own words for the Author
   // to fix on the next attempt.
   if (deps.typecheckOf !== undefined) {
+    err(quiet(`krudo: typechecking…`))
     const typecheckReport = await deps.typecheckOf(pkgPath)
     if (typecheckReport.errors.length > 0) {
       undoFiles(pkgPath, applied)
@@ -503,6 +591,7 @@ const runAuthorPhase = async (
     }
   }
 
+  err(quiet(`krudo: running tests…`))
   const evidence = await deps.runClaims(newClaimCodes, wsRoot)
 
   // For each new claim, check evidence.
@@ -980,6 +1069,7 @@ export const makeGenerate = (
 
       let ctxResult: Awaited<ReturnType<typeof roleContext>>
       try {
+        err(quiet(`krudo: preparing context…`))
         ctxResult = await roleContext(
           {
             index: idx,
@@ -994,6 +1084,7 @@ export const makeGenerate = (
         return errResult(1, `krudo: ${msg}`, briefId)
       }
 
+      err(quiet(`krudo: gap check…`))
       const proposal = await Effect.runPromise(
         runRole(critic, criticInput, `${ctxResult.context}\n\n${renderCriticInput(criticInput)}`, modelPort)
       )
@@ -1014,6 +1105,7 @@ export const makeGenerate = (
         ...inScope.map((r) => ({ kind: 'requirement' as const, n: r.n, sentence: r.name })),
         ...existingProposals.map((p) => ({ kind: 'proposal' as const, n: p.n, sentence: p.sentence }))
       ]
+      err(quiet(`krudo: reviewing gaps…`))
       const { kept, dropped } = await dedupeGaps(criticOutput.missingClaims, recorded)
 
       if (kept.length > 0) {
@@ -1049,6 +1141,7 @@ export const makeGenerate = (
             .filter((r) => r.question || r.answer)
         }
 
+        err(quiet(`krudo: settling ${proposals.length} gap${proposals.length === 1 ? '' : 's'}…`))
         const gatekeeperProposal = await Effect.runPromise(
           runRole(gatekeeper, gatekeeperInput, renderGatekeeperInput(gatekeeperInput), modelPort)
         )
@@ -1170,6 +1263,7 @@ export const makeGenerate = (
       // All proposals agreed or passed over: move to the Author phase.
       let ctxResult2: Awaited<ReturnType<typeof roleContext>>
       try {
+        err(quiet(`krudo: preparing context…`))
         ctxResult2 = await roleContext(
           {
             index: idx,
