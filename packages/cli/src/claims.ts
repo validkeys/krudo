@@ -14,10 +14,10 @@ import {
   type Given,
   requirementPath
 } from '@krudo/core'
-import React from 'react'
 import { type Command, parse, runEffect, UsageError } from './command.js'
 import { readLatest } from './evidence.js'
 import { emit, type Verb } from './verb.js'
+import { head, quiet, cmd as styleCmd, caution } from './style.js'
 import {
   claimFiles,
   relativeTo,
@@ -26,7 +26,6 @@ import {
   type WorkspacePackage,
   type WorkspaceError
 } from './workspace.js'
-import { ClaimsTree } from './ui.js'
 
 /** A claim: one exported requirement. */
 export interface Claim {
@@ -460,42 +459,43 @@ export const format = (indexed: Index): string => {
 
   for (const [dir, claims] of byDir) {
     // The krudo root is the one unit, so its header is its package name alone.
-    lines.push('', dir === '' ? (claims[0]?.package ?? '') : `${dir}  ${claims[0]?.package ?? ''}`)
+    lines.push('', head(dir === '' ? (claims[0]?.package ?? '') : `${dir}  ${claims[0]?.package ?? ''}`))
 
     // Build a tree: system → domain → feature → requirements
     type Tree = Map<string | undefined, Map<string | undefined, Map<string, Array<Claim>>>>
     const tree: Tree = new Map()
     for (const claim of claims) {
-      const sysKey = claim.system
-      const domKey = claim.domain
-      const featKey = claim.feature
-      if (!tree.has(sysKey)) tree.set(sysKey, new Map())
-      const domMap = tree.get(sysKey)!
-      if (!domMap.has(domKey)) domMap.set(domKey, new Map())
-      const featMap = domMap.get(domKey)!
-      if (!featMap.has(featKey)) featMap.set(featKey, [])
-      featMap.get(featKey)!.push(claim)
+      if (!tree.has(claim.system)) tree.set(claim.system, new Map())
+      const domMap = tree.get(claim.system)!
+      if (!domMap.has(claim.domain)) domMap.set(claim.domain, new Map())
+      const featMap = domMap.get(claim.domain)!
+      if (!featMap.has(claim.feature)) featMap.set(claim.feature, [])
+      featMap.get(claim.feature)!.push(claim)
     }
 
     for (const [sys, domMap] of tree) {
-      if (sys !== undefined) lines.push(`  ${sys}`)
+      if (sys !== undefined) lines.push(`  ${head(sys)}`)
       for (const [dom, featMap] of domMap) {
         const domIndent = sys !== undefined ? '    ' : '  '
-        if (dom !== undefined) lines.push(`${domIndent}${dom}`)
+        if (dom !== undefined) lines.push(`${domIndent}${head(dom)}`)
         for (const [feat, reqs] of featMap) {
           const featIndent = dom !== undefined ? domIndent + '  ' : domIndent
-          lines.push(`${featIndent}${feat}`)
+          lines.push(`${featIndent}${styleCmd(feat)}`)
           for (const claim of reqs) {
             const reqIndent = featIndent + '  '
             const givens = claim.givens.map((g) => g ?? '?')
-            const outcomeTag = claim.meta.outcome !== undefined ? ` [${claim.meta.outcome}]` : ''
-            const ticketTag = claim.meta.tickets?.length ? ` (${claim.meta.tickets.join(', ')})` : ''
-            lines.push(
-              `${reqIndent}${claim.name}${outcomeTag}${ticketTag}  (${claim.export}${givens.length === 0 ? '' : `, given ${givens.join(', ')}`})`
-            )
+            const outcomeTag =
+              claim.meta.outcome === 'constrained'
+                ? caution(` [${claim.meta.outcome}]`)
+                : claim.meta.outcome !== undefined
+                  ? quiet(` [${claim.meta.outcome}]`)
+                  : ''
+            const ticketTag = claim.meta.tickets?.length ? quiet(` (${claim.meta.tickets.join(', ')})`) : ''
+            const meta = quiet(`  (${claim.export}${givens.length === 0 ? '' : `, given ${givens.join(', ')}`})`)
+            lines.push(`${reqIndent}${claim.name}${outcomeTag}${ticketTag}${meta}`)
             if (claim.notProven && claim.notProven.length > 0) {
               for (const np of claim.notProven) {
-                lines.push(`${reqIndent}  not proven at ${np.boundary} (${np.reason}, owner: ${np.owner})`)
+                lines.push(`${reqIndent}  ${quiet(`not proven at ${np.boundary} (${np.reason}, owner: ${np.owner})`)}`)
               }
             }
           }
@@ -534,11 +534,7 @@ export const claimsVerb: Verb<JudgedIndex> = {
     return {
       exit: indexed.errors.length === 0 ? 0 : 1,
       result: { ...indexed, claims },
-      text: React.createElement(ClaimsTree, {
-        root: indexed.root,
-        claims: indexed.claims,
-        errors: indexed.errors
-      }),
+      text: format(indexed),
       diagnostics
     }
   }

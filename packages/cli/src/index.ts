@@ -20,7 +20,7 @@ import { review, reviewVerb } from './review.js'
 import { makeAi } from './ai.js'
 import { makeMcp } from './mcp.js'
 import { examplesCmd, examplesVerb } from './examples.js'
-import { emit, inkToString, type Verb, type VerbContext } from './verb.js'
+import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
 // The commands and the verbs share one set of deps each, so the command line
@@ -78,11 +78,7 @@ export const runVerbByName = async (
     }
   }
   try {
-    const r = await verb.run(args, cwd, context)
-    // Serialize ReactElement text to plain string before sending over the wire
-    // (daemon protocol and MCP door expect a string, not a React element).
-    const text = typeof r.text === 'string' ? r.text : inkToString(r.text)
-    return { exit: r.exit, result: r.result, text, diagnostics: r.diagnostics }
+    return await verb.run(args, cwd, context)
   } catch (error) {
     const message = error instanceof UsageError ? error.message : error instanceof Error ? error.message : String(error)
     const exit = error instanceof UsageError ? 2 : 1

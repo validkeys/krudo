@@ -1,7 +1,7 @@
 import { type Command, out, err, runEffect } from './command.js'
 import { resolveWorkspace } from './workspace.js'
 import { listExamples, searchExamples, getExample, renderExample, renderExampleSummary } from './examplestore.js'
-import { type Verb, type VerbResult, inkToString } from './verb.js'
+import { type Verb, type VerbResult } from './verb.js'
 
 const help = `krudo examples: list, search, and read example claims
 
@@ -142,10 +142,7 @@ export const examplesCmd: Command = {
   main: async (args, cwd) => {
     const result = await run(args, cwd)
     for (const line of result.diagnostics) err(line)
-    if (result.text) {
-      const text = typeof result.text === 'string' ? result.text : inkToString(result.text)
-      out(text)
-    }
+    if (result.text) out(result.text)
     return result.exit
   }
 }
