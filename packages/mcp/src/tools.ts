@@ -470,7 +470,46 @@ const krudo_ai_setup_rules: Tool = {
   toArgs: () => ['setup-rules']
 }
 
-/** The twelve MCP tools, in the order of the spec. */
+/** Lists and searches example claims. */
+const krudo_examples: Tool = {
+  name: 'krudo_examples',
+  title: 'Example claims',
+  description:
+    'List, search, and read example claims. Use to find style anchors when writing a new claim. Pass a query to search, or an id to read one in full.',
+  inputSchema: z.object({
+    query: z.string().optional().describe('Search terms: id, title, tag, or description substring.'),
+    id: z.string().optional().describe('Exact example id to read in full (overrides query).')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    examples: z
+      .array(
+        z.object({
+          id: z.string(),
+          title: z.string(),
+          tags: z.array(z.string()),
+          description: z.string(),
+          source: z.string()
+        })
+      )
+      .optional()
+      .describe('Matching examples (list mode).'),
+    body: z.string().optional().describe('Full markdown body (get mode).')
+  }),
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  readsOnly: true,
+  toArgs: (args) => {
+    const a: string[] = ['examples']
+    if (typeof args['id'] === 'string' && args['id']) {
+      a.push('--get', args['id'])
+    } else if (typeof args['query'] === 'string' && args['query']) {
+      a.push(args['query'])
+    }
+    return a
+  }
+}
+
+/** The thirteen MCP tools, in the order of the spec. */
 export const tools: ReadonlyArray<Tool> = [
   krudo_claims,
   krudo_brief,
@@ -483,5 +522,6 @@ export const tools: ReadonlyArray<Tool> = [
   krudo_gaps,
   krudo_done,
   krudo_ai_check,
-  krudo_ai_setup_rules
+  krudo_ai_setup_rules,
+  krudo_examples
 ]

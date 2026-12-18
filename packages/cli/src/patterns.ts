@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { listExamples } from './examplestore.js'
 
 // ---------------------------------------------------------------------------
 // Patterns — the project's own patterns
@@ -116,56 +117,69 @@ export const patternsOf = async (pkgPath: string): Promise<Patterns> => {
   const envFile = join(krudoDir, 'env.ts')
   const factories = safeRead(envFile)
 
-  // Example claims: one fulfilled and one constrained (when both exist).
+  // Example claims: drawn from the example library (built-ins + project-local).
   //
-  // A fulfilled claim (happy path) teaches the standard shape. A constrained
-  // claim (error path) teaches the `Effect.exit` + Cause/Exit/Option pattern
-  // the Author needs for rejection scenarios. Without a constrained example
-  // the Author invents incorrect patterns like `Effect.either`.
+  // The library ships a fulfilled example and a constrained example covering
+  // the patterns that go wrong without an anchor: { reason } error shape,
+  // factory calls in givens, browser acts without per-action timeouts.
   //
-  // Detection: a file containing `'constrained'` as a literal is constrained
-  // (from `meta({ outcome: 'constrained' })`). The first `-R.` file alphabetically
-  // that does NOT contain the word is the fulfilled example.
+  // If the library has no examples, fall back to the old behaviour: pick the
+  // first fulfilled and constrained claim files alphabetically.
   let exampleClaim: string | undefined
-  const claimFiles = krudoClaimFiles(krudoDir)
-  const requirementFiles = claimFiles.filter((f) => f.includes('-R.'))
 
-  const readText = (f: string): string | undefined => {
-    try {
-      return readFileSync(f, 'utf8')
-    } catch {
-      return undefined
+  const examples = listExamples(pkgPath)
+
+  if (examples.length > 0) {
+    // Extract TypeScript code blocks from each example body and join them.
+    // The full body (prose + code) is shown so the Author sees the rationale.
+    const parts: Array<string> = []
+    for (const ex of examples.slice(0, 3)) {
+      // Cap each example at TEXT_CAP characters so the prompt stays bounded.
+      const text = ex.body.length > TEXT_CAP ? ex.body.slice(0, TEXT_CAP) : ex.body
+      parts.push(`// --- example: ${ex.title} ---\n\n${text}`)
     }
-  }
+    if (parts.length > 0) exampleClaim = parts.join('\n\n')
+  } else {
+    // Fallback: pick from real claim files alphabetically (original behaviour).
+    const claimFiles = krudoClaimFiles(krudoDir)
+    const requirementFiles = claimFiles.filter((f) => f.includes('-R.'))
 
-  let fulfilledFile: string | undefined
-  let constrainedFile: string | undefined
-  for (const f of requirementFiles) {
-    const text = readText(f)
-    if (text === undefined) continue
-    if (constrainedFile === undefined && text.includes("'constrained'")) {
-      constrainedFile = f
-    } else if (fulfilledFile === undefined && !text.includes("'constrained'")) {
-      fulfilledFile = f
+    const readText = (f: string): string | undefined => {
+      try {
+        return readFileSync(f, 'utf8')
+      } catch {
+        return undefined
+      }
     }
-    if (fulfilledFile !== undefined && constrainedFile !== undefined) break
-  }
 
-  // Fall back to any claim file when no -R. files exist.
-  const primaryFile = fulfilledFile ?? constrainedFile ?? claimFiles[0]
+    let fulfilledFile: string | undefined
+    let constrainedFile: string | undefined
+    for (const f of requirementFiles) {
+      const text = readText(f)
+      if (text === undefined) continue
+      if (constrainedFile === undefined && text.includes("'constrained'")) {
+        constrainedFile = f
+      } else if (fulfilledFile === undefined && !text.includes("'constrained'")) {
+        fulfilledFile = f
+      }
+      if (fulfilledFile !== undefined && constrainedFile !== undefined) break
+    }
 
-  if (primaryFile !== undefined) {
-    const primaryText = safeRead(primaryFile)
-    if (primaryText !== undefined) {
-      if (constrainedFile !== undefined && constrainedFile !== primaryFile) {
-        const constrainedText = safeRead(constrainedFile)
-        // Join both examples with a separator so the Author sees both shapes.
-        exampleClaim =
-          constrainedText !== undefined
-            ? `${primaryText}\n\n// --- constrained (error-path) example ---\n\n${constrainedText}`
-            : primaryText
-      } else {
-        exampleClaim = primaryText
+    // Fall back to any claim file when no -R. files exist.
+    const primaryFile = fulfilledFile ?? constrainedFile ?? claimFiles[0]
+
+    if (primaryFile !== undefined) {
+      const primaryText = safeRead(primaryFile)
+      if (primaryText !== undefined) {
+        if (constrainedFile !== undefined && constrainedFile !== primaryFile) {
+          const constrainedText = safeRead(constrainedFile)
+          exampleClaim =
+            constrainedText !== undefined
+              ? `${primaryText}\n\n// --- constrained (error-path) example ---\n\n${constrainedText}`
+              : primaryText
+        } else {
+          exampleClaim = primaryText
+        }
       }
     }
   }

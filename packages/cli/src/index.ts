@@ -19,6 +19,7 @@ import { healDeps, healVerb, makeHeal } from './heal.js'
 import { review, reviewVerb } from './review.js'
 import { makeAi } from './ai.js'
 import { makeMcp } from './mcp.js'
+import { examplesCmd, examplesVerb } from './examples.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
@@ -50,7 +51,8 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [healVerb.name]: healVerb,
   [reviewVerb.name]: reviewVerb,
   [aiCheckVerb.name]: aiCheckVerb as Verb<unknown>,
-  [aiSetupRulesVerb.name]: aiSetupRulesVerb as Verb<unknown>
+  [aiSetupRulesVerb.name]: aiSetupRulesVerb as Verb<unknown>,
+  [examplesVerb.name]: examplesVerb as Verb<unknown>
 }
 
 /**
@@ -108,6 +110,7 @@ export const commands: ReadonlyArray<Command> = [
   gaps,
   healCmd,
   review,
+  examplesCmd,
   mcpCmd
 ]
 
