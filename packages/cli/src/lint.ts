@@ -4,6 +4,7 @@ import { type AuditableClaim, type FeatureExport, index, type SystemExport, type
 import { parseCode } from './codes.js'
 import { resolveWorkspace } from './workspace.js'
 import { emit, type Verb } from './verb.js'
+import { head, quiet, bad, caution } from './style.js'
 
 /** A structural completeness rule, as it is named in output. */
 export type Rule =
@@ -299,11 +300,11 @@ const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' :
 
 /** The report as text: a block per result, then the counts. */
 export const format = (report: Report): string => {
-  const blocks = report.results.map(
-    (result) =>
-      `  ${result.severity.toUpperCase().padEnd(5)} ${result.id}\n        ${result.file}\n        ${result.message}`
-  )
-  const summary = `${count(report.warnings, 'warning')}, ${count(report.errors, 'error')}`
+  const blocks = report.results.map((result) => {
+    const badge = result.severity === 'error' ? bad('ERROR') : caution('WARN ')
+    return `  ${badge} ${result.id}\n        ${quiet(result.file)}\n        ${result.message}`
+  })
+  const summary = quiet(`${count(report.warnings, 'warning')}, ${count(report.errors, 'error')}`)
   return blocks.length === 0 ? summary : `${blocks.join('\n\n')}\n\n${summary}`
 }
 

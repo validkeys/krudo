@@ -176,7 +176,8 @@ describe('krudo mcp through the real binary', () => {
         'krudo_gaps',
         'krudo_done',
         'krudo_ai_check',
-        'krudo_ai_setup_rules'
+        'krudo_ai_setup_rules',
+        'krudo_examples'
       ])
     } finally {
       await stop()
@@ -324,7 +325,7 @@ describe('krudo mcp through the real binary', () => {
 
       // After the error, the server should still be running
       const { tools } = await client.listTools()
-      expect(tools).toHaveLength(12)
+      expect(tools).toHaveLength(13)
     } finally {
       await stop()
     }

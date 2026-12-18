@@ -134,6 +134,9 @@ pnpm krudo gaps                   # situations not claimed yet, for the whole pr
 pnpm krudo heal <brief> <claim>  # change act in one failing test
 pnpm krudo review <brief>        # answer "am I on course?"
 pnpm krudo mcp                   # start the MCP server over stdio (for a harness)
+pnpm krudo examples              # list built-in and project-local example claims
+pnpm krudo examples <query>      # search examples by id, title, tag, or description
+pnpm krudo examples --get <id>   # print one example in full
 ```
 
 Node 26 (see `.nvmrc`) and pnpm 9 are required.

@@ -1,11 +1,16 @@
 import { Effect } from 'effect'
-import { feature, given } from '@krudo/core'
+import { context, feature, given } from '@krudo/core'
 import { createUser, createProduct } from './env.js'
 import { App } from './executors/app.js'
+import { Postgres } from './applications.js'
 import { type User, type Product } from '../src/index.js'
 
 /** Partial removal: a cart with multiple items has a subset removed. */
-export const PartialRemoval = feature('partial-removal')
+export const PartialRemoval = feature('partial-removal', {
+  code: 'CART-F.partial-removal',
+  namespace: 'CART',
+  applications: [Postgres as any]
+}).pipe(context('A shopper has two or more distinct products in their cart and removes one of them, leaving the others intact.'))
 
 /** A shopper with two distinct products in their cart. */
 export const shopperWithTwo = given(

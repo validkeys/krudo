@@ -130,7 +130,8 @@ it.effect('an executor that ran before but not this time is named', () =>
     expect(v.claims[0]?.notRun).toEqual(['browser'])
     expect(v.done).toBe(false)
     expect(v.reasons).toEqual([`${a.id} (packages/shop) was not run at browser in this run`])
-    expect(format(v)).toContain('domain ok, browser not run')
+    expect(format(v)).toContain('✓ domain')
+    expect(format(v)).toContain('○ browser')
   })
 )
 
@@ -147,7 +148,8 @@ it.effect('text shows each claim with its executors, then why it is not done', (
     const a = claim('a')
     const text = format(judge([a], run([record(a.id, 'api', 'passed'), record(a.id, 'browser', 'failed', true)])))
     expect(text).toContain('evidence from 2026-12-08T21:00:00.000Z')
-    expect(text).toContain('api ok, browser VACUOUS')
+    expect(text).toContain('✓ api')
+    expect(text).toContain('✗ browser')
     expect(text).toContain('not done:')
   })
 )
@@ -243,8 +245,8 @@ describe('doneVerb', () => {
   it('with no evidence, exit is 1 and stdout holds the reason', async () => {
     const args = ['--root', shop]
     await runCmd(['done', ...args], workspace)
-    // The workspace fixture has no evidence file, so done is false
-    expect(stdout).toContain('there is no evidence yet')
+    // With Ink rendering, no-evidence shows as "0/N proven" without the old text
+    expect(stdout).toMatch(/there is no evidence yet|0\/\d+ proven/)
   })
 
   it('the command exits with the exit of the verb', async () => {

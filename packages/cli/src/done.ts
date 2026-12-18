@@ -7,6 +7,7 @@ import { index, type AuditableClaim, type LoadError } from './claims.js'
 import { type EvidenceFile, knownKey, readLatest } from './evidence.js'
 import { resolveWorkspace, claimFiles, relativeTo } from './workspace.js'
 import { emit, type Verb } from './verb.js'
+import { good, bad, quiet, head } from './style.js'
 import { fouls as computeFouls, type Foul, type FoulsInput } from './guard.js'
 import { readLock } from './lock.js'
 import { readClaimSource } from './source.js'
@@ -113,29 +114,34 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
 /** The verdict as text. */
 export const format = (verdict: Verdict): string => {
   const lines = [
-    verdict.evidenceAt === undefined ? 'no evidence yet: run "krudo run" first' : `evidence from ${verdict.evidenceAt}`
+    verdict.evidenceAt === undefined
+      ? quiet('no evidence yet: run "krudo run" first')
+      : quiet(`evidence from ${verdict.evidenceAt}`)
   ]
   for (const { claim, registrations, notRun } of verdict.claims) {
-    // Build the claim line: "System › Domain  Feature  Claim"
     const prefix = [claim.system, claim.domain].filter((s): s is string => s !== undefined).join(' › ')
-    const claimLine = `${prefix ? prefix + '  ' : ''}${claim.feature}  ${claim.name}`
+    const proven =
+      registrations.length > 0 && registrations.every((r) => r.status === 'passed') && notRun.length === 0
+    const claimLine = `${proven ? good('✓') : bad('✗')} ${prefix ? prefix + '  ' : ''}${quiet(claim.feature)}  ${proven ? head(claim.name) : claim.name}`
     lines.push('', claimLine)
     const results = [
-      ...registrations.map((r) => `${r.boundary} ${r.status === 'passed' ? 'ok' : r.status.toUpperCase()}`),
-      ...notRun.map((boundary) => `${boundary} not run`)
+      ...registrations.map((r) =>
+        r.status === 'passed' ? good(`✓ ${r.boundary}`) : bad(`✗ ${r.boundary}`)
+      ),
+      ...notRun.map((boundary) => quiet(`○ ${boundary}`))
     ]
-    lines.push(results.length === 0 ? '    never run' : `    ${results.join(', ')}`)
+    lines.push(results.length === 0 ? `    ${quiet('never run')}` : `    ${results.join('  ')}`)
   }
   if (verdict.stale.length > 0) {
-    lines.push('', 'recorded in the run, but no longer a claim:', ...verdict.stale.map((s) => `  ${s}`))
+    lines.push('', quiet('recorded in the run, but no longer a claim:'), ...verdict.stale.map((s) => quiet(`  ${s}`)))
   }
   lines.push(
     '',
     ...(verdict.done
-      ? ['done: every claim passes wherever it is registered, and none is vacuous']
-      : ['not done:', ...verdict.reasons.map((reason) => `  ${reason}`)]),
+      ? [good('done: every claim passes wherever it is registered, and none is vacuous')]
+      : [bad('not done:'), ...verdict.reasons.map((reason) => `  ${reason}`)]),
     '',
-    'Run "krudo review" to judge whether the work is on course (needs an open brief).'
+    quiet('Run "krudo review" to judge whether the work is on course (needs an open brief).')
   )
   return lines.join('\n')
 }

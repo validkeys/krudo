@@ -74,6 +74,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `gaps`     | Finds the business situations not claimed yet in a feature, a brief or the whole product; saves them only on an agreed brief               |
 | `heal`     | Changes act in one failing test, checked against the original observe                                                                      |
 | `review`   | Answers "am I on course?" with the fouls, the guard rails and the report card                                                              |
+| `examples` | Lists, searches, and reads built-in and project-local example claims                                                                       |
 | `mcp`      | Starts the MCP server over stdio for a harness; twelve tools, with instructions that say what krudo is, where to start, and the five rules |
 
 ```text
