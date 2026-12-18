@@ -95,7 +95,7 @@ export interface AgreeResult {
   readonly through: AgreeRecord['through']
 }
 
-/** The result of `krudo agree <brief> requirements`. */
+/** The result of `krudo brief agree <brief> requirements`. */
 export interface BriefRequirementsAgreeResult {
   /** The brief id. */
   readonly brief: string
@@ -107,7 +107,7 @@ export interface BriefRequirementsAgreeResult {
   readonly ruleOverrides: ReadonlyArray<{ rule: string; reason: string }>
   /** The path of the brief file, relative to the krudo root. */
   readonly report: string
-  /** The command to run next: krudo generate <brief>. */
+  /** The command to run next: krudo brief generate <brief>. */
   readonly next: string
 }
 
@@ -142,7 +142,7 @@ const archivedRefusal = async (briefId: string, cwd: string): Promise<string | u
 }
 
 /**
- * Handles `krudo agree <brief> <state-word>` and sub-forms.
+ * Handles `krudo brief agree <brief> <state-word>` and sub-forms.
  * Called when the first positional is a brief id.
  */
 const runBriefForm = async (
@@ -169,7 +169,7 @@ const runBriefForm = async (
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
       diagnostics: [
-        `krudo: a brief id requires a state word\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"`
+        `krudo: a brief id requires a state word\n\nForms:\n  krudo brief agree <brief> requirements\n  krudo brief agree <brief> rule "<rule>" --reason "<why>"`
       ]
     }
   }
@@ -207,12 +207,12 @@ const runBriefForm = async (
     result: { agreed: [], files: [], through: 'terminal' },
     text: '',
     diagnostics: [
-      `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo agree <brief> requirements\n  krudo agree <brief> rule "<rule>" --reason "<why>"\n  krudo agree <brief> proposal <n>\n  krudo agree <brief> proposals [n,n] [--pass n,n] [--reason "<why>"]\n  krudo agree <brief> pass <n> [--reason "<why>"]\n  krudo agree <brief> tests\n  krudo agree <brief> change <n>`
+      `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo brief agree <brief> requirements\n  krudo brief agree <brief> rule "<rule>" --reason "<why>"\n  krudo brief agree <brief> proposal <n>\n  krudo brief agree <brief> proposals [n,n] [--pass n,n] [--reason "<why>"]\n  krudo brief agree <brief> pass <n> [--reason "<why>"]\n  krudo brief agree <brief> tests\n  krudo brief agree <brief> change <n>`
     ]
   }
 }
 
-/** Handles `krudo agree <brief> requirements`. */
+/** Handles `krudo brief agree <brief> requirements`. */
 const runBriefRequirements = async (
   briefId: string,
   _rest: ReadonlyArray<string>,
@@ -302,7 +302,7 @@ const runBriefRequirements = async (
     requirements: agreedRequirements,
     ruleOverrides: [],
     report: briefFileRelative,
-    next: `krudo generate ${briefId}`
+    next: `krudo brief generate ${briefId}`
   }
 
   // We return as AgreeResult to satisfy the verb contract (the extra fields are
@@ -323,13 +323,13 @@ const runBriefRequirements = async (
       quiet(`  through: ${through}`),
       quiet(`  afterMs: ${afterMs}`),
       ``,
-      `${quiet('Next:')} ${cmd(`krudo generate ${briefId}`)}`
+      `${quiet('Next:')} ${cmd(`krudo brief generate ${briefId}`)}`
     ].join('\n'),
     diagnostics: []
   }
 }
 
-/** Handles `krudo agree <brief> rule "<rule>" --reason "<why>"`. */
+/** Handles `krudo brief agree <brief> rule "<rule>" --reason "<why>"`. */
 const runBriefRule = async (
   briefId: string,
   rest: ReadonlyArray<string>,
@@ -355,14 +355,14 @@ const runBriefRule = async (
   const reason = parsed.values['reason'] as string | undefined
 
   if (!ruleText) {
-    throw new UsageError({ message: 'krudo agree <brief> rule requires the rule text as a positional argument' })
+    throw new UsageError({ message: 'krudo brief agree <brief> rule requires the rule text as a positional argument' })
   }
   if (!reason) {
     return {
       exit: 2,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
-      diagnostics: [`krudo: --reason is required for krudo agree <brief> rule`]
+      diagnostics: [`krudo: --reason is required for krudo brief agree <brief> rule`]
     }
   }
 
@@ -443,10 +443,10 @@ const runBriefRule = async (
 }
 
 // ---------------------------------------------------------------------------
-// runBriefTests — `krudo agree <brief> tests`
+// runBriefTests — `krudo brief agree <brief> tests`
 // ---------------------------------------------------------------------------
 
-/** Handles `krudo agree <brief> tests`. */
+/** Handles `krudo brief agree <brief> tests`. */
 const runBriefTests = async (
   briefId: string,
   _rest: ReadonlyArray<string>,
@@ -592,7 +592,7 @@ const runBriefTests = async (
 }
 
 // ---------------------------------------------------------------------------
-// runBriefChange — `krudo agree <brief> change <n>`
+// runBriefChange — `krudo brief agree <brief> change <n>`
 // ---------------------------------------------------------------------------
 
 /** A change request stored on the brief. */
@@ -606,7 +606,7 @@ interface StoredChangeRequest {
   readonly observeTexts: ReadonlyArray<{ readonly boundary: string; readonly text: string }>
 }
 
-/** Handles `krudo agree <brief> change <n>`. */
+/** Handles `krudo brief agree <brief> change <n>`. */
 const runBriefChange = async (
   briefId: string,
   rest: ReadonlyArray<string>,
@@ -620,7 +620,7 @@ const runBriefChange = async (
       exit: 2,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
-      diagnostics: [`krudo: agree change requires a change request number (e.g. krudo agree ${briefId} change 1)`]
+      diagnostics: [`krudo: agree change requires a change request number (e.g. krudo brief agree ${briefId} change 1)`]
     }
   }
 
@@ -745,7 +745,7 @@ const runBriefChange = async (
     ``,
     `Agreed by: ${by} (${through})`,
     ``,
-    `${quiet('Next:')} ${cmd(`krudo generate ${briefId}`)}`
+    `${quiet('Next:')} ${cmd(`krudo brief generate ${briefId}`)}`
   ].join('\n')
 
   return {
@@ -759,7 +759,7 @@ const runBriefChange = async (
       changeRequest,
       observeTexts: changeRequest.observeTexts,
       report: briefFileRelative,
-      next: `krudo generate ${briefId}`
+      next: `krudo brief generate ${briefId}`
     } as unknown as AgreeResult,
     text: displayText,
     diagnostics: []
@@ -820,7 +820,7 @@ const parseNumberList = (value: string): ReadonlyArray<number> => {
   return numbers
 }
 
-/** Handles `krudo agree <brief> proposal <n>`. */
+/** Handles `krudo brief agree <brief> proposal <n>`. */
 const runBriefProposal = async (
   briefId: string,
   rest: ReadonlyArray<string>,
@@ -835,7 +835,7 @@ const runBriefProposal = async (
       exit: 2,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
-      diagnostics: [`krudo: agree proposal requires a proposal number (e.g. krudo agree ${briefId} proposal 1)`]
+      diagnostics: [`krudo: agree proposal requires a proposal number (e.g. krudo brief agree ${briefId} proposal 1)`]
     }
   }
 
@@ -944,10 +944,10 @@ const runBriefProposal = async (
   saveBrief(pkgPath, updatedBrief)
 
   const next = pendingRemain
-    ? `Settle the rest in one batch: ${cmd(`\`krudo agree ${briefId} proposals --pass <n,n>\``)}, then run ${cmd(
-        `\`krudo generate ${briefId}\``
+    ? `Settle the rest in one batch: ${cmd(`\`krudo brief agree ${briefId} proposals --pass <n,n>\``)}, then run ${cmd(
+        `\`krudo brief generate ${briefId}\``
       )}.`
-    : `${good('Every gap is settled.')} Run ${cmd(`\`krudo generate ${briefId}\``)} to write the claims.`
+    : `${good('Every gap is settled.')} Run ${cmd(`\`krudo brief generate ${briefId}\``)} to write the claims.`
 
   return {
     exit: 0,
@@ -975,7 +975,7 @@ const runBriefProposal = async (
 }
 
 /**
- * Handles `krudo agree <brief> pass <n>`.
+ * Handles `krudo brief agree <brief> pass <n>`.
  *
  * Passes one pending gap over: the proposal is marked passed-over and no
  * requirement is written for it. Only the user runs it, like every agree form.
@@ -1011,7 +1011,7 @@ const runBriefPass = async (
       exit: 2,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
-      diagnostics: [`krudo: agree pass requires a proposal number (e.g. krudo agree ${briefId} pass 1)`]
+      diagnostics: [`krudo: agree pass requires a proposal number (e.g. krudo brief agree ${briefId} pass 1)`]
     }
   }
   const reason = parsed.values['reason']
@@ -1108,8 +1108,8 @@ const runBriefPass = async (
   saveBrief(pkgPath, updatedBrief)
 
   const next = pendingRemain
-    ? `Run ${cmd(`\`krudo generate ${briefId}\``)} again when you have settled every gap.`
-    : `${good('Every gap is settled.')} Run ${cmd(`\`krudo generate ${briefId}\``)} to write the claims.`
+    ? `Run ${cmd(`\`krudo brief generate ${briefId}\``)} again when you have settled every gap.`
+    : `${good('Every gap is settled.')} Run ${cmd(`\`krudo brief generate ${briefId}\``)} to write the claims.`
 
   return {
     exit: 0,
@@ -1134,7 +1134,7 @@ const runBriefPass = async (
 }
 
 /**
- * Handles `krudo agree <brief> proposals [n,n] [--pass n,n] [--reason "<why>"]`.
+ * Handles `krudo brief agree <brief> proposals [n,n] [--pass n,n] [--reason "<why>"]`.
  *
  * Settles the gaps in one batch, the way the walkthrough interview ends: the
  * named proposals are closed as requirements, the ones given to --pass are
@@ -1311,8 +1311,8 @@ const runBriefProposals = async (
   saveBrief(pkgPath, updatedBrief)
 
   const next = pendingRemain
-    ? `Run ${cmd(`\`krudo generate ${briefId}\``)} again when you have settled every gap.`
-    : `${good('Every gap is settled.')} Run ${cmd(`\`krudo generate ${briefId}\``)} to write the claims.`
+    ? `Run ${cmd(`\`krudo brief generate ${briefId}\``)} again when you have settled every gap.`
+    : `${good('Every gap is settled.')} Run ${cmd(`\`krudo brief generate ${briefId}\``)} to write the claims.`
 
   const closedDesc =
     toClose.length > 0
@@ -1543,7 +1543,7 @@ const runNotProven = async (
         exit: 1,
         result: { agreed: [], files: [], through: 'terminal' },
         text: '',
-        diagnostics: [`krudo: ${claimKey}: not in lock — agree it first with "krudo agree"`]
+        diagnostics: [`krudo: ${claimKey}: not in lock — agree it first with "krudo claim agree"`]
       }
     }
     if (!lock.claims[claimKey]) {
@@ -1551,7 +1551,7 @@ const runNotProven = async (
         exit: 1,
         result: { agreed: [], files: [], through: 'terminal' },
         text: '',
-        diagnostics: [`krudo: ${claimKey}: not in lock — agree it first with "krudo agree"`]
+        diagnostics: [`krudo: ${claimKey}: not in lock — agree it first with "krudo claim agree"`]
       }
     }
     const updated = recordNotProven(lock, claimKey, { boundary, reason, owner })
@@ -1580,7 +1580,7 @@ const runNotProven = async (
 export const agree: Command = {
   name: 'agree',
   summary: 'Write the agreed state for the claims in scope',
-  help: `krudo agree: write the agreed state for the claims in scope, or agree a brief
+  help: `krudo claim agree: write the agreed state for the claims in scope, or agree a brief
 
 The root form freezes every claim in scope. Only the user runs it.
 The brief forms record the user's agreement for one brief's requirements or rules.
@@ -1590,15 +1590,15 @@ folder, krudo/, at its root. A krudo folder kept deeper down is found from
 inside it.
 
 Usage:
-  krudo agree [--root <dir>] [package]
-  krudo agree <brief> requirements
-  krudo agree <brief> rule "<rule>" --reason "<why>"
-  krudo agree <brief> proposal <n>
-  krudo agree <brief> proposals [n,n] [--pass n,n] [--reason "<why>"]
-  krudo agree <brief> pass <n> [--reason "<why>"]
-  krudo agree <brief> tests
-  krudo agree <brief> change <n>
-  krudo agree --not-proven <claim> <boundary> --reason <text> --owner <name>
+  krudo claim agree [--root <dir>] [package]
+  krudo brief agree <brief> requirements
+  krudo brief agree <brief> rule "<rule>" --reason "<why>"
+  krudo brief agree <brief> proposal <n>
+  krudo brief agree <brief> proposals [n,n] [--pass n,n] [--reason "<why>"]
+  krudo brief agree <brief> pass <n> [--reason "<why>"]
+  krudo brief agree <brief> tests
+  krudo brief agree <brief> change <n>
+  krudo claim agree --not-proven <claim> <boundary> --reason <text> --owner <name>
 
 Options:
   --root <dir>                        The krudo root. Default: found upward from the current directory
@@ -1613,13 +1613,13 @@ The root form reads every claim file in scope and writes krudo/lock.json.
 The lock is committed so a pull request shows what changed.
 
 The brief requirements form marks every requirement on the brief as agreed.
-Only the user runs it. The next step is: krudo generate <brief>.
+Only the user runs it. The next step is: krudo brief generate <brief>.
 
 The brief rule form narrows one project rule for this brief only. It needs
 a reason. Only the user runs it.
 
 The brief proposal form agrees one gap from the Critic's gap check,
-adding it as a new requirement. Use after \`krudo generate <brief>\` runs the
+adding it as a new requirement. Use after \`krudo brief generate <brief>\` runs the
 gap check. Number the gap from the list the Critic returned.
 
 The brief pass form passes one pending gap over: no requirement is written
@@ -1640,17 +1640,17 @@ The --not-proven form writes a record for one boundary of one claim.
 Exit codes: 0 on success, 1 when something could not be read or found, 2 for a usage error.
 
 Example:
-  $ krudo agree
+  $ krudo claim agree
   agreed   shop.r  (krudo/SHOP-R.r.ts)
   wrote    krudo/lock.json
 
-  $ krudo agree b_a1b2c3d4e5f6 requirements
+  $ krudo brief agree b_a1b2c3d4e5f6 requirements
   Brief b_a1b2c3d4e5f6 requirements agreed.
 
-  $ krudo agree b_a1b2c3d4e5f6 rule "Every claim is proven at the browser" --reason "No browser here yet"
+  $ krudo brief agree b_a1b2c3d4e5f6 rule "Every claim is proven at the browser" --reason "No browser here yet"
   Rule narrowed for brief b_a1b2c3d4e5f6.
 
-  $ krudo agree b_a1b2c3d4e5f6 tests
+  $ krudo brief agree b_a1b2c3d4e5f6 tests
   Brief b_a1b2c3d4e5f6: tests frozen.
 
   $ krudo agree --not-proven shop.r Api --reason "API not built yet" --owner "alice"

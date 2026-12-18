@@ -161,7 +161,7 @@ it.effect('text ends by pointing at krudo review for an open brief', () =>
     const notDoneText = format(judge([a], run([record(a.id, 'api', 'failed')])))
     for (const text of [doneText, notDoneText]) {
       const lastLine = text.split('\n').at(-1) ?? ''
-      expect(lastLine).toContain('krudo review')
+      expect(lastLine).toContain('krudo brief review')
       expect(lastLine).toContain('on course')
       expect(lastLine).toContain('open brief')
     }

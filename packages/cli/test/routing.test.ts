@@ -94,7 +94,7 @@ describe('routing', () => {
       })
       vi.spyOn(process.stderr, 'write').mockReturnValue(true)
       const { main } = await import('../src/index.js')
-      await main(['claims', '--json', '--root', workspace], workspace)
+      await main(['claim', 'list', '--json', '--root', workspace], workspace)
       vi.restoreAllMocks()
       const refResult = JSON.parse(refOut.trim()) as unknown
 

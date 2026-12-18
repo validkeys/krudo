@@ -140,7 +140,7 @@ describe('krudo briefs', () => {
     expect(newer.pendingGaps).toBe(1)
     expect(newer.requirementsAgreed).toBe(1)
     expect(newer.requirementsTotal).toBe(1)
-    expect(newer.next).toBe(`krudo agree ${newerId} proposals --pass <n,n>`)
+    expect(newer.next).toBe(`krudo brief agree ${newerId} proposals --pass <n,n>`)
     // The top brief drives the result's next.
     expect(out.next).toBe(newer.next)
 
@@ -148,7 +148,7 @@ describe('krudo briefs', () => {
     expect(older.state).toBe('agreed')
     expect(older.requirementsAgreed).toBe(1)
     expect(older.requirementsTotal).toBe(2)
-    expect(older.next).toBe(`krudo generate ${older.id}`)
+    expect(older.next).toBe(`krudo brief generate ${older.id}`)
   })
 
   it('a brief still in requirements points at answering, or agreeing when the last round was the user', async () => {
@@ -170,9 +170,9 @@ describe('krudo briefs', () => {
 
     const out = result()
     expect(out.briefs[0]!.id).toBe(answeredId)
-    expect(out.briefs[0]!.next).toBe(`krudo agree ${answeredId} requirements`)
+    expect(out.briefs[0]!.next).toBe(`krudo brief agree ${answeredId} requirements`)
     expect(out.briefs[1]!.id).toBe(askingId)
-    expect(out.briefs[1]!.next).toBe(`krudo answer ${askingId} "<your words>"`)
+    expect(out.briefs[1]!.next).toBe(`krudo brief answer ${askingId} "<your words>"`)
   })
 
   it('every other state names the command that goes on: proposed, frozen, generating, closed', async () => {
@@ -186,9 +186,9 @@ describe('krudo briefs', () => {
     expect(exit).toBe(0)
 
     const byId = new Map(result().briefs.map((b) => [b.id, b]))
-    expect(byId.get(proposedId)!.next).toBe(`krudo agree ${proposedId} tests`)
+    expect(byId.get(proposedId)!.next).toBe(`krudo brief agree ${proposedId} tests`)
     expect(byId.get(frozenId)!.next).toBe('krudo done')
-    expect(byId.get(generatingId)!.next).toBe(`krudo generate ${generatingId}`)
+    expect(byId.get(generatingId)!.next).toBe(`krudo brief generate ${generatingId}`)
     expect(byId.get(closedId)!.next).toBe('— closed')
   })
 
@@ -216,6 +216,6 @@ describe('krudo briefs', () => {
     const exit = await run([], pkg)
     expect(exit).toBe(0)
     expect(stdout).toContain('[gap-check] Remove an item from the cart')
-    expect(stdout).toMatch(/next: krudo agree b_[0-9a-f]{12} proposals --pass <n,n>/)
+    expect(stdout).toMatch(/next: krudo brief agree b_[0-9a-f]{12} proposals --pass <n,n>/)
   })
 })

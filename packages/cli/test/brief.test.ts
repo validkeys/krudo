@@ -313,8 +313,8 @@ it('the text form names krudo answer and krudo agree', async () => {
 
   const exit = await run(['A brief'], pkg)
   expect(exit).toBe(0)
-  expect(stdout).toContain('krudo answer')
-  expect(stdout).toContain('krudo agree')
+  expect(stdout).toContain('krudo brief answer')
+  expect(stdout).toContain('krudo brief agree')
 })
 
 it('--file=<path> gives the same result as the positional', async () => {
@@ -451,8 +451,8 @@ it('ask: no requirement is kept though the Analyst’s answer has some, its ques
       `\nkrudo cannot write requirements yet. It needs to know:\n  q1: ${goodAnalystOutput.openQuestions[0]!.text}\n`
     )
   ).toBe(true)
-  expect(stdout).toContain('krudo answer')
-  expect(stdout).not.toContain('krudo agree')
+  expect(stdout).toContain('krudo brief answer')
+  expect(stdout).not.toContain('krudo brief agree')
   const id = stdout.match(/Brief (b_[0-9a-f]{12}) opened/)?.[1]
   expect(id).toBeDefined()
   expect(readBrief(pkg, id ?? '')?.requirements).toEqual([])

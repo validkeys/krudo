@@ -544,7 +544,7 @@ export const claimsVerb: Verb<JudgedIndex> = {
 export const claims: Command = {
   name: 'claims',
   summary: 'List the claims: each requirement, its feature hierarchy and its givens',
-  help: `krudo claims: list the claims a repository makes
+  help: `krudo claim list: list the claims a repository makes
 
 A claim is a requirement. Its name is a sentence a business person would say,
 grouped under a feature, optionally under a domain and system. krudo reads
@@ -557,7 +557,7 @@ done", read against the evidence of the last run. A claim is proven when that
 run passed it at every boundary that ran it and missed none.
 
 Usage:
-  krudo claims [--root <dir>] [--json] [package]
+  krudo claim list [--root <dir>] [--json] [package]
 
 Options:
   --root <dir>   The krudo root. Default: found upward from the current directory
@@ -570,7 +570,7 @@ a krudo folder kept deeper down is found from inside it.
 Exit codes: 0, or 1 when a claim file could not be loaded.
 
 Example:
-  $ krudo claims --json
+  $ krudo claim list --json
   {
     "root": "/repo",
     "claims": [

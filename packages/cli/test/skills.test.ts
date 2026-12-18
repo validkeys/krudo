@@ -48,13 +48,15 @@ describe('skills', () => {
 
   it('every krudo <word> in every shipped skill names a registered command', () => {
     const registeredNames = new Set(commands.map((c) => c.name))
+    // Also accept group names alone (brief, claim, setup, daemon) as valid references
+    const validGroups = new Set(['brief', 'claim', 'setup', 'daemon', 'run', 'done'])
     for (const s of skills) {
-      // Find all `krudo <word>` occurrences in the skill text
+      // Find all `krudo <word>` occurrences in the skill text (single-word after krudo)
       const matches = [...s.text.matchAll(/`krudo (\w[\w-]*)`/g)]
       for (const match of matches) {
         const commandName = match[1]!
         expect(
-          registeredNames.has(commandName),
+          registeredNames.has(commandName) || validGroups.has(commandName),
           `skill "${s.name}" names unregistered command "krudo ${commandName}"`
         ).toBe(true)
       }
@@ -65,13 +67,13 @@ describe('skills', () => {
     const briefSkill = skills.find((s) => s.name === 'krudo-brief')!
     expect(briefSkill).toBeDefined()
     expect(briefSkill.text).toContain('krudo brief')
-    expect(briefSkill.text).toContain('krudo answer')
-    expect(briefSkill.text).toContain('krudo agree')
+    expect(briefSkill.text).toContain('krudo brief answer')
+    expect(briefSkill.text).toContain('krudo brief agree')
     // Says only the user agrees.
     expect(briefSkill.text).toMatch(/only the user/i)
     // Hands an in-flight brief to the goalposts skill instead of reopening it.
     expect(briefSkill.text).toContain('krudo-goalposts')
-    expect(briefSkill.text).toContain('krudo briefs')
+    expect(briefSkill.text).toContain('krudo brief list')
     // Relays one question at a time, through the harness's question UI when there is one.
     expect(briefSkill.text).toContain('built-in question UI')
     expect(briefSkill.text).toContain('One question at a time')
@@ -83,8 +85,8 @@ describe('skills', () => {
   it('the krudo-goalposts skill text names krudo generate and krudo agree, and says only the user approves', () => {
     const goalposts = skills.find((s) => s.name === 'krudo-goalposts')!
     expect(goalposts).toBeDefined()
-    expect(goalposts.text).toContain('krudo generate')
-    expect(goalposts.text).toContain('krudo agree')
+    expect(goalposts.text).toContain('krudo brief generate')
+    expect(goalposts.text).toContain('krudo brief agree')
     expect(goalposts.text).toMatch(/only the user/i)
     // The walkthrough ends in one batch command, not one command per gap.
     expect(goalposts.text).toContain('proposals 1,3 --pass 2,5')
@@ -94,8 +96,8 @@ describe('skills', () => {
   it('the krudo-build skill text names krudo heal, krudo review and krudo gaps', () => {
     const build = skills.find((s) => s.name === 'krudo-build')!
     expect(build).toBeDefined()
-    expect(build.text).toContain('krudo heal')
-    expect(build.text).toContain('krudo review')
-    expect(build.text).toContain('krudo gaps')
+    expect(build.text).toContain('krudo claim heal')
+    expect(build.text).toContain('krudo brief review')
+    expect(build.text).toContain('krudo claim gaps')
   })
 })

@@ -21,7 +21,7 @@ const scratch = (): string => {
 describe('krudo up', () => {
   it('krudo up --help exits 0 and its text names the socket folder, the socket mode and KRUDO_DAEMON', async () => {
     const result = await new Promise<{ stdout: string; stderr: string; code: number | null }>((resolve) => {
-      const child = spawn('node', [krudoBin, 'up', '--help'], { stdio: 'pipe' })
+      const child = spawn('node', [krudoBin, 'daemon', 'up', '--help'], { stdio: 'pipe' })
       let stdout = ''
       let stderr = ''
       child.stdout.on('data', (c: Buffer) => {
@@ -43,7 +43,7 @@ describe('krudo up', () => {
   it('spawned with KRUDO_SOCKET: socket appears, stderr says listening, SIGTERM exits 0 and socket is gone', async () => {
     const socketPath = join(scratch(), 'daemon.sock')
 
-    const child = spawn('node', [krudoBin, 'up'], {
+    const child = spawn('node', [krudoBin, 'daemon', 'up'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, KRUDO_SOCKET: socketPath }
     })
@@ -89,7 +89,7 @@ describe('krudo up', () => {
   it('a second krudo up on a socket where the first is listening exits 1 and says another daemon is listening', async () => {
     const socketPath = join(scratch(), 'daemon.sock')
 
-    const first = spawn('node', [krudoBin, 'up'], {
+    const first = spawn('node', [krudoBin, 'daemon', 'up'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, KRUDO_SOCKET: socketPath }
     })
@@ -113,7 +113,7 @@ describe('krudo up', () => {
 
     // Try to start a second one.
     const second = await new Promise<{ stdout: string; stderr: string; code: number | null }>((resolve) => {
-      const child = spawn('node', [krudoBin, 'up'], {
+      const child = spawn('node', [krudoBin, 'daemon', 'up'], {
         stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env, KRUDO_SOCKET: socketPath }
       })
@@ -139,7 +139,7 @@ describe('krudo up', () => {
   it('stdout stays empty the whole time', async () => {
     const socketPath = join(scratch(), 'daemon.sock')
 
-    const child = spawn('node', [krudoBin, 'up'], {
+    const child = spawn('node', [krudoBin, 'daemon', 'up'], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, KRUDO_SOCKET: socketPath }
     })

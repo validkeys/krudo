@@ -43,7 +43,7 @@ const writeOnce = (abs: string, text: string): InitAction => {
 export const init: Command = {
   name: 'init',
   summary: 'Install the skills and scaffold project rules for each agent host',
-  help: `krudo init: install the skills, scaffold project rules, and configure agent hooks
+  help: `krudo setup init: install the skills, scaffold project rules, and configure agent hooks
 
 Writes five kinds of file, each path relative to the krudo root:
 
@@ -71,7 +71,7 @@ Writes five kinds of file, each path relative to the krudo root:
                   Each gets a "krudo" server that runs "npx --no-install
                   krudo mcp". Other servers in the file are kept.
                   A host counts as present when the project has one of its
-                  files, or when krudo init runs inside it. When none is
+                  files, or when krudo setup init runs inside it. When none is
                   found, Claude Code is written. Codex keeps its servers in
                   TOML, so krudo prints the entry for it and writes nothing.
 
@@ -87,7 +87,7 @@ rules are never overwritten. The krudo note is replaced in place. Each MCP
 entry is added or updated, other servers kept.
 
 Usage:
-  krudo init [--root <dir>] [--agent <host>[,<host>...]] [--hooks] [--dry-run] [--json]
+  krudo setup init [--root <dir>] [--agent <host>[,<host>...]] [--hooks] [--dry-run] [--json]
 
 Options:
   --root <dir>    The krudo root. Default: found upward from the current directory
@@ -103,7 +103,7 @@ Options:
 Exit codes: 0 on success, 1 when a write failed or the hooks could not be merged, 2 for a usage error.
 
 Example:
-  $ krudo init
+  $ krudo setup init
   created  .agents/skills/krudo-done/SKILL.md
   created  .agents/skills/krudo-brief/SKILL.md
   created  .agents/skills/krudo-goalposts/SKILL.md
@@ -112,7 +112,7 @@ Example:
   created  AGENTS.md
   created  .mcp.json
 
-  $ krudo init --hooks
+  $ krudo setup init --hooks
   skipped  .agents/skills/krudo-done/SKILL.md
   skipped  .agents/skills/krudo-brief/SKILL.md
   skipped  .agents/skills/krudo-goalposts/SKILL.md
@@ -254,7 +254,7 @@ Example:
         const topAgents = join(repoTop, 'AGENTS.md')
         if (existsSync(topAgents) && readFileSync(topAgents, 'utf8').includes(POINTER_BEGIN)) {
           err(
-            `krudo init: an old krudo note sits in ${relativeTo(root, topAgents)}, but the krudo root is ${relativeTo(repoTop, root)}. Update or remove that note by hand; krudo left it alone.`
+            `krudo setup init: an old krudo note sits in ${relativeTo(root, topAgents)}, but the krudo root is ${relativeTo(repoTop, root)}. Update or remove that note by hand; krudo left it alone.`
           )
         }
       }
@@ -273,7 +273,7 @@ Example:
       if (host.mcpFile === undefined) {
         const manual = host.manual!
         mcpEntries.push({ path: manual.path, action: 'manual' })
-        err(`krudo init: ${manual.note}`)
+        err(`krudo setup init: ${manual.note}`)
         continue
       }
       const { path: abs, merge } = host.mcpFile(root)
@@ -292,7 +292,7 @@ Example:
       mcpEntries.push({ path: rel, action })
     }
     if (failures.length > 0) {
-      for (const failure of failures) err(`krudo init: ${failure}`)
+      for (const failure of failures) err(`krudo setup init: ${failure}`)
       return 1
     }
 
@@ -307,7 +307,7 @@ Example:
         const existing = existsSync(settingsAbs) ? readFileSync(settingsAbs, 'utf8') : undefined
         const result = mergeSettings(existing, claudeHooks())
         if ('reason' in result) {
-          err(`krudo init: ${result.reason}`)
+          err(`krudo setup init: ${result.reason}`)
           return 1
         }
         // Check if anything changed

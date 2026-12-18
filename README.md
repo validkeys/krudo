@@ -47,7 +47,7 @@ Status: prototype. The API is being proven against a real example before anythin
 | [`packages/mcp`](packages/mcp/README.md)               | The second door: nine tools over stdio, into the same krudo commands. Transport and schemas; no krudo package dependency                                                                                                                                                                                                                                       |
 | [`packages/vitest`](packages/vitest/README.md)         | `register`: turns a feature's requirements into `it.effect` tests                                                                                                                                                                                                                                                                                              |
 | [`packages/playwright`](packages/playwright/README.md) | `register`: turns them into Playwright tests, with the browser fixtures as services                                                                                                                                                                                                                                                                            |
- | [`packages/cli`](packages/cli/README.md)               | `krudo claims`, `krudo codes`, `krudo scaffold`, `krudo config`, `krudo ai`, `krudo lint`, `krudo run`, `krudo done`, `krudo init`, `krudo guard`, `krudo up`, `krudo brief`, `krudo briefs`, `krudo answer`, `krudo agree`, `krudo generate`, `krudo gaps`, `krudo heal`, `krudo review`, `krudo examples` and `krudo mcp`: the claims a workspace makes, and whether they hold |
+ | [`packages/cli`](packages/cli/README.md)               | `krudo run`, `krudo done`, `krudo brief`, `krudo brief list`, `krudo brief answer`, `krudo brief agree`, `krudo brief generate`, `krudo brief review`, `krudo claim list`, `krudo claim lint`, `krudo claim guard`, `krudo claim gaps`, `krudo claim heal`, `krudo claim codes`, `krudo claim agree`, `krudo setup init`, `krudo setup scaffold`, `krudo setup config`, `krudo setup ai`, `krudo setup examples`, `krudo daemon up` and `krudo daemon mcp`: the claims a workspace makes, and whether they hold |
 | [`examples/cart`](examples/cart/README.md)             | A shopping cart with a database, cookie sessions, a UI, and three executors: in process, HTTP and browser                                                                                                                                                                                                                                                      |
 
 ## Develop
@@ -68,17 +68,17 @@ pnpm --filter @krudo/example-cart exec playwright install chromium
 
 It expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to point elsewhere.
 
-The `krudo` command runs against this repo like it would against any other. krudo treats a repository as one unit and keeps one `krudo/` folder, at its root or at the one directory that uses krudo. Here that is `examples/cart`, the only project that uses krudo, so a command run at the root works on the example whether or not `examples/cart` is named, and a command run inside `examples/cart` writes there. Every folder directly under `examples/` is its own krudo root, before or after it has krudo: `krudo init` inside a new example writes there, never at the top of the repository:
+The `krudo` command runs against this repo like it would against any other. krudo treats a repository as one unit and keeps one `krudo/` folder, at its root or at the one directory that uses krudo. Here that is `examples/cart`, the only project that uses krudo, so a command run at the root works on the example whether or not `examples/cart` is named, and a command run inside `examples/cart` writes there. Every folder directly under `examples/` is its own krudo root, before or after it has krudo: `krudo setup init` inside a new example writes there, never at the top of the repository:
 
 ```sh
-pnpm krudo claims                 # the claims, read from the claim files
-pnpm krudo lint examples/cart     # check the claims for completeness
+pnpm krudo claim list                 # the claims, read from the claim files
+pnpm krudo claim lint examples/cart     # check the claims for completeness
 pnpm krudo run examples/cart      # the example's tests, with evidence on
 pnpm krudo done examples/cart     # are the example's claims done?
 pnpm krudo brief "Let a shopper remove an item"  # open a brief and get requirements
-pnpm krudo answer <brief> "<your answer>"        # answer the Analyst's questions
-pnpm krudo agree <brief> requirements            # agree the requirements list
-pnpm krudo generate <brief>                      # run the gap check and write the claims
+pnpm krudo brief answer <brief> "<your answer>"        # answer the Analyst's questions
+pnpm krudo brief agree <brief> requirements            # agree the requirements list
+pnpm krudo brief generate <brief>                      # run the gap check and write the claims
 pnpm krudo done examples/cart                    # check whether the new claim holds
 ```
 

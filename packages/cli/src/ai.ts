@@ -259,7 +259,7 @@ const parseArgs_ = (args: ReadonlyArray<string>): { values: Record<string, unkno
   }
 }
 
-/** `krudo ai check`: what the testing-rules page is missing. */
+/** `krudo setup ai check`: what the testing-rules page is missing. */
 export const makeAiCheckVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
   name: 'ai_check',
   run: async (args, cwd): Promise<VerbResult<RulesResult>> => {
@@ -279,7 +279,7 @@ export const makeAiCheckVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
           next: 'Nothing to do: every section of the rules page holds content.',
           report: ''
         },
-        text: `krudo ai check: the rules page is complete — all ${sections.length} sections hold content.`,
+        text: `krudo setup ai check: the rules page is complete — all ${sections.length} sections hold content.`,
         diagnostics: []
       }
     }
@@ -290,28 +290,28 @@ export const makeAiCheckVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
         page: resolved.pageRelative,
         sections,
         gaps: gaps.length,
-        next: `Run krudo ai setup-rules to fill them through a guided interview.`,
+        next: `Run krudo setup ai setup-rules to fill them through a guided interview.`,
         report: ''
       },
       text: [
-        `krudo ai check: ${gaps.length} section${gaps.length === 1 ? '' : 's'} of the rules page need${gaps.length === 1 ? 's' : ''} writing.`,
+        `krudo setup ai check: ${gaps.length} section${gaps.length === 1 ? '' : 's'} of the rules page need${gaps.length === 1 ? 's' : ''} writing.`,
         '',
         list,
         '',
-        `The Author reads this page before writing claims; empty sections are why it guesses. Run krudo ai setup-rules to fill them through a guided interview.`
+        `The Author reads this page before writing claims; empty sections are why it guesses. Run krudo setup ai setup-rules to fill them through a guided interview.`
       ].join('\n'),
       diagnostics: []
     }
   }
 })
 
-/** `krudo ai setup-rules`: interview the user, then write the missing sections. */
+/** `krudo setup ai setup-rules`: interview the user, then write the missing sections. */
 export const makeAiSetupRulesVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
   name: 'ai_setup_rules',
   run: async (args, cwd): Promise<VerbResult<RulesResult>> => {
     const { positionals } = parseArgs_(args)
     if (positionals.length > 0) {
-      return errResult(2, `krudo ai setup-rules takes no positional arguments`)
+      return errResult(2, `krudo setup ai setup-rules takes no positional arguments`)
     }
     const resolved = await resolveRoot(cwd)
     if ('diagnostics' in resolved) return resolved
@@ -327,7 +327,7 @@ export const makeAiSetupRulesVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
           next: 'Nothing to do: the rules page is complete.',
           report: ''
         },
-        text: `krudo ai setup-rules: the rules page is already complete — nothing to interview about.`,
+        text: `krudo setup ai setup-rules: the rules page is already complete — nothing to interview about.`,
         diagnostics: []
       }
     }
@@ -389,7 +389,7 @@ const finishRulesTurn = (
         brief: asked.id,
         state: asked.state,
         questions: output.questions,
-        next: `krudo answer ${asked.id} "<your words>"`,
+        next: `krudo brief answer ${asked.id} "<your words>"`,
         report: briefRelative
       },
       text: [
@@ -397,7 +397,7 @@ const finishRulesTurn = (
         '',
         list,
         '',
-        `Relay them to the user, then run krudo answer ${asked.id} "<the user's words>".`
+        `Relay them to the user, then run krudo brief answer ${asked.id} "<the user's words>".`
       ].join('\n'),
       diagnostics: []
     }
@@ -421,8 +421,8 @@ const finishRulesTurn = (
       written,
       next:
         gapsLeft > 0
-          ? `Run krudo ai setup-rules again: ${gapsLeft} section(s) still need writing.`
-          : `krudo ai check to confirm.`,
+          ? `Run krudo setup ai setup-rules again: ${gapsLeft} section(s) still need writing.`
+          : `krudo setup ai check to confirm.`,
       report: briefRelative
     },
     text: [
@@ -431,8 +431,8 @@ const finishRulesTurn = (
       ...written.map((w) => `  ${w}`),
       '',
       gapsLeft > 0
-        ? `${gapsLeft} section(s) still need writing: run krudo ai setup-rules again.`
-        : `Run krudo ai check any time to see whether the page still holds everything.`
+        ? `${gapsLeft} section(s) still need writing: run krudo setup ai setup-rules again.`
+        : `Run krudo setup ai check any time to see whether the page still holds everything.`
     ].join('\n'),
     diagnostics: []
   }
@@ -514,7 +514,7 @@ export const makeAi = (
     name: 'ai',
     summary: 'Check the testing-rules page, or fill it through a guided interview',
 
-    help: `krudo ai: the project's testing rules, checked and written
+    help: `krudo setup ai: the project's testing rules, checked and written
 
 The Author reads krudo/AGENTS.md before it writes any claim. A section that
 is missing or still holds only the scaffold's guidance line is why the Author
@@ -523,8 +523,8 @@ the app. krudo ai finds those gaps and fills them through a guided interview
 whose questions reach you through the brief/answer loop you already use.
 
 Usage:
-  krudo ai check          what the rules page is missing or empty
-  krudo ai setup-rules    interview, then write the missing sections
+  krudo setup ai check          what the rules page is missing or empty
+  krudo setup ai setup-rules    interview, then write the missing sections
 
 Options:
   --root <dir>   The krudo root; a package path is relative to the current
@@ -536,19 +536,19 @@ Exit codes: 0 when nothing needs writing, 1 when sections are missing or a
   turn was refused, 2 for a usage error.
 
 Example:
-  $ krudo ai check
-  krudo ai check: 4 sections of the rules page need writing.
+  $ krudo setup ai check
+  krudo setup ai check: 4 sections of the rules page need writing.
   ...
-  $ krudo ai setup-rules
+  $ krudo setup ai setup-rules
   Brief b_a1b2c3d4e5f6: 4 questions about the rules page.
   ...
-  $ krudo answer b_a1b2c3d4e5f6 "the executors are domain, api and browser; ..."`,
+  $ krudo brief answer b_a1b2c3d4e5f6 "the executors are domain, api and browser; ..."`,
 
     main: async (args, cwd) => {
       const [sub, ...rest] = args
       if (sub === 'check') return emitCheck(checkVerb, rest, cwd)
       if (sub === 'setup-rules') return emitCheck(setupRulesVerb, rest, cwd)
-      err(`krudo ai: expected "check" or "setup-rules"${sub === undefined ? '' : `, got "${sub}"`}\n\n${cmd.help}`)
+      err(`krudo setup ai: expected "check" or "setup-rules"${sub === undefined ? '' : `, got "${sub}"`}\n\n${cmd.help}`)
       return 2
     }
   }

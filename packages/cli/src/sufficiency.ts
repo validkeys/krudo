@@ -271,8 +271,8 @@ export const askingText = (what: {
     ...what.questions.flatMap(renderQuestion),
     '',
     ...(what.questions.some((q) => (q.options?.length ?? 0) > 0)
-      ? ['Answer with an option or in your own words:', `  krudo answer ${what.brief} "<your words>"`]
-      : [`  krudo answer ${what.brief} "<your words>"`]),
+      ? ['Answer with an option or in your own words:', `  krudo brief answer ${what.brief} "<your words>"`]
+      : [`  krudo brief answer ${what.brief} "<your words>"`]),
     '',
     what.happened,
     ...(what.filesRead.length > 0 ? [`Read for this brief: ${what.filesRead.join(', ')}`] : []),

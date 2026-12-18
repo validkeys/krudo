@@ -111,7 +111,7 @@ describe('the full conversation: brief to done', () => {
   })
 
   it('krudo answer: a round is kept, the next round has no open questions', () => {
-    const result = krudo(['answer', briefId, 'Removal requires sign-in', '--json'])
+    const result = krudo(['brief', 'answer', briefId, 'Removal requires sign-in', '--json'])
     expect(result.status).toBe(0)
     const out = JSON.parse(result.stdout) as BriefResult
     expect(out.brief).toBe(briefId)
@@ -121,7 +121,7 @@ describe('the full conversation: brief to done', () => {
   })
 
   it('krudo agree requirements: state becomes agreed', () => {
-    const result = krudo(['agree', briefId, 'requirements', '--json'])
+    const result = krudo(['brief', 'agree', briefId, 'requirements', '--json'])
     expect(result.status).toBe(0)
     const out = JSON.parse(result.stdout) as BriefRequirementsAgreeResult
     expect(out.brief).toBe(briefId)
@@ -129,7 +129,7 @@ describe('the full conversation: brief to done', () => {
   })
 
   it('krudo generate (first): gap check, one proposal, nothing written', () => {
-    const result = krudo(['generate', briefId, '--json'])
+    const result = krudo(['brief', 'generate', briefId, '--json'])
     expect(result.status).toBe(0)
     const out = JSON.parse(result.stdout) as GenerateResult
     expect(out.brief).toBe(briefId)
@@ -141,7 +141,7 @@ describe('the full conversation: brief to done', () => {
   })
 
   it('krudo agree proposal 1: two agreed requirements (original + gap)', () => {
-    const result = krudo(['agree', briefId, 'proposal', '1', '--json'])
+    const result = krudo(['brief', 'agree', briefId, 'proposal', '1', '--json'])
     expect(result.status).toBe(0)
     const out = JSON.parse(result.stdout) as BriefRequirementsAgreeResult
     expect(out.brief).toBe(briefId)
@@ -150,7 +150,7 @@ describe('the full conversation: brief to done', () => {
   })
 
   it('krudo generate (second): files placed, gate refuses (no runner), files taken back', () => {
-    const result = krudo(['generate', briefId, '--json'])
+    const result = krudo(['brief', 'generate', briefId, '--json'])
     // Gate refuses with exit 1 when the test did not run (no runner in this package).
     // The files are placed then taken back.
     expect([0, 1]).toContain(result.status)
@@ -158,7 +158,7 @@ describe('the full conversation: brief to done', () => {
   })
 
   it('krudo gaps n: a digest was asked for and one more proposal is pending', () => {
-    const result = krudo(['gaps', briefId, '--json'])
+    const result = krudo(['claim', 'gaps', briefId, '--json'])
     expect(result.status).toBe(0)
     const out = JSON.parse(result.stdout) as GapsResult
     expect(out.brief).toBe(briefId)
@@ -167,7 +167,7 @@ describe('the full conversation: brief to done', () => {
   })
 
   it('krudo review: no foul (no lock), no rail (nothing changed), report card is there', () => {
-    const result = krudo(['review', briefId, '--json'])
+    const result = krudo(['brief', 'review', briefId, '--json'])
     // May exit 0 (on course) or 1 (off course); no model needed when nothing changed.
     expect([0, 1]).toContain(result.status)
     const out = JSON.parse(result.stdout) as ReviewResult
@@ -176,14 +176,14 @@ describe('the full conversation: brief to done', () => {
   })
 
   it('krudo guard: no lock, clean scan, exits 0', () => {
-    const result = krudo(['guard', '--json'])
+    const result = krudo(['claim', 'guard', '--json'])
     expect(result.status).toBe(0)
     const out = JSON.parse(result.stdout) as GuardReport
     expect(out.fouls).toHaveLength(0)
   })
 
   it('krudo agree (brief-less): writes the lock for the initial claim', () => {
-    const result = krudo(['agree', '--json'])
+    const result = krudo(['claim', 'agree', '--json'])
     expect(result.status).toBe(0)
     // The lock file should now exist.
     expect(existsSync(join(pkg, 'krudo', 'lock.json'))).toBe(true)

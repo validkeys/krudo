@@ -280,7 +280,7 @@ describe('krudo gaps on a brief', () => {
     expect(out.proposals[0]!.status).toBe('pending')
     expect(out.proposals[0]!.newFeature).toBeUndefined()
     expect(out.next).toBe(
-      `Settle them in one batch with \`krudo agree ${brief.id} proposals\` (bare \`proposals\` closes every gap: 2), then run \`krudo generate ${brief.id}\` again.`
+      `Settle them in one batch with \`krudo brief agree ${brief.id} proposals\` (bare \`proposals\` closes every gap: 2), then run \`krudo brief generate ${brief.id}\` again.`
     )
 
     // The brief moved to gap-check and holds the proposal.
@@ -340,7 +340,7 @@ describe('krudo gaps on a brief', () => {
     expect(out.proposals).toHaveLength(1)
     expect(out.proposals[0]!.sentence).toBe('An open gap')
     expect(out.next).toBe(
-      `Settle them in one batch with \`krudo agree ${brief.id} proposals\` (bare \`proposals\` closes every gap: 1), then run \`krudo generate ${brief.id}\` again.`
+      `Settle them in one batch with \`krudo brief agree ${brief.id} proposals\` (bare \`proposals\` closes every gap: 1), then run \`krudo brief generate ${brief.id}\` again.`
     )
     // Nothing was added to the brief.
     const saved = readBrief(pkg, brief.id)!
@@ -375,7 +375,7 @@ describe('krudo gaps on a brief', () => {
     const out = result()
     expect(out.proposals).toHaveLength(0)
     expect(out.saved).toBe(true)
-    expect(out.next).toBe(`No gaps found. Run \`krudo generate ${brief.id}\` to proceed.`)
+    expect(out.next).toBe(`No gaps found. Run \`krudo brief generate ${brief.id}\` to proceed.`)
   })
 
   it('a reworded restatement the Judge names a duplicate is dropped, with the reason in notes', async () => {
@@ -416,7 +416,7 @@ describe('krudo gaps on a brief', () => {
     expect(out.proposals).toHaveLength(0)
     expect(out.notes.join(' ')).toContain('Duplicate dropped')
     expect(out.notes.join(' ')).toContain('proposal 1')
-    expect(out.next).toBe(`No gaps found. Run \`krudo generate ${brief.id}\` to proceed.`)
+    expect(out.next).toBe(`No gaps found. Run \`krudo brief generate ${brief.id}\` to proceed.`)
     // The brief gained no proposal.
     const saved = readBrief(pkg, brief.id)!
     expect(saved.proposals as GapsResult['proposals']).toHaveLength(1)
@@ -445,7 +445,7 @@ describe('krudo gaps on a brief', () => {
     const pkg = makePackage()
     const brief = makeBrief(pkg, 'requirements', false)
     const { deps, given } = recording()
-    const notSaved = `Nothing was saved: the requirements of brief ${brief.id} are not agreed yet. Agreeing them is the user's command: krudo agree ${brief.id} requirements.`
+    const notSaved = `Nothing was saved: the requirements of brief ${brief.id} are not agreed yet. Agreeing them is the user's command: krudo brief agree ${brief.id} requirements.`
     const takeUp = 'To take one up: krudo brief "A shopper cannot add more items than the stock allows"'
     writeReplay([criticWithOneGap])
     const before = filesUnder(pkg)
@@ -483,7 +483,7 @@ describe('krudo gaps on a brief', () => {
     expect(stderr.trim().split('\n')).toHaveLength(1)
     expect(stderr).toContain('krudo: no brief or feature named "b_nonexistent00"')
     expect(stderr).toContain('krudo brief')
-    expect(stderr).toContain('krudo claims')
+    expect(stderr).toContain('krudo claim list')
   })
 
   it('no claim file changes', async () => {

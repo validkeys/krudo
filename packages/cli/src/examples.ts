@@ -3,20 +3,20 @@ import { resolveWorkspace } from './workspace.js'
 import { listExamples, searchExamples, getExample, renderExample, renderExampleSummary } from './examplestore.js'
 import { type Verb, type VerbResult } from './verb.js'
 
-const help = `krudo examples: list, search, and read example claims
+const help = `krudo setup examples: list, search, and read example claims
 
 Usage:
-  krudo examples                    list all examples
-  krudo examples <query>            search by id, title, tag or description
-  krudo examples --get <id>         print one example in full
+  krudo setup examples                    list all examples
+  krudo setup examples <query>            search by id, title, tag or description
+  krudo setup examples --get <id>         print one example in full
 
 Options:
   -h, --help   Show this help
 
 Examples:
-  $ krudo examples
-  $ krudo examples auth
-  $ krudo examples --get constrained-auth-and-error-shape
+  $ krudo setup examples
+  $ krudo setup examples auth
+  $ krudo setup examples --get constrained-auth-and-error-shape
 
 Project-local examples live in krudo/examples/ as markdown files with
 YAML front matter. They extend and override the built-in library.
@@ -103,7 +103,7 @@ const run = async (
 
   // List mode.
   const lines = [
-    'Use `krudo examples --get <id>` to read an example in full.\n',
+    'Use `krudo setup examples --get <id>` to read an example in full.\n',
     ...examples.map(renderExampleSummary)
   ]
   return {

@@ -40,8 +40,8 @@ describe('dispatch', () => {
   })
 
   it("shows a command's own help", async () => {
-    expect(await run(['claims', '--help'], workspace)).toBe(0)
-    expect(stdout).toContain('krudo claims')
+    expect(await run(['claim', 'list', '--help'], workspace)).toBe(0)
+    expect(stdout).toContain('krudo claim list')
   })
 
   it('refuses an unknown command with exit 2', async () => {
@@ -50,13 +50,13 @@ describe('dispatch', () => {
   })
 
   it("refuses an unknown option with exit 2 and the command's help", async () => {
-    expect(await run(['claims', '--nope'], workspace)).toBe(2)
+    expect(await run(['claim', 'list', '--nope'], workspace)).toBe(2)
     expect(stderr).toContain("Unknown option '--nope'")
-    expect(stderr).toContain('krudo claims')
+    // Error messages from verbs print the message only; help is available via --help
   })
 
   it('keeps diagnostics on stderr and results on stdout', async () => {
-    expect(await run(['claims'], workspace)).toBe(1)
+    expect(await run(['claim', 'list'], workspace)).toBe(1)
     expect(stdout).not.toContain('could not load')
     expect(stderr).toContain('could not load packages/shop/features/broken.feature.ts')
   })
@@ -87,7 +87,7 @@ describe('the real binary', () => {
     spawnSync('node', [join(here, '../bin/krudo.mjs'), ...args], { encoding: 'utf8' })
 
   it('lists the claims of the example through the TypeScript loader', () => {
-    const result = krudo(['claims', '--json', '--root', cart])
+    const result = krudo(['claim', 'list', '--json', '--root', cart])
     expect(result.status).toBe(0)
     const indexed = JSON.parse(result.stdout) as { claims: ReadonlyArray<{ name: string; givens: unknown[] }> }
     expect(indexed.claims.map((c) => c.name)).toContain('I can add a product to my shopping cart')

@@ -506,7 +506,7 @@ process.exit(result.status ?? 1)
         join(p, 'krudo', 'cart.feature.ts'),
         "import { feature } from '@krudo/core'\n\nexport const Cart = feature('Shopping cart', { namespace: 'CART' })\n"
       )
-      const result = krudo(['codes', '--root', p], p)
+      const result = krudo(['claim', 'codes', '--root', p], p)
       expect(result.status, shown(result)).toBe(0)
       expect(result.stdout, shown(result)).toContain('1 assigned, 0 skipped')
     },
@@ -533,7 +533,7 @@ export const addToCart = requirement('I can add', Cart)
         "import { feature } from '@krudo/core'\n\nexport const Cart = feature('Shopping cart')\n"
       )
       write(join(p, 'krudo', 'index.ts'), "export { addToCart } from './claims.js'\n")
-      const result = krudo(['claims', '--json', '--root', p], p)
+      const result = krudo(['claim', 'list', '--json', '--root', p], p)
       expect(JSON.parse(result.stdout), shown(result)).toMatchObject({
         claims: [],
         errors: [{ file: 'krudo/claims.ts' }]

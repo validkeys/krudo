@@ -438,6 +438,6 @@ describe('krudo heal', () => {
     expect(contentAfter).toBe(originalContent)
 
     // The result names the approve command.
-    expect(stderr + stdout).toContain(`krudo agree ${brief.id} change 1`)
+    expect(stderr + stdout).toContain(`krudo brief agree ${brief.id} change 1`)
   })
 })

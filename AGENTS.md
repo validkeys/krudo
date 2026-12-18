@@ -111,32 +111,32 @@ Postgres is expected on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to override.
 The `krudo` CLI can be run against this repo:
 
 ```bash
-pnpm krudo claims                # list all claims, read from the claim files
-pnpm krudo codes examples/cart   # assign codes to requirements and features
-pnpm krudo scaffold examples/cart # generate the krudo folder structure
-pnpm krudo config ai:register anthropic # register an AI provider credential
-pnpm krudo ai check              # what the testing-rules page is missing or empty
-pnpm krudo ai setup-rules        # interview the user and write the rules page
-pnpm krudo lint examples/cart     # check the claims for completeness
-pnpm krudo run examples/cart     # run the example's tests
-pnpm krudo done examples/cart    # check which claims are satisfied
-pnpm krudo init                  # install skills, scaffold project rules, configure hooks
-pnpm krudo guard examples/cart   # check the agreed state and scan for cheating
-pnpm krudo up                    # run the daemon in the foreground
+pnpm krudo claim list                # list all claims, read from the claim files
+pnpm krudo claim codes examples/cart # assign codes to requirements and features
+pnpm krudo setup scaffold examples/cart # generate the krudo folder structure
+pnpm krudo setup config ai:register anthropic # register an AI provider credential
+pnpm krudo setup ai check              # what the testing-rules page is missing or empty
+pnpm krudo setup ai setup-rules        # interview the user and write the rules page
+pnpm krudo claim lint examples/cart     # check the claims for completeness
+pnpm krudo run examples/cart           # run the example's tests
+pnpm krudo done examples/cart          # check which claims are satisfied
+pnpm krudo setup init                  # install skills, scaffold project rules, configure hooks
+pnpm krudo claim guard examples/cart   # check the agreed state and scan for cheating
+pnpm krudo daemon up                   # run the daemon in the foreground
 pnpm krudo brief "Let a shopper remove an item" # open a brief and get requirements
-pnpm krudo briefs                 # list briefs, most recent first, with the next step for each
-pnpm krudo answer <brief> "<your words>" # answer the Analyst's questions
-pnpm krudo agree <brief> requirements # agree the requirements list (user only)
-pnpm krudo agree examples/cart   # write the agreed state for the claims
-pnpm krudo agree <brief> tests   # freeze the goalposts (user only)
-pnpm krudo generate <brief>      # run the gap check and write the claims
-pnpm krudo gaps                   # situations not claimed yet, for the whole product, a feature or a brief
-pnpm krudo heal <brief> <claim>  # change act in one failing test
-pnpm krudo review <brief>        # answer "am I on course?"
-pnpm krudo mcp                   # start the MCP server over stdio (for a harness)
-pnpm krudo examples              # list built-in and project-local example claims
-pnpm krudo examples <query>      # search examples by id, title, tag, or description
-pnpm krudo examples --get <id>   # print one example in full
+pnpm krudo brief list                  # list briefs, most recent first, with the next step for each
+pnpm krudo brief answer <brief> "<your words>" # answer the Analyst's questions
+pnpm krudo brief agree <brief> requirements # agree the requirements list (user only)
+pnpm krudo claim agree examples/cart   # write the agreed state for the claims
+pnpm krudo brief agree <brief> tests   # freeze the goalposts (user only)
+pnpm krudo brief generate <brief>      # run the gap check and write the claims
+pnpm krudo claim gaps                  # situations not claimed yet, for the whole product, a feature or a brief
+pnpm krudo claim heal <brief> <claim>  # change act in one failing test
+pnpm krudo brief review <brief>        # answer "am I on course?"
+pnpm krudo daemon mcp                  # start the MCP server over stdio (for a harness)
+pnpm krudo setup examples              # list built-in and project-local example claims
+pnpm krudo setup examples <query>      # search examples by id, title, tag, or description
+pnpm krudo setup examples --get <id>   # print one example in full
 ```
 
 Node 26 (see `.nvmrc`) and pnpm 9 are required.

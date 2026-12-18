@@ -585,5 +585,5 @@ it('answering a brief that is past requirements redraws them: state goes back to
   expect(proposals.find((p) => p.n === 1)?.passedOverReason).toContain('redrawn')
   expect(proposals.find((p) => p.n === 2)?.status).toBe('agreed')
   // The next step is agreeing the requirements.
-  expect(stdout).toContain(`krudo agree ${brief.id} requirements`)
+  expect(stdout).toContain(`krudo brief agree ${brief.id} requirements`)
 })

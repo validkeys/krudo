@@ -15,7 +15,7 @@ Before acting, read `krudo/AGENTS.md` in this repository.
 
 ## While building
 
-The goalposts are frozen (`krudo agree <brief> tests` has been run). Now build the feature until every claim passes.
+The goalposts are frozen (`krudo brief agree <brief> tests` has been run). Now build the feature until every claim passes.
 
 **Never edit a claim.** Claims are the goalposts — the builder moves the code to meet them.
 
@@ -29,9 +29,9 @@ krudo heal <brief> <claim> [--executor <key>] [--request "<what changed>"]
 - If krudo accepts the change, the test now passes. Continue.
 - If krudo refuses and says the promise must change, tell the user. Only the user approves:
   ```
-  krudo agree <brief> change <n>
+  krudo brief agree <brief> change <n>
   ```
-  Then run `krudo generate <brief>` to rewrite the claim.
+  Then run `krudo brief generate <brief>` to rewrite the claim.
 
 ### To check progress
 
@@ -51,11 +51,11 @@ krudo gaps [<feature | brief>]
 
 Put each gap to the user. For each one the user accepts, run:
 ```
-krudo agree <brief> proposal <n>
+krudo brief agree <brief> proposal <n>
 ```
 
 ### Never
 
 - Never edit a claim file by hand.
 - Never add a skip, a stub or a sleep to a test.
-- Never call `krudo agree` for requirements, tests or changes on behalf of the user.
+- Never call `krudo brief agree` for requirements, tests or changes on behalf of the user.

@@ -36,6 +36,10 @@ const { cmd: aiCmd, checkVerb: aiCheckVerb, setupRulesVerb: aiSetupRulesVerb } =
  * raw arguments after the command name, parses them itself, and returns a
  * result that every door can format the same way. All three doors answer the
  * same verb, so the output is identical wherever the call came from.
+ *
+ * Verb names are stable internal identifiers — they never change regardless
+ * of how the CLI surface is reorganised. The MCP tool `krudo_claims` strips
+ * the prefix to get `claims`; the daemon protocol uses these names directly.
  */
 export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [claimsVerb.name]: claimsVerb,
@@ -89,92 +93,211 @@ export const runVerbByName = async (
 /** The real mcp command (with injected routing). */
 const mcpCmd = makeMcp(runVerbByName)
 
-/** Every command, in the order the main help lists them. */
+// ---------------------------------------------------------------------------
+// Command registry
+//
+// The Command objects hold help text and the `main()` entry for each
+// leaf-level command. Their `name` field is the internal routing key used
+// by the docs test; it matches the full CLI path (e.g. "brief generate").
+// ---------------------------------------------------------------------------
+
+/** Every leaf command, in the order the main help lists them. */
 export const commands: ReadonlyArray<Command> = [
-  claims,
-  codes,
-  scaffold,
-  config,
-  aiCmd,
-  lint,
-  run,
-  done,
-  init,
-  guard,
-  up,
-  briefCmd,
-  briefsCmd,
-  answerCmd,
-  agree,
-  generateCmd,
-  gaps,
-  healCmd,
-  review,
-  examplesCmd,
-  mcpCmd
+  // flat shortcuts (unchanged)
+  { ...run,       name: 'run' },
+  { ...done,      name: 'done' },
+  // brief group
+  { ...briefCmd,  name: 'brief' },
+  { ...briefsCmd, name: 'brief list' },
+  { ...answerCmd, name: 'brief answer' },
+  { ...agree,     name: 'brief agree' },
+  { ...generateCmd, name: 'brief generate' },
+  { ...review,    name: 'brief review' },
+  // claim group
+  { ...claims,    name: 'claim list' },
+  { ...lint,      name: 'claim lint' },
+  { ...guard,     name: 'claim guard' },
+  { ...gaps,      name: 'claim gaps' },
+  { ...healCmd,   name: 'claim heal' },
+  { ...codes,     name: 'claim codes' },
+  { ...agree,     name: 'claim agree' },
+  // setup group
+  { ...init,      name: 'setup init' },
+  { ...scaffold,  name: 'setup scaffold' },
+  { ...config,    name: 'setup config' },
+  { ...aiCmd,     name: 'setup ai' },
+  { ...examplesCmd, name: 'setup examples' },
+  // daemon group
+  { ...up,        name: 'daemon up' },
+  { ...mcpCmd,    name: 'daemon mcp' },
 ]
+
+// ---------------------------------------------------------------------------
+// Dispatch table
+//
+// Maps (group, subcommand) → verb name (the key into `verbs{}`).
+// Flat shortcuts (run, done) are handled before this table is consulted.
+// ---------------------------------------------------------------------------
+
+type DispatchEntry = {
+  /** The verb name to route to. */
+  readonly verb: string
+  /** The Command object whose help text to show on --help. */
+  readonly cmd: Command
+}
+
+/**
+ * Builds the dispatch table from the commands list.
+ * Key: "group subcommand" or just "name" for flat commands.
+ */
+const buildDispatch = (): Map<string, DispatchEntry> => {
+  const map = new Map<string, DispatchEntry>()
+
+  // Flat shortcuts — route to their underlying verbs directly.
+  map.set('run',  { verb: 'run',  cmd: run })
+  map.set('done', { verb: 'done', cmd: done })
+
+  // brief group
+  map.set('brief',          { verb: 'brief',    cmd: briefCmd })
+  map.set('brief list',     { verb: 'briefs',   cmd: briefsCmd })
+  map.set('brief answer',   { verb: 'answer',   cmd: answerCmd })
+  map.set('brief agree',    { verb: 'agree',    cmd: agree })
+  map.set('brief generate', { verb: 'generate', cmd: generateCmd })
+  map.set('brief review',   { verb: 'review',   cmd: review })
+
+  // claim group
+  map.set('claim list',  { verb: 'claims', cmd: claims })
+  map.set('claim lint',  { verb: 'lint',   cmd: lint })
+  map.set('claim guard', { verb: 'guard',  cmd: guard })
+  map.set('claim gaps',  { verb: 'gaps',   cmd: gaps })
+  map.set('claim heal',  { verb: 'heal',   cmd: healCmd })
+  map.set('claim codes', { verb: 'codes',  cmd: codes })
+  map.set('claim agree', { verb: 'agree',  cmd: agree })
+
+  // setup group
+  map.set('setup init',     { verb: 'init',     cmd: init })
+  map.set('setup scaffold', { verb: 'scaffold', cmd: scaffold })
+  map.set('setup config',   { verb: 'config',   cmd: config })
+  map.set('setup ai',       { verb: 'ai',       cmd: aiCmd })
+  map.set('setup examples', { verb: 'examples', cmd: examplesCmd })
+
+  // daemon group
+  map.set('daemon up',  { verb: 'up',  cmd: up })
+  map.set('daemon mcp', { verb: 'mcp', cmd: mcpCmd })
+
+  return map
+}
+
+const dispatch = buildDispatch()
+
+// ---------------------------------------------------------------------------
+// Help text
+// ---------------------------------------------------------------------------
 
 const mainHelp = `krudo: the claims a codebase makes, and whether they hold
 
 Start here:
-  krudo init                      once per repository, so the agent gets the krudo tools
-  krudo brief "<what you want>"   before any code; the user agrees the requirements
-  krudo generate <brief>          writes the claims; then build until krudo done passes
+  krudo setup init                    once per repository, so agents get the krudo tools
+  krudo brief "<what you want>"       before any code; the user agrees the requirements
+  krudo brief generate <brief>        writes the claims; then build until krudo done passes
 
 Usage:
-  krudo <command> [options]
+  krudo <group> <subcommand> [options]
+  krudo run | krudo done              flat shortcuts for the most frequent commands
 
-Commands:
-${commands.map((command) => `  ${command.name.padEnd(9)}${command.summary}`).join('\n')}
+krudo brief — work in progress
+  krudo brief "<text>"        open a new brief and run the Analyst
+  krudo brief list            list briefs, most recent first, with the next step for each
+  krudo brief answer <id>     answer the Analyst's questions and get updated requirements
+  krudo brief agree <id>      agree requirements, proposals, or tests for a brief
+  krudo brief generate <id>   run the gap check and generate the claims
+  krudo brief review [<id>]   answer "am I on course?"
+
+krudo claim — the goalposts
+  krudo claim list            list all claims: each requirement, its feature hierarchy
+  krudo claim lint            check the claims for completeness
+  krudo claim run             alias for krudo run
+  krudo claim done            alias for krudo done
+  krudo claim guard           check the agreed state; scan for cheating
+  krudo claim gaps            list the business situations not claimed yet
+  krudo claim heal <b> <c>    change act in one failing test
+  krudo claim codes           assign frozen codes to features and requirements
+  krudo claim agree           freeze the agreed state for all claims in scope
+
+krudo setup — once per project
+  krudo setup init            install skills and scaffold project rules for each agent host
+  krudo setup scaffold        generate the krudo/ folder structure
+  krudo setup config          manage AI provider credentials and model selection
+  krudo setup ai              check the testing-rules page, or fill it through an interview
+  krudo setup examples        list, search, and read example claims
+
+krudo daemon — infrastructure
+  krudo daemon up             run the daemon in the foreground
+  krudo daemon mcp            start the MCP server over stdio for a harness
+
+Flat shortcuts:
+  krudo run                   run the tests with evidence on
+  krudo done                  answer "am I done?" from the claims and the latest evidence
 
 Options, for every command:
-  --root <dir>   The krudo root: the one directory a command works on.
-                 Default: found upward from the current directory (see Scope)
+  --root <dir>   The krudo root. Default: found upward from the current directory
   --json         Print JSON instead of text
   -h, --help     Show what a command does
 
 Scope: the repository is one unit. krudo keeps one folder, krudo/, at its root,
 and every command works there. The root is the nearest directory upward that
 uses krudo (a krudo.config.ts, or a krudo/ with an AGENTS.md or a .ts file),
-else the one package that uses krudo, else the repository root. So a krudo
-folder kept deeper down still works: run the command from inside it. Every
-folder directly under examples/ at the repository root is its own krudo root,
-before or after it has krudo: a command inside it writes there.
+else the one package that uses krudo, else the repository root.
 Exit codes: 0 when all is well, 1 when something needs attention, 2 for a usage error.`
 
+/** Help text for each top-level group. */
+const groupHelp: Readonly<Record<string, string>> = {
+  brief: `krudo brief — work in progress
+
+  krudo brief "<text>"        open a new brief and run the Analyst
+  krudo brief list            list briefs, most recent first
+  krudo brief answer <id>     answer the Analyst's questions
+  krudo brief agree <id>      agree requirements, proposals, or tests
+  krudo brief generate <id>   run the gap check and generate the claims
+  krudo brief review [<id>]   answer "am I on course?"`,
+
+  claim: `krudo claim — the goalposts
+
+  krudo claim list            list all claims
+  krudo claim lint            check claims for completeness
+  krudo claim guard           check the agreed state; scan for cheating
+  krudo claim gaps            list unclaimed business situations
+  krudo claim heal <b> <c>    change act in one failing test
+  krudo claim codes           assign frozen codes
+  krudo claim agree           freeze the agreed state for all claims`,
+
+  setup: `krudo setup — once per project
+
+  krudo setup init            install skills and scaffold project rules
+  krudo setup scaffold        generate the krudo/ folder structure
+  krudo setup config          manage AI credentials and model selection
+  krudo setup ai              check or fill the testing-rules page
+  krudo setup examples        list, search, and read example claims`,
+
+  daemon: `krudo daemon — infrastructure
+
+  krudo daemon up             run the daemon in the foreground
+  krudo daemon mcp            start the MCP server over stdio`,
+}
+
 // ---------------------------------------------------------------------------
-// Routing policy helpers
+// Routing policy helpers (unchanged from before)
 // ---------------------------------------------------------------------------
 
-/**
- * Returns true when daemon routing is disabled in the current environment.
- * Routing is off when any of these is set: KRUDO_DAEMON=off, CI, VITEST,
- * or KRUDO_SESSION. This prevents CI from starting a daemon, prevents a
- * session from routing back into the daemon, and keeps tests isolated.
- */
 const daemonOff = (): boolean =>
   process.env['KRUDO_DAEMON'] === 'off' ||
   process.env['CI'] !== undefined ||
   process.env['VITEST'] !== undefined ||
   process.env['KRUDO_SESSION'] !== undefined
 
-/**
- * Routes one verb call. Applies the verb's `daemon` policy, consulting the
- * environment to decide whether to use the daemon, start one, or run in process.
- *
- * Returns the process exit code.
- *
- * Policy:
- * - `off` environment (CI, VITEST, KRUDO_DAEMON=off, KRUDO_SESSION): always in-process.
- * - `prefer`: try the daemon socket; fall back to in-process when it doesn't answer in 300 ms.
- * - `start`: ensure the daemon is running (start it when missing), then use it;
- *   on failure, log a diagnostic to stderr and run in-process.
- * - absent/undefined: in-process only.
- */
 export const route = async (name: string, args: ReadonlyArray<string>, cwd: string): Promise<number> => {
   const verb = verbs[name]
   if (verb === undefined) {
-    // Unknown verb — let the dispatcher handle it.
     return runInProcess(name, args, cwd)
   }
 
@@ -186,7 +309,6 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
   }
 
   if (policy === 'prefer') {
-    // Try the daemon; fall back to in-process when it doesn't answer.
     try {
       const response = await call(
         { id: Date.now(), verb: name, args: [...args], cwd },
@@ -194,13 +316,11 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
       )
       return emitResponse(response)
     } catch {
-      // Daemon not available — run in process.
       return runInProcess(name, args, cwd)
     }
   }
 
   if (policy === 'start') {
-    // Start the daemon if necessary.
     const krudoBin = process.argv[1] ?? 'krudo'
     const ready = await ensureDaemon({ socket, krudoBin })
     if (!ready) {
@@ -220,13 +340,11 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
   return runInProcess(name, args, cwd)
 }
 
-/** Runs a verb in this process and returns the exit code. */
 const runInProcess = async (name: string, args: ReadonlyArray<string>, cwd: string): Promise<number> => {
   const verb = verbs[name]
-  if (verb === undefined) return 2 // Should not happen; dispatcher catches unknown commands.
+  if (verb === undefined) return 2
   try {
     const result = await verb.run(args, cwd)
-    // Parse --json from the args to decide how to emit.
     const isJson = args.includes('--json')
     return emit(result, isJson)
   } catch (error) {
@@ -239,7 +357,6 @@ const runInProcess = async (name: string, args: ReadonlyArray<string>, cwd: stri
   }
 }
 
-/** Emits a Response (from the daemon or a session) and returns its exit code. */
 const emitResponse = (response: {
   exit: 0 | 1 | 2
   result: unknown
@@ -247,10 +364,6 @@ const emitResponse = (response: {
   diagnostics: ReadonlyArray<string>
 }): number => {
   for (const line of response.diagnostics) err(line)
-  // We always have both json and text; check if the original args had --json.
-  // Since we're in emitResponse, the caller already chose whether to pass --json.
-  // We'll emit as JSON if result is non-trivial, text otherwise.
-  // The simplest: emit text (which is what the verb wrote); if empty, emit JSON.
   if (response.text !== '') {
     out(response.text)
   } else {
@@ -265,42 +378,118 @@ const emitResponse = (response: {
 
 /** The CLI's entry: routes to a command and resolves to the process exit code. */
 export const main = async (argv: ReadonlyArray<string>, cwd: string = process.cwd()): Promise<number> => {
-  const [name, ...rest] = argv
-  if (name === undefined || name === '--help' || name === '-h') {
+  const [first, second, ...rest] = argv
+
+  // No arguments or global help
+  if (first === undefined || first === '--help' || first === '-h') {
     out(mainHelp)
     return 0
   }
-  if (name === 'help') {
-    // `krudo help` with no argument: main help.
-    if (rest.length === 0) {
+
+  // `krudo help` — show main help or a specific group/command's help
+  if (first === 'help') {
+    if (second === undefined) {
       out(mainHelp)
       return 0
     }
-    // `krudo help <command>`: show that command's help.
-    const target = commands.find((c) => c.name === rest[0])
-    if (target === undefined) {
-      err(`krudo: unknown command "${rest[0]}"\n\n${mainHelp}`)
-      return 2
+    // `krudo help <group>` — show the group's summary
+    const gh = groupHelp[second]
+    if (gh !== undefined) {
+      out(gh)
+      return 0
     }
-    out(target.help)
-    return 0
-  }
-  const command = commands.find((c) => c.name === name)
-  if (command === undefined) {
-    err(`krudo: unknown command "${name}"\n\n${mainHelp}`)
+    // `krudo help <group> <subcommand>` — show the specific command's help
+    const thirdAndRest = rest[0]
+    const twoWordKey = thirdAndRest !== undefined ? `${second} ${thirdAndRest}` : undefined
+    const entry = twoWordKey !== undefined ? dispatch.get(twoWordKey) : undefined
+    if (entry !== undefined) {
+      out(entry.cmd.help)
+      return 0
+    }
+    // `krudo help <group>` where group is unknown — try as single-word command
+    const flatEntry = dispatch.get(second)
+    if (flatEntry !== undefined) {
+      out(flatEntry.cmd.help)
+      return 0
+    }
+    err(`krudo: unknown command "${second}"\n\n${mainHelp}`)
     return 2
   }
-  // Help after a "--" belongs to the command being run, not to krudo.
-  const [own] = splitAt(rest)
-  if (own.includes('--help') || own.includes('-h')) {
-    out(command.help)
+
+  // Flat shortcuts: `krudo run` and `krudo done`
+  if (first === 'run' || first === 'done') {
+    const entry = dispatch.get(first)!
+    const args = second !== undefined ? [second, ...rest] : []
+    const [own] = splitAt(args)
+    if (own.includes('--help') || own.includes('-h')) {
+      out(entry.cmd.help)
+      return 0
+    }
+    return dispatchEntry(entry, args, cwd)
+  }
+
+  // Group commands: `krudo <group> <subcommand> [args]`
+  // A group name alone shows the group help
+  if (second === undefined || second === '--help' || second === '-h') {
+    const gh = groupHelp[first]
+    if (gh !== undefined) {
+      out(gh)
+      return 0
+    }
+    // Not a known group — could be `krudo brief "<text>"` where first='brief' and second is the text
+    // Falls through to two-word dispatch below if first is a valid group token
+  }
+
+  // Try two-word dispatch: `krudo <first> <second>`
+  const twoWordKey = second !== undefined ? `${first} ${second}` : undefined
+  if (twoWordKey !== undefined) {
+    const entry = dispatch.get(twoWordKey)
+    if (entry !== undefined) {
+      const args = [...rest]
+      const [own] = splitAt(args)
+      if (own.includes('--help') || own.includes('-h')) {
+        out(entry.cmd.help)
+        return 0
+      }
+      return dispatchEntry(entry, args, cwd)
+    }
+  }
+
+  // `krudo brief "<text>"` — first='brief', second is the text to open a brief with.
+  // Any `krudo brief <token>` where token is NOT a known subcommand routes to briefCmd.
+  if (first === 'brief' && second !== undefined) {
+    const args = [second, ...rest]
+    const [own] = splitAt(args)
+    if (own.includes('--help') || own.includes('-h')) {
+      out(briefCmd.help)
+      return 0
+    }
+    return dispatchEntry({ verb: 'brief', cmd: briefCmd }, args, cwd)
+  }
+
+  // Show group help if first is a known group
+  const gh = groupHelp[first]
+  if (gh !== undefined) {
+    out(gh)
     return 0
   }
+
+  err(`krudo: unknown command "${first}${second !== undefined ? ' ' + second : ''}"\n\n${mainHelp}`)
+  return 2
+}
+
+/** Runs a dispatch entry through the routing policy. */
+const dispatchEntry = async (entry: DispatchEntry, args: ReadonlyArray<string>, cwd: string): Promise<number> => {
   try {
-    return await command.main(rest, cwd)
+    // If the verb exists in the verb registry, route through the daemon policy.
+    // Otherwise fall back to the command's own main() — e.g. `run`, `init`, `scaffold`.
+    if (verbs[entry.verb] !== undefined) {
+      return await route(entry.verb, args, cwd)
+    }
+    return await entry.cmd.main(args, cwd)
   } catch (error) {
     if (error instanceof UsageError) {
-      err(`krudo: ${error.message}\n\n${command.help}`)
+      err(`krudo: ${error.message}\n\n${entry.cmd.help}`)
       return 2
     }
     if (error instanceof CliError) {

@@ -59,16 +59,16 @@ const nextFor = (brief: Brief, pendingGaps: number): string => {
       // A last round by the agent is an open question waiting for the user's words.
       const lastRound = brief.rounds[brief.rounds.length - 1]
       return lastRound !== undefined && lastRound.by === 'user'
-        ? `krudo agree ${brief.id} requirements`
-        : `krudo answer ${brief.id} "<your words>"`
+        ? `krudo brief agree ${brief.id} requirements`
+        : `krudo brief answer ${brief.id} "<your words>"`
     }
     case 'agreed':
     case 'generating':
-      return `krudo generate ${brief.id}`
+      return `krudo brief generate ${brief.id}`
     case 'gap-check':
-      return pendingGaps > 0 ? `krudo agree ${brief.id} proposals --pass <n,n>` : `krudo generate ${brief.id}`
+      return pendingGaps > 0 ? `krudo brief agree ${brief.id} proposals --pass <n,n>` : `krudo brief generate ${brief.id}`
     case 'proposed':
-      return `krudo agree ${brief.id} tests`
+      return `krudo brief agree ${brief.id} tests`
     case 'frozen':
       return `krudo done`
     case 'closed':
@@ -104,7 +104,7 @@ const briefLines = (b: BriefSummary): ReadonlyArray<string> => [
 export const makeBriefs = (
   deps: BriefsDeps = {}
 ): { cmd: Command; run: (args: ReadonlyArray<string>, cwd: string) => Promise<VerbResult<BriefsResult>> } => {
-  const help = `krudo briefs: list the briefs, with the next step for each
+  const help = `krudo brief list: list the briefs, with the next step for each
 
 A restarted session, or a new day, should not have to dig for the brief that
 was in flight. Each brief is listed most recent first, with its state, its
@@ -112,9 +112,9 @@ opening text, how many of its gaps are still pending, and the command that
 resumes it.
 
 Usage:
-  krudo briefs [--json]
-  krudo briefs <package> [--json]
-  krudo briefs --help
+  krudo brief list [--json]
+  krudo brief list <package> [--json]
+  krudo brief list --help
 
 Arguments:
   package   The krudo root: a package name, or a path relative to the current
@@ -131,12 +131,12 @@ Exit codes:
   2  Usage error
 
 Example:
-  $ krudo briefs
+  $ krudo brief list
   Briefs at examples/cart:
 
     b_75d09a3375e3  [gap-check] Add a new feature to remove an item from the cart
         opened 2026-12-16, 7/7 requirements agreed, 0 gaps pending
-        next: krudo generate b_75d09a3375e3`
+        next: krudo brief generate b_75d09a3375e3`
 
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<BriefsResult>> => {
     let parsed: { values: { root?: string; json?: boolean; help?: boolean; all?: boolean }; positionals: string[] }

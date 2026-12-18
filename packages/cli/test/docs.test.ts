@@ -16,7 +16,8 @@ const browserIt = withPnpm && existsSync(join(cart, 'node_modules/@playwright/te
 
 describe('the docs against what the code does', () => {
   it('every command has a row in the table of the CLI README', () => {
-    const table = [...read('packages/cli/README.md').matchAll(/^\| `(\w+)` +\|/gm)].map((match) => match[1])
+    // Table rows now have multi-word names like "brief list", "claim lint"
+    const table = [...read('packages/cli/README.md').matchAll(/^\| `([\w ]+)` +\|/gm)].map((match) => match[1]?.trim())
     expect(table).toEqual(commands.map((command) => command.name))
   })
 

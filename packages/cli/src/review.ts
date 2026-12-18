@@ -106,15 +106,15 @@ export const makeReview = (
 ): Command & {
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Promise<VerbResult<ReviewResult>>
 } => {
-  const help = `krudo review: answer "am I on course?"
+  const help = `krudo brief review: answer "am I on course?"
 
 Reads the latest open brief, gathers the fouls and the guard rails, and
 shows the report card. The fouls need no model; the rails need one when
 something has changed.
 
 Usage:
-  krudo review [<brief>] [--json]
-  krudo review --help
+  krudo brief review [<brief>] [--json]
+  krudo brief review --help
 
 Options:
   --root <path>   The krudo root (resolved from the current directory when absent)
@@ -126,7 +126,7 @@ Exit codes:
   2  Usage error
 
 Example:
-  krudo review b_abc123def456
+  krudo brief review b_abc123def456
   (--root is a path relative to the current directory)`
 
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<ReviewResult>> => {
@@ -323,7 +323,7 @@ Example:
       }
 
       if (ctx === undefined) {
-        err(`krudo: no model set for the Referee — run \`krudo config ai:register <provider>\` to enable guard rails`)
+        err(`krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`)
       } else {
         const refereeInput: RefereeInput = {
           driftFacts: driftFacts.map((f) => ({ id: f.id, kind: f.kind, sentence: f.sentence })),
@@ -364,7 +364,7 @@ Example:
           }
         } else {
           // No model available.
-          err(`krudo: no model set for the Referee — run \`krudo config ai:register <provider>\` to enable guard rails`)
+          err(`krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`)
         }
       }
     } else {

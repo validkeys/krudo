@@ -137,7 +137,7 @@ describe('krudo ai', () => {
     expect(rules.gaps).toBe(6)
     expect(rules.sections.every((s) => s.status === 'empty')).toBe(true)
     expect(result.text).toMatch(/6 sections.*need writing/)
-    expect(result.text).toMatch(/krudo ai setup-rules/)
+    expect(result.text).toMatch(/krudo setup ai setup-rules/)
   })
 
   it('check on a complete page exits 0', async () => {
@@ -169,7 +169,7 @@ describe('krudo ai', () => {
     expect(rules.brief).toMatch(/^b_/)
     expect(rules.questions).toHaveLength(2)
     expect(rules.state).not.toBe('closed')
-    expect(result.text).toMatch(/krudo answer/)
+    expect(result.text).toMatch(/krudo brief answer/)
 
     // The brief on disk is a rules brief with an agent round carrying the questions.
     const brief = readBrief(root, rules.brief!)

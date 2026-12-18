@@ -70,55 +70,55 @@ export const skills: ReadonlyArray<Skill> = [
 
 The user typed a brief — a new feature, a bug fix or a change. Hand it to krudo, relay what comes back, and stop where only the user can go on.
 
-**Only the user agrees.** Never run \`krudo agree\` yourself.
+**Only the user agrees.** Never run \`krudo brief agree\` or \`krudo claim agree\` yourself.
 
 **How to relay a question:** when your harness has a built-in question UI with options, put the question through it — krudo's options as given, the recommended one shown first or marked. One question at a time; krudo asks them one per round. Fall back to formatted text only when there is no such UI.
 
-**A brief that already exists and is past requirements** — in gap-check, generating, proposed or frozen — is not this skill: the goalposts phase or the build is under way. Find it with \`krudo briefs\` and follow the krudo-goalposts skill.
+**A brief that already exists and is past requirements** — in gap-check, generating, proposed or frozen — is not this skill: the goalposts phase or the build is under way. Find it with \`krudo brief list\` and follow the krudo-goalposts skill.
 
 ### Steps
 
 1. Send the whole brief to krudo with \`krudo brief "<text>"\` (or \`--file=<path>\`).
 2. Read the requirements and open questions krudo prints.
 3. Put every question to the user **as written**, with its options. A question's options come with krudo's recommendation marked; say which one krudo recommends. The user answers with an option or in their own words.
-4. Return the user's words **as written** with \`krudo answer <brief> "<their words>"\`.
+4. Return the user's words **as written** with \`krudo brief answer <brief> "<their words>"\`.
 5. Repeat steps 2-4 until there are no more open questions.
 6. Tell the user the requirements list and ask them to agree it. Only the user runs:
    \`\`\`
-   krudo agree <brief> requirements
+   krudo brief agree <brief> requirements
    \`\`\``
     )
   },
   {
     name: 'krudo-goalposts',
     description:
-      'Use when `krudo agree <brief> requirements` has been run. The requirements are agreed; now the builder asks krudo to write the tests and the user approves them.',
+      'Use when `krudo brief agree <brief> requirements` has been run. The requirements are agreed; now the builder asks krudo to write the tests and the user approves them.',
     text: skill(
       'krudo-goalposts',
-      'Use when `krudo agree <brief> requirements` has been run. The requirements are agreed; now the builder asks krudo to write the tests and the user approves them.',
+      'Use when `krudo brief agree <brief> requirements` has been run. The requirements are agreed; now the builder asks krudo to write the tests and the user approves them.',
       `## When the requirements are agreed
 
-The user has run \`krudo agree <brief> requirements\`. The goalposts phase writes the claims. Only the user freezes them.
+The user has run \`krudo brief agree <brief> requirements\`. The goalposts phase writes the claims. Only the user freezes them.
 
-**Only the user approves the tests.** Never run \`krudo agree <brief> tests\` yourself.
+**Only the user approves the tests.** Never run \`krudo brief agree <brief> tests\` yourself.
 
 ### Steps
 
-1. Run \`krudo generate <brief>\` to start the gap check. It prints the gaps the Critic proposes.
+1. Run \`krudo brief generate <brief>\` to start the gap check. It prints the gaps the Critic proposes.
 2. Walk the user through the gaps. Put each one to the user, one at a time, through your harness's built-in question UI when there is one — with two options: close it, or pass on it — and record the answer. Change nothing yet — no command runs during the walkthrough.
 3. When every gap is settled, tell the user the full decision list. Only the user settles it, in one command that closes the named gaps and passes the rest over:
    \`\`\`
-   krudo agree <brief> proposals 1,3 --pass 2,5
+   krudo brief agree <brief> proposals 1,3 --pass 2,5
    \`\`\`
    Bare \`proposals\` closes every pending gap; with \`--pass\` and no numbers, it only passes the named gaps over. An optional \`--reason "<why>"\` records why the passed-over gaps were declined.
-4. Run \`krudo generate <brief>\` again to have the Author write the claims.
+4. Run \`krudo brief generate <brief>\` again to have the Author write the claims.
 5. When the tests are proposed, tell the user and ask them to review and approve. Only the user runs:
    \`\`\`
-   krudo agree <brief> tests
+   krudo brief agree <brief> tests
    \`\`\`
-6. If the user wants changes, relay their words with \`krudo answer <brief> "<their words>"\`.
+6. If the user wants changes, relay their words with \`krudo brief answer <brief> "<their words>"\`.
 
-**Never edit a claim.** To change a test, use \`krudo answer\`.`
+**Never edit a claim.** To change a test, use \`krudo brief answer\`.`
     )
   },
   {
@@ -130,7 +130,7 @@ The user has run \`krudo agree <brief> requirements\`. The goalposts phase write
       'Use from the moment the goalposts are frozen until the work is done. Guides the builder through healing failing tests, reviewing progress and finding gaps.',
       `## While building
 
-The goalposts are frozen (\`krudo agree <brief> tests\` has been run). Now build the feature until every claim passes.
+The goalposts are frozen (\`krudo brief agree <brief> tests\` has been run). Now build the feature until every claim passes.
 
 **Never edit a claim.** Claims are the goalposts — the builder moves the code to meet them.
 
@@ -138,21 +138,21 @@ The goalposts are frozen (\`krudo agree <brief> tests\` has been run). Now build
 
 Ask krudo what act must do now:
 \`\`\`
-krudo heal <brief> <claim> [--executor <key>] [--request "<what changed>"]
+krudo claim heal <brief> <claim> [--executor <key>] [--request "<what changed>"]
 \`\`\`
 
 - If krudo accepts the change, the test now passes. Continue.
 - If krudo refuses and says the promise must change, tell the user. Only the user approves:
   \`\`\`
-  krudo agree <brief> change <n>
+  krudo brief agree <brief> change <n>
   \`\`\`
-  This is an amendment: the claims already frozen are not touched. Then run \`krudo generate <brief>\` to write the amended claim, and the user agrees the tests again with \`krudo agree <brief> tests\`.
+  This is an amendment: the claims already frozen are not touched. Then run \`krudo brief generate <brief>\` to write the amended claim, and the user agrees the tests again with \`krudo brief agree <brief> tests\`.
 
 ### To check progress
 
 Ask krudo whether the work is on course:
 \`\`\`
-krudo review [<brief>]
+krudo brief review [<brief>]
 \`\`\`
 
 Read every foul and every guard rail. Fix fouls before stopping.
@@ -161,23 +161,23 @@ Read every foul and every guard rail. Fix fouls before stopping.
 
 Ask krudo which business situations are not yet claimed, for the whole product, for one feature, or for the brief:
 \`\`\`
-krudo gaps [<feature | brief>]
+krudo claim gaps [<feature | brief>]
 \`\`\`
 
 On a frozen brief the gaps are saved and closing one is an amendment: krudo writes the claim for it, the gate proves it, and only the user freezes it again. Walk the user through each gap — close it or pass on it — then have the user settle the lot in one command:
 \`\`\`
-krudo agree <brief> proposals 1,3 --pass 2,5
+krudo brief agree <brief> proposals 1,3 --pass 2,5
 \`\`\`
-Then run \`krudo generate <brief>\`, and the user agrees the tests again:
+Then run \`krudo brief generate <brief>\`, and the user agrees the tests again:
 \`\`\`
-krudo agree <brief> tests
+krudo brief agree <brief> tests
 \`\`\`
 
 ### Never
 
 - Never edit a claim file by hand.
 - Never add a skip, a stub or a sleep to a test.
-- Never call \`krudo agree\` for requirements, tests or changes on behalf of the user.`
+- Never call \`krudo brief agree\` or \`krudo claim agree\` for requirements, tests or changes on behalf of the user.`
     )
   }
 ]
