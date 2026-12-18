@@ -174,11 +174,12 @@ request, numbered under the brief. Approve it with:
   krudo brief agree <brief> change <n>
 
 Usage:
-  krudo claim heal <brief> <claim> [--executor <key>] [--request "<what changed>"]
+  krudo claim heal <brief> <claim> [--boundary <name>] [--executor <key>] [--request "<what changed>"]
   krudo claim heal --help
 
 Options:
-  --executor <key>    The executor key to heal (required when more than one failed)
+  --boundary <name>   The boundary to heal by evidence name: domain, api, browser (preferred)
+  --executor <key>    The executor identifier as written in the claim file, e.g. App, Api, Web
   --request "<text>"  What changed in the product that caused this failure
   --root <path>       The krudo root (resolved from the current directory when absent)
   --json              Print JSON instead of text
@@ -189,13 +190,14 @@ Exit codes:
   2  Usage error
 
 Example:
+  krudo claim heal b_abc123def456 CART-R.add-to-cart --boundary api
   krudo claim heal b_abc123def456 CART-R.add-to-cart --executor Web
   (--root is a path relative to the current directory)`
 
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<HealResult>> => {
     // Parse args.
     let parsed: {
-      values: { executor?: string; request?: string; root?: string; json?: boolean }
+      values: { executor?: string; boundary?: string; request?: string; root?: string; json?: boolean }
       positionals: string[]
     }
     try {
@@ -203,6 +205,7 @@ Example:
         args: [...args],
         allowPositionals: true,
         options: {
+          boundary: { type: 'string' },
           executor: { type: 'string' },
           request: { type: 'string' },
           root: { type: 'string' },
@@ -216,6 +219,10 @@ Example:
 
     const briefId = parsed.positionals[0]
     const claimTarget = parsed.positionals[1]
+    // --boundary accepts evidence boundary names (domain, api, browser).
+    // --executor accepts the TypeScript identifier as written in the claim (App, Api, Web).
+    // --boundary takes precedence when both are given.
+    const boundaryFilter = parsed.values.boundary
     const executorKey = parsed.values.executor
     const builderRequest = parsed.values.request
 
@@ -275,8 +282,12 @@ Example:
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
-    // Pick the executor.
-    const targetBoundary = executorKey ?? failedRecords[0]?.boundary ?? ''
+    // Pick the target boundary from evidence.
+    // --boundary names match evidence record boundary fields (domain, api, browser).
+    // --executor names match the TypeScript identifier in the claim source (App, Api, Web).
+    // When --boundary is given it takes precedence; when --executor is given it is tried
+    // first as a tag match, then as a boundary name fallback.
+    const targetBoundary = boundaryFilter ?? failedRecords[0]?.boundary ?? ''
     const failedRecord = failedRecords.find((r) => r.boundary === targetBoundary) ?? failedRecords[0]!
     const failure = failedRecord.error ?? 'The test failed'
 
@@ -307,11 +318,60 @@ Example:
     }
 
     // Find the executor source.
-    const executorSrc = executorKey
-      ? claimSrc.executors.find((e) => e.tag === executorKey)
-      : (claimSrc.executors.find((e) => e.tag === targetBoundary) ?? claimSrc.executors[0])
+    // Resolution order:
+    // 1. If --executor was given:
+    //    a. Exact match against tag identifier (e.g. App, Api, Web).
+    //    b. Case-insensitive match (e.g. 'api' → 'Api').
+    //    c. Treat as a boundary name and fall through to position lookup.
+    // 2. Use --boundary or the first failed evidence boundary name, pick the executor
+    //    whose position in the claim matches the boundary's position in evidence records.
+    // 3. Fall back to the first executor.
+    let executorSrc = claimSrc.executors[0]
+    if (executorKey) {
+      // Try exact match first.
+      const byTag = claimSrc.executors.find((e) => e.tag === executorKey)
+      if (byTag) {
+        executorSrc = byTag
+      } else {
+        // Try case-insensitive match against tag identifier.
+        const byTagCI = claimSrc.executors.find((e) => e.tag.toLowerCase() === executorKey.toLowerCase())
+        if (byTagCI) {
+          executorSrc = byTagCI
+        } else {
+          // Treat executorKey as a boundary name: fall through to position lookup.
+          // If the boundary name doesn't match any evidence record either, error out.
+          const asBoundary = executorKey.toLowerCase()
+          const boundaryOrder: Array<string> = []
+          for (const r of records.filter((r) => !r.vacuous)) {
+            if (!boundaryOrder.includes(r.boundary)) boundaryOrder.push(r.boundary)
+          }
+          const boundaryIdx = boundaryOrder.findIndex((b) => b.toLowerCase() === asBoundary)
+          if (boundaryIdx !== -1 && boundaryIdx < claimSrc.executors.length) {
+            executorSrc = claimSrc.executors[boundaryIdx]!
+          } else {
+            const validTags = claimSrc.executors.map((e) => e.tag).join(', ')
+            const validBoundaries = boundaryOrder.length > 0 ? boundaryOrder.join(', ') : 'none in evidence'
+            const msg = `krudo: "${executorKey}" not found in source of "${claimTarget}". Valid executor tags: ${validTags}. Valid boundary names: ${validBoundaries}`
+            return errResult(1, msg, briefId, claimTarget, executorKey)
+          }
+        }
+      }
+    } else if (targetBoundary) {
+      // Derive executor by boundary position.
+      // Collect the unique boundary names that appear in the evidence for this claim,
+      // in the order they first appear (which matches executor registration order).
+      const boundaryOrder: Array<string> = []
+      for (const r of records.filter((r) => !r.vacuous)) {
+        if (!boundaryOrder.includes(r.boundary)) boundaryOrder.push(r.boundary)
+      }
+      const boundaryIdx = boundaryOrder.indexOf(targetBoundary)
+      if (boundaryIdx !== -1 && boundaryIdx < claimSrc.executors.length) {
+        executorSrc = claimSrc.executors[boundaryIdx]!
+      }
+      // If the index approach didn't work, leave executorSrc as executors[0].
+    }
     if (!executorSrc) {
-      const msg = `krudo: executor "${targetBoundary}" not found in source of "${claimTarget}"`
+      const msg = `krudo: no executor found for boundary "${targetBoundary}" in source of "${claimTarget}"`
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
 
@@ -379,7 +439,17 @@ Example:
       const updatedBrief: Brief = { ...brief, changeRequests }
       saveBrief(pkgPath, updatedBrief)
 
-      const msg = `The fix requires changing the promise:\n  ${newRequirement}\n  Reason: ${output.reason}\n\nApprove with: krudo brief agree ${briefId} change ${n}`
+      const msg = [
+        `The claim "${claimSrc.name}" needs a product decision before the test can pass.`,
+        ``,
+        `Decision needed:`,
+        `  ${newRequirement}`,
+        ``,
+        `Technical note (for the builder):`,
+        `  ${output.reason}`,
+        ``,
+        `Approve with: krudo brief agree ${briefId} change ${n}`
+      ].join('\n')
       return {
         exit: 1,
         result: {
@@ -559,7 +629,7 @@ Example:
  * daemon and the MCP door all use these.
  */
 export const healDeps: HealDeps = {
-  runClaims: (_codes, workspaceRoot) => runTests(workspaceRoot)
+  runClaims: (codes, workspaceRoot) => runTests(workspaceRoot, codes.length > 0 ? codes : undefined)
 }
 
 /** The `krudo heal` verb (for the verb registry). */
