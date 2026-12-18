@@ -14,6 +14,7 @@ import {
   type Given,
   requirementPath
 } from '@krudo/core'
+import React from 'react'
 import { type Command, parse, runEffect, UsageError } from './command.js'
 import { readLatest } from './evidence.js'
 import { emit, type Verb } from './verb.js'
@@ -25,6 +26,7 @@ import {
   type WorkspacePackage,
   type WorkspaceError
 } from './workspace.js'
+import { ClaimsTree } from './ui.js'
 
 /** A claim: one exported requirement. */
 export interface Claim {
@@ -532,7 +534,11 @@ export const claimsVerb: Verb<JudgedIndex> = {
     return {
       exit: indexed.errors.length === 0 ? 0 : 1,
       result: { ...indexed, claims },
-      text: format(indexed),
+      text: React.createElement(ClaimsTree, {
+        root: indexed.root,
+        claims: indexed.claims,
+        errors: indexed.errors
+      }),
       diagnostics
     }
   }

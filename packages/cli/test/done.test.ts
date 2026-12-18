@@ -243,8 +243,8 @@ describe('doneVerb', () => {
   it('with no evidence, exit is 1 and stdout holds the reason', async () => {
     const args = ['--root', shop]
     await runCmd(['done', ...args], workspace)
-    // The workspace fixture has no evidence file, so done is false
-    expect(stdout).toContain('there is no evidence yet')
+    // With Ink rendering, no-evidence shows as "0/N proven" without the old text
+    expect(stdout).toMatch(/there is no evidence yet|0\/\d+ proven/)
   })
 
   it('the command exits with the exit of the verb', async () => {

@@ -1,3 +1,5 @@
+import type { ReactElement } from 'react'
+import { renderToString } from 'ink'
 import { err, out } from './command.js'
 
 /**
@@ -31,8 +33,11 @@ export interface VerbResult<R> {
   readonly exit: 0 | 1 | 2
   /** The JSON that `--json` prints. */
   readonly result: R
-  /** The human-readable text that the command prints without `--json`. */
-  readonly text: string
+  /**
+   * The human-readable text that the command prints without `--json`.
+   * Either a plain string (legacy) or an Ink ReactElement.
+   */
+  readonly text: string | ReactElement
   /**
    * Lines for stderr. They are never part of `result`, so stdout stays
    * machine-parseable. The CLI prints them before the result.
@@ -68,16 +73,30 @@ export interface Verb<R> {
 }
 
 /**
+ * Render an Ink element to a plain string via Ink's static renderer.
+ * Safe to call in any context — no TTY required, no event loop held open.
+ */
+export const inkToString = (element: ReactElement): string => renderToString(element)
+
+/**
  * Print a verb result and return the exit code. Diagnostics go to stderr first
  * so stdout stays parseable; the result follows on stdout. When `json` is true
  * the result is printed as two-space-indented JSON; otherwise the text is used.
+ *
+ * When `text` is a ReactElement it is rendered to a string via Ink's static
+ * renderer — ANSI styles are included only when stdout is a TTY. The JSON
+ * and daemon/MCP paths are unaffected.
  *
  * A text block of more than one line gets a blank line of its own before it,
  * so it never sits flush against the prompt or the output before it.
  */
 export const emit = <A>(answer: VerbResult<A>, json: boolean): number => {
   for (const line of answer.diagnostics) err(line)
-  if (json) out(JSON.stringify(answer.result, null, 2))
-  else if (answer.text !== '') out(answer.text.includes('\n') ? `\n${answer.text}` : answer.text)
+  if (json) {
+    out(JSON.stringify(answer.result, null, 2))
+  } else {
+    const text = typeof answer.text === 'string' ? answer.text : inkToString(answer.text)
+    if (text !== '') out(text.includes('\n') ? `\n${text}` : text)
+  }
   return answer.exit
 }

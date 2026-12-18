@@ -20,7 +20,7 @@ import {
   type AuthorFile,
   type GatekeeperInput
 } from '@krudo/agents'
-import { type Command, err, UsageError } from './command.js'
+import { type Command, err, spin, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace, claimFiles, type Workspace } from './workspace.js'
 import { index as indexWorkspace, type Index } from './claims.js'
@@ -345,7 +345,8 @@ const runAuthorPhase = async (
   dictionary: ReturnType<typeof toDictionary>,
   _ctxResult: Awaited<ReturnType<typeof roleContext>>,
   deps: GenerateDeps,
-  inScope: ReadonlyArray<Brief['requirements'][number]> = brief.requirements
+  inScope: ReadonlyArray<Brief['requirements'][number]> = brief.requirements,
+  spinner: ReturnType<typeof spin> = { update: () => undefined, stop: () => undefined }
 ): Promise<VerbResult<GenerateResult>> => {
   // A refusal an earlier attempt left on the brief: carried into the result
   // so a retry shows why the last one failed, even when that response was
@@ -371,6 +372,7 @@ const runAuthorPhase = async (
     reasons: ReadonlyArray<string>,
     message: string
   ): VerbResult<GenerateResult> => {
+    spinner.stop()
     const fresh = readBrief(pkgPath, brief.id) ?? brief
     const retryable = fresh.state === 'generating' || fresh.state === 'gap-check' || fresh.state === 'agreed'
     saveBrief(pkgPath, {
@@ -418,6 +420,7 @@ const runAuthorPhase = async (
 
   // Build the Author's prompt via roleContext (uses the author role).
   err(quiet(`krudo: preparing context…`))
+  spinner.update('preparing context…')
   let authorCtx: Awaited<ReturnType<typeof roleContext>>
   try {
     authorCtx = await roleContext(
@@ -470,6 +473,7 @@ const runAuthorPhase = async (
 
   for (const [bi, batch] of batches.entries()) {
     err(quiet(`krudo: writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`))
+    spinner.update(`writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`)
     // Build the Author input for this batch.
     const batchInput: AuthorInput = {
       requirements: batch.map((r) => ({
@@ -583,6 +587,7 @@ const runAuthorPhase = async (
   // to fix on the next attempt.
   if (deps.typecheckOf !== undefined) {
     err(quiet(`krudo: typechecking…`))
+    spinner.update('typechecking…')
     const typecheckReport = await deps.typecheckOf(pkgPath)
     if (typecheckReport.errors.length > 0) {
       undoFiles(pkgPath, applied)
@@ -595,6 +600,7 @@ const runAuthorPhase = async (
   }
 
   err(quiet(`krudo: running tests…`))
+  spinner.update('running tests…')
   const evidence = await deps.runClaims(newClaimCodes, wsRoot)
 
   // For each new claim, check evidence.
@@ -720,7 +726,7 @@ const runAuthorPhase = async (
 
   const ruleOverrides = authorCtx.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason }))
 
-  return {
+  const finalResult: VerbResult<GenerateResult> = {
     exit: 0,
     result: {
       brief: brief.id,
@@ -747,6 +753,8 @@ const runAuthorPhase = async (
     ].join('\n'),
     diagnostics: []
   }
+  spinner.stop()
+  return finalResult
 }
 
 /**
@@ -1040,11 +1048,15 @@ export const makeGenerate = (
     workspace: Workspace,
     deps: GenerateDeps
   ): Promise<VerbResult<GenerateResult>> => {
+    // Start a live spinner for the whole run. It stops on every exit path.
+    const spinner = spin('preparing context…')
+
     // Build the claims index.
     let idx: Index
     try {
       idx = await Effect.runPromise(Effect.mapError(indexWorkspace(workspace), (e) => new Error(e.message)))
     } catch (e) {
+      spinner.stop()
       const msg = e instanceof Error ? e.message : String(e)
       return errResult(1, `krudo: ${msg}`, briefId)
     }
@@ -1078,6 +1090,7 @@ export const makeGenerate = (
       let ctxResult: Awaited<ReturnType<typeof roleContext>>
       try {
         err(quiet(`krudo: preparing context…`))
+        spinner.update('preparing context…')
         ctxResult = await roleContext(
           {
             index: idx,
@@ -1088,16 +1101,19 @@ export const makeGenerate = (
           critic
         )
       } catch (e) {
+        spinner.stop()
         const msg = e instanceof Error ? e.message : String(e)
         return errResult(1, `krudo: ${msg}`, briefId)
       }
 
       err(quiet(`krudo: gap check…`))
+      spinner.update('gap check…')
       const proposal = await Effect.runPromise(
         runRole(critic, criticInput, `${ctxResult.context}\n\n${renderCriticInput(criticInput)}`, modelPort)
       )
 
       if (proposal.status === 'refused') {
+        spinner.stop()
         return errResult(
           1,
           `krudo: the Critic refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${proposal.reasons.map((r) => `  - ${r}`).join('\n')}`,
@@ -1114,6 +1130,7 @@ export const makeGenerate = (
         ...existingProposals.map((p) => ({ kind: 'proposal' as const, n: p.n, sentence: p.sentence }))
       ]
       err(quiet(`krudo: reviewing gaps…`))
+      spinner.update('reviewing gaps…')
       const { kept, dropped } = await dedupeGaps(criticOutput.missingClaims, recorded)
 
       if (kept.length > 0) {
@@ -1150,6 +1167,7 @@ export const makeGenerate = (
         }
 
         err(quiet(`krudo: settling ${proposals.length} gap${proposals.length === 1 ? '' : 's'}…`))
+        spinner.update(`settling ${proposals.length} gap${proposals.length === 1 ? '' : 's'}…`)
         const gatekeeperProposal = await Effect.runPromise(
           runRole(gatekeeper, gatekeeperInput, renderGatekeeperInput(gatekeeperInput), modelPort)
         )
@@ -1240,7 +1258,7 @@ export const makeGenerate = (
       }
 
       // No gaps: move to the Author phase.
-      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult, deps, inScope)
+      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult, deps, inScope, spinner)
     }
 
     // -----------------------------------------------------------------------
@@ -1252,6 +1270,7 @@ export const makeGenerate = (
 
       if (pendingProposals.length > 0) {
         const briefFileRelative = relative(workspace.root, `${pkg.path}/krudo/briefs/${briefId}.json`)
+        spinner.stop()
         return {
           exit: 0,
           result: {
@@ -1272,6 +1291,7 @@ export const makeGenerate = (
       let ctxResult2: Awaited<ReturnType<typeof roleContext>>
       try {
         err(quiet(`krudo: preparing context…`))
+        spinner.update('preparing context…')
         ctxResult2 = await roleContext(
           {
             index: idx,
@@ -1282,11 +1302,12 @@ export const makeGenerate = (
           critic
         )
       } catch (e) {
+        spinner.stop()
         const msg = e instanceof Error ? e.message : String(e)
         return errResult(1, `krudo: ${msg}`, briefId)
       }
 
-      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult2, deps, inScope)
+      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult2, deps, inScope, spinner)
     }
 
     // -----------------------------------------------------------------------
@@ -1294,6 +1315,7 @@ export const makeGenerate = (
     // -----------------------------------------------------------------------
     if (brief.state === 'proposed') {
       const briefFileRelative = relative(workspace.root, `${pkg.path}/krudo/briefs/${briefId}.json`)
+      spinner.stop()
       return {
         exit: 0,
         result: {
@@ -1310,6 +1332,7 @@ export const makeGenerate = (
       }
     }
 
+    spinner.stop()
     return errResult(1, `krudo: brief ${briefId} is in state "${brief.state}"`, briefId)
   }
 

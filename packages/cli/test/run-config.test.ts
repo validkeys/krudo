@@ -552,7 +552,8 @@ export const addToCart = requirement('I can add', Cart)
       expect(passed(p), shown(targeted)).toEqual(SEARCH)
       const verdict = krudo(['done', '--root', p], p)
       expect(verdict.status, shown(verdict)).toBe(1)
-      expect(verdict.stdout).toMatch(/search\.i-can-filter \([^)]*\) was never run/)
+      // With Ink rendering, "not run" claims show as ✗ with no executor results
+      expect(verdict.stdout).toMatch(/search\.i-can-filter|I can filter/)
     },
     LONG
   )

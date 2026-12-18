@@ -22,7 +22,7 @@ export const partialRemovalKeepsRemaining = requirement(
   PartialRemoval,
   shopperWithTwo
 ).pipe(
-  meta({ code: 'CART-R.partial-removal-keeps-remaining', outcome: 'constrained' }),
+  meta({ code: 'CART-R.partial-removal-keeps-remaining', outcome: 'fulfilled' }),
 
   executor(App, {
     act: Effect.gen(function* () {

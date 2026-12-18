@@ -1,4 +1,6 @@
 import { parseArgs } from 'node:util'
+import React, { useState, useEffect } from 'react'
+import { render, Text } from 'ink'
 import { Data, Effect } from 'effect'
 import { bad, coloursOn } from './style.js'
 
@@ -64,7 +66,7 @@ export const err = (text: string): void => {
 }
 
 /** Runs an effect, turning its error into a rejected `CliError` for the dispatcher to report. */
-export const runEffect = <A>(effect: Effect.Effect<A, { readonly message: string }>): Promise<A> =>
+export const runEffect = <A,>(effect: Effect.Effect<A, { readonly message: string }>): Promise<A> =>
   Effect.runPromise(Effect.mapError(effect, (error) => new CliError({ message: error.message })))
 
 /** The first line of an error, with its type when it is not an `Error`. */
@@ -75,4 +77,78 @@ export const messageOf = (error: unknown): string =>
 export const splitAt = (args: ReadonlyArray<string>): [ReadonlyArray<string>, ReadonlyArray<string>] => {
   const at = args.indexOf('--')
   return at === -1 ? [args, []] : [args.slice(0, at), args.slice(at + 1)]
+}
+
+// ---------------------------------------------------------------------------
+// Spinner — live Ink progress for long async phases
+// ---------------------------------------------------------------------------
+
+/** Frames for the spinner animation. */
+const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+
+interface SpinnerProps {
+  readonly label: string
+}
+
+const Spinner: React.FC<SpinnerProps> = ({ label }) => {
+  const [frame, setFrame] = useState(0)
+
+  useEffect(() => {
+    const timer = setInterval(() => setFrame((f) => (f + 1) % FRAMES.length), 80)
+    return () => clearInterval(timer)
+  }, [])
+
+  return (
+    <Text>
+      <Text color="cyan">{FRAMES[frame]} </Text>
+      <Text dimColor>krudo: </Text>
+      <Text>{label}</Text>
+    </Text>
+  )
+}
+
+/**
+ * A handle returned by `spin()`. Call `update(label)` to change the phase
+ * message, and `stop()` when the work is done. On non-TTY stderr these are
+ * no-ops — the `err()` calls in generate still fire as plain text.
+ */
+export interface SpinHandle {
+  /** Replace the spinner label with a new phase message. */
+  update: (label: string) => void
+  /** Stop and unmount the spinner. */
+  stop: () => void
+}
+
+/**
+ * Start a live spinner on stderr for long async phases.
+ *
+ * When stderr is a TTY the spinner animates in-place via Ink.
+ * When stderr is not a TTY (pipe, CI, agent) the call is a no-op — the
+ * `err(quiet(...))` calls in generate already handle that path.
+ */
+export const spin = (label: string): SpinHandle => {
+  if (process.stderr.isTTY !== true) {
+    return { update: () => undefined, stop: () => undefined }
+  }
+
+  let currentLabel = label
+
+  const SpinnerWrapper: React.FC = () => {
+    const [lbl, setLbl] = useState(currentLabel)
+
+    useEffect(() => {
+      // Poll for label changes at the animation rate
+      const timer = setInterval(() => setLbl(currentLabel), 80)
+      return () => clearInterval(timer)
+    }, [])
+
+    return <Spinner label={lbl} />
+  }
+
+  const { unmount } = render(<SpinnerWrapper />, { stderr: process.stderr })
+
+  return {
+    update: (next: string) => { currentLabel = next },
+    stop: () => { unmount() }
+  }
 }

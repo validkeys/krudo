@@ -1,9 +1,11 @@
 import { basename } from 'node:path'
+import React from 'react'
 import { type Command, parse, runEffect, UsageError } from './command.js'
 import { type AuditableClaim, type FeatureExport, index, type SystemExport, type DomainExport } from './claims.js'
 import { parseCode } from './codes.js'
 import { resolveWorkspace } from './workspace.js'
 import { emit, type Verb } from './verb.js'
+import { LintReport } from './ui.js'
 
 /** A structural completeness rule, as it is named in output. */
 export type Rule =
@@ -297,7 +299,7 @@ export const assess = (
 
 const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-/** The report as text: a block per result, then the counts. */
+/** The report as text: a block per result, then the counts. Used by --json path. */
 export const format = (report: Report): string => {
   const blocks = report.results.map(
     (result) =>
@@ -325,7 +327,11 @@ export const lintVerb: Verb<Report> = {
     return {
       exit: report.errors === 0 && indexed.errors.length === 0 ? 0 : 1,
       result: report,
-      text: format(report),
+      text: React.createElement(LintReport, {
+        results: report.results,
+        warnings: report.warnings,
+        errors: report.errors
+      }),
       diagnostics
     }
   }

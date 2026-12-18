@@ -6,6 +6,7 @@ import { runEffect } from './command.js'
 import { encode, decode, isRequest } from './daemon-protocol.js'
 import { verbs } from './index.js'
 import { UsageError } from './command.js'
+import { inkToString } from './verb.js'
 import { closeAllSessionMemories } from './roleport.js'
 import { inFlightRegistry } from './generate.js'
 
@@ -190,7 +191,7 @@ export const runSession = (options: SessionOptions): Promise<void> => {
           const verbResult = await verb.run(request.args, request.cwd, request.context)
           exit = verbResult.exit
           result = verbResult.result
-          text = verbResult.text
+          text = typeof verbResult.text === 'string' ? verbResult.text : inkToString(verbResult.text)
           diagnostics = [...verbResult.diagnostics]
         } catch (error) {
           if (error instanceof UsageError) {

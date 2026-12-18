@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import React from 'react'
 import type { Evidence } from '@krudo/core'
 import { type Command, parse, runEffect, UsageError } from './command.js'
 import { index, type AuditableClaim, type LoadError } from './claims.js'
@@ -13,6 +14,7 @@ import { readClaimSource } from './source.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { list as listBriefs, save as saveBrief, briefsDir } from './briefstore.js'
 import { reportCard, formatReportCard } from './reportcard.js'
+import { DoneReport } from './ui.js'
 
 export type Status = 'passed' | 'failed' | 'vacuous'
 
@@ -294,10 +296,29 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
       }
     }
 
+    const claimVerdicts = verdict.claims.map(({ claim, registrations, notRun }) => ({
+      id: claim.id,
+      name: claim.name,
+      feature: claim.feature,
+      proven:
+        registrations.length > 0 &&
+        registrations.every((r) => r.status === 'passed') &&
+        notRun.length === 0,
+      boundaries: registrations.map((r) => ({
+        name: r.boundary,
+        status: r.status === 'passed' ? ('passed' as const) : ('failed' as const)
+      })),
+      notRun
+    }))
+
     return {
       exit: verdict.done ? 0 : 1,
       result: toObject(verdict),
-      text: format(verdict),
+      text: React.createElement(DoneReport, {
+        claims: claimVerdicts,
+        evidenceAt: verdict.evidenceAt,
+        stale: verdict.stale
+      }),
       diagnostics
     }
   }

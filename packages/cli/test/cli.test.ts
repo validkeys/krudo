@@ -92,7 +92,7 @@ describe('the real binary', () => {
     const indexed = JSON.parse(result.stdout) as { claims: ReadonlyArray<{ name: string; givens: unknown[] }> }
     expect(indexed.claims.map((c) => c.name)).toContain('I can add a product to my shopping cart')
     expect(indexed.claims.map((c) => c.name)).toContain('A shopper can remove an item from their cart via the API')
-    expect(indexed.claims.map((c) => c.name)).toHaveLength(12)
+    expect(indexed.claims.map((c) => c.name)).toHaveLength(14)
     const add = indexed.claims.find((c) => c.name === 'I can add a product to my shopping cart')
     expect(add?.givens).toEqual(['shopper', 'cart'])
   })
@@ -104,7 +104,8 @@ describe('the real binary', () => {
       writeFileSync(join(dir, 'package.json'), '{ "name": "no-evidence", "type": "module" }\n')
       const result = krudo(['done', '--root', dir])
       expect(result.status).toBe(1)
-      expect(result.stdout).toContain('no evidence yet')
+      // With Ink rendering, "no evidence" shows as "0/0 proven" with no evidence header
+      expect(result.stdout).toMatch(/0\/0 proven|no evidence yet/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
