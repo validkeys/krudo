@@ -68,6 +68,8 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `claim guard`         | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                       |
 | `claim gaps`          | Finds the business situations not claimed yet in a feature, a brief or the whole product                               |
 | `claim heal`          | Changes act in one failing test, checked against the original observe                                                  |
+| `claim brief`         | Shows the goalpost for one claim: failing boundaries, observe blocks, and a model example to follow                   |
+| `claim next`          | Finds the next uncovered claim (from existing evidence, no test run) and shows its full brief                         |
 | `claim codes`         | Assigns frozen codes to requirements and features that have none                                                       |
 | `claim agree`         | Writes the agreed state for all claims in scope; `--not-proven` for a known gap                                        |
 | `setup init`          | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host               |
@@ -414,9 +416,27 @@ What issue #3 asked for — adding a domain, feature or requirement from the com
 
 Once the goalposts are frozen (`krudo agree <brief> tests`), the builder works until every claim passes. These three commands help.
 
+### krudo claim next
+
+`krudo claim next` reads existing evidence (no test run) and picks the first claim that is not fully proven, constrained claims first. It emits the full `krudo claim brief` output for that claim so an agent can start work immediately without first running `krudo done` and scanning the output.
+
+```
+krudo claim next
+```
+
+### krudo claim brief
+
+`krudo claim brief <claim>` shows the goalpost for one claim — the entry point before writing any code.
+
+- Prints the failing boundaries, the `observe` block for each (the goalpost), and a fulfilled claim at the same boundary as a copy-paste model.
+- Tells the agent exactly what to do: write the executor `act` for each failing boundary. Do not modify `observe`. Do not touch `src/`.
+- Run `krudo claim brief CART-R.my-claim` before opening the claim file; the output scopes the work to one claim at one boundary.
+
 ### krudo heal
 
-`krudo heal <brief> <claim> [--executor <key>]` changes `act` in one failing test, checked against the original observe.
+`krudo heal <brief> <claim> [--boundary <name>]` changes `act` in one failing test, checked against the original observe.
+
+- Use `--boundary api` (or `domain`, `browser`) to target a specific executor by its evidence boundary name. This is more reliable than `--executor` which requires the TypeScript identifier.
 
 - It asks the Healer: what must act do now?
 - If the Healer proposes a change, the new act is written, the claim is re-run, and the change is kept only when the original observe still passes unchanged and is not vacuous.

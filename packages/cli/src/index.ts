@@ -16,6 +16,8 @@ import { briefsVerb, makeBriefs } from './briefs.js'
 import { generateDeps, generateVerb, makeGenerate } from './generate.js'
 import { gaps, gapsVerb } from './gaps.js'
 import { healDeps, healVerb, makeHeal } from './heal.js'
+import { claimBriefCmd, claimBriefVerb } from './claimbrief.js'
+import { claimNextCmd, claimNextVerb } from './claimnext.js'
 import { review, reviewVerb } from './review.js'
 import { makeAi } from './ai.js'
 import { makeMcp } from './mcp.js'
@@ -56,7 +58,9 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [reviewVerb.name]: reviewVerb,
   [aiCheckVerb.name]: aiCheckVerb as Verb<unknown>,
   [aiSetupRulesVerb.name]: aiSetupRulesVerb as Verb<unknown>,
-  [examplesVerb.name]: examplesVerb as Verb<unknown>
+  [examplesVerb.name]: examplesVerb as Verb<unknown>,
+  [claimBriefVerb.name]: claimBriefVerb,
+  [claimNextVerb.name]: claimNextVerb,
 }
 
 /**
@@ -119,6 +123,8 @@ export const commands: ReadonlyArray<Command> = [
   { ...guard,     name: 'claim guard' },
   { ...gaps,      name: 'claim gaps' },
   { ...healCmd,   name: 'claim heal' },
+  { ...claimBriefCmd, name: 'claim brief' },
+  { ...claimNextCmd,  name: 'claim next' },
   { ...codes,     name: 'claim codes' },
   { ...agree,     name: 'claim agree' },
   // setup group
@@ -170,7 +176,9 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('claim lint',  { verb: 'lint',   cmd: lint })
   map.set('claim guard', { verb: 'guard',  cmd: guard })
   map.set('claim gaps',  { verb: 'gaps',   cmd: gaps })
-  map.set('claim heal',  { verb: 'heal',   cmd: healCmd })
+  map.set('claim heal',  { verb: 'heal',        cmd: healCmd })
+  map.set('claim brief', { verb: 'claim-brief', cmd: claimBriefCmd })
+  map.set('claim next',  { verb: 'claim-next',  cmd: claimNextCmd })
   map.set('claim codes', { verb: 'codes',  cmd: codes })
   map.set('claim agree', { verb: 'agree',  cmd: agree })
 
@@ -215,6 +223,8 @@ krudo brief — work in progress
 
 krudo claim — the goalposts
   krudo claim list            list all claims: each requirement, its feature hierarchy
+  krudo claim brief <c>       show the goalpost for one claim — start here before implementing
+  krudo claim next            find the next uncovered claim and show its brief
   krudo claim lint            check the claims for completeness
   krudo claim run             alias for krudo run
   krudo claim done            alias for krudo done
@@ -264,6 +274,8 @@ const groupHelp: Readonly<Record<string, string>> = {
   claim: `krudo claim — the goalposts
 
   krudo claim list            list all claims
+  krudo claim brief <c>       show the goalpost for one claim
+  krudo claim next            find the next uncovered claim and show its brief
   krudo claim lint            check claims for completeness
   krudo claim guard           check the agreed state; scan for cheating
   krudo claim gaps            list unclaimed business situations

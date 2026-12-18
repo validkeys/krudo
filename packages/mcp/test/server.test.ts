@@ -78,7 +78,7 @@ const startServer = async (
 // ---------------------------------------------------------------------------
 
 describe('the MCP server', () => {
-  it('listTools gives the twelve names in order', async () => {
+  it('listTools gives the thirteen names in order', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -94,7 +94,8 @@ describe('the MCP server', () => {
         'krudo_gaps',
         'krudo_done',
         'krudo_ai_check',
-        'krudo_ai_setup_rules'
+        'krudo_ai_setup_rules',
+        'krudo_examples'
       ])
     } finally {
       await stop()
@@ -191,13 +192,13 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
-  it('the five read-only tools are listed with readOnlyHint true', async () => {
+  it('the six read-only tools are listed with readOnlyHint true', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
       const readOnly = tools.filter((t) => t.annotations?.readOnlyHint === true)
       const readOnlyNames = readOnly.map((t) => t.name).sort()
-      expect(readOnlyNames).toEqual(['krudo_ai_check', 'krudo_briefs', 'krudo_claims', 'krudo_done', 'krudo_review'])
+      expect(readOnlyNames).toEqual(['krudo_ai_check', 'krudo_briefs', 'krudo_claims', 'krudo_done', 'krudo_examples', 'krudo_review'])
     } finally {
       await stop()
     }

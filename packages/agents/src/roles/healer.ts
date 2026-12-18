@@ -59,9 +59,18 @@ export type HealerChange = typeof HealerChange.Type
  */
 export const HealerRefusal = Schema.Struct({
   kind: Schema.Literal('refusal'),
-  /** The new requirement that this fix needs. Sent to the user for approval. */
+  /**
+   * The open question for the product owner, in plain English.
+   * No code, no test mechanics. One or two sentences a non-technical person
+   * can read and answer. Example: "Should anonymous shoppers see the Remove
+   * button (and be redirected to sign in when they click it), or should the
+   * button only appear when the shopper is already signed in?"
+   */
   newRequirement: Schema.String,
-  /** Why the fix needs the promise to change. */
+  /**
+   * A brief technical note for the builder explaining why act cannot be fixed.
+   * One sentence. Not shown to the product owner.
+   */
   reason: Schema.String
 })
 export type HealerRefusal = typeof HealerRefusal.Type
@@ -159,9 +168,9 @@ Rules:
 - Never add a wait, a sleep or a retry to hide a failure. If the product is
   simply slow, that is a product defect, not a test defect.
 - If the fix requires the promise to change — if observe itself must be
-  rewritten to reflect a new intent — refuse and state the new requirement
-  and the reason. That goes to the user, who is the only one who can change
-  the promise.
+  rewritten to reflect a new intent — refuse and state the open question
+  and the technical note. That goes to the user, who is the only one who
+  can change the promise.
 - A change that leaves act identical to the original is not a change.
 
 Respond with valid JSON matching one of these two shapes:
@@ -176,8 +185,8 @@ A change:
 A refusal:
 {
   "kind": "refusal",
-  "newRequirement": "<the new requirement the fix needs>",
-  "reason": "<why the promise must change>"
+  "newRequirement": "<an open question for the product owner in plain English — no code, no test mechanics, no jargon. One or two sentences a non-technical person can read and decide. Focus on the product behaviour: what should the product do in this situation? Example: 'Should anonymous shoppers see the Remove button on the cart page (and be redirected to sign in when they click it), or should the button only appear for signed-in shoppers?'>",
+  "reason": "<one technical sentence for the builder explaining why act cannot be fixed without changing the promise — keep it brief and mechanical>"
 }`,
 
   schema: HealerOutput,

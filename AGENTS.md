@@ -132,6 +132,8 @@ pnpm krudo brief agree <brief> tests   # freeze the goalposts (user only)
 pnpm krudo brief generate <brief>      # run the gap check and write the claims
 pnpm krudo claim gaps                  # situations not claimed yet, for the whole product, a feature or a brief
 pnpm krudo claim heal <brief> <claim>  # change act in one failing test
+pnpm krudo claim brief <claim>         # show the goalpost for one claim before implementing
+pnpm krudo claim next                  # find the next uncovered claim and show its brief
 pnpm krudo brief review <brief>        # answer "am I on course?"
 pnpm krudo daemon mcp                  # start the MCP server over stdio (for a harness)
 pnpm krudo setup examples              # list built-in and project-local example claims
