@@ -1,28 +1,38 @@
 import { Effect } from 'effect'
-import { executor, meta, requirement } from '@krudo/core'
+import { executor, given, meta, requirement } from '@krudo/core'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
 import { createProduct } from './env.js'
+
+// ---------------------------------------------------------------------------
+// Private given: a second product seeded once per test so act and observe
+// share the same row (createProduct uses INSERT without ON CONFLICT).
+// ---------------------------------------------------------------------------
+
+/** A second in-stock product seeded alongside the main cart product. */
+const extraProduct = given(
+  Effect.gen(function* () {
+    const { user } = yield* cart
+    const extra = yield* createProduct({ name: 'Extra Product', price: 500, inStock: true })
+    return { user, extra }
+  })
+)
 
 /** A shopper who removes an item sees the cart total update to reflect the removal. */
 export const removeUpdatesTotal = requirement(
   'A shopper who removes an item sees the cart total update to reflect the removal',
   Cart,
   shopper,
-  cart
+  cart,
+  extraProduct
 ).pipe(
   meta({ code: 'CART-R.remove-updates-total', outcome: 'constrained' }),
 
   executor(Api, {
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
-      // Seed a second distinct product so the cart has two items before removal
-      const extra = yield* createProduct({
-        name: 'Extra Product',
-        price: 500,
-        inStock: true
-      })
+      const { extra } = yield* extraProduct
       yield* (yield* Api).as(user).addItem(product.id, 1)
       yield* (yield* Api).as(user).addItem(extra.id, 1)
       // Remove the first product — the response must reflect the updated cart
@@ -31,11 +41,7 @@ export const removeUpdatesTotal = requirement(
     observe: (res) =>
       Effect.gen(function* () {
         const { assert } = yield* Api
-        const extra = yield* createProduct({
-          name: 'Extra Product',
-          price: 500,
-          inStock: true
-        })
+        const { extra } = yield* extraProduct
         // 200 with only the extra item — the removed product must not appear
         yield* assert.equal(res.status, 200)
         const body = yield* res.json<{ items: Array<{ productId: string; quantity: number }> }>()
@@ -47,11 +53,7 @@ export const removeUpdatesTotal = requirement(
     act: Effect.gen(function* () {
       const web = yield* Web
       const { user, product } = yield* cart
-      const extra = yield* createProduct({
-        name: 'Extra Product',
-        price: 500,
-        inStock: true
-      })
+      const { extra } = yield* extraProduct
       const page = yield* web.as(user)
       // Add both items via the shop pages
       yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
@@ -68,11 +70,7 @@ export const removeUpdatesTotal = requirement(
     observe: (page) =>
       Effect.gen(function* () {
         const { assert } = yield* Web
-        const extra = yield* createProduct({
-          name: 'Extra Product',
-          price: 500,
-          inStock: true
-        })
+        const { extra } = yield* extraProduct
         // The cart count must drop to exactly 1 — the total has updated.
         // Today no remove button exists in the UI so act fails first;
         // if the button appeared but the count did not update this assert

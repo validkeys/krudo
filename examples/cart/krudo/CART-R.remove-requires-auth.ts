@@ -22,12 +22,12 @@ export const removeRequiresAuth = requirement(
     observe: (res) =>
       Effect.gen(function* () {
         const { assert } = yield* Api
-        // Must be rejected with 401 and body { error: 'UNAUTHENTICATED' } —
+        // Must be rejected with 401 and body { reason: 'UNAUTHENTICATED' } —
         // today DELETE /cart/items/:id returns 404 (route missing), not 401,
         // so this assert on 401 + UNAUTHENTICATED is the goalpost.
         yield* assert.equal(res.status, 401)
-        const body = yield* res.json<{ error: string }>()
-        yield* assert.equal(body.error, 'UNAUTHENTICATED')
+        const body = yield* res.json<{ reason: string }>()
+        yield* assert.equal(body.reason, 'UNAUTHENTICATED')
       })
   }),
 
@@ -47,7 +47,7 @@ export const removeRequiresAuth = requirement(
         page
           .locator(`li[data-product-id="${product.id}"]`)
           .getByRole('button', { name: 'Remove' })
-          .click({ timeout: 3000 })
+          .click()
       )
       return page
     }),

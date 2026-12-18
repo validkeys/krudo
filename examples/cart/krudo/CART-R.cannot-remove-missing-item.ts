@@ -43,12 +43,12 @@ export const cannotRemoveMissingItem = requirement(
     observe: (res) =>
       Effect.gen(function* () {
         const { assert } = yield* Api
-        // Must answer 422 with body { error: 'PRODUCT_NOT_IN_CART' } —
+        // Must answer 422 with body { reason: 'PRODUCT_NOT_IN_CART' } —
         // today DELETE /cart/items/:id returns 404 (route missing, not a domain
         // rejection), so asserting 422 + PRODUCT_NOT_IN_CART is the goalpost.
         yield* assert.equal(res.status, 422)
-        const body = yield* res.json<{ error: string }>()
-        yield* assert.equal(body.error, 'PRODUCT_NOT_IN_CART')
+        const body = yield* res.json<{ reason: string }>()
+        yield* assert.equal(body.reason, 'PRODUCT_NOT_IN_CART')
       })
   })
 )

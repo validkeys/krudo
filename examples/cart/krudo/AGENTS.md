@@ -23,6 +23,7 @@ Nothing is stubbed. The domain runs against real Postgres, the API executor spea
 - Signing in is automatic: `as(user)` on the Api or Web handle creates a session and sets the cookie. `anonymous` exists for signed-out claims.
 - Pages: `/` is the shop, `/products/<slug>` has an `#add` button labelled "Add to cart" and a `#status` element with `role="status"`, `/cart` lists items as `<li>productId × quantity</li>` inside a `ul`. The header carries `#cart-count`.
 - API: `POST /cart/items` with `{productId, quantity}` answers 201 and the cart; `GET /cart` answers the cart as JSON, or 401 `UNAUTHENTICATED` when signed out.
+- All error responses use `{ reason: string }` — never `{ error: string }`. Auth errors, validation errors, and business rejections all use the same field.
 - Removal seam (declared, not built): `Carts.removeItem(userId, productId)` in `src/domain.ts`, `DomainClient.removeItem`, and `ApiClient.removeItem` (`DELETE /cart/items/<productId>`) all exist but the domain method dies, the API route does not exist (404) and no page has a remove control. Claims written against this seam run and fail — that is the goalpost.
 
 ## Environment
@@ -35,6 +36,7 @@ Postgres is expected on `127.0.0.1:5432`; set `KRUDO_DATABASE_URL` to override. 
 - Features live in `<NAMESPACE>-F.<slug>.feature.ts`; a requirement attaches to the feature object it imports.
 - `act` returns what `observe` consumes; `observe` holds every assertion. An `observe` that passes without `act` doing anything is refused as vacuous.
 - The claim's stable id is the feature slug plus the requirement's plain-text name, so the name in `requirement(...)` must be the agreed claim wording, word for word.
+- Any call that creates or resets shared state — including `createProduct`, `createUser`, and similar factories — must appear inside a `given`, never inline in `act` or `observe`.
 
 ## Approval
 

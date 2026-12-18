@@ -53,7 +53,7 @@ export const cannotRemoveOtherShoppersItem = requirement(
         // body, so this assert is specific to the new behaviour that does not
         // exist yet.
         yield* assert.equal(res.status, 422)
-        yield* assert.deepInclude(yield* res.json(), { error: 'PRODUCT_NOT_IN_CART' })
+        yield* assert.deepInclude(yield* res.json(), { reason: 'PRODUCT_NOT_IN_CART' })
       })
   })
 )
