@@ -1,9 +1,9 @@
 import { Effect } from 'effect'
 import { executor, meta, requirement } from '@krudo/core'
+import { expect } from '@playwright/test'
 import { App } from './executors/app.js'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
-import { expect } from '@playwright/test'
 import { PartialRemoval, shopperWithTwo } from './CART-F.partial-removal.feature.js'
 
 /**
@@ -62,15 +62,16 @@ export const partialRemovalKeepsRemaining = requirement(
       })
   }),
 
+  // Browser: the Remove button (data-testid="remove-<id>") does not exist yet.
+  // The act fails at the click — that is the goalpost.
   executor(Web, {
     act: Effect.gen(function* () {
       const web = yield* Web
       const data = yield* shopperWithTwo
       const page = yield* web.as(data.user)
       yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
-      // No remove button exists yet — clicking it will fail; that is the goalpost
+      // The Remove button does not exist yet — this click will time out.
       yield* Effect.promise(() => page.getByTestId(`remove-${data.coffee.id}`).click())
-      yield* Effect.promise(() => page.waitForURL(`${web.origin}/cart`))
       return { page, coffeeId: data.coffee.id, teaId: data.tea.id }
     }),
     observe: ({ page, coffeeId, teaId }) =>

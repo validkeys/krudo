@@ -42,7 +42,8 @@ export const removeRequiresAuth = requirement(
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
       const anonRes = yield* (yield* Api).anonymous.removeItem(product.id)
-      // Also attempt the signed-in path; today it returns 404 (route missing).
+      // Add the item so the signed-in remove has something to delete.
+      yield* (yield* Api).as(user).addItem(product.id, 1)
       const authedRes = yield* (yield* Api).as(user).removeItem(product.id)
       return { anonRes, authedStatus: authedRes.status }
     }),
@@ -62,17 +63,16 @@ export const removeRequiresAuth = requirement(
   }),
 
   // Browser: an anonymous user who clicks the Remove button must be redirected to /login.
-  // The Remove button (data-testid="remove-<id>") does not exist on the page today.
-  // The act fails at the click — that is the correct goalpost.
-  // Once the button is added, an anonymous click must redirect to /login.
+  // The Remove button (data-testid="remove-<id>") does not exist yet.
+  // The act fails at the click because the button is absent — that is the goalpost.
   executor(Web, {
     act: Effect.gen(function* () {
       const web = yield* Web
       const { product } = yield* cart
+      // Navigate anonymously; no session cookie.
       const page = yield* web.anonymous
       yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
-      // The Remove button does not exist yet — this click fails immediately.
-      // When it is added, an unauthenticated click must redirect to /login.
+      // The Remove button does not exist yet — this click will time out.
       yield* Effect.promise(() => page.getByTestId(`remove-${product.id}`).click())
       return page
     }),

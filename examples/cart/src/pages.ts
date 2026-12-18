@@ -51,7 +51,23 @@ export const productPage = (product: Product): string =>
 export const cartPage = (cart: Cart): string =>
   layout(
     'Cart',
-    `<h1>Your cart</h1><ul>${cart.items.map((item) => `<li>${item.productId} × ${item.quantity}</li>`).join('')}</ul>`
+    `<h1>Your cart</h1>
+<ul id="cart-items">${cart.items.map((item) => `<li data-product-id="${item.productId}">${item.productId} × ${item.quantity} <button data-testid="remove-${item.productId}" type="button">Remove</button></li>`).join('')}</ul>
+<script>
+  document.getElementById('cart-items').addEventListener('click', async (event) => {
+    const btn = event.target.closest('button[data-testid^="remove-"]')
+    if (!btn) return
+    const li = btn.closest('li[data-product-id]')
+    const productId = li && li.getAttribute('data-product-id')
+    if (!productId) return
+    const res = await fetch('/cart/items/' + productId, { method: 'DELETE' })
+    if (res.status === 401) { location.href = '/login'; return }
+    if (res.ok) {
+      li.remove()
+      refreshCount()
+    }
+  })
+</script>`
   )
 
 export const notFoundPage = (): string => layout('Not found', '<h1>Not found</h1>')

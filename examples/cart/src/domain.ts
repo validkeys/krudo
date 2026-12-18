@@ -25,7 +25,7 @@ export interface Cart {
   readonly items: ReadonlyArray<Item>
 }
 
-export type CartRejection = 'OUT_OF_STOCK' | 'UNKNOWN_PRODUCT'
+export type CartRejection = 'OUT_OF_STOCK' | 'UNKNOWN_PRODUCT' | 'PRODUCT_NOT_IN_CART' | 'INVALID_QUANTITY'
 
 export class CartError extends Data.TaggedError('CartError')<{
   readonly reason: CartRejection
@@ -139,6 +139,9 @@ export const CartsLive = Layer.succeed(Carts, {
   getCart: cartOf,
   addItem: (userId, productId, quantity) =>
     Effect.gen(function* () {
+      if (quantity <= 0) {
+        return yield* new CartError({ reason: 'INVALID_QUANTITY', message: `Quantity must be greater than zero` })
+      }
       const product = yield* maybe<ProductRow>('SELECT * FROM products WHERE id = $1', [productId])
       if (product === null) {
         return yield* new CartError({ reason: 'UNKNOWN_PRODUCT', message: `No product ${productId}` })
@@ -154,10 +157,16 @@ export const CartsLive = Layer.succeed(Carts, {
       )
       return yield* cartOf(userId)
     }),
-  removeItem: (_userId, _productId) =>
-    // The removal seam is declared but not built: every removal dies until the
-    // domain implements it, so claims written against this seam stay red.
-    Effect.die('Carts.removeItem is not implemented yet')
+  removeItem: (userId, productId) =>
+    Effect.gen(function* () {
+      const result = yield* Effect.flatMap(Db, (db) =>
+        Effect.promise(() => db.query('DELETE FROM cart_items WHERE cart_user_id = $1 AND product_id = $2', [userId, productId]))
+      )
+      if ((result.rowCount ?? 0) === 0) {
+        return yield* new CartError({ reason: 'PRODUCT_NOT_IN_CART', message: `Product ${productId} is not in cart` })
+      }
+      return yield* cartOf(userId)
+    })
 })
 
 export interface SessionsService {

@@ -24,9 +24,11 @@ export const removeLastItemEmptiesCart = requirement(
   executor(App, {
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
-      // cart given already has Coffee added; remove it.
-      // The domain method throws today — this is the goalpost.
-      return yield* (yield* App).as(user).removeItem(product.id)
+      const app = yield* App
+      // Add the item first so it exists in the cart, then remove it.
+      yield* app.as(user).addItem(product.id, 1)
+      const result = yield* app.as(user).removeItem(product.id)
+      return result
     }),
     observe: (result) =>
       Effect.gen(function* () {
@@ -42,8 +44,9 @@ export const removeLastItemEmptiesCart = requirement(
   executor(Api, {
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
-      // Today DELETE /cart/items/<id> returns 404 (route missing).
-      return yield* (yield* Api).as(user).removeItem(product.id)
+      const api = (yield* Api).as(user)
+      yield* api.addItem(product.id, 1)
+      return yield* api.removeItem(product.id)
     }),
     observe: (res) =>
       Effect.gen(function* () {

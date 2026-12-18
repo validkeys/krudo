@@ -39,7 +39,12 @@ const html = (status: number, body: string): Reply => ({
 
 const redirect = (location: string): Reply => ({ status: 302, headers: { location }, body: '' })
 
-const statusFor: Record<CartRejection, number> = { OUT_OF_STOCK: 409, UNKNOWN_PRODUCT: 404 }
+const statusFor: Record<CartRejection, number> = {
+  OUT_OF_STOCK: 409,
+  UNKNOWN_PRODUCT: 404,
+  PRODUCT_NOT_IN_CART: 422,
+  INVALID_QUANTITY: 400
+}
 
 interface Deps {
   readonly carts: CartsService
@@ -125,6 +130,10 @@ const addToCart = (req: IncomingMessage, userId: string, deps: Deps): Effect.Eff
 const showCart = (req: IncomingMessage, userId: string, deps: Deps): Effect.Effect<Reply, never, Db> =>
   Effect.map(deps.carts.getCart(userId), (cart) => (wantsHtml(req) ? html(200, cartPage(cart)) : json(200, cart)))
 
+/** Removes a product from the signed-in user's cart. */
+const removeFromCart = (productId: string, userId: string, deps: Deps): Effect.Effect<Reply, CartError, Db> =>
+  Effect.map(deps.carts.removeItem(userId, productId), (cart) => json(200, cart))
+
 /**
  * Everything the cart serves. Pages and the session endpoint are public;
  * everything else is for a signed-in user.
@@ -143,14 +152,26 @@ const route = (req: IncomingMessage, deps: Deps): Effect.Effect<Reply, CartError
     }
 
     const user = yield* sessionUser(req, deps)
+
+    // GET /cart is accessible to anonymous users (they see an empty cart).
+    if (method === 'GET' && url.pathname === '/cart') {
+      if (user === null) {
+        return wantsHtml(req)
+          ? html(200, cartPage({ userId: '', items: [] }))
+          : json(200, { userId: '', items: [] })
+      }
+      return yield* showCart(req, user.id, deps)
+    }
+
     if (user === null) {
       return wantsHtml(req) ? redirect('/login') : json(401, { reason: 'UNAUTHENTICATED' })
     }
     if (method === 'POST' && url.pathname === '/cart/items') {
       return yield* addToCart(req, user.id, deps)
     }
-    if (method === 'GET' && url.pathname === '/cart') {
-      return yield* showCart(req, user.id, deps)
+    if (method === 'DELETE' && url.pathname.startsWith('/cart/items/')) {
+      const productId = url.pathname.slice('/cart/items/'.length)
+      return yield* removeFromCart(productId, user.id, deps)
     }
     return json(404, { reason: 'NOT_FOUND' })
   })
@@ -204,7 +225,7 @@ export const serverLiveOnPort = (port = 0): Layer.Layer<Server, never, Db | Cart
           route(req, deps).pipe(
             Effect.provideService(Db, db),
             Effect.catchTag('CartError', (error) =>
-              Effect.succeed(json(statusFor[error.reason], { reason: error.reason, message: error.message }))
+              Effect.succeed(json(statusFor[error.reason], { reason: error.reason }))
             ),
             Effect.map(send(res))
           )

@@ -1,10 +1,10 @@
 import { Effect } from 'effect'
 import { executor, meta, requirement } from '@krudo/core'
+import { expect } from '@playwright/test'
 import { App } from './executors/app.js'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
-import { expect } from '@playwright/test'
 
 /**
  * A shopper who removes an item and then views their cart no longer sees that
@@ -27,7 +27,7 @@ export const removePersists = requirement(
   executor(App, {
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
-      // domain removeItem throws today — the act will fail until the feature is built
+      yield* (yield* App).as(user).addItem(product.id, 1)
       yield* (yield* App).as(user).removeItem(product.id)
       return yield* (yield* App).as(user).getCart
     }),
@@ -46,9 +46,10 @@ export const removePersists = requirement(
   executor(Api, {
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
-      // Today DELETE /cart/items/<id> returns 404; act drives the designed interaction
-      const removeRes = yield* (yield* Api).as(user).removeItem(product.id)
-      const getRes = yield* (yield* Api).as(user).getCart
+      const api = (yield* Api).as(user)
+      yield* api.addItem(product.id, 1)
+      const removeRes = yield* api.removeItem(product.id)
+      const getRes = yield* api.getCart
       return { removeStatus: removeRes.status, getRes, product }
     }),
     observe: ({ removeStatus, getRes, product }) =>
@@ -64,15 +65,19 @@ export const removePersists = requirement(
       })
   }),
 
+  // Browser: the Remove button (data-testid="remove-<id>") does not exist yet.
+  // The act fails at the click — that is the goalpost.
   executor(Web, {
     act: Effect.gen(function* () {
       const web = yield* Web
       const { user, product } = yield* cart
       const page = yield* web.as(user)
+      // Add the item so the cart has something to remove.
+      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
+      yield* Effect.promise(() => page.getByRole('button', { name: 'Add to cart' }).click())
       yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
-      // No remove button exists yet — clicking it will fail; that is the goalpost
+      // The Remove button does not exist yet — this click will time out.
       yield* Effect.promise(() => page.getByTestId(`remove-${product.id}`).click())
-      yield* Effect.promise(() => page.waitForURL(`${web.origin}/cart`))
       return { page, productId: product.id }
     }),
     observe: ({ page, productId }) =>
