@@ -470,7 +470,7 @@ describe('krudo guard command (through guard.main)', () => {
   })
 
   it('guard.help starts with "krudo guard:", names every foul rule, and says relative to the current directory', () => {
-    expect(guard.help).toMatch(/^krudo guard:/m)
+    expect(guard.help).toMatch(/^krudo claim guard:/m)
     expect(guard.help.toLowerCase()).toContain('relative to the current directory')
     // Should mention at least some foul rules.
     expect(guard.help).toContain('skip')

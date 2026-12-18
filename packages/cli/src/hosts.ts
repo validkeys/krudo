@@ -106,7 +106,7 @@ export const hosts: ReadonlyArray<Host> = [
     mcpFile: undefined,
     manual: {
       path: '~/.codex/config.toml',
-      note: 'krudo does not edit TOML. Add this to config.toml: [mcp_servers.krudo] with command = "npx" and args = ["--no-install", "krudo", "mcp"]'
+      note: 'krudo does not edit TOML. Add this to config.toml: [mcp_servers.krudo] with command = "npx" and args = ["--no-install", "krudo", "daemon", "mcp"]'
     }
   }
 ]

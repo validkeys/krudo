@@ -201,7 +201,7 @@ export const answerVerb: Verb<BriefResult> = {
         text: [
           `Brief ${briefId}: tests declined.`,
           ``,
-          `Your words have been kept. Run \`krudo generate ${briefId}\` to try again.`
+          `Your words have been kept. Run \`krudo brief generate ${briefId}\` to try again.`
         ].join('\n'),
         diagnostics: []
       }
@@ -393,9 +393,9 @@ export const answerVerb: Verb<BriefResult> = {
       textLines.push('')
       textLines.push(`Next steps:`)
       if (amendmentReqs.length > 0) {
-        textLines.push(`  krudo agree ${amendedBrief.id} requirements`)
+        textLines.push(`  krudo brief agree ${amendedBrief.id} requirements`)
       } else {
-        textLines.push(`  krudo answer ${amendedBrief.id} "<your words>"`)
+        textLines.push(`  krudo brief answer ${amendedBrief.id} "<your words>"`)
       }
 
       return {
@@ -538,8 +538,8 @@ export const answerVerb: Verb<BriefResult> = {
     textLines.push(`Report: ${reportRelative}`)
     textLines.push('')
     textLines.push(`Next steps:`)
-    textLines.push(`  krudo answer ${updatedBrief.id} "<your words>"`)
-    textLines.push(`  krudo agree ${updatedBrief.id} requirements`)
+    textLines.push(`  krudo brief answer ${updatedBrief.id} "<your words>"`)
+    textLines.push(`  krudo brief agree ${updatedBrief.id} requirements`)
 
     return {
       exit: 0,
@@ -585,7 +585,7 @@ export const answerCmd: Command = {
   name: 'answer',
   summary: "Answer the Analyst's questions and get updated requirements",
 
-  help: `krudo answer: add your answer to a brief and re-run the Analyst
+  help: `krudo brief answer: add your answer to a brief and re-run the Analyst
 
 The Analyst asks what it cannot determine from the brief alone. You answer
 round by round. The main agent relays the words as written; it never answers
@@ -598,16 +598,16 @@ supply what is missing, it asks for that instead of inventing requirements,
 and your next answer goes on from there.
 
 A brief in the state "proposed" means you are deciding about the generated
-tests (m8): use krudo agree to accept or krudo answer to revise.
+tests (m8): use krudo brief agree to accept or krudo brief answer to revise.
 
 The brief is read at the krudo root: the repository is one unit, and krudo
 keeps one folder, krudo/, at its root. --root names it, as a path
 relative to the current directory.
 
 Usage:
-  krudo answer <brief> "<text>"
-  krudo answer <brief> --file=<path>
-  krudo answer <brief> -
+  krudo brief answer <brief> "<text>"
+  krudo brief answer <brief> --file=<path>
+  krudo brief answer <brief> -
 
 Options:
   <brief>            The brief id (e.g. b_a1b2c3d4e5f6)
@@ -624,7 +624,7 @@ Exit codes:
   2  Usage error (brief id missing, answer missing)
 
 Example:
-  $ krudo answer b_a1b2c3d4e5f6 "No, only signed-in shoppers" --json
+  $ krudo brief answer b_a1b2c3d4e5f6 "No, only signed-in shoppers" --json
   {
     "brief": "b_a1b2c3d4e5f6",
     "state": "requirements",

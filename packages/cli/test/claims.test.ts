@@ -331,7 +331,7 @@ describe('claimsVerb', () => {
 
   it('--json prints JSON that deep-equals the result of claimsVerb.run', async () => {
     const args = ['--root', shopDir, '--json']
-    const exitCode = await runCmd(['claims', ...args], workspace)
+    const exitCode = await runCmd(['claim', 'list', ...args], workspace)
     const verbResult = await claimsVerb.run(args, workspace)
     expect(JSON.parse(stdout)).toEqual(verbResult.result)
     expect(exitCode).toBe(verbResult.exit)
@@ -340,20 +340,20 @@ describe('claimsVerb', () => {
   it('the exit code of the command equals the exit of the verb', async () => {
     // shop has a broken fixture, so both should exit 1
     const args = ['--root', shopDir]
-    const exitCode = await runCmd(['claims', ...args], workspace)
+    const exitCode = await runCmd(['claim', 'list', ...args], workspace)
     const verbResult = await claimsVerb.run(args, workspace)
     expect(exitCode).toBe(verbResult.exit)
   })
 
   it('on the fixture with the broken file, exit is 1 and stderr names that file', async () => {
     const args = ['--root', shopDir]
-    await runCmd(['claims', ...args], workspace)
+    await runCmd(['claim', 'list', ...args], workspace)
     expect(stderr).toContain('could not load features/broken.feature.ts')
   })
 
   it('stdout holds no diagnostic', async () => {
     const args = ['--root', shopDir]
-    await runCmd(['claims', ...args], workspace)
+    await runCmd(['claim', 'list', ...args], workspace)
     expect(stdout).not.toContain('could not load')
   })
 })

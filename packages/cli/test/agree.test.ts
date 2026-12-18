@@ -163,7 +163,7 @@ export const r = requirement('R', F).pipe(
   })
 
   it('agree.help starts with "krudo agree:" and says relative to the current directory', () => {
-    expect(agreeCmd.help).toMatch(/^krudo agree:/m)
+    expect(agreeCmd.help).toMatch(/^krudo claim agree:/m)
     expect(agreeCmd.help.toLowerCase()).toContain('relative to the current directory')
   })
 })

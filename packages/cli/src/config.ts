@@ -123,17 +123,17 @@ const aiUnregister = async (provider: string): Promise<number> => {
 export const config: Command = {
   name: 'config',
   summary: 'Manage krudo configuration and AI provider credentials',
-  help: `krudo config: manage AI provider credentials and model selection
+  help: `krudo setup config: manage AI provider credentials and model selection
 
 Stores API keys in the OS keychain and model selections in
 ~/.config/krudo/config.json.
 
 Usage:
-  krudo config ai:register <provider>
-  krudo config ai:model <provider/model-id> | --clear
-  krudo config ai:decision-model <provider/model-id> | --clear
-  krudo config ai:show [--json]
-  krudo config ai:unregister <provider>
+  krudo setup config ai:register <provider>
+  krudo setup config ai:model <provider/model-id> | --clear
+  krudo setup config ai:decision-model <provider/model-id> | --clear
+  krudo setup config ai:show [--json]
+  krudo setup config ai:unregister <provider>
 
 Subcommands:
   ai:register <provider>              Prompt for an API key and store it in the
@@ -164,15 +164,15 @@ Options:
 Exit codes: 0 when all is well, 1 when no credential found, 2 for a usage error.
 
 Examples:
-  $ krudo config ai:register anthropic
+  $ krudo setup config ai:register anthropic
   Get your API key at: https://console.anthropic.com/settings/keys
   Enter your Anthropic API key: sk-ant-...
   Anthropic API key stored in keychain
 
-  $ krudo config ai:model anthropic/claude-sonnet-4-5
+  $ krudo setup config ai:model anthropic/claude-sonnet-4-5
   Default model set to anthropic/claude-sonnet-4-5
 
-  $ krudo config ai:show
+  $ krudo setup config ai:show
   model:          anthropic/claude-sonnet-4-5
   decision-model: (not set)
   credentials:

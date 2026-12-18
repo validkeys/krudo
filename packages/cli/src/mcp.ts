@@ -21,7 +21,7 @@ export const makeMcp = (runVerbByName: RunVerbByName): Command => ({
   name: 'mcp',
   summary: 'Start the MCP server over stdio, for a harness to call the same verbs the CLI runs',
 
-  help: `krudo mcp: serve twelve krudo tools over stdio for a harness
+  help: `krudo daemon mcp: serve twelve krudo tools over stdio for a harness
 
 For a harness (such as Claude Code) to start, over stdio, in the project
 folder. krudo finds the krudo root from that folder, as every krudo command
@@ -32,7 +32,7 @@ The server reaches the daemon through the same routing as the CLI. Nothing
 listens on a port.
 
 Usage:
-  krudo mcp
+  krudo daemon mcp
 
 Options:
   -h, --help   Show this help
@@ -45,7 +45,7 @@ and where to start, then the five rules for builders:
   4. Stay on course
   5. Done is evidence
 
-krudo init writes the MCP entry into the config of each agent host the
+krudo setup init writes the MCP entry into the config of each agent host the
 project already uses: .mcp.json for Claude Code, opencode.json for opencode,
 .pi/mcp.json for Pi, .cursor/mcp.json for Cursor, .gemini/settings.json for
 Gemini CLI.
@@ -54,7 +54,7 @@ Exit codes: the process stays running until stdin closes. Exit 0 on clean
   shutdown, 1 on an unexpected error.
 
 Example:
-  $ krudo mcp
+  $ krudo daemon mcp
   (server runs until stdin closes)`,
 
   main: async (args, _cwd) => {
@@ -63,7 +63,7 @@ Example:
       return 0
     }
     if (args.length > 0 && !args.every((a) => a.startsWith('-'))) {
-      throw new UsageError({ message: 'krudo mcp takes no positional arguments' })
+      throw new UsageError({ message: 'krudo daemon mcp takes no positional arguments' })
     }
 
     // Two lines on what krudo is and where to start, then the five rules, one

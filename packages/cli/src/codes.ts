@@ -483,7 +483,7 @@ export const assignCodes = (
 export const codes: Command = {
   name: 'codes',
   summary: 'Assign frozen claim codes to features and requirements that lack them',
-  help: `krudo codes: assign frozen claim codes
+  help: `krudo claim codes: assign frozen claim codes
 
 Scans the krudo root for features and requirements without a 'code' in their
 meta. For each one, derives a code from the namespace and the node's current
@@ -505,7 +505,7 @@ Add a namespace to unlock automatic code assignment:
   export const Cart = feature('Shopping cart', { namespace: 'CART' })
 
 Usage:
-  krudo codes [--root <dir>] [--json] [package]
+  krudo claim codes [--root <dir>] [--json] [package]
 
 Options:
   --root <dir>   The krudo root. Default: found upward from the current directory
@@ -518,7 +518,7 @@ a krudo folder kept deeper down is found from inside it.
 Exit codes: 0, or 1 when any codes could not be assigned.
 
 Example:
-  $ krudo codes examples/cart
+  $ krudo claim codes examples/cart
   assigned  CART-F.shopping-cart   (Shopping cart in krudo/cart.feature.ts)
   assigned  CART-R.add-to-cart     (I can add a product in krudo/CART-R.add-to-cart.ts)`,
   main: async (args, cwd) => {

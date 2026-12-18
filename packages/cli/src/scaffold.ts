@@ -72,7 +72,7 @@ const writeEntry = (entry: ScaffoldEntry): 'created' | 'skipped' => {
 export const scaffold: Command = {
   name: 'scaffold',
   summary: 'Generate the krudo folder structure at the root of the repository',
-  help: `krudo scaffold: generate the krudo folder structure at the krudo root
+  help: `krudo setup scaffold: generate the krudo folder structure at the krudo root
 
 Creates four files that give a fresh repository everything it needs to start
 writing claims. Run once; re-running is safe — existing files are skipped.
@@ -88,7 +88,7 @@ nearest directory upward that already uses krudo. A directory that uses krudo
 can be named: it then is the krudo root.
 
 Usage:
-  krudo scaffold [--root <dir>] [--json] [package]
+  krudo setup scaffold [--root <dir>] [--json] [package]
 
 Options:
   --root <dir>   The krudo root. Default: found upward from the current directory
@@ -100,13 +100,13 @@ Options:
 Exit codes: 0 on success (creates or skips), 1 or 2 when the krudo root cannot be found or named.
 
 Example:
-  $ krudo scaffold
+  $ krudo setup scaffold
   created  krudo/executors/.gitkeep
   created  krudo/env.ts
   created  krudo/index.ts
   created  krudo.config.ts
 
-  $ krudo scaffold   # second run
+  $ krudo setup scaffold   # second run
   skipped  krudo/executors/.gitkeep
   skipped  krudo/env.ts
   skipped  krudo/index.ts

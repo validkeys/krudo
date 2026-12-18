@@ -170,10 +170,10 @@ const alreadyGenerating = (briefId: string, startedAt: string, report: string): 
     notes: [],
     ruleOverrides: [],
     report,
-    next: `Run \`krudo generate ${briefId}\` again to get the result.`
+    next: `Run \`krudo brief generate ${briefId}\` again to get the result.`
   },
   text: `Brief ${briefId} is already generating ${quiet(`(started ${startedAt})`)}. Run ${runCmd(
-    `\`krudo generate ${briefId}\``
+    `\`krudo brief generate ${briefId}\``
   )} again to get the result.`,
   diagnostics: []
 })
@@ -186,9 +186,9 @@ const alreadyGenerating = (briefId: string, startedAt: string, report: string): 
 export const settleNext = (briefId: string, gaps: ReadonlyArray<{ readonly n: number }>): string => {
   const nums = gaps.map((p) => p.n).join(', ')
   const gapsNote = nums === '' ? '' : `: ${nums}`
-  return `Settle them in one batch with ${runCmd(`\`krudo agree ${briefId} proposals\``)} (bare ${runCmd(
+  return `Settle them in one batch with ${runCmd(`\`krudo brief agree ${briefId} proposals\``)} (bare ${runCmd(
     '`proposals`'
-  )} closes every gap${gapsNote}), then run ${runCmd(`\`krudo generate ${briefId}\``)} again.`
+  )} closes every gap${gapsNote}), then run ${runCmd(`\`krudo brief generate ${briefId}\``)} again.`
 }
 
 const formatGapCheckText = (
@@ -387,7 +387,7 @@ const runAuthorPhase = async (
     // re-rolling every claim. `krudo answer` clears it; a placed run does too.
     return errResult(
       1,
-      `${message}\n\nRun krudo generate ${brief.id} again to retry; if the plan itself is wrong, say so with krudo answer ${brief.id} "<what is wrong>".`,
+      `${message}\n\nRun krudo brief generate ${brief.id} again to retry; if the plan itself is wrong, say so with krudo brief answer ${brief.id} "<what is wrong>".`,
       brief.id
     )
   }
@@ -735,7 +735,7 @@ const runAuthorPhase = async (
       notes: gateNotesAll,
       ruleOverrides,
       report: briefFileRelative,
-      next: `krudo agree ${brief.id} tests`
+      next: `krudo brief agree ${brief.id} tests`
     },
     text: [
       head(`Brief ${brief.id}: tests proposed.`),
@@ -749,7 +749,7 @@ const runAuthorPhase = async (
       `${appliedPaths.length} file${appliedPaths.length === 1 ? '' : 's'} placed:`,
       ...appliedPaths.map((p) => `  ${p}`),
       '',
-      `${quiet('Next:')} ${runCmd(`krudo agree ${brief.id} tests`)}`
+      `${quiet('Next:')} ${runCmd(`krudo brief agree ${brief.id} tests`)}`
     ].join('\n'),
     diagnostics: []
   }
@@ -904,7 +904,7 @@ export const makeGenerate = (
     if (brief.state === 'requirements') {
       return errResult(
         1,
-        `krudo: brief ${briefId} is in state "${brief.state}"\n\nRun: krudo agree ${briefId} requirements`,
+        `krudo: brief ${briefId} is in state "${brief.state}"\n\nRun: krudo brief agree ${briefId} requirements`,
         briefId
       )
     }
@@ -984,9 +984,9 @@ export const makeGenerate = (
                 notes: [],
                 ruleOverrides: [],
                 report: briefFile,
-                next: `Run \`krudo generate ${briefId}\` again to get the result.`
+                next: `Run \`krudo brief generate ${briefId}\` again to get the result.`
               },
-              text: `Brief ${briefId} is still generating. Run ${runCmd(`\`krudo generate ${briefId}\``)} again to get the result.`,
+              text: `Brief ${briefId} is still generating. Run ${runCmd(`\`krudo brief generate ${briefId}\``)} again to get the result.`,
               diagnostics: []
             }
           }
@@ -1023,9 +1023,9 @@ export const makeGenerate = (
               notes: [],
               ruleOverrides: [],
               report: briefFile,
-              next: `Run \`krudo generate ${briefId}\` again to get the result.`
+              next: `Run \`krudo brief generate ${briefId}\` again to get the result.`
             },
-            text: `Brief ${briefId} started generating. Run ${runCmd(`\`krudo generate ${briefId}\``)} again to get the result.`,
+            text: `Brief ${briefId} started generating. Run ${runCmd(`\`krudo brief generate ${briefId}\``)} again to get the result.`,
             diagnostics: []
           }
         }
@@ -1325,9 +1325,9 @@ export const makeGenerate = (
           notes: [],
           ruleOverrides: [],
           report: briefFileRelative,
-          next: `krudo agree ${briefId} tests`
+          next: `krudo brief agree ${briefId} tests`
         },
-        text: `Brief ${briefId} is in state proposed.\n\nRun: ${runCmd(`krudo agree ${briefId} tests`)}`,
+        text: `Brief ${briefId} is in state proposed.\n\nRun: ${runCmd(`krudo brief agree ${briefId} tests`)}`,
         diagnostics: []
       }
     }
@@ -1435,11 +1435,11 @@ export const generateVerb: Verb<GenerateResult> = {
 // Help text
 // ---------------------------------------------------------------------------
 
-export const generateHelp = `krudo generate: run the gap check and write the claims for a brief
+export const generateHelp = `krudo brief generate: run the gap check and write the claims for a brief
 
 The gap check always runs first. The Critic proposes the business situations
 not yet claimed. You settle them in one batch with
-\`krudo agree <brief> proposals 1,3 --pass 2,5\` (bare \`proposals\` closes
+\`krudo brief agree <brief> proposals 1,3 --pass 2,5\` (bare \`proposals\` closes
 every gap; \`--pass\` names the ones to decline). When every gap is settled,
 the Author writes the claims and their executors, following the project's
 own patterns.
@@ -1452,15 +1452,15 @@ Only one generate runs at a time for a brief. While one is running, another
 call — from a retry after a timeout, or another terminal — says so and asks
 you to run it again for the result, instead of starting a second run.
 
-Freeze the tests with \`krudo agree <brief> tests\`. To start over, answer
-\`krudo answer <brief> "<what is wrong>"\`.
+Freeze the tests with \`krudo brief agree <brief> tests\`. To start over, answer
+\`krudo brief answer <brief> "<what is wrong>"\`.
 
 The brief is read at the krudo root: the repository is one unit, and krudo
 keeps one folder, krudo/, at its root. --root names it, as a path
 relative to the current directory.
 
 Usage:
-  krudo generate <brief> [--wait]
+  krudo brief generate <brief> [--wait]
 
 Options:
   <brief>       A brief id (e.g. b_a1b2c3d4e5f6)
@@ -1475,7 +1475,7 @@ Exit codes:
   2  Usage error (brief id missing)
 
 Example:
-  $ krudo generate b_a1b2c3d4e5f6
+  $ krudo brief generate b_a1b2c3d4e5f6
   Brief b_a1b2c3d4e5f6: gap check — 2 gaps found.
 
   1. [limit-reached] A shopper cannot add more items than the stock allows

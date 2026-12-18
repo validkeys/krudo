@@ -325,7 +325,7 @@ describe('krudo generate — gap check', () => {
 
     const exit = await run([brief.id, '--json'], pkg)
     expect(exit).toBe(1)
-    expect(stderr + stdout).toContain('krudo agree')
+    expect(stderr + stdout).toContain('krudo brief agree')
   })
 
   // -------------------------------------------------------------------------

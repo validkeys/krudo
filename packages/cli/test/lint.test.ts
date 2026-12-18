@@ -414,7 +414,7 @@ describe('the command', () => {
   afterEach(() => vi.restoreAllMocks())
 
   it('exits 0 with only warnings, which go to stdout', async () => {
-    expect(await run(['lint', '--root', join(fixtures, 'single')], workspace)).toBe(0)
+    expect(await run(['claim', 'lint', '--root', join(fixtures, 'single')], workspace)).toBe(0)
     // Ink renders without leading indent; details have 6-space indent; long lines wrap
     expect(stdout).toContain('WARN  i-can-sign-in')
     expect(stdout).toContain('features/sign-in.feature.ts')
@@ -424,7 +424,7 @@ describe('the command', () => {
   })
 
   it('exits 1 on an error, which goes to stdout', async () => {
-    expect(await run(['lint', '--root', join(fixtures, 'duplicates')], workspace)).toBe(1)
+    expect(await run(['claim', 'lint', '--root', join(fixtures, 'duplicates')], workspace)).toBe(1)
     expect(stdout).toContain('ERROR cart.i-can-add-a-product')
     expect(stdout).toContain('also declared in features/checkout.feature.ts')
     expect(stdout).toContain('3 warnings, 1 error')
@@ -432,14 +432,14 @@ describe('the command', () => {
   })
 
   it('exits 1 when a feature file could not be loaded, and says so on stderr', async () => {
-    expect(await run(['lint', '--root', join(workspace, 'packages/shop')], workspace)).toBe(1)
+    expect(await run(['claim', 'lint', '--root', join(workspace, 'packages/shop')], workspace)).toBe(1)
     expect(stdout).toContain('10 warnings, 0 errors')
     expect(stdout).not.toContain('could not load')
     expect(stderr).toContain('could not load features/broken.feature.ts')
   })
 
   it('prints the report as JSON with --json', async () => {
-    expect(await run(['lint', '--json', '--root', join(fixtures, 'duplicates')], workspace)).toBe(1)
+    expect(await run(['claim', 'lint', '--json', '--root', join(fixtures, 'duplicates')], workspace)).toBe(1)
     expect(JSON.parse(stdout)).toEqual({
       results: [
         {
@@ -478,7 +478,7 @@ describe('the command', () => {
   })
 
   it('takes at most one package', async () => {
-    expect(await run(['lint', 'a', 'b'], workspace)).toBe(2)
+    expect(await run(['claim', 'lint', 'a', 'b'], workspace)).toBe(2)
     expect(stderr).toContain('lint takes at most one package')
   })
 })
@@ -487,7 +487,7 @@ describe('the real binary', () => {
   it('lints the example through the TypeScript loader', () => {
     const result = spawnSync(
       'node',
-      [join(fixtures, '../../bin/krudo.mjs'), 'lint', '--root', join(import.meta.dirname, '../../../examples/cart')],
+      [join(fixtures, '../../bin/krudo.mjs'), 'claim', 'lint', '--root', join(import.meta.dirname, '../../../examples/cart')],
       { encoding: 'utf8' }
     )
     // The example has all outcomes set; partial-removal is a new feature still awaiting constrained claims.
@@ -589,7 +589,7 @@ describe('lintVerb', () => {
 
   it('--json prints JSON that deep-equals the result of lintVerb.run', async () => {
     const args = ['--root', join(fixtures, 'duplicates'), '--json']
-    const exitCode = await runCmd(['lint', ...args], workspace)
+    const exitCode = await runCmd(['claim', 'lint', ...args], workspace)
     const verbResult = await lintVerb.run(args, workspace)
     expect(JSON.parse(stdout)).toEqual(verbResult.result)
     expect(exitCode).toBe(verbResult.exit)
@@ -598,7 +598,7 @@ describe('lintVerb', () => {
   it('the command exits with the exit of the verb', async () => {
     // duplicates fixture has an error — both should exit 1
     const args = ['--root', join(fixtures, 'duplicates')]
-    const exitCode = await runCmd(['lint', ...args], workspace)
+    const exitCode = await runCmd(['claim', 'lint', ...args], workspace)
     const verbResult = await lintVerb.run(args, workspace)
     expect(exitCode).toBe(verbResult.exit)
     expect(exitCode).toBe(1)
@@ -606,7 +606,7 @@ describe('lintVerb', () => {
 
   it('a warning alone still exits 0', async () => {
     const args = ['--root', join(fixtures, 'single')]
-    const exitCode = await runCmd(['lint', ...args], workspace)
+    const exitCode = await runCmd(['claim', 'lint', ...args], workspace)
     const verbResult = await lintVerb.run(args, workspace)
     expect(exitCode).toBe(0)
     expect(verbResult.exit).toBe(0)
@@ -614,7 +614,7 @@ describe('lintVerb', () => {
 
   it('an error exits 1 and the reason is in the result', async () => {
     const args = ['--root', join(fixtures, 'duplicates'), '--json']
-    await runCmd(['lint', ...args], workspace)
+    await runCmd(['claim', 'lint', ...args], workspace)
     const verbResult = await lintVerb.run(args, workspace)
     expect(verbResult.exit).toBe(1)
     expect(verbResult.result.errors).toBeGreaterThan(0)

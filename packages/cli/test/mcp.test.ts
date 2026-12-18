@@ -96,7 +96,7 @@ const writeReplay = (dir: string, answers: unknown[]): string => {
 const startMcpServer = async (cwd: string): Promise<{ client: Client; stop: () => Promise<void> }> => {
   const transport = new StdioClientTransport({
     command: 'node',
-    args: [krudoBin, 'mcp'],
+    args: [krudoBin, 'daemon', 'mcp'],
     env: {
       ...(process.env as Record<string, string>),
       KRUDO_DAEMON: 'off'
@@ -127,7 +127,7 @@ const startMcpServerWithElicitation = async (
 ): Promise<{ client: Client; stop: () => Promise<void> }> => {
   const transport = new StdioClientTransport({
     command: 'node',
-    args: [krudoBin, 'mcp'],
+    args: [krudoBin, 'daemon', 'mcp'],
     env: {
       ...(process.env as Record<string, string>),
       KRUDO_DAEMON: 'off'

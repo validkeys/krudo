@@ -141,7 +141,7 @@ export const format = (verdict: Verdict): string => {
       ? [good('done: every claim passes wherever it is registered, and none is vacuous')]
       : [bad('not done:'), ...verdict.reasons.map((reason) => `  ${reason}`)]),
     '',
-    quiet('Run "krudo review" to judge whether the work is on course (needs an open brief).')
+    quiet('Run "krudo brief review" to judge whether the work is on course (needs an open brief).')
   )
   return lines.join('\n')
 }
@@ -251,7 +251,7 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
       reasons: [
         ...indexed.errors.map(loadFailure),
         ...judged.reasons,
-        ...allFouls.map((f) => `foul: ${f.message} — run "krudo guard" to see what it found`)
+        ...allFouls.map((f) => `foul: ${f.message} — run "krudo claim guard" to see what it found`)
       ],
       fouls: allFouls,
       ruleOverrides
@@ -321,7 +321,7 @@ vacuous claim still passes with act replaced by a no-op. A claim that no
 executor ran is not done, and so is one an executor did not run this time
 although it had before.
 
-A foul found by krudo guard also keeps done false. Run "krudo guard" to see
+A foul found by krudo claim guard also keeps done false. Run "krudo guard" to see
 what it found.
 
 Usage:

@@ -380,9 +380,9 @@ it('ask: the text opens with what krudo needs to know, and the next step is the 
     stdout.startsWith(`\nkrudo cannot write requirements yet. It needs to know:\n  q1: ${askingQuestion.text}\n`)
   ).toBe(true)
   expect(stdout).toContain(`Read for this brief: src/cart.ts`)
-  expect(stdout).toContain(`krudo answer b_`)
+  expect(stdout).toContain(`krudo brief answer b_`)
   expect(stdout).toContain(`"<your words>"`)
-  expect(stdout).not.toContain('krudo agree')
+  expect(stdout).not.toContain('krudo brief agree')
 })
 
 it('ask: a question with options shows them with the recommendation marked, and invites own words', async () => {

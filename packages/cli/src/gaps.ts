@@ -160,7 +160,7 @@ const proposalOf = (gap: CriticGap, n: number): GapProposal => ({
 export const makeGaps = (
   deps: GapsDeps
 ): { cmd: Command; run: (args: ReadonlyArray<string>, cwd: string) => Promise<VerbResult<GapsResult>> } => {
-  const help = `krudo gaps: find the business situations not claimed yet
+  const help = `krudo claim gaps: find the business situations not claimed yet
 
 The Critic reads what the product claims, the dictionary of the product and its
 boundaries, and names the business situations nobody has claimed yet. Each gap
@@ -168,9 +168,9 @@ is one sentence a business person would say, with its kind, the feature it
 belongs to and why it matters.
 
 You choose what it judges:
-  krudo gaps                  the whole product: every claim
-  krudo gaps "Shopping cart"  one feature, by its name or its code
-  krudo gaps b_a1b2c3d4e5f6   one brief, in any state: all of its requirements
+  krudo claim gaps                  the whole product: every claim
+  krudo claim gaps "Shopping cart"  one feature, by its name or its code
+  krudo claim gaps b_a1b2c3d4e5f6   one brief, in any state: all of its requirements
 
 Gaps are saved only where they can be used. For a brief whose requirements are
 all agreed, they are added as pending proposals on the brief, numbered after
@@ -183,12 +183,12 @@ is not called again: settle them first, agreeing each one or passing it over.
 --again asks the Critic to look once more despite the pending ones.
 
   Usage:
-    krudo gaps [feature | brief] [--again] [--json]
-    krudo gaps --help
+    krudo claim gaps [feature | brief] [--again] [--json]
+    krudo claim gaps --help
 
   Arguments:
     feature | brief   A brief by its id, as krudo brief prints it; else a feature
-                       by its name or its code, as krudo claims lists them, without
+                       by its name or its code, as krudo claim list lists them, without
                        regard to case. With neither: the whole product.
 
   Options:
@@ -202,7 +202,7 @@ Exit codes:
   2  Usage error
 
 Examples:
-  $ krudo gaps "Shopping cart"
+  $ krudo claim gaps "Shopping cart"
   Feature Shopping cart: 2 gaps found.
 
     1. [limit-reached] A shopper cannot add more items than the stock allows
@@ -216,16 +216,16 @@ Examples:
   Nothing was saved: there is no brief to save to.
   To take one up: krudo brief "A shopper cannot add more items than the stock allows"
 
-  $ krudo gaps b_a1b2c3d4e5f6
+  $ krudo claim gaps b_a1b2c3d4e5f6
   Brief b_a1b2c3d4e5f6: 1 gap found.
 
     3. [limit-reached] A shopper cannot add more items than the stock allows
        Feature: Shopping cart
        Why: Stock limit is a business rule
 
-  Settle them in one batch with \`krudo agree b_a1b2c3d4e5f6 proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo generate b_a1b2c3d4e5f6\`.
+  Settle them in one batch with \`krudo brief agree b_a1b2c3d4e5f6 proposals 1,3 --pass 2,5\` (bare \`proposals\` closes all), then run \`krudo brief generate b_a1b2c3d4e5f6\`.
 
-  $ krudo gaps
+  $ krudo claim gaps
   Product: 1 gap found.
 
     1. [empty-state] A shopper sees what to do with an empty cart
@@ -288,12 +288,12 @@ Examples:
     const features =
       brief === undefined && target !== undefined ? featuresNamed(toDictionary(indexed, pkg.dir), target) : []
     if (target !== undefined && brief === undefined && features.length === 0) {
-      const msg = `krudo: no brief or feature named "${target}" — a brief is recognised by its id, as krudo brief prints it; a feature by its name or its code, as krudo claims lists them`
+      const msg = `krudo: no brief or feature named "${target}" — a brief is recognised by its id, as krudo brief prints it; a feature by its name or its code, as krudo claim list lists them`
       return errResult(1, msg)
     }
     if (features.length > 1) {
       const codes = features.map((f) => f.code ?? f.id).join(', ')
-      const msg = `krudo: "${target}" names ${features.length} features: ${codes} — name one by its code; krudo codes gives a code to a feature that has none`
+      const msg = `krudo: "${target}" names ${features.length} features: ${codes} — name one by its code; krudo claim codes gives a code to a feature that has none`
       return errResult(1, msg)
     }
     const feature = features[0]
@@ -441,7 +441,7 @@ Examples:
       const nextCmd =
         newProposals.length > 0
           ? settleNext(brief.id, newProposals)
-          : `No gaps found. Run \`krudo generate ${brief.id}\` to proceed.`
+          : `No gaps found. Run \`krudo brief generate ${brief.id}\` to proceed.`
 
       return {
         exit: 0,
@@ -468,7 +468,7 @@ Examples:
     // One line that says nothing was saved and why, then how to take a gap up.
     const notSaved =
       scope === 'brief'
-        ? `Nothing was saved: the requirements of brief ${briefId} are not agreed yet. Agreeing them is the user's command: krudo agree ${briefId} requirements.`
+        ? `Nothing was saved: the requirements of brief ${briefId} are not agreed yet. Agreeing them is the user's command: krudo brief agree ${briefId} requirements.`
         : 'Nothing was saved: there is no brief to save to.'
     const first = gaps[0]
     const takeUp = `To take one up: krudo brief "${first?.sentence ?? ''}"`

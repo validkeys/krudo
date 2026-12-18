@@ -11,7 +11,7 @@ export const up: Command = {
   name: 'up',
   summary: 'Run the daemon in the foreground, or host a session for one project',
 
-  help: `krudo up: run the daemon in the foreground
+  help: `krudo daemon up: run the daemon in the foreground
 
 The daemon keeps one session per project warm so claim files stay imported,
 and it starts sessions on demand. It binds a socket in ~/.config/krudo/ that
@@ -23,7 +23,7 @@ CI never starts one (CI is set) and KRUDO_DAEMON=off disables routing through it
 Set KRUDO_SOCKET to a path to override the default socket location.
 
 Usage:
-  krudo up
+  krudo daemon up
 
 Options:
   -h, --help     Show what this command does
@@ -41,7 +41,7 @@ Exit codes: 0 when the daemon or session exits cleanly, 1 when another daemon is
 already listening or the socket cannot be bound, 2 for a usage error.
 
 Example:
-  $ krudo up
+  $ krudo daemon up
   [starts the daemon on ~/.config/krudo/daemon.sock, logs events to stderr]`,
 
   main: async (args, cwd) => {

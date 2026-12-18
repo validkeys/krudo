@@ -38,7 +38,7 @@ describe('runSession', () => {
       return true
     })
     vi.spyOn(process.stderr, 'write').mockReturnValue(true)
-    refExit = await main(['claims', '--json', '--root', workspace], workspace)
+    refExit = await main(['claim', 'list', '--json', '--root', workspace], workspace)
     vi.restoreAllMocks()
 
     const refResult = JSON.parse(refOut.trim()) as unknown
@@ -177,11 +177,11 @@ describe('the real binary: krudo up --session', () => {
       return true
     })
     vi.spyOn(process.stderr, 'write').mockReturnValue(true)
-    await main(['claims', '--json', '--root', workspace], workspace)
+    await main(['claim', 'list', '--json', '--root', workspace], workspace)
     vi.restoreAllMocks()
     const refResult = JSON.parse(refOut.trim()) as unknown
 
-    const child = spawn('node', [krudoBin, 'up', '--session', workspace], {
+    const child = spawn('node', [krudoBin, 'daemon', 'up', '--session', workspace], {
       stdio: ['pipe', 'pipe', 'pipe']
     })
 
@@ -196,7 +196,7 @@ describe('the real binary: krudo up --session', () => {
   }, 20_000)
 
   it('the second request answers with cached: true', async () => {
-    const child = spawn('node', [krudoBin, 'up', '--session', workspace], {
+    const child = spawn('node', [krudoBin, 'daemon', 'up', '--session', workspace], {
       stdio: ['pipe', 'pipe', 'pipe']
     })
 
@@ -214,7 +214,7 @@ describe('the real binary: krudo up --session', () => {
   it('when stdin closes the process exits 0', async () => {
     // A session that receives no requests and whose stdin closes exits 0.
     const code = await new Promise<number | null>((resolve) => {
-      const c = spawn('node', [krudoBin, 'up', '--session', workspace], {
+      const c = spawn('node', [krudoBin, 'daemon', 'up', '--session', workspace], {
         stdio: ['pipe', 'pipe', 'pipe']
       })
       c.stdin!.end()

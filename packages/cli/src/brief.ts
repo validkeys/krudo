@@ -333,8 +333,8 @@ export const briefVerb: Verb<BriefResult> = {
     textLines.push(`Report: ${reportRelative}`)
     textLines.push('')
     textLines.push(`Next steps:`)
-    textLines.push(`  krudo answer ${updatedBrief.id} "<your words>"`)
-    textLines.push(`  krudo agree ${updatedBrief.id} requirements`)
+    textLines.push(`  krudo brief answer ${updatedBrief.id} "<your words>"`)
+    textLines.push(`  krudo brief agree ${updatedBrief.id} requirements`)
 
     return {
       exit: 0,
@@ -485,7 +485,7 @@ Before the Analyst runs, krudo decides whether it knows enough to write
 requirements. If the code would supply what is missing, krudo reads the files
 it needs (whole, within limits) and decides again. If only you can supply what
 is missing, it asks for that instead of inventing requirements, and your
-krudo answer goes on from there.
+krudo brief answer goes on from there.
 
 The brief is typed into the harness and handed over whole. krudo never prompts
 for it. A brief lives in krudo/briefs/ at the krudo root and is never committed
@@ -531,8 +531,8 @@ Example:
   }
 
   Next steps:
-    krudo answer <brief> "<your words>"
-    krudo agree <brief> requirements`,
+    krudo brief answer <brief> "<your words>"
+    krudo brief agree <brief> requirements`,
 
   main: async (args, cwd) => {
     const json = args.includes('--json')

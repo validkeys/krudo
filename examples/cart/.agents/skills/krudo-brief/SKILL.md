@@ -17,20 +17,20 @@ Before acting, read `krudo/AGENTS.md` in this repository.
 
 The user typed a brief — a new feature, a bug fix or a change. Hand it to krudo, relay what comes back, and stop where only the user can go on.
 
-**Only the user agrees.** Never run `krudo agree` yourself.
+**Only the user agrees.** Never run `krudo brief agree` or `krudo claim agree` yourself.
 
 **How to relay a question:** when your harness has a built-in question UI with options, put the question through it — krudo's options as given, the recommended one shown first or marked. One question at a time; krudo asks them one per round. Fall back to formatted text only when there is no such UI.
 
-**A brief that already exists and is past requirements** — in gap-check, generating, proposed or frozen — is not this skill: the goalposts phase or the build is under way. Find it with `krudo briefs` and follow the krudo-goalposts skill.
+**A brief that already exists and is past requirements** — in gap-check, generating, proposed or frozen — is not this skill: the goalposts phase or the build is under way. Find it with `krudo brief list` and follow the krudo-goalposts skill.
 
 ### Steps
 
 1. Send the whole brief to krudo with `krudo brief "<text>"` (or `--file=<path>`).
 2. Read the requirements and open questions krudo prints.
 3. Put every question to the user **as written**. Do not rephrase or answer for them.
-4. Return the user's words **as written** with `krudo answer <brief> "<their words>"`.
+4. Return the user's words **as written** with `krudo brief answer <brief> "<their words>"`.
 5. Repeat steps 2-4 until there are no more open questions.
 6. Tell the user the requirements list and ask them to agree it. Only the user runs:
    ```
-   krudo agree <brief> requirements
+   krudo brief agree <brief> requirements
    ```

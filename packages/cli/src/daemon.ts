@@ -233,7 +233,7 @@ export const serve = (options: DaemonOptions): Promise<ServeHandle> => {
       // Cancel the idle timer since we're starting a new session.
       cancelIdle()
 
-      const child = spawn('node', [bin, 'up', '--session', root], {
+      const child = spawn('node', [bin, 'daemon', 'up', '--session', root], {
         stdio: ['pipe', 'pipe', 'pipe']
       })
 
@@ -630,7 +630,7 @@ export const ensureDaemon = async (options: EnsureDaemonOptions): Promise<boolea
   }
 
   // Start a daemon in the background (detached, with output ignored).
-  const child = spawn('node', [krudoBin, 'up'], {
+  const child = spawn('node', [krudoBin, 'daemon', 'up'], {
     detached: true,
     stdio: 'ignore',
     env: { ...process.env, KRUDO_SOCKET: socket }

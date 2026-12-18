@@ -277,7 +277,7 @@ export const fouls = (input: FoulsInput): FoulsResult => {
           rule: 'unagreed-claim',
           id: key,
           file: claim.file,
-          message: `${key} (${claim.file}): claim was added but never agreed — run "krudo agree" to agree it`
+          message: `${key} (${claim.file}): claim was added but never agreed — run "krudo claim agree" to agree it`
         })
       }
     }
@@ -718,7 +718,7 @@ export const guardVerb: Verb<GuardReport> = {
 export const guard: Command = {
   name: 'guard',
   summary: 'Check the claims against the agreed state; scan for cheating',
-  help: `krudo guard: check the claims against the agreed state and scan for fouls
+  help: `krudo claim guard: check the claims against the agreed state and scan for fouls
 
 Compares each claim against the agreed state in krudo/lock.json and scans the
 testing layer for patterns that hide a failure. No model is called.
@@ -745,9 +745,9 @@ An unjustified stub, or a stub in a boundary named in krudo/AGENTS.md as never
 stubbed, is always a foul.
 
 Usage:
-  krudo guard [--root <dir>] [--json] [--file <path>] [package]
-  krudo guard --hook save
-  krudo guard --hook commit
+  krudo claim guard [--root <dir>] [--json] [--file <path>] [package]
+  krudo claim guard --hook save
+  krudo claim guard --hook commit
 
 Options:
   --root <dir>    The krudo root. Default: found upward from the current directory
@@ -761,7 +761,7 @@ Options:
 Exit codes: 0 when clean, 1 when there is a foul or a source could not be read, 2 for a usage error.
 
 Example:
-  $ krudo guard
+  $ krudo claim guard
   FOUL  shop.add: the observe at App changed — an agreed promise was edited
     before: yield* assert.deepEqual(result, { ok: true })
     after:  yield* assert.deepEqual(result, { ok: false })

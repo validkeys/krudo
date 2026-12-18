@@ -163,7 +163,7 @@ const findClaimInFiles = (pkgPath: string, codeOrId: string): { filePath: string
 export const makeHeal = (
   deps: HealDeps
 ): { cmd: Command; run: (args: ReadonlyArray<string>, cwd: string) => Promise<VerbResult<HealResult>> } => {
-  const help = `krudo heal: change act in one failing test, checked against the original observe
+  const help = `krudo claim heal: change act in one failing test, checked against the original observe
 
 Reads a failed test from the evidence, asks the Healer what act must do now,
 and writes the change back to the claim file when the original observe still
@@ -171,11 +171,11 @@ passes unchanged and is not vacuous.
 
 A change to the promise (observe) is refused: it goes to the user as a change
 request, numbered under the brief. Approve it with:
-  krudo agree <brief> change <n>
+  krudo brief agree <brief> change <n>
 
 Usage:
-  krudo heal <brief> <claim> [--executor <key>] [--request "<what changed>"]
-  krudo heal --help
+  krudo claim heal <brief> <claim> [--executor <key>] [--request "<what changed>"]
+  krudo claim heal --help
 
 Options:
   --executor <key>    The executor key to heal (required when more than one failed)
@@ -189,7 +189,7 @@ Exit codes:
   2  Usage error
 
 Example:
-  krudo heal b_abc123def456 CART-R.add-to-cart --executor Web
+  krudo claim heal b_abc123def456 CART-R.add-to-cart --executor Web
   (--root is a path relative to the current directory)`
 
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<HealResult>> => {
@@ -379,7 +379,7 @@ Example:
       const updatedBrief: Brief = { ...brief, changeRequests }
       saveBrief(pkgPath, updatedBrief)
 
-      const msg = `The fix requires changing the promise:\n  ${newRequirement}\n  Reason: ${output.reason}\n\nApprove with: krudo agree ${briefId} change ${n}`
+      const msg = `The fix requires changing the promise:\n  ${newRequirement}\n  Reason: ${output.reason}\n\nApprove with: krudo brief agree ${briefId} change ${n}`
       return {
         exit: 1,
         result: {

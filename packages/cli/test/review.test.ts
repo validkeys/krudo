@@ -225,7 +225,7 @@ describe('krudo review', () => {
       // The key assertion: with a fact but no model, rails is empty and stderr mentions krudo config.
       const result = JSON.parse(stdout) as ReviewResult
       expect(result.rails).toHaveLength(0)
-      expect(stderr).toContain('krudo config')
+      expect(stderr).toContain('krudo setup config')
     } finally {
       vi.unstubAllEnvs()
     }

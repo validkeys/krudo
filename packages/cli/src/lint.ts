@@ -336,7 +336,7 @@ export const lintVerb: Verb<Report> = {
 export const lint: Command = {
   name: 'lint',
   summary: 'Check the claims for completeness: outcomes, context, executors, duplicates',
-  help: `krudo lint: check the claims for completeness
+  help: `krudo claim lint: check the claims for completeness
 
 Reads the feature files, as "krudo claims" does, and reports what is missing.
 Nothing is run. A warning is advice; an error fails the lint.
@@ -364,7 +364,7 @@ executor piped onto a requirement in a test file is not seen, so such a
 requirement is reported as having no executor.
 
 Usage:
-  krudo lint [--root <dir>] [--json] [package]
+  krudo claim lint [--root <dir>] [--json] [package]
 
 Options:
   --root <dir>   The krudo root. Default: found upward from the current directory
@@ -378,7 +378,7 @@ Exit codes: 0 when there is no error, whatever the warnings; 1 when there is
 one, or a claim file could not be loaded; 2 for a usage error.
 
 Example:
-  $ krudo lint
+  $ krudo claim lint
     WARN  shopping-cart.i-can-add-a-product-to-my-shopping-cart
           krudo/CART-R.add-to-cart.ts
           outcome not set — is this fulfilled or constrained?
