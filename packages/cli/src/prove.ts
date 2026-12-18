@@ -54,9 +54,13 @@ export const shownBy = (evidence: EvidenceFile): ReadonlyArray<RunRecord> =>
 /**
  * Runs the tests through `krudo run` and reads the evidence they recorded.
  *
- * The whole workspace is run, never one claim, because evidence is one file
- * that each run replaces. Nothing is filtered here: a caller sees every
- * record, so it can tell a claim that did not run from one that failed.
+ * When `codes` is provided only the claims with those codes are run; this is
+ * used by `krudo generate` so the gate checks only the newly placed tests
+ * rather than the full suite.
+ *
+ * The whole workspace is otherwise run, never one claim, because evidence is
+ * one file that each run replaces. Nothing is filtered here: a caller sees
+ * every record, so it can tell a claim that did not run from one that failed.
  *
  * The child's stdout and stderr are streamed live to process.stderr so the
  * user sees test progress as it happens. Evidence is read after the child
@@ -65,14 +69,16 @@ export const shownBy = (evidence: EvidenceFile): ReadonlyArray<RunRecord> =>
  * Returns nothing when the run recorded nothing. The evidence of the run
  * before is never read as if it were this run's.
  */
-export const runTests = (workspaceRoot: string): Promise<ReadonlyArray<RunRecord>> => {
+export const runTests = (workspaceRoot: string, codes?: ReadonlyArray<string>): Promise<ReadonlyArray<RunRecord>> => {
   return new Promise((resolve) => {
     const before = readLatest(workspaceRoot)?.at
+    const env: NodeJS.ProcessEnv = { ...process.env, KRUDO_DAEMON: 'off' }
+    if (codes && codes.length > 0) env.KRUDO_CODES = codes.join(',')
     // Stream child output to process.stderr so the user sees progress live.
     // KRUDO_DAEMON=off keeps the child from starting or using a daemon.
     const child = spawn(process.execPath, [krudoBinary(), 'run'], {
       cwd: workspaceRoot,
-      env: { ...process.env, KRUDO_DAEMON: 'off' },
+      env,
       timeout: 300_000
     })
 

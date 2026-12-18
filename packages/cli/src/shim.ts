@@ -61,7 +61,7 @@ const SHIM_FOLDER = '.krudo'
 // ---------------------------------------------------------------------------
 
 /** A filter as passed to compileShims or used in pre-flight checks. */
-export type ClaimFilter = { readonly code?: string; readonly file?: string }
+export type ClaimFilter = { readonly code?: string; readonly codes?: ReadonlyArray<string>; readonly file?: string }
 
 /** A minimal Claim-like shape required by the filter predicate. */
 interface FilterableClaim {
@@ -82,6 +82,9 @@ interface FilterableClaim {
 export const claimMatchesFilter = (c: FilterableClaim, filter: ClaimFilter, root?: string): boolean => {
   if (filter.code) {
     return c.code === filter.code || c.featureCode === filter.code || c.id === filter.code
+  }
+  if (filter.codes && filter.codes.length > 0) {
+    return filter.codes.some((code) => c.code === code || c.featureCode === code || c.id === code)
   }
   if (filter.file) {
     if (root !== undefined) {
@@ -236,7 +239,7 @@ ${registerCalls}
       configText = `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { include: [${JSON.stringify(shimFile)}], testTimeout: 90_000 } })\n`
     } else {
       configFile_ = join(shimDir, 'playwright.config.ts')
-      configText = `import { defineConfig } from '@playwright/test'\nexport default defineConfig({ testDir: ${JSON.stringify(shimDir)}, testMatch: ${JSON.stringify(basename(shimFile))}, fullyParallel: false, workers: 1, reporter: 'list', timeout: 120_000, use: { headless: true } })\n`
+      configText = `import { defineConfig } from '@playwright/test'\nexport default defineConfig({ testDir: ${JSON.stringify(shimDir)}, testMatch: ${JSON.stringify(basename(shimFile))}, fullyParallel: false, workers: 1, reporter: 'list', timeout: 120_000, use: { headless: true, actionTimeout: 5_000 } })\n`
     }
 
     sources.push({

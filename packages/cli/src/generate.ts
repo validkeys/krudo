@@ -571,8 +571,11 @@ const runAuthorPhase = async (
   }
 
   // Run: check each new claim's evidence.
-  // The codes of the placed requirement files, across every batch.
-  const newClaimCodes = authorFiles.filter((f) => f.what === 'requirement').map((f) => f.exportName) // Using exportName as the code for now.
+  // Derive the meta code from the file path basename (e.g. krudo/CART-R.foo.ts → CART-R.foo).
+  // This matches the code the claim index reads from meta({ code: '...' }) in each file.
+  const newClaimCodes = authorFiles
+    .filter((f) => f.what === 'requirement')
+    .map((f) => f.path.replace(/\.ts$/, '').split('/').pop() ?? f.exportName)
 
   // Typecheck: the runner strips types, so a claim that misuses the project's
   // own API still runs. A placed file that does not typecheck is refused here,
@@ -604,6 +607,9 @@ const runAuthorPhase = async (
     if (!reqFile) continue
 
     const reqCode = reqFile.exportName
+    // The meta code the Author gave the claim: derived from the file path basename.
+    // e.g. krudo/CART-R.partial-removal-keeps-remaining.ts → CART-R.partial-removal-keeps-remaining
+    const metaCode = reqFile.path.replace(/\.ts$/, '').split('/').pop() ?? reqCode
     // Build the dot-path id the evidence uses when the claim has no meta code.
     // slugify mirrors what plan.ts uses to derive the id from feature and name.
     const slugify = (s: string): string =>
@@ -618,7 +624,9 @@ const runAuthorPhase = async (
     // code the Author gave the claim, or by the export name. The Author's own
     // meta code is never known here in advance, so the id decides when codes
     // differ.
-    const reqEvidence = evidence.filter((e) => e.code === reqCode || e.code === dotPathId || e.id === dotPathId)
+    const reqEvidence = evidence.filter(
+      (e) => e.code === reqCode || e.code === metaCode || e.code === dotPathId || e.id === dotPathId
+    )
 
     // A claim needs evidence per boundary.
     for (const boundary of reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => e.boundary))] : ['']) {
@@ -1364,7 +1372,7 @@ export const makeGenerate = (
  * proven the same way wherever the call came from.
  */
 export const generateDeps: GenerateDeps = {
-  runClaims: (_codes, workspaceRoot) => runTests(workspaceRoot),
+  runClaims: (codes, workspaceRoot) => runTests(workspaceRoot, codes),
   lintOf: async (indexed) => lintLines(indexed),
   // The package's own typecheck, when it has one. The compiler's errors name
   // the placed file and the misuse, which is exactly what the Author needs.

@@ -361,6 +361,7 @@ export interface OrchestrateOptions {
   readonly configByPkg: ReadonlyMap<string, ConfigResult>
   readonly fileFlag?: string | undefined
   readonly codeFilter?: string | undefined
+  readonly codesFilter?: ReadonlyArray<string> | undefined
   readonly runnerFlag?: 'vitest' | 'playwright' | undefined
   readonly jsonMode?: boolean | undefined
   /** The working directory, used for resolving file filters. */
@@ -381,7 +382,7 @@ export type OrchestrateResult =
  * Returns `{ exit: 0|1, evidence, unreadable }` after a normal run.
  */
 export const orchestrate = async (options: OrchestrateOptions): Promise<OrchestrateResult> => {
-  const { workspace, configByPkg, fileFlag, codeFilter, runnerFlag, jsonMode = false, cwd } = options
+  const { workspace, configByPkg, fileFlag, codeFilter, codesFilter, runnerFlag, jsonMode = false, cwd } = options
 
   const isAbsent_ = (result: ConfigResult): result is { readonly absent: true } =>
     !('bindings' in result) && 'absent' in result
@@ -393,7 +394,7 @@ export const orchestrate = async (options: OrchestrateOptions): Promise<Orchestr
     return { exit: 1 }
   }
 
-  let filter: { code?: string; file?: string } | undefined
+  let filter: { code?: string; codes?: ReadonlyArray<string>; file?: string } | undefined
   if (fileFlag !== undefined) {
     const file = fileFromRoot(fileFlag, cwd, claimIndex.root)
     const matched = claimIndex.claims.some((c) => claimMatchesFilter(c, { file }, claimIndex.root))
@@ -409,6 +410,8 @@ export const orchestrate = async (options: OrchestrateOptions): Promise<Orchestr
       return { exit: 2 }
     }
     filter = { code: codeFilter }
+  } else if (codesFilter !== undefined && codesFilter.length > 0) {
+    filter = { codes: codesFilter }
   }
 
   const selectedClaims: ReadonlyArray<RunnableClaim> = filter

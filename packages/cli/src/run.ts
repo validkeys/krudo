@@ -262,11 +262,14 @@ Example:
     }
 
     if (anyConfig) {
+      const krudoCodes = process.env.KRUDO_CODES
+      const codesFilter = krudoCodes ? krudoCodes.split(',').filter(Boolean) : undefined
       const result = await orchestrate({
         workspace,
         configByPkg,
         fileFlag,
         codeFilter,
+        codesFilter,
         runnerFlag: runnerFlag as 'vitest' | 'playwright' | undefined,
         jsonMode: isJson,
         cwd
