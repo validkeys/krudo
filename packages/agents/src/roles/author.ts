@@ -143,6 +143,8 @@ Rules:
   absence fails the test — that failure is the goalpost, and the runner
   records it. What act must never do is wait forever or observe nothing: an
   observe that inspects a page the act never acted on passes by accident.
+  Never set per-action timeouts (no \`{ timeout: ... }\` on clicks or other
+  actions) — the framework's own timeout is the only one you need.
 - An executor for existing behaviour must pass now and must not be vacuous.
 - Follow the project's own handle, factory and claim conventions exactly.
 - Write only what the requirements ask. Do not add extra requirements.
