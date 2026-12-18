@@ -15,7 +15,7 @@ import { loadKrudoConfig } from './krudoconfig.js'
 import { list as listBriefs, save as saveBrief, briefsDir } from './briefstore.js'
 import { reportCard, formatReportCard } from './reportcard.js'
 
-export type Status = 'passed' | 'failed' | 'vacuous'
+export type Status = 'passed' | 'failed' | 'vacuous' | 'todo'
 
 /** One executor's result for a claim. */
 export interface Registration {
@@ -52,6 +52,8 @@ const where = (claim: AuditableClaim): string => (claim.dir === '' ? claim.packa
 const registration = (records: ReadonlyArray<Evidence>): Registration => {
   // With retries, the last attempt is the one that counts.
   const last = (vacuous: boolean): Evidence | undefined => records.filter((r) => r.vacuous === vacuous).at(-1)
+  // A todo record means the boundary is claimed but intentionally not run.
+  if (records.every((r) => r.status === 'todo')) return { boundary: records[0]?.boundary ?? '', status: 'todo' }
   const status: Status =
     last(false)?.status === 'failed' ? 'failed' : last(true)?.status === 'failed' ? 'vacuous' : 'passed'
   return { boundary: records[0]?.boundary ?? '', status }
@@ -97,6 +99,7 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
       if (status === 'vacuous') {
         reasons.push(`${claim.id} (${where(claim)}) still passes at ${boundary} when act does nothing`)
       }
+      // todo boundaries are intentionally not run; they do not block done.
     }
     return { claim, registrations, notRun }
   })
@@ -120,13 +123,22 @@ export const format = (verdict: Verdict): string => {
   ]
   for (const { claim, registrations, notRun } of verdict.claims) {
     const prefix = [claim.system, claim.domain].filter((s): s is string => s !== undefined).join(' › ')
+    // A claim is proven when all non-todo registrations pass and none are missing.
+    const nonTodo = registrations.filter((r) => r.status !== 'todo')
     const proven =
-      registrations.length > 0 && registrations.every((r) => r.status === 'passed') && notRun.length === 0
+      registrations.length > 0 &&
+      nonTodo.every((r) => r.status === 'passed') &&
+      notRun.length === 0 &&
+      (nonTodo.length > 0 || registrations.every((r) => r.status === 'todo'))
     const claimLine = `${proven ? good('✓') : bad('✗')} ${prefix ? prefix + '  ' : ''}${quiet(claim.feature)}  ${proven ? head(claim.name) : claim.name}`
     lines.push('', claimLine)
     const results = [
       ...registrations.map((r) =>
-        r.status === 'passed' ? good(`✓ ${r.boundary}`) : bad(`✗ ${r.boundary}`)
+        r.status === 'passed'
+          ? good(`✓ ${r.boundary}`)
+          : r.status === 'todo'
+            ? quiet(`○ ${r.boundary} (todo)`)
+            : bad(`✗ ${r.boundary}`)
       ),
       ...notRun.map((boundary) => quiet(`○ ${boundary}`))
     ]

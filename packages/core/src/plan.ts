@@ -87,6 +87,11 @@ export interface Test {
   readonly boundary: string
   /** True for the check that a registration is not vacuous. */
   readonly vacuous: boolean
+  /**
+   * When set, this test is a todo: the boundary is claimed but the test body
+   * should not be run. Runners emit a todo/fixme entry. The string is the reason.
+   */
+  readonly todo?: string | undefined
   /** The test body, with the requirement's givens and the executors already provided. */
   readonly effect: Effect.Effect<void, any, any>
 }
@@ -105,7 +110,7 @@ export interface Evidence {
   readonly code?: string | undefined
   readonly boundary: string
   readonly vacuous: boolean
-  readonly status: 'passed' | 'failed'
+  readonly status: 'passed' | 'failed' | 'todo'
   /**
    * The failure message the runner reported, kept to its first five lines.
    * Absent for a passing test; the Healer reads it to propose a fix.
@@ -152,7 +157,7 @@ export const plan = (req: Requirement, options: RegisterOptions): ReadonlyArray<
     if (options.tags !== undefined && !options.tags.has(registration.tag.key)) continue
     const name = registrationName(req, registration)
     const boundary = registration.tag.key
-    const base: Omit<Test, 'name' | 'vacuous' | 'effect'> = {
+    const base: Omit<Test, 'name' | 'vacuous' | 'effect' | 'todo'> = {
       id,
       code,
       claim: req.name,
@@ -160,6 +165,17 @@ export const plan = (req: Requirement, options: RegisterOptions): ReadonlyArray<
       domain: req.parent.parent?.name,
       system: req.parent.parent?.parent?.name,
       boundary
+    }
+    // A todo registration: emit a single test flagged as todo. No vacuity check.
+    if (registration.todo !== undefined) {
+      tests.push({
+        ...base,
+        name,
+        vacuous: false,
+        todo: registration.todo,
+        effect: Effect.void
+      })
+      continue
     }
     tests.push({
       ...base,

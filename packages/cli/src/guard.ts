@@ -291,6 +291,8 @@ export const fouls = (input: FoulsInput): FoulsResult => {
     if (!src) continue
     const key = src.export
     for (const executor of src.executors) {
+      // A todo boundary has no real observe — skip the asserts-nothing check.
+      if (executor.todo !== undefined) continue
       if (!ASSERTION_PATTERN.test(executor.observe)) {
         found.push({
           rule: 'observe-asserts-nothing',

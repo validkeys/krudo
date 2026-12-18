@@ -55,6 +55,11 @@ export interface ObserveRecord {
   readonly hash: string
   /** The observe text as it was when agreed. */
   readonly text: string
+  /**
+   * When true, this boundary was a todo at the time it was agreed.
+   * A todo has no real observe; `observe-changed` is suppressed for todo boundaries.
+   */
+  readonly todo?: true | undefined
 }
 
 /** The hash of a claim at a point in time. */
@@ -159,7 +164,13 @@ export const fingerprint = (
     const boundary = registrations[i]!
     const executor = sourceExecutors[i]!
     const observeHash = sha256(squash(executor.observe))
-    observes.push({ boundary, hash: observeHash, text: executor.observe })
+    const record: ObserveRecord = { boundary, hash: observeHash, text: executor.observe }
+    // Mark todo boundaries so diffFingerprint can exempt them from observe-changed.
+    if (executor.todo !== undefined) {
+      observes.push({ ...record, todo: true })
+    } else {
+      observes.push(record)
+    }
   }
 
   const squashedName = squash(claim.name)
@@ -284,6 +295,11 @@ export const diffFingerprint = (
     const lockedObs = lockedByBoundary.get(nowObs.boundary)
     if (!lockedObs) continue // new boundary — not a change here (guard handles unagreed-claim)
     if (lockedObs.hash !== nowObs.hash) {
+      // A boundary that is currently a todo had its observe replaced with an empty placeholder.
+      // This is an intentional deferral — not a promise edit. Suppress observe-changed.
+      // Symmetrically, if the boundary *was* a todo and now has a real observe, that is a
+      // promotion: suppress it here too — the author must re-agree to freeze the new observe.
+      if (nowObs.todo || lockedObs.todo) continue
       changes.push({
         kind: 'observe-changed',
         key,

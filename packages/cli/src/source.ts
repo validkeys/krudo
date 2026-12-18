@@ -64,6 +64,11 @@ export interface ExecutorSource {
   readonly actRange: TextRange
   /** The range of the observe expression in the source text. */
   readonly observeRange: TextRange
+  /**
+   * When set, this is a todo executor: the boundary is claimed but not run.
+   * The string is the reason as written in the source (e.g. 'remove button not built yet').
+   */
+  readonly todo?: string | undefined
 }
 
 /** The source facts of one exported requirement in a claim file. */
@@ -97,6 +102,44 @@ const isExecutorCall = (expr: Expression): expr is CallExpression =>
   expr.type === 'CallExpression' &&
   expr.callee.type === 'Identifier' &&
   (expr.callee as { name: string }).name === 'executor'
+
+/** True when `expr` calls `todo(Tag, 'reason')`. */
+const isTodoCall = (expr: Expression): expr is CallExpression =>
+  expr.type === 'CallExpression' &&
+  expr.callee.type === 'Identifier' &&
+  (expr.callee as { name: string }).name === 'todo'
+
+/**
+ * Extract the todo source from a `todo(Tag, 'reason')` call.
+ * Returns a minimal ExecutorSource with todo set; or { unreadable } on bad shape.
+ */
+const readTodo = (text: string, call: CallExpression): ExecutorSource | { readonly unreadable: string } => {
+  const args = call.arguments
+  if (args.length < 2) return { unreadable: 'todo() call has fewer than two arguments' }
+  const tagArg = args[0]
+  if (!tagArg || tagArg.type !== 'Identifier') return { unreadable: 'todo() first argument is not an identifier' }
+  const tag = (tagArg as { name: string }).name
+  const reasonArg = args[1]
+  if (!reasonArg) return { unreadable: 'todo() second argument is missing' }
+  // Extract the reason string literal value.
+  let reason = ''
+  if (reasonArg.type === 'Literal') {
+    reason = String((reasonArg as { value: unknown }).value)
+  } else {
+    // Template literal or other: use the raw source text.
+    reason = text.slice((reasonArg as { start: number }).start, (reasonArg as { end: number }).end)
+  }
+  // A todo has no real act/observe — use empty placeholder ranges.
+  const placeholderRange: TextRange = { start: call.start, end: call.end }
+  return {
+    tag,
+    act: '',
+    observe: '',
+    actRange: placeholderRange,
+    observeRange: placeholderRange,
+    todo: reason
+  }
+}
 
 /**
  * Extract the executor source from an `executor(Tag, { act, observe })` call.
@@ -248,12 +291,20 @@ export const readClaimSource = (path: string, text: string): ClaimFileSource => 
         for (const arg of pipeCall.arguments) {
           if (arg.type === 'SpreadElement') continue
           const argExpr = arg as Expression
-          if (!isExecutorCall(argExpr)) continue
-          const executorResult = readExecutor(text, argExpr as CallExpression)
-          if ('unreadable' in executorResult) {
-            unreadable = executorResult.unreadable
-          } else {
-            executors.push(executorResult)
+          if (isExecutorCall(argExpr)) {
+            const executorResult = readExecutor(text, argExpr as CallExpression)
+            if ('unreadable' in executorResult) {
+              unreadable = executorResult.unreadable
+            } else {
+              executors.push(executorResult)
+            }
+          } else if (isTodoCall(argExpr)) {
+            const todoResult = readTodo(text, argExpr as CallExpression)
+            if ('unreadable' in todoResult) {
+              unreadable = todoResult.unreadable
+            } else {
+              executors.push(todoResult)
+            }
           }
         }
       }

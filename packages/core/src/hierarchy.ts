@@ -80,6 +80,12 @@ export interface Registration {
   /** The executor's handle. Its key is the test name's suffix. */
   readonly tag: Context.Key<any, any>
   readonly spec: AnySpec
+  /**
+   * When set, this registration is a todo: the boundary is claimed but the test
+   * is not run. The string is the reason (e.g. "remove button not built yet").
+   * Runners emit a todo/fixme test; evidence records status 'todo'.
+   */
+  readonly todo?: string | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -317,6 +323,36 @@ export const executor =
   ): ((req: Requirement) => Requirement) =>
   (req) =>
     makeRequirement(req.name, req.parent, req.givens, [...req.registrations, { tag, spec }], req.meta, req.context)
+
+/**
+ * Pipeable operator that declares a todo executor on a requirement.
+ * The boundary is claimed — it appears in `krudo done` and `krudo claim next` —
+ * but the test is not run. Runners emit a todo/fixme test entry.
+ *
+ * Use this when the application code for a boundary does not exist yet:
+ * the act cannot be written until the UI element, route, or domain method ships.
+ *
+ * When you are ready to implement, replace `todo(Tag, reason)` with
+ * `executor(Tag, { act, observe })`.
+ *
+ * @example
+ * executor(App, { act: ..., observe: ... }),
+ * todo(Web, 'remove button not built yet')
+ */
+export const todo =
+  <Id>(
+    tag: Context.Key<Id, any>,
+    reason: string
+  ): ((req: Requirement) => Requirement) =>
+  (req) =>
+    makeRequirement(
+      req.name,
+      req.parent,
+      req.givens,
+      [...req.registrations, { tag, spec: { act: Effect.void, observe: Effect.void }, todo: reason }],
+      req.meta,
+      req.context
+    )
 
 /** The test name for one registration on a requirement. */
 export const registrationName = (req: Requirement, registration: Registration): string =>

@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { it } from '@effect/vitest'
-import { describe } from 'vitest'
+import { describe, it as vitestIt } from 'vitest'
 import { Exit, Effect, Cause } from 'effect'
 import {
   type Evidence,
@@ -28,6 +28,15 @@ const record = (test: Test, exit: Exit.Exit<unknown, unknown>): Effect.Effect<vo
   ).pipe(Effect.ignore)
 }
 
+const recordTodo = (test: Test): void => {
+  if (evidenceDir === undefined) return
+  try {
+    appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(test, 'todo')) + '\n')
+  } catch {
+    // Best effort.
+  }
+}
+
 /**
  * Registers a feature's requirements as `it.effect` tests, nested inside
  * `describe` blocks that reflect the hierarchy (system › domain › feature).
@@ -51,9 +60,16 @@ export const register = (
     describe(feature.name, () => {
       for (const req of requirements) {
         for (const t of plan(req, options)) {
-          // The timeout sits below the runner's per-test kill: a hung act must
-          // settle and be recorded, not be interrupted with nothing written.
-          it.effect(t.name, () => Effect.onExit(Effect.timeout('60 seconds')(t.effect), (exit) => record(t, exit)))
+          if (t.todo !== undefined) {
+            // Emit a vitest todo test (skipped, shown in output).
+            // Record todo evidence immediately so krudo done knows this boundary is claimed.
+            vitestIt.todo(`${t.name} [todo: ${t.todo}]`)
+            recordTodo(t)
+          } else {
+            // The timeout sits below the runner's per-test kill: a hung act must
+            // settle and be recorded, not be interrupted with nothing written.
+            it.effect(t.name, () => Effect.onExit(Effect.timeout('60 seconds')(t.effect), (exit) => record(t, exit)))
+          }
         }
       }
     })

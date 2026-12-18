@@ -67,26 +67,38 @@ export const register = (
     describe(feature.name, () => {
       for (const req of requirements) {
         for (const t of plan(req, options)) {
-          test(t.name, async ({ browser, context, page }) => {
-            let status: Evidence['status'] = 'failed'
-            let errorMsg: string | undefined
-            try {
-              const effect = t.effect.pipe(Effect.provide(fixturesLayer({ browser, context, page })))
-              // The context is erased, so it is named as a Scope for `scoped` to settle to none before running.
-              // The timeout sits below the runner's per-test kill: a hung act
-              // must settle and be recorded, not be interrupted with nothing
-              // written.
-              await Effect.runPromise(
-                Effect.scoped(effect as Effect.Effect<void, any, Scope.Scope>).pipe(Effect.timeout('90 seconds'))
-              )
-              status = 'passed'
-            } catch (e) {
-              // Keep the failure's message so the Healer can read it.
-              errorMsg = e instanceof Error ? e.message : String(e)
-            } finally {
-              record(t, status, errorMsg)
+          if (t.todo !== undefined) {
+            // Emit a fixme test (skipped, shown in output) and record todo evidence.
+            // test.fixme(title, body) declares the test as fixme without running it.
+            const todoReason = t.todo
+            test.fixme(`${t.name} [todo: ${todoReason}]`, async () => {})
+            if (evidenceDir !== undefined) {
+              try {
+                appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(t, 'todo')) + '\n')
+              } catch { /* best effort */ }
             }
-          })
+          } else {
+            test(t.name, async ({ browser, context, page }) => {
+              let status: Evidence['status'] = 'failed'
+              let errorMsg: string | undefined
+              try {
+                const effect = t.effect.pipe(Effect.provide(fixturesLayer({ browser, context, page })))
+                // The context is erased, so it is named as a Scope for `scoped` to settle to none before running.
+                // The timeout sits below the runner's per-test kill: a hung act
+                // must settle and be recorded, not be interrupted with nothing
+                // written.
+                await Effect.runPromise(
+                  Effect.scoped(effect as Effect.Effect<void, any, Scope.Scope>).pipe(Effect.timeout('90 seconds'))
+                )
+                status = 'passed'
+              } catch (e) {
+                // Keep the failure's message so the Healer can read it.
+                errorMsg = e instanceof Error ? e.message : String(e)
+              } finally {
+                record(t, status, errorMsg)
+              }
+            })
+          }
         }
       }
     })
