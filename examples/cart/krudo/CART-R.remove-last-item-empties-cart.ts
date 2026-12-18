@@ -4,7 +4,15 @@ import { App } from './executors/app.js'
 import { Api } from './executors/api.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
 
-/** A shopper who removes the last item from their cart is left with an empty cart rather than an error. */
+/**
+ * A shopper who removes the last item from their cart is left with an empty cart
+ * rather than an error.
+ *
+ * Goalpost:
+ * - Domain: removeItem throws today (not implemented). The act will fail.
+ * - API: DELETE /cart/items/<id> returns 404 today (route missing). The observe
+ *   asserts 200 with an empty-cart body — that cannot pass until the route exists.
+ */
 export const removeLastItemEmptiesCart = requirement(
   'A shopper who removes the last item from their cart is left with an empty cart rather than an error',
   Cart,
@@ -16,34 +24,35 @@ export const removeLastItemEmptiesCart = requirement(
   executor(App, {
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
-      yield* (yield* App).as(user).addItem(product.id, 1)
+      // cart given already has Coffee added; remove it.
+      // The domain method throws today — this is the goalpost.
       return yield* (yield* App).as(user).removeItem(product.id)
     }),
     observe: (result) =>
       Effect.gen(function* () {
         const { assert } = yield* App
         const { user } = yield* cart
-        // The remove must succeed and return an empty cart — not throw an error
+        // Must return an empty cart, not throw.
         yield* assert.deepEqual(result, { userId: user.id, items: [] })
-        // A subsequent read must also show an empty cart
-        yield* assert.deepEqual(yield* (yield* App).as(user).getCart, { userId: user.id, items: [] })
+        const after = yield* (yield* App).as(user).getCart
+        yield* assert.deepEqual(after, { userId: user.id, items: [] })
       })
   }),
 
   executor(Api, {
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
-      yield* (yield* Api).as(user).addItem(product.id, 1)
+      // Today DELETE /cart/items/<id> returns 404 (route missing).
       return yield* (yield* Api).as(user).removeItem(product.id)
     }),
     observe: (res) =>
       Effect.gen(function* () {
         const { assert } = yield* Api
         const { user } = yield* cart
-        // Must answer 200 with an empty items array — not 500 or any error
+        // Design requires 200 with an empty-cart body.
+        // Today it returns 404 — this is the goalpost.
         yield* assert.equal(res.status, 200)
         yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })
-        // A subsequent GET must also return the empty cart
         const getRes = yield* (yield* Api).as(user).getCart
         yield* assert.equal(getRes.status, 200)
         yield* assert.deepEqual(yield* getRes.json(), { userId: user.id, items: [] })

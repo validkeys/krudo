@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit, Option } from 'effect'
+import { Effect } from 'effect'
 import { executor, meta, requirement } from '@krudo/core'
 import { App } from './executors/app.js'
 import { Api } from './executors/api.js'
@@ -13,42 +13,43 @@ export const cannotRemoveMissingItem = requirement(
 ).pipe(
   meta({ code: 'CART-R.cannot-remove-missing-item', outcome: 'constrained' }),
 
+  // Domain: removeItem must fail with reason PRODUCT_NOT_IN_CART for an unknown productId.
+  // Today the domain method throws without a structured CartError — this observe is the goalpost.
   executor(App, {
     act: Effect.gen(function* () {
-      const { user, product } = yield* cart
-      const domain = yield* App
-      // The product was never added; attempt to remove it directly.
-      // Exit so observe can inspect the failure.
-      return yield* Effect.exit(domain.as(user).removeItem(product.id))
+      const { user } = yield* cart
+      return yield* Effect.flip(
+        (yield* App).as(user).removeItem('00000000-0000-0000-0000-000000000000')
+      )
     }),
-    observe: (result) =>
+    observe: (error) =>
       Effect.gen(function* () {
         const { assert } = yield* App
-        // Must fail carrying the new PRODUCT_NOT_IN_CART rejection.
-        // Today the domain method dies (the seam is unbuilt), so the failure
-        // is from the wrong cause. This assert checks the specific new
-        // rejection variant — the goalpost.
-        const failure = Exit.isFailure(result) ? Option.getOrUndefined(Cause.findErrorOption(result.cause)) : undefined
-        yield* assert.equal(failure !== undefined, true)
-        yield* assert.equal((failure as unknown as { reason: string }).reason, 'PRODUCT_NOT_IN_CART')
+        // The domain must surface a CartError with reason PRODUCT_NOT_IN_CART.
+        // Today it throws something else — this is the goalpost.
+        yield* assert.equal((error as { reason: string }).reason, 'PRODUCT_NOT_IN_CART')
       })
   }),
 
+  // API: DELETE /cart/items/<unknown> must respond 422 with { reason: 'PRODUCT_NOT_IN_CART' }.
+  //
+  // Why 422 and not 404?
+  // The server's catch-all already returns 404 { reason: 'NOT_FOUND' } for any missing
+  // route today. When the real DELETE /cart/items/:id route is added it will handle the
+  // "item not in cart" case with a semantic 422. Asserting 422 ensures this observe
+  // cannot pass today (the catch-all returns 404, not 422) and fails until the real
+  // route exists and returns the designed status + reason.
   executor(Api, {
     act: Effect.gen(function* () {
-      const { user, product } = yield* cart
-      // The product was never added; attempt to remove it via the API.
-      return yield* (yield* Api).as(user).removeItem(product.id)
+      const { user } = yield* cart
+      return yield* (yield* Api).as(user).removeItem('00000000-0000-0000-0000-000000000000')
     }),
     observe: (res) =>
       Effect.gen(function* () {
         const { assert } = yield* Api
-        // Must answer 422 with body { reason: 'PRODUCT_NOT_IN_CART' } —
-        // today DELETE /cart/items/:id returns 404 (route missing, not a domain
-        // rejection), so asserting 422 + PRODUCT_NOT_IN_CART is the goalpost.
+        // 422 ≠ 404 (today's catch-all). This assertion fails until the route is built.
         yield* assert.equal(res.status, 422)
-        const body = yield* res.json<{ reason: string }>()
-        yield* assert.equal(body.reason, 'PRODUCT_NOT_IN_CART')
+        yield* assert.deepEqual(yield* res.json<{ reason: string }>(), { reason: 'PRODUCT_NOT_IN_CART' })
       })
   })
 )

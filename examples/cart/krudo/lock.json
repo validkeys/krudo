@@ -1,0 +1,385 @@
+{
+  "version": 1,
+  "claims": {
+    "removeFromCartApi": {
+      "id": "removeFromCartApi",
+      "file": "krudo/CART-R.remove-from-cart-api.ts",
+      "hash": "68e227daf9ef5b0b8a871a451393436e2ec6f468f2417fa2f6e6857f5cfc4f0d",
+      "name": "A shopper can remove an item from their cart via the API",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "e81fcca925fa5d65b7d0335f711d01bc32e6a5a7f1c24f90a5e7ce10305aa04f",
+          "text": "(result) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        const { user } = yield* cart\n        yield* assert.deepEqual(result, { userId: user.id, items: [] })\n        const after = yield* (yield* App).as(user).getCart\n        yield* assert.deepEqual(after, { userId: user.id, items: [] })\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "31a94e3b777951deea6ccd87d8fc9505a3264a58f8df33fb00b748e8ceddae53",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        // Design: DELETE /cart/items/<id> returns 200 with the updated cart.\n        // Today the route does not exist — the server's catch-all returns 404.\n        // 200 ≠ 404, so this assertion is the goalpost.\n        yield* assert.equal(res.status, 200)\n        yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })\n        const getRes = yield* (yield* Api).as(user).getCart\n        yield* assert.equal(getRes.status, 200)\n        yield* assert.deepEqual(yield* getRes.json(), { userId: user.id, items: [] })\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "removeFromCartBrowser": {
+      "id": "removeFromCartBrowser",
+      "file": "krudo/CART-R.remove-from-cart-browser.ts",
+      "hash": "1a18b8c2e8a7a125f67b53d210fd4463d86db268e4f23dbd6e2864a54791bb1b",
+      "name": "A shopper can remove an item from their cart via the browser",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Web"
+      ],
+      "observes": [
+        {
+          "boundary": "Web",
+          "hash": "ea4451d3ce1bdf375ee02e8273b566f31b9471f25d3341ad77cc885f6e92f61e",
+          "text": "({ page, productId }) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        yield* assert.url(page, /\\/cart$/)\n        const item = page.locator('li', { hasText: productId })\n        yield* Effect.promise(() => expect(item).not.toBeVisible())\n        yield* assert.text(page.locator('#cart-count'), '0')\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "removeDeletesRow": {
+      "id": "removeDeletesRow",
+      "file": "krudo/CART-R.remove-deletes-row.ts",
+      "hash": "a8dd7b3d4f9215a1dcb2309603e5ef1bc0c451fedf92b64462a8642ea19c0e82",
+      "name": "Removing an item identifies the target by product ID and deletes the entire cart row",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "ba7130d135f263f11fa367d2856049d02636c27030e3eae25c84bd91d4f9e176",
+          "text": "(result) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        const { user } = yield* cart\n        // The entire row is gone — not just decremented.\n        yield* assert.deepEqual(result, { userId: user.id, items: [] })\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "85c3d3bbb67a77ad334ed66b7b7e83ae39934ea642949cb8b16dcda7aec543b5",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        // Design: 200 with an empty cart — the row is deleted, not decremented.\n        // Today the route does not exist; the catch-all returns 404.\n        // 200 ≠ 404 — this assertion is the goalpost.\n        yield* assert.equal(res.status, 200)\n        yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "cannotRemoveMissingItem": {
+      "id": "cannotRemoveMissingItem",
+      "file": "krudo/CART-R.cannot-remove-missing-item.ts",
+      "hash": "e8942061fe69a760038b9d66a09445e3745c556a95b09bf3726873c41f989382",
+      "name": "A shopper cannot remove a product that is not in their cart",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "f8ecd15792a352ac69f8bdecca0c1709ac800cd2124af149bf55bf0542fcac75",
+          "text": "(error) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        // The domain must surface a CartError with reason PRODUCT_NOT_IN_CART.\n        // Today it throws something else — this is the goalpost.\n        yield* assert.equal((error as { reason: string }).reason, 'PRODUCT_NOT_IN_CART')\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "1d0e6e6f571d7d76970e9d4a3c5fe824df93229869e2c267b3bf127c54fabe34",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        // 422 ≠ 404 (today's catch-all). This assertion fails until the route is built.\n        yield* assert.equal(res.status, 422)\n        yield* assert.deepEqual(yield* res.json<{ reason: string }>(), { reason: 'PRODUCT_NOT_IN_CART' })\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "cannotRemoveOtherShoppersItem": {
+      "id": "cannotRemoveOtherShoppersItem",
+      "file": "krudo/CART-R.cannot-remove-other-shoppers-item.ts",
+      "hash": "414ec66ec4f647c26c4e8fef03109eaecdd2280b2437cffbec8e89903f09e717",
+      "name": "A shopper cannot remove an item from another shopper's cart",
+      "givens": [
+        "shopper",
+        "cart",
+        "intruder"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "c936472bd2fe075cb8c6d3b1e5a87bb0cd3b359ca9cbbcf779b92ead7d24bb58",
+          "text": "(error) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        // The domain must surface a CartError with reason PRODUCT_NOT_IN_CART.\n        // The intruder has no cart row for this product — identical to missing item.\n        yield* assert.equal((error as { reason: string }).reason, 'PRODUCT_NOT_IN_CART')\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "1d0e6e6f571d7d76970e9d4a3c5fe824df93229869e2c267b3bf127c54fabe34",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        // 422 ≠ 404 (today's catch-all). This assertion fails until the route is built.\n        yield* assert.equal(res.status, 422)\n        yield* assert.deepEqual(yield* res.json<{ reason: string }>(), { reason: 'PRODUCT_NOT_IN_CART' })\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "removeRequiresAuth": {
+      "id": "removeRequiresAuth",
+      "file": "krudo/CART-R.remove-requires-auth.ts",
+      "hash": "498f2a843bbff5756634ce7ed4ea68cedc219fd8ac95be523e8b0a23d88701ad",
+      "name": "A shopper must be signed in to remove an item",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Api",
+        "Web"
+      ],
+      "observes": [
+        {
+          "boundary": "Api",
+          "hash": "093842b3decbab0d0ed73875c2c4d482c7e0048362ac319912b93ded794e30f3",
+          "text": "({ anonRes, authedStatus }) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        // Anonymous must be refused with 401 UNAUTHENTICATED.\n        yield* assert.equal(anonRes.status, 401)\n        yield* assert.deepEqual(\n          yield* anonRes.json<{ reason: string }>(),\n          { reason: 'UNAUTHENTICATED' }\n        )\n        // The signed-in path must return 200 — today the route is missing so this\n        // returns 404. This is the goalpost: it fails until the route is built.\n        yield* assert.equal(authedStatus, 200)\n      })"
+        },
+        {
+          "boundary": "Web",
+          "hash": "2c8b08920fa5478d2cdba05106766c22174412905dde40cf1f233a0424969ced",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        // After an anonymous remove attempt the page must redirect to sign-in.\n        yield* assert.url(page, /\\/login$/)\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "removeLastItemEmptiesCart": {
+      "id": "removeLastItemEmptiesCart",
+      "file": "krudo/CART-R.remove-last-item-empties-cart.ts",
+      "hash": "a5bd1cf9b505afb1029dc01b447b4f94a7bb52082f7f488c986ef42187e8cf85",
+      "name": "A shopper who removes the last item from their cart is left with an empty cart rather than an error",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "a117bc6cc3b8437abdbea63435c5ba0221bd12064b81f85c735c5429106c7c68",
+          "text": "(result) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        const { user } = yield* cart\n        // Must return an empty cart, not throw.\n        yield* assert.deepEqual(result, { userId: user.id, items: [] })\n        const after = yield* (yield* App).as(user).getCart\n        yield* assert.deepEqual(after, { userId: user.id, items: [] })\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "89a9ecf9dfaf58575f9bf7d170aa2596cbe3d6d04f75d46f3ec9ee1d3375f6f3",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        // Design requires 200 with an empty-cart body.\n        // Today it returns 404 — this is the goalpost.\n        yield* assert.equal(res.status, 200)\n        yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })\n        const getRes = yield* (yield* Api).as(user).getCart\n        yield* assert.equal(getRes.status, 200)\n        yield* assert.deepEqual(yield* getRes.json(), { userId: user.id, items: [] })\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "removePersists": {
+      "id": "removePersists",
+      "file": "krudo/CART-R.remove-persists.ts",
+      "hash": "e67982700738c8616edf590250716e29e3e1b5a067bb81704fa146d909f105bb",
+      "name": "A shopper who removes an item and then views their cart no longer sees that product listed",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api",
+        "Web"
+      ],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "c1c0170e813fbd5022c5dcc397d1bfb0f6c4aa0b408a614b358678f3e86e1608",
+          "text": "(result) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        const { user, product } = yield* cart\n        yield* assert.deepEqual(result, { userId: user.id, items: [] })\n        yield* assert.equal(\n          result.items.some((i: { productId: string }) => i.productId === product.id),\n          false\n        )\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "705d1a1855fd771ad69cc77b1b7163416825b9eefacf398b363c6e1628733ea0",
+          "text": "({ removeStatus, getRes, product }) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        // Design: DELETE returns 200; today it returns 404 — this is the goalpost\n        yield* assert.equal(removeStatus, 200)\n        yield* assert.equal(getRes.status, 200)\n        const body = yield* getRes.json<{ userId: string; items: Array<{ productId: string }> }>()\n        yield* assert.equal(body.items.some((i) => i.productId === product.id), false)\n        yield* assert.deepEqual(body, { userId: user.id, items: [] })\n      })"
+        },
+        {
+          "boundary": "Web",
+          "hash": "96451406b6b69303544852d97b7c36e040e9558b3d7180560c573c378f16dfe8",
+          "text": "({ page, productId }) =>\n      Effect.gen(function* () {\n        const item = page.locator('li', { hasText: productId })\n        yield* Effect.promise(() => expect(item).not.toBeVisible())\n        const { assert } = yield* Web\n        yield* assert.text(page.locator('#cart-count'), '0')\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "removeUpdatesTotal": {
+      "id": "removeUpdatesTotal",
+      "file": "krudo/CART-R.remove-updates-total.ts",
+      "hash": "7c4db26d1590f12e3cc89fd0c1a2421fe70be855e2bb4d0337985c10729a90c0",
+      "name": "A shopper who removes an item sees the cart total update to reflect the removal",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Api",
+        "Web"
+      ],
+      "observes": [
+        {
+          "boundary": "Api",
+          "hash": "ece564d165df816809952e3ffa04fd23d1d275bee6c78b291ffd34ad2f2f8dca",
+          "text": "({ removeStatus, beforeCount, afterCount, removedQuantity }) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        // Design: DELETE returns 200; today it returns 404 — this is the goalpost\n        yield* assert.equal(removeStatus, 200)\n        yield* assert.equal(afterCount, beforeCount - removedQuantity)\n      })"
+        },
+        {
+          "boundary": "Web",
+          "hash": "c9b5511fd8ac1047297f566414c7eee95e0ca987311ec3dfbfe60c18783fb3a0",
+          "text": "({ page, beforeCount }) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        // cart given has 1 × Coffee; after removal count must drop to beforeCount - 1\n        yield* assert.text(page.locator('#cart-count'), String(beforeCount - 1))\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "partialRemovalKeepsRemaining": {
+      "id": "partialRemovalKeepsRemaining",
+      "file": "krudo/CART-R.partial-removal-keeps-remaining.ts",
+      "hash": "9c50f9775310f5c67f68012cbf640a7477854f13f341c82713f5975a76a4690a",
+      "name": "A shopper who removes one of several items still sees the remaining items in their cart",
+      "givens": [
+        "shopperWithTwo"
+      ],
+      "registrations": [
+        "App",
+        "Api",
+        "Web"
+      ],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "b215479edb4c5bf197faecf5a3001929939649c17a56d5f321b43f660fb63c62",
+          "text": "(result) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        const data = yield* shopperWithTwo\n        yield* assert.equal(result.items.some((i: { productId: string }) => i.productId === data.coffee.id), false)\n        yield* assert.equal(result.items.some((i: { productId: string }) => i.productId === data.tea.id), true)\n        yield* assert.deepEqual(result, { userId: data.user.id, items: [{ productId: data.tea.id, quantity: 1 }] })\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "e67e5e8788a4311ff8480ad6c382199c0d05be40eb266132fd18be60dc285d9d",
+          "text": "({ removeStatus, getRes, data }) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        // Design: DELETE returns 200; today it returns 404 — this is the goalpost\n        yield* assert.equal(removeStatus, 200)\n        yield* assert.equal(getRes.status, 200)\n        const body = yield* getRes.json<{ userId: string; items: Array<{ productId: string; quantity: number }> }>()\n        yield* assert.equal(body.items.some((i) => i.productId === data.coffee.id), false)\n        yield* assert.equal(body.items.some((i) => i.productId === data.tea.id), true)\n        yield* assert.deepEqual(body, { userId: data.user.id, items: [{ productId: data.tea.id, quantity: 1 }] })\n      })"
+        },
+        {
+          "boundary": "Web",
+          "hash": "6c5d630c8ca4cee1a00cfbcee43a0bb634877c6aa6572014780ff8a785486a0c",
+          "text": "({ page, coffeeId, teaId }) =>\n      Effect.gen(function* () {\n        const removedItem = page.locator('li', { hasText: coffeeId })\n        yield* Effect.promise(() => expect(removedItem).not.toBeVisible())\n        const remainingItem = page.locator('li', { hasText: teaId })\n        yield* Effect.promise(() => expect(remainingItem).toBeVisible())\n        const { assert } = yield* Web\n        // tea has quantity 1; after removing coffee (qty 2) the count should be 1\n        yield* assert.text(page.locator('#cart-count'), '1')\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "cannotRemoveZeroOrNegativeQuantity": {
+      "id": "cannotRemoveZeroOrNegativeQuantity",
+      "file": "krudo/CART-R.cannot-remove-zero-or-negative-quantity.ts",
+      "hash": "d015fcb529dd2ecd7d8b91bb71cb3841f963d4330a94754e1669cd0f5ac62d34",
+      "name": "A shopper cannot remove an item with a quantity of zero or a negative quantity",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "116d8492126253b92e2fe7fc47662af6bb568c86e90995e61b4e7a3d0d6e9312",
+          "text": "(error) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        // INVALID_QUANTITY does not exist in the domain today.\n        // This is the specific new behaviour — the goalpost.\n        yield* assert.equal((error as { reason?: string }).reason, 'INVALID_QUANTITY')\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "357c348d6894018bbe946f4ace3534d8c767502ad9da34a470221ceb20468329",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        // Today quantity 0 is accepted and returns 201.\n        // The design demands 400 — this assert is the goalpost.\n        yield* assert.equal(res.status, 400)\n        const body = yield* res.json<{ reason?: string }>()\n        // INVALID_QUANTITY is a new reason string that does not exist today.\n        yield* assert.equal(body.reason, 'INVALID_QUANTITY')\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-18T13:45:52.752Z",
+        "through": "terminal",
+        "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    }
+  }
+}

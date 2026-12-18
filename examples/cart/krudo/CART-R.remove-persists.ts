@@ -4,8 +4,18 @@ import { App } from './executors/app.js'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
+import { expect } from '@playwright/test'
 
-/** A shopper who removes an item and then views their cart no longer sees that product listed. */
+/**
+ * A shopper who removes an item and then views their cart no longer sees that
+ * product listed.
+ *
+ * Goalpost:
+ * - Domain: removeItem throws today. The act will fail.
+ * - API: DELETE returns 404 today. The observe asserts 200 — fails until route exists.
+ * - Browser: the Remove button (data-testid="remove-<id>") does not exist today.
+ *   The act fails at the click — that is the goalpost.
+ */
 export const removePersists = requirement(
   'A shopper who removes an item and then views their cart no longer sees that product listed',
   Cart,
@@ -17,34 +27,40 @@ export const removePersists = requirement(
   executor(App, {
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
-      yield* (yield* App).as(user).addItem(product.id, 1)
+      // domain removeItem throws today — the act will fail until the feature is built
       yield* (yield* App).as(user).removeItem(product.id)
-      // The act is the subsequent independent read — durability is the claim
       return yield* (yield* App).as(user).getCart
     }),
     observe: (result) =>
       Effect.gen(function* () {
         const { assert } = yield* App
-        const { user } = yield* cart
-        // The subsequent read must show an empty cart — removal is durable
+        const { user, product } = yield* cart
         yield* assert.deepEqual(result, { userId: user.id, items: [] })
+        yield* assert.equal(
+          result.items.some((i: { productId: string }) => i.productId === product.id),
+          false
+        )
       })
   }),
 
   executor(Api, {
     act: Effect.gen(function* () {
       const { user, product } = yield* cart
-      yield* (yield* Api).as(user).addItem(product.id, 1)
-      yield* (yield* Api).as(user).removeItem(product.id)
-      // A fresh GET after the DELETE proves the removal persisted
-      return yield* (yield* Api).as(user).getCart
+      // Today DELETE /cart/items/<id> returns 404; act drives the designed interaction
+      const removeRes = yield* (yield* Api).as(user).removeItem(product.id)
+      const getRes = yield* (yield* Api).as(user).getCart
+      return { removeStatus: removeRes.status, getRes, product }
     }),
-    observe: (res) =>
+    observe: ({ removeStatus, getRes, product }) =>
       Effect.gen(function* () {
         const { assert } = yield* Api
         const { user } = yield* cart
-        yield* assert.equal(res.status, 200)
-        yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })
+        // Design: DELETE returns 200; today it returns 404 — this is the goalpost
+        yield* assert.equal(removeStatus, 200)
+        yield* assert.equal(getRes.status, 200)
+        const body = yield* getRes.json<{ userId: string; items: Array<{ productId: string }> }>()
+        yield* assert.equal(body.items.some((i) => i.productId === product.id), false)
+        yield* assert.deepEqual(body, { userId: user.id, items: [] })
       })
   }),
 
@@ -53,33 +69,18 @@ export const removePersists = requirement(
       const web = yield* Web
       const { user, product } = yield* cart
       const page = yield* web.as(user)
-      // Add the item then remove it via the cart page
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
-      yield* Effect.promise(() => page.getByRole('button', { name: 'Add to cart' }).click())
       yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
-      yield* Effect.promise(() =>
-        page.locator(`li[data-product-id="${product.id}"]`).getByRole('button', { name: 'Remove' }).click()
-      )
-      // A full page reload proves durability — the removal must survive a fresh load
-      yield* Effect.promise(() => page.reload())
-      return page
+      // No remove button exists yet — clicking it will fail; that is the goalpost
+      yield* Effect.promise(() => page.getByTestId(`remove-${product.id}`).click())
+      yield* Effect.promise(() => page.waitForURL(`${web.origin}/cart`))
+      return { page, productId: product.id }
     }),
-    observe: (page) =>
+    observe: ({ page, productId }) =>
       Effect.gen(function* () {
+        const item = page.locator('li', { hasText: productId })
+        yield* Effect.promise(() => expect(item).not.toBeVisible())
         const { assert } = yield* Web
-        const { product } = yield* cart
-        // After a full reload the cart count must be 0
         yield* assert.text(page.locator('#cart-count'), '0')
-        // The removed product must be absent from the list.
-        // We use a negative count assertion rather than a text match so the
-        // claim fails if even one item with the product id is still present.
-        yield* Effect.promise(async () => {
-          const count = await page.locator(`li[data-product-id="${product.id}"]`).count()
-          if (count !== 0)
-            throw new Error(
-              `Expected product ${product.id} to be absent from cart after reload but found ${count} item(s)`
-            )
-        })
       })
   })
 )

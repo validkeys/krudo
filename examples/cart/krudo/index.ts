@@ -11,3 +11,6 @@ export { removeLastItemEmptiesCart } from './CART-R.remove-last-item-empties-car
 export { cannotRemoveOtherShoppersItem } from './CART-R.cannot-remove-other-shoppers-item.js'
 export { removeUpdatesTotal } from './CART-R.remove-updates-total.js'
 export { removePersists } from './CART-R.remove-persists.js'
+export { PartialRemoval } from './CART-F.partial-removal.feature.js'
+export { partialRemovalKeepsRemaining } from './CART-R.partial-removal-keeps-remaining.js'
+export { cannotRemoveZeroOrNegativeQuantity } from './CART-R.cannot-remove-zero-or-negative-quantity.js'
