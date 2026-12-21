@@ -12,7 +12,7 @@ const layout = (title: string, body: string) => `<!doctype html>
   const refreshCount = () =>
     fetch('/cart')
       .then((r) => (r.ok ? r.json() : { items: [] }))
-      .then((c) => { document.getElementById('cart-count').textContent = String(c.items.reduce((n, i) => n + i.quantity, 0)) })
+      .then((c) => { document.getElementById('cart-count').textContent = String(c.items.length) })
   refreshCount()
 </script>
 </body>

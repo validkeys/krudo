@@ -22,3 +22,4 @@ export { updateQuantityOtherShopper } from './CART-R.update-quantity-other-shopp
 export { updateQuantityRequiresAuth } from './CART-R.update-quantity-requires-auth.js'
 export { updateQuantityPersists } from './CART-R.update-quantity-persists.js'
 export { updateQuantityUpdatesTotal } from './CART-R.update-quantity-updates-total.js'
+export { sameProductNoCountIncrease } from './CART-R.same-product-no-count-increase.js'
