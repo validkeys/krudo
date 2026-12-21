@@ -69,6 +69,11 @@ export interface ExecutorSource {
    * The string is the reason as written in the source (e.g. 'remove button not built yet').
    */
   readonly todo?: string | undefined
+  /**
+   * When set, this is a permanently skipped executor: the boundary is acknowledged
+   * but will never run. The string is the reason as written in the source.
+   */
+  readonly skip?: string | undefined
 }
 
 /** The source facts of one exported requirement in a claim file. */
@@ -109,6 +114,12 @@ const isTodoCall = (expr: Expression): expr is CallExpression =>
   expr.callee.type === 'Identifier' &&
   (expr.callee as { name: string }).name === 'todo'
 
+/** True when `expr` calls `skip(Tag, 'reason')`. */
+const isSkipCall = (expr: Expression): expr is CallExpression =>
+  expr.type === 'CallExpression' &&
+  expr.callee.type === 'Identifier' &&
+  (expr.callee as { name: string }).name === 'skip'
+
 /**
  * Extract the todo source from a `todo(Tag, 'reason')` call.
  * Returns a minimal ExecutorSource with todo set; or { unreadable } on bad shape.
@@ -138,6 +149,38 @@ const readTodo = (text: string, call: CallExpression): ExecutorSource | { readon
     actRange: placeholderRange,
     observeRange: placeholderRange,
     todo: reason
+  }
+}
+
+/**
+ * Extract the skip source from a `skip(Tag, 'reason')` call.
+ * Returns a minimal ExecutorSource with skip set; or { unreadable } on bad shape.
+ */
+const readSkip = (text: string, call: CallExpression): ExecutorSource | { readonly unreadable: string } => {
+  const args = call.arguments
+  if (args.length < 2) return { unreadable: 'skip() call has fewer than two arguments' }
+  const tagArg = args[0]
+  if (!tagArg || tagArg.type !== 'Identifier') return { unreadable: 'skip() first argument is not an identifier' }
+  const tag = (tagArg as { name: string }).name
+  const reasonArg = args[1]
+  if (!reasonArg) return { unreadable: 'skip() second argument is missing' }
+  // Extract the reason string literal value.
+  let reason = ''
+  if (reasonArg.type === 'Literal') {
+    reason = String((reasonArg as { value: unknown }).value)
+  } else {
+    // Template literal or other: use the raw source text.
+    reason = text.slice((reasonArg as { start: number }).start, (reasonArg as { end: number }).end)
+  }
+  // A skip has no real act/observe — use empty placeholder ranges.
+  const placeholderRange: TextRange = { start: call.start, end: call.end }
+  return {
+    tag,
+    act: '',
+    observe: '',
+    actRange: placeholderRange,
+    observeRange: placeholderRange,
+    skip: reason
   }
 }
 
@@ -305,6 +348,13 @@ export const readClaimSource = (path: string, text: string): ClaimFileSource => 
             } else {
               executors.push(todoResult)
             }
+          } else if (isSkipCall(argExpr)) {
+            const skipResult = readSkip(text, argExpr as CallExpression)
+            if ('unreadable' in skipResult) {
+              unreadable = skipResult.unreadable
+            } else {
+              executors.push(skipResult)
+            }
           }
         }
       }
@@ -322,3 +372,51 @@ export const readClaimSource = (path: string, text: string): ClaimFileSource => 
  */
 export const replaceRange = (text: string, range: TextRange, replacement: string): string =>
   text.slice(0, range.start) + replacement + text.slice(range.end)
+
+// ---------------------------------------------------------------------------
+// readGivenSources
+// ---------------------------------------------------------------------------
+
+/**
+ * Extracts the source text of every `given(...)` call in a file.
+ *
+ * Walks all variable declarations (both exported and private) and returns a
+ * map from identifier name to the full source text of the `given(...)` call.
+ * This lets the Healer see what each given actually sets up — for example
+ * whether it adds an item to the cart — so it can correctly distinguish
+ * "act should call addItem first" from "the given itself needs to change".
+ *
+ * @example
+ * // const cart = given(Effect.gen(function* () { ... }))
+ * readGivenSources('f.ts', text) // → Map { 'cart' => 'given(Effect.gen(...))' }
+ */
+export const readGivenSources = (path: string, text: string): ReadonlyMap<string, string> => {
+  const result = parseSync(path, text, { lang: 'ts' })
+  if (result.errors.length > 0) return new Map()
+  const map = new Map<string, string>()
+  const body = result.program.body as Array<Statement>
+  for (const stmt of body) {
+    // Handle both exported (`export const x = given(...)`) and
+    // private (`const x = given(...)`) declarations.
+    let varDecl: VariableDeclaration | undefined
+    if (stmt.type === 'ExportNamedDeclaration') {
+      const named = stmt as ExportNamedDeclaration
+      if (named.declaration?.type === 'VariableDeclaration') {
+        varDecl = named.declaration as VariableDeclaration
+      }
+    } else if (stmt.type === 'VariableDeclaration') {
+      varDecl = stmt as VariableDeclaration
+    }
+    if (!varDecl) continue
+    for (const declarator of varDecl.declarations) {
+      if (declarator.id.type !== 'Identifier') continue
+      const name = (declarator.id as { name: string }).name
+      if (!declarator.init || declarator.init.type !== 'CallExpression') continue
+      const call = declarator.init as CallExpression
+      if (call.callee.type !== 'Identifier') continue
+      if ((call.callee as { name: string }).name !== 'given') continue
+      map.set(name, text.slice((call as { start: number }).start, (call as { end: number }).end))
+    }
+  }
+  return map
+}

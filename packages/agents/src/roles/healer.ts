@@ -27,6 +27,14 @@ export interface HealerInput {
    */
   readonly observe: string
   /**
+   * The source text of each given the claim declares, keyed by identifier name.
+   * Lets the Healer see what each given actually sets up — for example whether
+   * it creates a user and product without adding to the cart — so it can decide
+   * whether act should compensate (by calling addItem first) rather than
+   * treating the gap as a promise change.
+   */
+  readonly givenSources?: ReadonlyMap<string, string> | undefined
+  /**
    * The builder's optional request: a sentence saying what changed in the
    * code or the product to cause this failure.
    */
@@ -128,6 +136,14 @@ export const renderHealerInput = (input: HealerInput): string => {
     input.observe,
     '<!-- /DATA -->'
   ]
+  if (input.givenSources !== undefined && input.givenSources.size > 0) {
+    lines.push(
+      '',
+      '<!-- DATA: given source bodies — what each given actually sets up -->',
+      ...Array.from(input.givenSources.entries()).map(([name, src]) => `${name}: ${src}`),
+      '<!-- /DATA -->'
+    )
+  }
   if (input.builderRequest !== undefined) {
     lines.push(
       '',
@@ -172,6 +188,20 @@ Rules:
   and the technical note. That goes to the user, who is the only one who
   can change the promise.
 - A change that leaves act identical to the original is not a change.
+
+Understanding givens:
+- Givens seed the test world. A given named "cart" that creates a user and
+  product WITHOUT adding the item to the cart is intentional — it provides
+  the raw ingredients for act to work with.
+- If a given does not add an item to the cart, act may legitimately call
+  addItem (or the equivalent) before proceeding. That is an act
+  responsibility, not a promise change.
+- Read the given source bodies carefully. If the given sets up a user and
+  product but does not add the product to the cart, the fix is to add
+  "yield* client.addItem(product.id, 1)" (or equivalent) at the start of
+  act — not to refuse.
+- Only refuse when observe itself must change, not when act needs to do
+  more setup work before it can exercise the feature.
 
 Respond with valid JSON matching one of these two shapes:
 

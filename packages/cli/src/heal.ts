@@ -10,7 +10,7 @@ import { read as readBrief, save as saveBrief, archivedNote } from './briefstore
 import type { Brief } from './briefstore.js'
 import { readLatest } from './evidence.js'
 import { runTests, type RunRecord } from './prove.js'
-import { readClaimSource, replaceRange } from './source.js'
+import { readClaimSource, replaceRange, readGivenSources } from './source.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
 
@@ -376,12 +376,33 @@ Example:
     }
 
     // Build the Healer input.
+    // Collect given source bodies from the claim file itself, then augment
+    // with any givens declared in .feature.ts files in the same directory.
+    // This ensures that shared givens (e.g. `cart`, `shopper`) are visible
+    // alongside private ones (e.g. `shopperWithCart`), so the Healer can see
+    // what each given actually sets up.
+    const givenSources = new Map(readGivenSources(claimFilePath, originalText))
+    const krudoDir = join(claimFilePath, '..')
+    try {
+      for (const entry of readdirSync(krudoDir)) {
+        if (!entry.endsWith('.feature.ts')) continue
+        const featurePath = join(krudoDir, entry)
+        const featureText = readFileSync(featurePath, 'utf8')
+        for (const [name, src] of readGivenSources(featurePath, featureText)) {
+          if (!givenSources.has(name)) givenSources.set(name, src)
+        }
+      }
+    } catch {
+      // Best effort: if the directory cannot be read, proceed without feature file givens.
+    }
+
     const healerInput: HealerInput = {
       claim: { name: claimSrc.name, givens: claimSrc.givens },
       executor: { key: executorSrc.tag, handle: executorSrc.tag },
       failure,
       currentAct: executorSrc.act,
       observe: executorSrc.observe,
+      givenSources: givenSources.size > 0 ? givenSources : undefined,
       builderRequest
     }
 
