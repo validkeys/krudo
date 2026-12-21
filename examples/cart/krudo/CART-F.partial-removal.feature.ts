@@ -10,7 +10,11 @@ export const PartialRemoval = feature('partial-removal', {
   code: 'CART-F.partial-removal',
   namespace: 'CART',
   applications: [Postgres as any]
-}).pipe(context('A shopper has two or more distinct products in their cart and removes one of them, leaving the others intact.'))
+}).pipe(
+  context(
+    'A shopper has two or more distinct products in their cart and removes one of them, leaving the others intact.'
+  )
+)
 
 /** A shopper with two distinct products in their cart. */
 export const shopperWithTwo = given(

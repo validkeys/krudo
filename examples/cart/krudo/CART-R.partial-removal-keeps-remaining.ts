@@ -35,8 +35,14 @@ export const partialRemovalKeepsRemaining = requirement(
       Effect.gen(function* () {
         const { assert } = yield* App
         const data = yield* shopperWithTwo
-        yield* assert.equal(result.items.some((i: { productId: string }) => i.productId === data.coffee.id), false)
-        yield* assert.equal(result.items.some((i: { productId: string }) => i.productId === data.tea.id), true)
+        yield* assert.equal(
+          result.items.some((i: { productId: string }) => i.productId === data.coffee.id),
+          false
+        )
+        yield* assert.equal(
+          result.items.some((i: { productId: string }) => i.productId === data.tea.id),
+          true
+        )
         yield* assert.deepEqual(result, { userId: data.user.id, items: [{ productId: data.tea.id, quantity: 1 }] })
       })
   }),
@@ -56,8 +62,14 @@ export const partialRemovalKeepsRemaining = requirement(
         yield* assert.equal(removeStatus, 200)
         yield* assert.equal(getRes.status, 200)
         const body = yield* getRes.json<{ userId: string; items: Array<{ productId: string; quantity: number }> }>()
-        yield* assert.equal(body.items.some((i) => i.productId === data.coffee.id), false)
-        yield* assert.equal(body.items.some((i) => i.productId === data.tea.id), true)
+        yield* assert.equal(
+          body.items.some((i) => i.productId === data.coffee.id),
+          false
+        )
+        yield* assert.equal(
+          body.items.some((i) => i.productId === data.tea.id),
+          true
+        )
         yield* assert.deepEqual(body, { userId: data.user.id, items: [{ productId: data.tea.id, quantity: 1 }] })
       })
   }),

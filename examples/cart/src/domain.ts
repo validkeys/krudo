@@ -122,6 +122,7 @@ export interface CartsService {
   readonly addItem: (userId: string, productId: string, quantity: number) => Effect.Effect<Cart, CartError, Db>
   readonly getCart: (userId: string) => Effect.Effect<Cart, never, Db>
   readonly removeItem: (userId: string, productId: string) => Effect.Effect<Cart, CartError, Db>
+  readonly updateQuantity: (userId: string, productId: string, quantity: number) => Effect.Effect<Cart, CartError, Db>
 }
 
 export class Carts extends Context.Service<Carts, CartsService>()('cart/Carts') {}
@@ -160,7 +161,28 @@ export const CartsLive = Layer.succeed(Carts, {
   removeItem: (userId, productId) =>
     Effect.gen(function* () {
       const result = yield* Effect.flatMap(Db, (db) =>
-        Effect.promise(() => db.query('DELETE FROM cart_items WHERE cart_user_id = $1 AND product_id = $2', [userId, productId]))
+        Effect.promise(() =>
+          db.query('DELETE FROM cart_items WHERE cart_user_id = $1 AND product_id = $2', [userId, productId])
+        )
+      )
+      if ((result.rowCount ?? 0) === 0) {
+        return yield* new CartError({ reason: 'PRODUCT_NOT_IN_CART', message: `Product ${productId} is not in cart` })
+      }
+      return yield* cartOf(userId)
+    }),
+  updateQuantity: (userId, productId, quantity) =>
+    Effect.gen(function* () {
+      if (quantity <= 0) {
+        return yield* new CartError({ reason: 'INVALID_QUANTITY', message: `Quantity must be greater than zero` })
+      }
+      const result = yield* Effect.flatMap(Db, (db) =>
+        Effect.promise(() =>
+          db.query('UPDATE cart_items SET quantity = $3 WHERE cart_user_id = $1 AND product_id = $2', [
+            userId,
+            productId,
+            quantity
+          ])
+        )
       )
       if ((result.rowCount ?? 0) === 0) {
         return yield* new CartError({ reason: 'PRODUCT_NOT_IN_CART', message: `Product ${productId} is not in cart` })

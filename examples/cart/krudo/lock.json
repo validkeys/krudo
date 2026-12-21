@@ -6,14 +6,8 @@
       "file": "krudo/CART-R.remove-from-cart-api.ts",
       "hash": "68e227daf9ef5b0b8a871a451393436e2ec6f468f2417fa2f6e6857f5cfc4f0d",
       "name": "A shopper can remove an item from their cart via the API",
-      "givens": [
-        "shopper",
-        "cart"
-      ],
-      "registrations": [
-        "App",
-        "Api"
-      ],
+      "givens": ["shopper", "cart"],
+      "registrations": ["App", "Api"],
       "observes": [
         {
           "boundary": "App",
@@ -40,13 +34,8 @@
       "file": "krudo/CART-R.remove-from-cart-browser.ts",
       "hash": "1a18b8c2e8a7a125f67b53d210fd4463d86db268e4f23dbd6e2864a54791bb1b",
       "name": "A shopper can remove an item from their cart via the browser",
-      "givens": [
-        "shopper",
-        "cart"
-      ],
-      "registrations": [
-        "Web"
-      ],
+      "givens": ["shopper", "cart"],
+      "registrations": ["Web"],
       "observes": [
         {
           "boundary": "Web",
@@ -68,14 +57,8 @@
       "file": "krudo/CART-R.remove-deletes-row.ts",
       "hash": "a8dd7b3d4f9215a1dcb2309603e5ef1bc0c451fedf92b64462a8642ea19c0e82",
       "name": "Removing an item identifies the target by product ID and deletes the entire cart row",
-      "givens": [
-        "shopper",
-        "cart"
-      ],
-      "registrations": [
-        "App",
-        "Api"
-      ],
+      "givens": ["shopper", "cart"],
+      "registrations": ["App", "Api"],
       "observes": [
         {
           "boundary": "App",
@@ -102,14 +85,8 @@
       "file": "krudo/CART-R.cannot-remove-missing-item.ts",
       "hash": "e8942061fe69a760038b9d66a09445e3745c556a95b09bf3726873c41f989382",
       "name": "A shopper cannot remove a product that is not in their cart",
-      "givens": [
-        "shopper",
-        "cart"
-      ],
-      "registrations": [
-        "App",
-        "Api"
-      ],
+      "givens": ["shopper", "cart"],
+      "registrations": ["App", "Api"],
       "observes": [
         {
           "boundary": "App",
@@ -136,15 +113,8 @@
       "file": "krudo/CART-R.cannot-remove-other-shoppers-item.ts",
       "hash": "414ec66ec4f647c26c4e8fef03109eaecdd2280b2437cffbec8e89903f09e717",
       "name": "A shopper cannot remove an item from another shopper's cart",
-      "givens": [
-        "shopper",
-        "cart",
-        "intruder"
-      ],
-      "registrations": [
-        "App",
-        "Api"
-      ],
+      "givens": ["shopper", "cart", "intruder"],
+      "registrations": ["App", "Api"],
       "observes": [
         {
           "boundary": "App",
@@ -171,14 +141,8 @@
       "file": "krudo/CART-R.remove-requires-auth.ts",
       "hash": "498f2a843bbff5756634ce7ed4ea68cedc219fd8ac95be523e8b0a23d88701ad",
       "name": "A shopper must be signed in to remove an item",
-      "givens": [
-        "shopper",
-        "cart"
-      ],
-      "registrations": [
-        "Api",
-        "Web"
-      ],
+      "givens": ["shopper", "cart"],
+      "registrations": ["Api", "Web"],
       "observes": [
         {
           "boundary": "Api",
@@ -205,14 +169,8 @@
       "file": "krudo/CART-R.remove-last-item-empties-cart.ts",
       "hash": "a5bd1cf9b505afb1029dc01b447b4f94a7bb52082f7f488c986ef42187e8cf85",
       "name": "A shopper who removes the last item from their cart is left with an empty cart rather than an error",
-      "givens": [
-        "shopper",
-        "cart"
-      ],
-      "registrations": [
-        "App",
-        "Api"
-      ],
+      "givens": ["shopper", "cart"],
+      "registrations": ["App", "Api"],
       "observes": [
         {
           "boundary": "App",
@@ -239,15 +197,8 @@
       "file": "krudo/CART-R.remove-persists.ts",
       "hash": "e67982700738c8616edf590250716e29e3e1b5a067bb81704fa146d909f105bb",
       "name": "A shopper who removes an item and then views their cart no longer sees that product listed",
-      "givens": [
-        "shopper",
-        "cart"
-      ],
-      "registrations": [
-        "App",
-        "Api",
-        "Web"
-      ],
+      "givens": ["shopper", "cart"],
+      "registrations": ["App", "Api", "Web"],
       "observes": [
         {
           "boundary": "App",
@@ -279,14 +230,8 @@
       "file": "krudo/CART-R.remove-updates-total.ts",
       "hash": "7c4db26d1590f12e3cc89fd0c1a2421fe70be855e2bb4d0337985c10729a90c0",
       "name": "A shopper who removes an item sees the cart total update to reflect the removal",
-      "givens": [
-        "shopper",
-        "cart"
-      ],
-      "registrations": [
-        "Api",
-        "Web"
-      ],
+      "givens": ["shopper", "cart"],
+      "registrations": ["Api", "Web"],
       "observes": [
         {
           "boundary": "Api",
@@ -313,14 +258,8 @@
       "file": "krudo/CART-R.partial-removal-keeps-remaining.ts",
       "hash": "9c50f9775310f5c67f68012cbf640a7477854f13f341c82713f5975a76a4690a",
       "name": "A shopper who removes one of several items still sees the remaining items in their cart",
-      "givens": [
-        "shopperWithTwo"
-      ],
-      "registrations": [
-        "App",
-        "Api",
-        "Web"
-      ],
+      "givens": ["shopperWithTwo"],
+      "registrations": ["App", "Api", "Web"],
       "observes": [
         {
           "boundary": "App",
@@ -352,14 +291,8 @@
       "file": "krudo/CART-R.cannot-remove-zero-or-negative-quantity.ts",
       "hash": "d015fcb529dd2ecd7d8b91bb71cb3841f963d4330a94754e1669cd0f5ac62d34",
       "name": "A shopper cannot remove an item with a quantity of zero or a negative quantity",
-      "givens": [
-        "shopper",
-        "cart"
-      ],
-      "registrations": [
-        "App",
-        "Api"
-      ],
+      "givens": ["shopper", "cart"],
+      "registrations": ["App", "Api"],
       "observes": [
         {
           "boundary": "App",
@@ -377,6 +310,212 @@
         "at": "2026-12-18T13:45:52.752Z",
         "through": "terminal",
         "brief": "b_a938dadc0f54"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "updateQuantity": {
+      "id": "updateQuantity",
+      "file": "krudo/CART-R.update-quantity.ts",
+      "hash": "a87df1ca8e978369faa24f3066e016512c994e12b95e93bff9e7e52f951b764e",
+      "name": "A shopper can update the quantity of an item in their cart",
+      "givens": ["shopper", "cart"],
+      "registrations": ["App", "Api", "Web"],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "12b5bb3a0ac6e7dad874ccce8a7960433b4121afd17ea06b31e5e5bd76de938a",
+          "text": "(result) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        const { user, product } = yield* cart\n        yield* assert.deepEqual(result, { userId: user.id, items: [{ productId: product.id, quantity: 3 }] })\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "1be64e894535deb7083ace1253d8dc147fe9b8946df142cd6633d4b652675f6f",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user, product } = yield* cart\n        yield* assert.equal((res as any).status, 200)\n        yield* assert.deepEqual(yield* (res as any).json(), {\n          userId: user.id,\n          items: [{ productId: product.id, quantity: 3 }]\n        })\n      })"
+        },
+        {
+          "boundary": "Web",
+          "hash": "f75db5d5adf92ebf1fe1ddc254eb80b0a07b632ec094d2f8cfa635c51ebdfbde",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        const { product } = yield* cart\n        yield* assert.text(\n          page.locator(`li[data-product-id=\"${product.id}\"]`),\n          new RegExp(`${product.id}\\\\s*\\u00d7\\\\s*3`)\n        )\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-21T13:03:03.052Z",
+        "through": "terminal",
+        "brief": "b_4249a2762789"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "updateQuantityInvalid": {
+      "id": "updateQuantityInvalid",
+      "file": "krudo/CART-R.update-quantity-invalid.ts",
+      "hash": "7ff54767234370aae547b9aa86e303ca4b17fad7e5dbe55a778d5f96708aa150",
+      "name": "A shopper cannot update an item’s quantity to zero or a negative number",
+      "givens": ["shopper", "cart"],
+      "registrations": ["App", "Api"],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "09510b73b7262f84bcb84079604eb6dffc6e3d3d56cc8976e4683c023b4648e4",
+          "text": "(error: unknown) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        yield* assert.equal((error as { reason: string }).reason, 'INVALID_QUANTITY')\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "ef5ea8dacd161ccb7980323d42b66cdf16afb33509ac8d23a0639e45ab5eb721",
+          "text": "(res: unknown) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        yield* assert.equal((res as { status: number }).status, 422)\n        const body = yield* (res as { json: () => Effect.Effect<{ reason: string }> }).json()\n        yield* assert.deepEqual(body, { reason: 'INVALID_QUANTITY' })\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-21T13:03:03.052Z",
+        "through": "terminal",
+        "brief": "b_4249a2762789"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "updateQuantityMissingItem": {
+      "id": "updateQuantityMissingItem",
+      "file": "krudo/CART-R.update-quantity-missing-item.ts",
+      "hash": "dcc4b7aa4afe9d984406f5bf6468d571c80d02f575407a96d6fdc0ecab3a33ed",
+      "name": "A shopper cannot update the quantity of a product that is not in their cart",
+      "givens": ["shopper", "cart"],
+      "registrations": ["App", "Api"],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "c87f285557756b8894bc472be2136b4cbda2e5381c1544290a257058e76d1ece",
+          "text": "(error: unknown) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        yield* assert.equal((error as { reason: string }).reason, 'PRODUCT_NOT_IN_CART')\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "36cf8cddc60b611a4071cfad12b7df7af39c121275f8263488d90a566d215a22",
+          "text": "(res: unknown) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        yield* assert.equal((res as { status: number }).status, 422)\n        const body = yield* (res as { json: () => Effect.Effect<{ reason: string }> }).json()\n        yield* assert.deepEqual(body, { reason: 'PRODUCT_NOT_IN_CART' })\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-21T13:03:03.052Z",
+        "through": "terminal",
+        "brief": "b_4249a2762789"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "updateQuantityOtherShopper": {
+      "id": "updateQuantityOtherShopper",
+      "file": "krudo/CART-R.update-quantity-other-shopper.ts",
+      "hash": "611f6359c4845588bbe259d5742d920a7658fddde9aaa90bf41bec02127144a5",
+      "name": "A shopper cannot update the quantity of an item in another shopper's cart",
+      "givens": ["shopper", "cart", "otherShopper"],
+      "registrations": ["App", "Api"],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "c87f285557756b8894bc472be2136b4cbda2e5381c1544290a257058e76d1ece",
+          "text": "(error: unknown) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        yield* assert.equal((error as { reason: string }).reason, 'PRODUCT_NOT_IN_CART')\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "36cf8cddc60b611a4071cfad12b7df7af39c121275f8263488d90a566d215a22",
+          "text": "(res: unknown) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        yield* assert.equal((res as { status: number }).status, 422)\n        const body = yield* (res as { json: () => Effect.Effect<{ reason: string }> }).json()\n        yield* assert.deepEqual(body, { reason: 'PRODUCT_NOT_IN_CART' })\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-21T13:03:03.052Z",
+        "through": "terminal",
+        "brief": "b_4249a2762789"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "updateQuantityRequiresAuth": {
+      "id": "updateQuantityRequiresAuth",
+      "file": "krudo/CART-R.update-quantity-requires-auth.ts",
+      "hash": "e7955a6ab70120f1bfe71ade6526edafe5ffc9fde569dfc9125090ef64be491d",
+      "name": "A shopper must be signed in to update an item's quantity",
+      "givens": ["shopper", "cart"],
+      "registrations": ["Api", "Web"],
+      "observes": [
+        {
+          "boundary": "Api",
+          "hash": "2048803e1b29e03806a98f9e1f56327c0e134716747ffa7335c6697e46d29431",
+          "text": "(res: unknown) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        yield* assert.equal((res as { status: number }).status, 401)\n        const body = yield* (res as { json: () => Effect.Effect<{ reason: string }> }).json()\n        yield* assert.deepEqual(body, { reason: 'UNAUTHENTICATED' })\n      })"
+        },
+        {
+          "boundary": "Web",
+          "hash": "c87f7ff204820aad893a404b0ee91dc11e30915d57649a1a828e79130a789483",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        // After an anonymous update attempt the page must redirect to sign-in.\n        yield* assert.url(page, /\\/login$/)\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-21T13:03:03.052Z",
+        "through": "terminal",
+        "brief": "b_4249a2762789"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "updateQuantityPersists": {
+      "id": "updateQuantityPersists",
+      "file": "krudo/CART-R.update-quantity-persists.ts",
+      "hash": "e43271b5a271faf12ecf0eaa2440bd6072787f6af7376171607bb03a10f60b2f",
+      "name": "A shopper who updates an item’s quantity and then views their cart sees the new quantity listed",
+      "givens": ["shopper", "cart", "shopperWithCart"],
+      "registrations": ["App", "Api", "Web"],
+      "observes": [
+        {
+          "boundary": "App",
+          "hash": "7cc6a2735892901383237008c006711235550cd58b650db8ab80916429c087af",
+          "text": "(result) =>\n      Effect.gen(function* () {\n        const { assert } = yield* App\n        const { product } = yield* shopperWithCart\n        yield* assert.deepInclude(result, {\n          items: [{ productId: product.id, quantity: 3 }]\n        })\n      })"
+        },
+        {
+          "boundary": "Api",
+          "hash": "f11081dff126d00e9aa43bff62052ccf438966ac3dfe10885af235788b49a448",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { product } = yield* shopperWithCart\n        yield* assert.equal(res.status, 200)\n        const body = yield* res.json<{ userId: string; items: Array<{ productId: string; quantity: number }> }>()\n        yield* assert.deepInclude(body, {\n          items: [{ productId: product.id, quantity: 3 }]\n        })\n      })"
+        },
+        {
+          "boundary": "Web",
+          "hash": "2316dd0b60f994cc796973b2ef683423a3fbd31ebc8a739ce6bffad087279ed2",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        const { product } = yield* shopperWithCart\n        // After submitting the new quantity the list item must reflect quantity 3.\n        yield* assert.text(\n          page.locator(`li[data-product-id=\"${product.id}\"]`),\n          new RegExp(`${product.id}\\\\s*\\u00d7\\\\s*3`)\n        )\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-21T13:03:03.052Z",
+        "through": "terminal",
+        "brief": "b_4249a2762789"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "updateQuantityUpdatesTotal": {
+      "id": "updateQuantityUpdatesTotal",
+      "file": "krudo/CART-R.update-quantity-updates-total.ts",
+      "hash": "69809902f2c66a4c2eb2eb86d18ffdb5aadf28ef73ee0b807efad9c8a567c67f",
+      "name": "A shopper who updates an item’s quantity sees the cart total update to reflect the new quantity",
+      "givens": ["shopper", "cart", "shopperWithCart"],
+      "registrations": ["Api", "Web"],
+      "observes": [
+        {
+          "boundary": "Api",
+          "hash": "87525f464b785f1a463d2de764ded3422ecf56bb0c7accdf632b88542b474f8b",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        yield* assert.equal(res.status, 200)\n        // The designed API response includes a `total` field on the cart.\n        // This field does not exist in today's response — asserting it here\n        // is the goalpost; it cannot pass today.\n        const body = yield* res.json<{ total: number }>()\n        yield* assert.deepInclude(body, { total: 3750 })\n      })"
+        },
+        {
+          "boundary": "Web",
+          "hash": "74b3f556891a97ff08e5b565cf8eb62d7d55324c46311a5df23d50a21fe13a23",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        // The designed page shows a cart total element. It does not exist today;\n        // asserting its text is the goalpost — it cannot pass before the feature is built.\n        yield* assert.text(page.locator('#cart-total'), '\\u00a337.50')\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-21T13:03:03.052Z",
+        "through": "terminal",
+        "brief": "b_4249a2762789"
       },
       "history": [],
       "notProven": []

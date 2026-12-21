@@ -3,6 +3,7 @@ import { Context, Effect, Layer } from 'effect'
 import { Db } from './db.js'
 import {
   CartError,
+  type Cart,
   type CartRejection,
   Carts,
   type CartsService,
@@ -46,12 +47,29 @@ const statusFor: Record<CartRejection, number> = {
   INVALID_QUANTITY: 400
 }
 
+/** Status codes for the PATCH /cart/items/:id endpoint (quantity update). */
+const statusForUpdate: Record<CartRejection, number> = {
+  OUT_OF_STOCK: 409,
+  UNKNOWN_PRODUCT: 404,
+  PRODUCT_NOT_IN_CART: 422,
+  INVALID_QUANTITY: 422
+}
+
 interface Deps {
   readonly carts: CartsService
   readonly products: ProductsService
   readonly sessions: SessionsService
   readonly users: UsersService
 }
+
+/** Attaches a computed `total` (in cents) to a cart for HTTP responses. */
+const withTotal = (cart: Cart, deps: Deps): Effect.Effect<Cart & { readonly total: number }, never, Db> =>
+  Effect.gen(function* () {
+    const products = yield* deps.products.list
+    const priceMap = new Map(products.map((p) => [p.id, p.price]))
+    const total = cart.items.reduce((sum, item) => sum + (priceMap.get(item.productId) ?? 0) * item.quantity, 0)
+    return { ...cart, total }
+  })
 
 const readJson = (req: IncomingMessage): Promise<Record<string, unknown>> =>
   new Promise((resolve, reject) => {
@@ -128,11 +146,35 @@ const addToCart = (req: IncomingMessage, userId: string, deps: Deps): Effect.Eff
 
 /** The signed-in user's cart, as a page for a browser or as JSON. */
 const showCart = (req: IncomingMessage, userId: string, deps: Deps): Effect.Effect<Reply, never, Db> =>
-  Effect.map(deps.carts.getCart(userId), (cart) => (wantsHtml(req) ? html(200, cartPage(cart)) : json(200, cart)))
+  Effect.gen(function* () {
+    const cart = yield* deps.carts.getCart(userId)
+    if (wantsHtml(req)) {
+      const cartWithTotal = yield* withTotal(cart, deps)
+      return html(200, cartPage(cartWithTotal))
+    }
+    return json(200, cart)
+  })
 
 /** Removes a product from the signed-in user's cart. */
 const removeFromCart = (productId: string, userId: string, deps: Deps): Effect.Effect<Reply, CartError, Db> =>
   Effect.map(deps.carts.removeItem(userId, productId), (cart) => json(200, cart))
+
+/** Updates the quantity of a product in the signed-in user's cart. */
+const updateCartItem = (
+  req: IncomingMessage,
+  productId: string,
+  userId: string,
+  deps: Deps
+): Effect.Effect<Reply, never, Db> =>
+  Effect.gen(function* () {
+    const body = yield* Effect.promise(() => readJson(req))
+    return yield* deps.carts.updateQuantity(userId, productId, Number(body.quantity)).pipe(
+      Effect.flatMap((cart) => withTotal(cart, deps).pipe(Effect.map((cw) => json(200, cw)))),
+      Effect.catchTag('CartError', (error) =>
+        Effect.succeed(json(statusForUpdate[error.reason], { reason: error.reason }))
+      )
+    )
+  })
 
 /**
  * Everything the cart serves. Pages and the session endpoint are public;
@@ -157,7 +199,7 @@ const route = (req: IncomingMessage, deps: Deps): Effect.Effect<Reply, CartError
     if (method === 'GET' && url.pathname === '/cart') {
       if (user === null) {
         return wantsHtml(req)
-          ? html(200, cartPage({ userId: '', items: [] }))
+          ? html(200, cartPage({ userId: '', items: [], total: 0 }))
           : json(200, { userId: '', items: [] })
       }
       return yield* showCart(req, user.id, deps)
@@ -172,6 +214,10 @@ const route = (req: IncomingMessage, deps: Deps): Effect.Effect<Reply, CartError
     if (method === 'DELETE' && url.pathname.startsWith('/cart/items/')) {
       const productId = url.pathname.slice('/cart/items/'.length)
       return yield* removeFromCart(productId, user.id, deps)
+    }
+    if (method === 'PATCH' && url.pathname.startsWith('/cart/items/')) {
+      const productId = url.pathname.slice('/cart/items/'.length)
+      return yield* updateCartItem(req, productId, user.id, deps)
     }
     return json(404, { reason: 'NOT_FOUND' })
   })

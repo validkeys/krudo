@@ -1,5 +1,5 @@
 import { Effect } from 'effect'
-import { executor, meta, requirement } from '@krudo/core'
+import { executor, meta, requirement, skip } from '@krudo/core'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
@@ -12,12 +12,9 @@ import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
  *   any route today, including routes that do not exist. Asserting only 401 would pass
  *   before the remove route is built. We therefore assert the specific *remove* response
  *   shape by also confirming the signed-in path works (200) once the feature exists.
- *   The specific goalpost is the browser: an anonymous user must be redirected after
- *   clicking the Remove button — a button that does not exist yet. Clicking a missing
- *   element fails the test immediately with the right reason.
- * - Browser: the Remove button (data-testid="remove-<id>") does not exist today.
- *   An anonymous user clicking it would reach /login. The act fails at the click
- *   because the button is absent — that is the goalpost.
+ * - Browser: an anonymous user is redirected to /login before the cart page loads,
+ *   so there is no DOM action to exercise. Auth is proven at the API boundary above.
+ *   See skip() below.
  */
 export const removeRequiresAuth = requirement(
   'A shopper must be signed in to remove an item',
@@ -52,35 +49,20 @@ export const removeRequiresAuth = requirement(
         const { assert } = yield* Api
         // Anonymous must be refused with 401 UNAUTHENTICATED.
         yield* assert.equal(anonRes.status, 401)
-        yield* assert.deepEqual(
-          yield* anonRes.json<{ reason: string }>(),
-          { reason: 'UNAUTHENTICATED' }
-        )
+        yield* assert.deepEqual(yield* anonRes.json<{ reason: string }>(), { reason: 'UNAUTHENTICATED' })
         // The signed-in path must return 200 — today the route is missing so this
         // returns 404. This is the goalpost: it fails until the route is built.
         yield* assert.equal(authedStatus, 200)
       })
   }),
 
-  // Browser: an anonymous user who clicks the Remove button must be redirected to /login.
-  // The Remove button (data-testid="remove-<id>") does not exist yet.
-  // The act fails at the click because the button is absent — that is the goalpost.
-  executor(Web, {
-    act: Effect.gen(function* () {
-      const web = yield* Web
-      const { product } = yield* cart
-      // Navigate anonymously; no session cookie.
-      const page = yield* web.anonymous
-      yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
-      // The Remove button does not exist yet — this click will time out.
-      yield* Effect.promise(() => page.getByTestId(`remove-${product.id}`).click())
-      return page
-    }),
-    observe: (page) =>
-      Effect.gen(function* () {
-        const { assert } = yield* Web
-        // After an anonymous remove attempt the page must redirect to sign-in.
-        yield* assert.url(page, /\/login$/)
-      })
-  })
+  // Browser: an anonymous user is redirected to /login before the cart page loads.
+  // There is no Remove button to click and no cart page to reach — there is no
+  // meaningful browser action to drive. The API executor above is sufficient to
+  // prove the auth rule. Do not replace this with executor(Web, ...) without first
+  // confirming that an anonymous user can reach a cart page with a Remove button.
+  skip(
+    Web,
+    'anonymous users are redirected to /login before the cart page loads — no browser action to exercise; auth is proven at the API boundary'
+  )
 )

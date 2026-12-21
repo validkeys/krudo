@@ -60,7 +60,10 @@ export const removePersists = requirement(
         yield* assert.equal(removeStatus, 200)
         yield* assert.equal(getRes.status, 200)
         const body = yield* getRes.json<{ userId: string; items: Array<{ productId: string }> }>()
-        yield* assert.equal(body.items.some((i) => i.productId === product.id), false)
+        yield* assert.equal(
+          body.items.some((i) => i.productId === product.id),
+          false
+        )
         yield* assert.deepEqual(body, { userId: user.id, items: [] })
       })
   }),

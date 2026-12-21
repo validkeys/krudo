@@ -29,9 +29,7 @@ export const cannotRemoveOtherShoppersItem = requirement(
     act: Effect.gen(function* () {
       const { product } = yield* cart
       const intruderUser = yield* intruder
-      return yield* Effect.flip(
-        (yield* App).as(intruderUser).removeItem(product.id)
-      )
+      return yield* Effect.flip((yield* App).as(intruderUser).removeItem(product.id))
     }),
     observe: (error) =>
       Effect.gen(function* () {

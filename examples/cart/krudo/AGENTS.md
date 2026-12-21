@@ -7,9 +7,11 @@ This page is how the project tests. Every agent reads it before writing or judgi
 When asked to implement a claim, your job is to write the **executor** (`act`) only. Do not modify `src/` application code, do not change `observe` (the goalpost), and do not add or remove executors.
 
 Start with:
+
 ```
 krudo claim brief <claim-code>
 ```
+
 This shows the failing boundaries, the `observe` block for each (the exact goalpost), and a fulfilled claim at the same boundary as a model. Write your `act` to make `observe` pass. Run `krudo run` to check. That is the full scope of the work.
 
 When `observe` times out waiting for a UI element and the claim file's comments say that element does not exist yet, that is an application code gap — the executor is correct as written. Leave the act as-is and move on to the next claim.

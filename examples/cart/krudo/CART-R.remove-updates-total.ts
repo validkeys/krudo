@@ -29,13 +29,19 @@ export const removeUpdatesTotal = requirement(
       yield* (yield* Api).as(user).addItem(product.id, 1)
       // Capture item count before removal
       const beforeRes = yield* (yield* Api).as(user).getCart
-      const beforeBody = yield* beforeRes.json<{ userId: string; items: Array<{ productId: string; quantity: number }> }>()
+      const beforeBody = yield* beforeRes.json<{
+        userId: string
+        items: Array<{ productId: string; quantity: number }>
+      }>()
       const removedItem = beforeBody.items.find((i) => i.productId === product.id)
       const beforeCount = beforeBody.items.reduce((s, i) => s + i.quantity, 0)
       // DELETE /cart/items/<id>
       const removeRes = yield* (yield* Api).as(user).removeItem(product.id)
       const afterRes = yield* (yield* Api).as(user).getCart
-      const afterBody = yield* afterRes.json<{ userId: string; items: Array<{ productId: string; quantity: number }> }>()
+      const afterBody = yield* afterRes.json<{
+        userId: string
+        items: Array<{ productId: string; quantity: number }>
+      }>()
       const afterCount = afterBody.items.reduce((s, i) => s + i.quantity, 0)
       return { removeStatus: removeRes.status, beforeCount, afterCount, removedQuantity: removedItem?.quantity ?? 0 }
     }),
@@ -62,7 +68,10 @@ export const removeUpdatesTotal = requirement(
       yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
       // Capture count before removal.
       const beforeCount = yield* Effect.promise(() =>
-        page.locator('#cart-count').textContent().then((t) => parseInt(t ?? '0', 10))
+        page
+          .locator('#cart-count')
+          .textContent()
+          .then((t) => parseInt(t ?? '0', 10))
       )
       // The Remove button does not exist yet — this click will time out.
       yield* Effect.promise(() => page.getByTestId(`remove-${product.id}`).click())

@@ -33,6 +33,7 @@ export interface DomainClient {
   readonly addItem: (productId: string, quantity: number) => Effect.Effect<Cart, CartError, Db>
   readonly getCart: Effect.Effect<Cart, never, Db>
   readonly removeItem: (productId: string) => Effect.Effect<Cart, CartError, Db>
+  readonly updateQuantity: (productId: string, quantity: number) => Effect.Effect<Cart, CartError, Db>
 }
 
 /** Drives the cart through its own services as one signed-in user. */
@@ -51,7 +52,8 @@ export const AppLive = Layer.effect(
     as: (user) => ({
       addItem: (productId, quantity) => carts.addItem(user.id, productId, quantity),
       getCart: carts.getCart(user.id),
-      removeItem: (productId) => carts.removeItem(user.id, productId)
+      removeItem: (productId) => carts.removeItem(user.id, productId),
+      updateQuantity: (productId, quantity) => carts.updateQuantity(user.id, productId, quantity)
     }),
     assert: valueAssert
   }))

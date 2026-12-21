@@ -18,9 +18,7 @@ export const cannotRemoveMissingItem = requirement(
   executor(App, {
     act: Effect.gen(function* () {
       const { user } = yield* cart
-      return yield* Effect.flip(
-        (yield* App).as(user).removeItem('00000000-0000-0000-0000-000000000000')
-      )
+      return yield* Effect.flip((yield* App).as(user).removeItem('00000000-0000-0000-0000-000000000000'))
     }),
     observe: (error) =>
       Effect.gen(function* () {

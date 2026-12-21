@@ -19,6 +19,7 @@ export interface ApiClient {
   readonly addItem: (productId: string, quantity: number) => Effect.Effect<ApiResponse, never, Db>
   readonly getCart: Effect.Effect<ApiResponse, never, Db>
   readonly removeItem: (productId: string) => Effect.Effect<ApiResponse, never, Db>
+  readonly updateQuantity: (productId: string, quantity: number) => Effect.Effect<ApiResponse, never, Db>
 }
 
 /** Drives the cart over HTTP, as a user with a session cookie or anonymously. */
@@ -37,7 +38,7 @@ export const ApiLive = Layer.effect(
   Effect.gen(function* () {
     const { origin } = yield* Server
     const sessions = yield* Sessions
-    const call = (cookie: string | null, method: 'DELETE' | 'GET' | 'POST', path: string, body?: unknown) =>
+    const call = (cookie: string | null, method: 'DELETE' | 'GET' | 'PATCH' | 'POST', path: string, body?: unknown) =>
       Effect.promise(async () => {
         const headers: Record<string, string> = {}
         if (cookie !== null) headers.cookie = cookie
@@ -56,7 +57,9 @@ export const ApiLive = Layer.effect(
       addItem: (productId, quantity) =>
         call(`${SESSION_COOKIE}=${token}`, 'POST', '/cart/items', { productId, quantity }),
       getCart: call(`${SESSION_COOKIE}=${token}`, 'GET', '/cart'),
-      removeItem: (productId) => call(`${SESSION_COOKIE}=${token}`, 'DELETE', `/cart/items/${productId}`)
+      removeItem: (productId) => call(`${SESSION_COOKIE}=${token}`, 'DELETE', `/cart/items/${productId}`),
+      updateQuantity: (productId, quantity) =>
+        call(`${SESSION_COOKIE}=${token}`, 'PATCH', `/cart/items/${productId}`, { quantity })
     })
     return {
       as: (user) => ({
@@ -64,12 +67,15 @@ export const ApiLive = Layer.effect(
           Effect.flatMap(sessions.create(user.id), (s) => signedIn(s.token).addItem(productId, quantity)),
         getCart: Effect.flatMap(sessions.create(user.id), (s) => signedIn(s.token).getCart),
         removeItem: (productId) =>
-          Effect.flatMap(sessions.create(user.id), (s) => signedIn(s.token).removeItem(productId))
+          Effect.flatMap(sessions.create(user.id), (s) => signedIn(s.token).removeItem(productId)),
+        updateQuantity: (productId, quantity) =>
+          Effect.flatMap(sessions.create(user.id), (s) => signedIn(s.token).updateQuantity(productId, quantity))
       }),
       anonymous: {
         addItem: (productId, quantity) => call(null, 'POST', '/cart/items', { productId, quantity }),
         getCart: call(null, 'GET', '/cart'),
-        removeItem: (productId) => call(null, 'DELETE', `/cart/items/${productId}`)
+        removeItem: (productId) => call(null, 'DELETE', `/cart/items/${productId}`),
+        updateQuantity: (productId, quantity) => call(null, 'PATCH', `/cart/items/${productId}`, { quantity })
       },
       assert: valueAssert
     }
