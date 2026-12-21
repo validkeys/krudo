@@ -3,22 +3,25 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
-import { readClaimSource } from './source.js'
+import { readClaimSource, replaceRange } from './source.js'
 import {
   disguisedTestsInScope,
   kindOf,
   renderCriticInput,
   renderAuthorInput,
   renderGatekeeperInput,
+  renderReviserInput,
   runRole,
   critic,
   author,
   gatekeeper,
+  reviser,
   rulingOf,
   type CriticInput,
   type AuthorInput,
   type AuthorFile,
-  type GatekeeperInput
+  type GatekeeperInput,
+  type GateFailure
 } from '@krudo/agents'
 import { type Command, err, spin, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
@@ -519,7 +522,9 @@ const runAuthorPhase = async (
             .join('\n')}\nFix every named reason in this attempt.`
         : ''
     const authorProposal = await Effect.runPromise(
-      runRole(author, batchInput, `${authorCtx.context}\n\n${renderAuthorInput(batchInput)}${refusalNote}`, modelPort)
+      runRole(author, batchInput, `${authorCtx.context}\n\n${renderAuthorInput(batchInput)}${refusalNote}`, modelPort, {
+        attempts: 4
+      })
     )
 
     if (authorProposal.status === 'refused') {
@@ -589,109 +594,280 @@ const runAuthorPhase = async (
     .filter((f) => f.what === 'requirement')
     .map((f) => f.path.replace(/\.ts$/, '').split('/').pop() ?? f.exportName)
 
-  // Typecheck: the runner strips types, so a claim that misuses the project's
-  // own API still runs. A placed file that does not typecheck is refused here,
-  // before a test run is spent, with the compiler's own words for the Author
-  // to fix on the next attempt.
-  if (deps.typecheckOf !== undefined) {
-    err(quiet(`krudo: typechecking…`))
-    spinner.update('typechecking…')
-    const typecheckReport = await deps.typecheckOf(pkgPath)
-    if (typecheckReport.errors.length > 0) {
-      undoFiles(pkgPath, applied)
-      return refused(
-        'typecheck',
-        typecheckReport.errors,
-        `krudo: typecheck errors after placing the tests:\n${typecheckReport.errors.map((e) => `  - ${e}`).join('\n')}`
-      )
+  // -------------------------------------------------------------------------
+  // Gate: typecheck + run, with up to 2 Reviser (Tier 2) repair attempts
+  // -------------------------------------------------------------------------
+
+  /**
+   * Runs the typecheck and test-run gate on the placed files.
+   * Returns the gate errors found and the raw evidence from the last run.
+   */
+  const runGate = async (): Promise<{
+    typecheckErrors: ReadonlyArray<string>
+    runErrors: ReadonlyArray<string>
+    lastEvidence: ReadonlyArray<ClaimEvidence>
+  }> => {
+    // Typecheck first.
+    if (deps.typecheckOf !== undefined) {
+      const typecheckReport = await deps.typecheckOf(pkgPath)
+      if (typecheckReport.errors.length > 0) {
+        return { typecheckErrors: typecheckReport.errors, runErrors: [], lastEvidence: [] }
+      }
     }
-  }
 
-  err(quiet(`krudo: running tests…`))
-  spinner.update('running tests…')
-  const evidence = await deps.runClaims(newClaimCodes, wsRoot)
-
-  // For each new claim, check evidence.
-  const gateErrors: Array<string> = []
-  const gateNotes: Array<string> = [...lintReport.warnings]
-
-  for (const req of brief.requirements) {
-    // Find evidence for this requirement (by exportName or dot-path id).
-    const reqFile = authorFiles.find((f) => f.what === 'requirement' && f.requirementNumber === req.n)
-    if (!reqFile) continue
-
-    const reqCode = reqFile.exportName
-    // The meta code the Author gave the claim: derived from the file path basename.
-    // e.g. krudo/CART-R.partial-removal-keeps-remaining.ts → CART-R.partial-removal-keeps-remaining
-    const metaCode = reqFile.path.replace(/\.ts$/, '').split('/').pop() ?? reqCode
-    // Build the dot-path id the evidence uses when the claim has no meta code.
-    // slugify mirrors what plan.ts uses to derive the id from feature and name.
+    // Run.
+    const ev = await deps.runClaims(newClaimCodes, wsRoot)
+    const runErrs: Array<string> = []
     const slugify = (s: string): string =>
       s
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/(^-|-$)/g, '')
-    const featureSlug = slugify(req.placement.feature)
-    const reqSlug = slugify(req.name)
-    const dotPathId = `${featureSlug}.${reqSlug}`
-    // A record joins the brief's requirement by its stable id, by the meta
-    // code the Author gave the claim, or by the export name. The Author's own
-    // meta code is never known here in advance, so the id decides when codes
-    // differ.
-    const reqEvidence = evidence.filter(
-      (e) => e.code === reqCode || e.code === metaCode || e.code === dotPathId || e.id === dotPathId
-    )
 
-    // A claim needs evidence per boundary.
-    for (const boundary of reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => e.boundary))] : ['']) {
-      const realRun = reqEvidence.find((e) => e.boundary === boundary && !e.vacuous)
-      const vacuityRun = reqEvidence.find((e) => e.boundary === boundary && e.vacuous === true)
+    for (const req of brief.requirements) {
+      const reqFile = authorFiles.find((f) => f.what === 'requirement' && f.requirementNumber === req.n)
+      if (!reqFile) continue
+      const reqCode = reqFile.exportName
+      const metaCode = reqFile.path.replace(/\.ts$/, '').split('/').pop() ?? reqCode
+      const featureSlug = slugify(req.placement.feature)
+      const reqSlug = slugify(req.name)
+      const dotPathId = `${featureSlug}.${reqSlug}`
+      const reqEvidence = ev.filter(
+        (e) => e.code === reqCode || e.code === metaCode || e.code === dotPathId || e.id === dotPathId
+      )
 
-      // If no evidence at all, the test never ran.
-      if (reqEvidence.length === 0) {
-        gateErrors.push(
-          `Claim "${req.name}" did not run — no record found. A claim file that does not load looks like a failing test and is not one.`
-        )
-        break
-      }
+      for (const boundary of reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => e.boundary))] : ['']) {
+        const realRun = reqEvidence.find((e) => e.boundary === boundary && !e.vacuous)
+        const vacuityRun = reqEvidence.find((e) => e.boundary === boundary && e.vacuous === true)
 
-      if (!realRun) {
-        gateErrors.push(`Claim "${req.name}" at boundary "${boundary}": no real run record.`)
-        continue
-      }
+        if (reqEvidence.length === 0) {
+          runErrs.push(
+            `Claim "${req.name}" did not run — no record found. A claim file that does not load looks like a failing test and is not one.`
+          )
+          break
+        }
 
-      if (req.behaviour === 'new') {
-        // New behaviour: real run must have failed.
-        if (realRun.passed) {
-          gateErrors.push(
-            `Claim "${req.name}" at "${boundary}": a new test must fail before the feature exists. This one already passes — today's product fails differently from the design (a missing endpoint answers 404, an unauthenticated page redirects), so an observe that accepts any failure passes by accident. Assert the outcome the design calls for: the new rejection reason or status, the new UI text — the thing that does not exist yet.`
+        if (!realRun) {
+          runErrs.push(`Claim "${req.name}" at boundary "${boundary}": no real run record.`)
+          continue
+        }
+
+        if (req.behaviour === 'new') {
+          if (realRun.passed) {
+            runErrs.push(
+              `Claim "${req.name}" at "${boundary}": a new test must fail before the feature exists. This one already passes — today's product fails differently from the design (a missing endpoint answers 404, an unauthenticated page redirects), so an observe that accepts any failure passes by accident. Assert the outcome the design calls for: the new rejection reason or status, the new UI text — the thing that does not exist yet.`
+            )
+          }
+        } else {
+          if (!realRun.passed) {
+            runErrs.push(`Claim "${req.name}" at "${boundary}": existing-behaviour test failed. It must pass.`)
+          }
+        }
+
+        if (!vacuityRun) {
+          runErrs.push(`Claim "${req.name}" at "${boundary}": vacuity run record missing.`)
+        } else if (!vacuityRun.passed) {
+          runErrs.push(
+            `Claim "${req.name}" at "${boundary}": the test is vacuous. The observe still passes when act does nothing.`
           )
         }
-      } else {
-        // Existing behaviour: real run must have passed.
-        if (!realRun.passed) {
-          gateErrors.push(`Claim "${req.name}" at "${boundary}": existing-behaviour test failed. It must pass.`)
-        }
       }
+    }
 
-      // Vacuity check: vacuity run must pass (observe fails when act does nothing).
-      if (!vacuityRun) {
-        gateErrors.push(`Claim "${req.name}" at "${boundary}": vacuity run record missing.`)
-      } else if (!vacuityRun.passed) {
-        gateErrors.push(
-          `Claim "${req.name}" at "${boundary}": the test is vacuous. The observe still passes when act does nothing.`
+    return { typecheckErrors: [], runErrors: runErrs, lastEvidence: ev }
+  }
+
+  /**
+   * Parses a typecheck error line into a GateFailure, keyed by which claim file
+   * the error touches. Returns undefined when the line does not match.
+   *
+   * Compiler output: "path/to/file.ts(10,5): error TS2345: ..."
+   */
+  const typecheckErrorToFailure = (errorLine: string, claimFile: AuthorFile): GateFailure | undefined => {
+    const fileName = claimFile.path.split('/').pop() ?? claimFile.path
+    if (!errorLine.includes(fileName)) return undefined
+    const match = errorLine.match(/\((\d+),\d+\):\s*error\s+\w+:\s*(.+)$/)
+    if (!match) {
+      return { kind: 'typecheck', file: claimFile.path, line: 0, message: errorLine }
+    }
+    return { kind: 'typecheck', file: claimFile.path, line: parseInt(match[1]!, 10), message: match[2]!.trim() }
+  }
+
+  /**
+   * Maps a run-gate error message to the GateFailure kind it represents,
+   * keyed by claim name. Returns undefined when the error is not mappable
+   * (e.g. "did not run" errors that the Reviser cannot help with).
+   */
+  const runErrorToFailure = (errorMsg: string, claimName: string): GateFailure | undefined => {
+    if (!errorMsg.includes(`"${claimName}"`)) return undefined
+    if (errorMsg.includes('vacuous')) {
+      return { kind: 'vacuous', test: claimName, message: errorMsg }
+    }
+    if (errorMsg.includes('observe-asserts-nothing')) {
+      const boundaryMatch = errorMsg.match(/boundary "([^"]+)"/)
+      return { kind: 'observe-asserts-nothing', boundary: boundaryMatch?.[1] ?? '' }
+    }
+    return undefined
+  }
+
+  // Run the gate for the first time.
+  err(quiet(`krudo: typechecking…`))
+  spinner.update('typechecking…')
+  err(quiet(`krudo: running tests…`))
+  spinner.update('running tests…')
+  const firstGateResult = await runGate()
+  let firstTypecheckErrors = firstGateResult.typecheckErrors
+  let firstRunErrors = firstGateResult.runErrors
+  let lastEvidence = firstGateResult.lastEvidence
+
+  const allGateErrors = [...firstTypecheckErrors, ...firstRunErrors]
+  const gateNotes: Array<string> = [...lintReport.warnings]
+
+  // -------------------------------------------------------------------------
+  // Tier 2: Reviser repair loop (up to 2 attempts)
+  // -------------------------------------------------------------------------
+
+  let remainingGateErrors = allGateErrors
+  const REVISER_MAX_ATTEMPTS = 2
+
+  if (remainingGateErrors.length > 0) {
+    for (let revAttempt = 1; revAttempt <= REVISER_MAX_ATTEMPTS; revAttempt++) {
+      // Collect the claim files that have gate failures we can repair.
+      const reqFiles = authorFiles.filter((f) => f.what === 'requirement')
+      let anyRepaired = false
+
+      for (const reqFile of reqFiles) {
+        // Find the req on the brief to get its name.
+        const req = brief.requirements.find((r) => r.n === reqFile.requirementNumber)
+        if (!req) continue
+
+        // Build a GateFailure for this claim, if any error applies.
+        let gateFailure: GateFailure | undefined
+
+        // Typecheck errors: check if any error touches this file.
+        for (const errLine of firstTypecheckErrors) {
+          const failure = typecheckErrorToFailure(errLine, reqFile)
+          if (failure !== undefined) {
+            gateFailure = failure
+            break
+          }
+        }
+
+        // Run errors: check if any error mentions this claim's name.
+        if (gateFailure === undefined && firstRunErrors.length > 0) {
+          for (const errMsg of firstRunErrors) {
+            const failure = runErrorToFailure(errMsg, req.name)
+            if (failure !== undefined) {
+              gateFailure = failure
+              break
+            }
+          }
+        }
+
+        if (gateFailure === undefined) continue
+
+        // Read the placed file to extract the current act and observe.
+        const placedPath = join(pkgPath, reqFile.path)
+        let placedSource: string
+        try {
+          placedSource = readFileSync(placedPath, 'utf8')
+        } catch {
+          continue
+        }
+
+        const parsed = readClaimSource(reqFile.path, placedSource)
+        if ('error' in parsed || parsed.claims.length === 0) continue
+
+        const claim = parsed.claims[0]!
+        // Use the first executor that has act and observe (not a todo/skip).
+        const executor = claim.executors.find((ex) => ex.act && ex.observe && !ex.todo && !ex.skip)
+        if (!executor) continue
+
+        err(
+          quiet(
+            `krudo: Tier 2 — Reviser attempt ${revAttempt}/${REVISER_MAX_ATTEMPTS} for claim "${req.name}" (${gateFailure.kind})…`
+          )
+        )
+        spinner.update(`Reviser attempt ${revAttempt}/${REVISER_MAX_ATTEMPTS}…`)
+
+        const reviserInput = {
+          observe: executor.observe,
+          failedAct: executor.act,
+          gateFailure
+        }
+
+        const reviserProposal = await Effect.runPromise(
+          runRole(reviser, reviserInput, renderReviserInput(reviserInput), modelPort)
+        )
+
+        if (reviserProposal.status === 'refused') {
+          // Reviser itself was refused (schema/gate failure) — log and continue.
+          err(
+            quiet(
+              `krudo: Tier 2 — Reviser refused for claim "${req.name}": ${reviserProposal.reasons.join('; ')}`
+            )
+          )
+          continue
+        }
+
+        const revOutput = reviserProposal.output!
+
+        if (revOutput.kind === 'cannot-fix') {
+          // Reviser says it cannot fix this — surface as a structured diagnostic.
+          err(
+            quiet(
+              `krudo: Tier 2 — Reviser cannot-fix for claim "${req.name}" (${gateFailure.kind}): ${revOutput.reason}`
+            )
+          )
+          undoFiles(pkgPath, applied)
+          return refused(
+            'gate',
+            [`Reviser cannot-fix for claim "${req.name}": ${revOutput.reason}`],
+            `krudo: Reviser returned cannot-fix for claim "${req.name}" (failure kind: ${gateFailure.kind}):\n  ${revOutput.reason}\n\nRun krudo brief generate ${brief.id} again to retry; if the claim design is wrong, say so with krudo brief answer ${brief.id} "<what is wrong>".`
+          )
+        }
+
+        // Reviser returned a change — patch the act in the placed file.
+        const newSource = replaceRange(placedSource, executor.actRange, revOutput.act!)
+        writeFileSync(placedPath, newSource, 'utf8')
+        anyRepaired = true
+
+        err(
+          quiet(
+            `krudo: Tier 2 — Reviser changed act for claim "${req.name}" (${gateFailure.kind}): ${revOutput.reason}`
+          )
         )
       }
+
+      if (!anyRepaired) break
+
+      // Re-run the gate after repairs.
+      err(quiet(`krudo: re-running gate after Tier 2 repair…`))
+      spinner.update('re-running gate after repair…')
+      const {
+        typecheckErrors: reTypecheckErrors,
+        runErrors: reRunErrors,
+        lastEvidence: reEvidence
+      } = await runGate()
+      firstTypecheckErrors = reTypecheckErrors
+      firstRunErrors = reRunErrors
+      remainingGateErrors = [...reTypecheckErrors, ...reRunErrors]
+      lastEvidence = reEvidence
+
+      if (remainingGateErrors.length === 0) break
     }
   }
 
-  if (gateErrors.length > 0) {
+  // Final gate check after Tier 2 (or when Tier 2 was not needed).
+  const finalGateErrors = remainingGateErrors
+
+  if (finalGateErrors.length > 0) {
     // Undo everything placed.
     undoFiles(pkgPath, applied)
     return refused(
       'gate',
-      gateErrors,
-      `krudo: the gate refused the tests:\n${gateErrors.map((e) => `  - ${e}`).join('\n')}`
+      finalGateErrors,
+      `krudo: the gate refused the tests:\n${finalGateErrors.map((e) => `  - ${e}`).join('\n')}`
     )
   }
 
@@ -709,9 +885,9 @@ const runAuthorPhase = async (
   // Record this gate run on the brief: what it showed (failed/passed/vacuous).
   const gateRanAt = new Date().toISOString()
   const gateShowed: 'failed' | 'passed' | 'vacuous' | 'did-not-run' = (() => {
-    if (evidence.length === 0) return 'did-not-run'
-    if (evidence.some((e) => !e.vacuous && !e.passed)) return 'failed'
-    if (evidence.some((e) => e.vacuous && !e.passed)) return 'vacuous'
+    if (lastEvidence.length === 0) return 'did-not-run'
+    if (lastEvidence.some((e) => !e.vacuous && !e.passed)) return 'failed'
+    if (lastEvidence.some((e) => e.vacuous && !e.passed)) return 'vacuous'
     return 'passed'
   })()
   const updatedRuns = [...((brief as any).runs ?? []), { at: gateRanAt, showed: gateShowed }]

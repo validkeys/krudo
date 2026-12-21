@@ -34,6 +34,15 @@ export {
 } from './roles/rules.js'
 export type { HealerInput, HealerChange, HealerRefusal, HealerOutput } from './roles/healer.js'
 export { healer, renderHealerInput } from './roles/healer.js'
+export type {
+  ReviserInput,
+  ReviserOutput,
+  GateFailure,
+  GateFailureVacuous,
+  GateFailureTypecheck,
+  GateFailureObserveAssertsNothing
+} from './roles/reviser.js'
+export { reviser, renderReviserInput } from './roles/reviser.js'
 export type { RefereeInput, Rail, OutsideWork, ApprovalRequest, RefereeOutput } from './roles/referee.js'
 export { referee } from './roles/referee.js'
 export type {
