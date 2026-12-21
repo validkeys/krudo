@@ -48,7 +48,7 @@ CREATE TABLE sessions (
  */
 export const DbLive = Layer.unwrap(
   Effect.gen(function* () {
-    const client = new Client({ connectionString: databaseUrl })
+    const client = new Client({ connectionString: databaseUrl, keepAlive: true })
     yield* Effect.promise(() => client.connect())
     // An abrupt disconnect is surfaced through the query that was in flight,
     // not as an unhandled error event that kills the runner process.

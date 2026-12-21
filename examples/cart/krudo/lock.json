@@ -6,8 +6,14 @@
       "file": "krudo/CART-R.remove-from-cart-api.ts",
       "hash": "68e227daf9ef5b0b8a871a451393436e2ec6f468f2417fa2f6e6857f5cfc4f0d",
       "name": "A shopper can remove an item from their cart via the API",
-      "givens": ["shopper", "cart"],
-      "registrations": ["App", "Api"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -34,8 +40,13 @@
       "file": "krudo/CART-R.remove-from-cart-browser.ts",
       "hash": "1a18b8c2e8a7a125f67b53d210fd4463d86db268e4f23dbd6e2864a54791bb1b",
       "name": "A shopper can remove an item from their cart via the browser",
-      "givens": ["shopper", "cart"],
-      "registrations": ["Web"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Web"
+      ],
       "observes": [
         {
           "boundary": "Web",
@@ -57,8 +68,14 @@
       "file": "krudo/CART-R.remove-deletes-row.ts",
       "hash": "a8dd7b3d4f9215a1dcb2309603e5ef1bc0c451fedf92b64462a8642ea19c0e82",
       "name": "Removing an item identifies the target by product ID and deletes the entire cart row",
-      "givens": ["shopper", "cart"],
-      "registrations": ["App", "Api"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -85,8 +102,14 @@
       "file": "krudo/CART-R.cannot-remove-missing-item.ts",
       "hash": "e8942061fe69a760038b9d66a09445e3745c556a95b09bf3726873c41f989382",
       "name": "A shopper cannot remove a product that is not in their cart",
-      "givens": ["shopper", "cart"],
-      "registrations": ["App", "Api"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -113,8 +136,15 @@
       "file": "krudo/CART-R.cannot-remove-other-shoppers-item.ts",
       "hash": "414ec66ec4f647c26c4e8fef03109eaecdd2280b2437cffbec8e89903f09e717",
       "name": "A shopper cannot remove an item from another shopper's cart",
-      "givens": ["shopper", "cart", "intruder"],
-      "registrations": ["App", "Api"],
+      "givens": [
+        "shopper",
+        "cart",
+        "intruder"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -141,8 +171,14 @@
       "file": "krudo/CART-R.remove-requires-auth.ts",
       "hash": "498f2a843bbff5756634ce7ed4ea68cedc219fd8ac95be523e8b0a23d88701ad",
       "name": "A shopper must be signed in to remove an item",
-      "givens": ["shopper", "cart"],
-      "registrations": ["Api", "Web"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Api",
+        "Web"
+      ],
       "observes": [
         {
           "boundary": "Api",
@@ -169,8 +205,14 @@
       "file": "krudo/CART-R.remove-last-item-empties-cart.ts",
       "hash": "a5bd1cf9b505afb1029dc01b447b4f94a7bb52082f7f488c986ef42187e8cf85",
       "name": "A shopper who removes the last item from their cart is left with an empty cart rather than an error",
-      "givens": ["shopper", "cart"],
-      "registrations": ["App", "Api"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -197,8 +239,15 @@
       "file": "krudo/CART-R.remove-persists.ts",
       "hash": "e67982700738c8616edf590250716e29e3e1b5a067bb81704fa146d909f105bb",
       "name": "A shopper who removes an item and then views their cart no longer sees that product listed",
-      "givens": ["shopper", "cart"],
-      "registrations": ["App", "Api", "Web"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api",
+        "Web"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -230,8 +279,14 @@
       "file": "krudo/CART-R.remove-updates-total.ts",
       "hash": "7c4db26d1590f12e3cc89fd0c1a2421fe70be855e2bb4d0337985c10729a90c0",
       "name": "A shopper who removes an item sees the cart total update to reflect the removal",
-      "givens": ["shopper", "cart"],
-      "registrations": ["Api", "Web"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Api",
+        "Web"
+      ],
       "observes": [
         {
           "boundary": "Api",
@@ -258,8 +313,14 @@
       "file": "krudo/CART-R.partial-removal-keeps-remaining.ts",
       "hash": "9c50f9775310f5c67f68012cbf640a7477854f13f341c82713f5975a76a4690a",
       "name": "A shopper who removes one of several items still sees the remaining items in their cart",
-      "givens": ["shopperWithTwo"],
-      "registrations": ["App", "Api", "Web"],
+      "givens": [
+        "shopperWithTwo"
+      ],
+      "registrations": [
+        "App",
+        "Api",
+        "Web"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -291,8 +352,14 @@
       "file": "krudo/CART-R.cannot-remove-zero-or-negative-quantity.ts",
       "hash": "d015fcb529dd2ecd7d8b91bb71cb3841f963d4330a94754e1669cd0f5ac62d34",
       "name": "A shopper cannot remove an item with a quantity of zero or a negative quantity",
-      "givens": ["shopper", "cart"],
-      "registrations": ["App", "Api"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -319,8 +386,15 @@
       "file": "krudo/CART-R.update-quantity.ts",
       "hash": "a87df1ca8e978369faa24f3066e016512c994e12b95e93bff9e7e52f951b764e",
       "name": "A shopper can update the quantity of an item in their cart",
-      "givens": ["shopper", "cart"],
-      "registrations": ["App", "Api", "Web"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api",
+        "Web"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -352,8 +426,14 @@
       "file": "krudo/CART-R.update-quantity-invalid.ts",
       "hash": "7ff54767234370aae547b9aa86e303ca4b17fad7e5dbe55a778d5f96708aa150",
       "name": "A shopper cannot update an item’s quantity to zero or a negative number",
-      "givens": ["shopper", "cart"],
-      "registrations": ["App", "Api"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -380,8 +460,14 @@
       "file": "krudo/CART-R.update-quantity-missing-item.ts",
       "hash": "dcc4b7aa4afe9d984406f5bf6468d571c80d02f575407a96d6fdc0ecab3a33ed",
       "name": "A shopper cannot update the quantity of a product that is not in their cart",
-      "givens": ["shopper", "cart"],
-      "registrations": ["App", "Api"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -408,8 +494,15 @@
       "file": "krudo/CART-R.update-quantity-other-shopper.ts",
       "hash": "611f6359c4845588bbe259d5742d920a7658fddde9aaa90bf41bec02127144a5",
       "name": "A shopper cannot update the quantity of an item in another shopper's cart",
-      "givens": ["shopper", "cart", "otherShopper"],
-      "registrations": ["App", "Api"],
+      "givens": [
+        "shopper",
+        "cart",
+        "otherShopper"
+      ],
+      "registrations": [
+        "App",
+        "Api"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -436,8 +529,14 @@
       "file": "krudo/CART-R.update-quantity-requires-auth.ts",
       "hash": "e7955a6ab70120f1bfe71ade6526edafe5ffc9fde569dfc9125090ef64be491d",
       "name": "A shopper must be signed in to update an item's quantity",
-      "givens": ["shopper", "cart"],
-      "registrations": ["Api", "Web"],
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Api",
+        "Web"
+      ],
       "observes": [
         {
           "boundary": "Api",
@@ -464,8 +563,16 @@
       "file": "krudo/CART-R.update-quantity-persists.ts",
       "hash": "e43271b5a271faf12ecf0eaa2440bd6072787f6af7376171607bb03a10f60b2f",
       "name": "A shopper who updates an item’s quantity and then views their cart sees the new quantity listed",
-      "givens": ["shopper", "cart", "shopperWithCart"],
-      "registrations": ["App", "Api", "Web"],
+      "givens": [
+        "shopper",
+        "cart",
+        "shopperWithCart"
+      ],
+      "registrations": [
+        "App",
+        "Api",
+        "Web"
+      ],
       "observes": [
         {
           "boundary": "App",
@@ -497,8 +604,15 @@
       "file": "krudo/CART-R.update-quantity-updates-total.ts",
       "hash": "69809902f2c66a4c2eb2eb86d18ffdb5aadf28ef73ee0b807efad9c8a567c67f",
       "name": "A shopper who updates an item’s quantity sees the cart total update to reflect the new quantity",
-      "givens": ["shopper", "cart", "shopperWithCart"],
-      "registrations": ["Api", "Web"],
+      "givens": [
+        "shopper",
+        "cart",
+        "shopperWithCart"
+      ],
+      "registrations": [
+        "Api",
+        "Web"
+      ],
       "observes": [
         {
           "boundary": "Api",

@@ -69,6 +69,8 @@ export const updateQuantityUpdatesTotal = requirement(
       const web = yield* Web
       const { user, product } = yield* shopperWithCart
       const page = yield* web.as(user)
+      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
+      yield* Effect.promise(() => page.locator('#add').click())
       yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
       // The quantity input does not exist yet — this fails as the goalpost.
       yield* Effect.promise(() => page.locator(`li[data-product-id="${product.id}"] input[name="quantity"]`).fill('3'))
