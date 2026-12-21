@@ -4,7 +4,7 @@ import { type AuditableClaim, type FeatureExport, index, type SystemExport, type
 import { parseCode } from './codes.js'
 import { resolveWorkspace } from './workspace.js'
 import { emit, type Verb } from './verb.js'
-import { head, quiet, bad, caution } from './style.js'
+import { quiet, bad, caution } from './style.js'
 
 /** A structural completeness rule, as it is named in output. */
 export type Rule =

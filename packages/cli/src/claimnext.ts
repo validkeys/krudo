@@ -6,7 +6,7 @@ import { index } from './claims.js'
 import { readLatest } from './evidence.js'
 import { judge } from './done.js'
 import { makeClaimBrief, type ClaimBriefResult } from './claimbrief.js'
-import { good, bad, quiet } from './style.js'
+import { good, quiet } from './style.js'
 
 // ---------------------------------------------------------------------------
 // ClaimNextResult
@@ -74,9 +74,7 @@ export const makeClaimNext = (): {
     }
 
     // Resolve workspace and load claims.
-    const workspace = await runEffect(
-      resolveWorkspace({ start: cwd, root: parsed.values.root })
-    )
+    const workspace = await runEffect(resolveWorkspace({ start: cwd, root: parsed.values.root }))
 
     const indexed = await runEffect(index(workspace))
     const evidenceFile = readLatest(workspace.root)
@@ -92,9 +90,7 @@ export const makeClaimNext = (): {
       // A claim is "done" when all non-todo registrations pass.
       const nonTodo = cv.registrations.filter((r) => r.status !== 'todo')
       const allPassed =
-        cv.registrations.length > 0 &&
-        nonTodo.every((r) => r.status === 'passed') &&
-        cv.notRun.length === 0
+        cv.registrations.length > 0 && nonTodo.every((r) => r.status === 'passed') && cv.notRun.length === 0
       if (allPassed) return -1 // skip done or all-todo claims
       if (!hasFailed && !neverRun) return -1 // only todos failing — nothing for an agent to do
       // Higher score = higher priority.

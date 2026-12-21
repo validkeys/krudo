@@ -122,8 +122,8 @@ return json(404, { reason: 'NOT_FOUND' })
 This means: a `DELETE /cart/items/<id>` route that does not exist yet **already** responds `404 { reason: 'NOT_FOUND' }` today. If the designed endpoint error is also `404`, writing:
 
 ```typescript
-yield* assert.equal(res.status, 404)
-yield* assert.deepEqual(yield* res.json<{ reason: string }>(), { reason: 'NOT_FOUND' })
+yield * assert.equal(res.status, 404)
+yield * assert.deepEqual(yield * res.json<{ reason: string }>(), { reason: 'NOT_FOUND' })
 ```
 
 **will pass today, before the feature exists.** That is a fake green — it proves nothing.
@@ -136,28 +136,27 @@ When the new route is built it will return a **specific, semantic** reason code 
 
 ```typescript
 // WRONG — matches the today's fallthrough; passes before the feature exists
-yield* assert.equal(res.status, 404)
-yield* assert.deepEqual(yield* res.json<{ reason: string }>(), { reason: 'NOT_FOUND' })
+yield * assert.equal(res.status, 404)
+yield * assert.deepEqual(yield * res.json<{ reason: string }>(), { reason: 'NOT_FOUND' })
 
 // RIGHT — the new endpoint returns 422 with a semantic reason once it exists
-yield* assert.equal(res.status, 422)
-yield* assert.deepEqual(yield* res.json<{ reason: string }>(), { reason: 'PRODUCT_NOT_IN_CART' })
+yield * assert.equal(res.status, 422)
+yield * assert.deepEqual(yield * res.json<{ reason: string }>(), { reason: 'PRODUCT_NOT_IN_CART' })
 ```
 
 For an auth claim on a route that does not exist yet:
 
 ```typescript
 // WRONG — the global auth guard already returns 401 for any route today
-yield* assert.equal(res.status, 401)
-yield* assert.deepEqual(yield* res.json<{ reason: string }>(), { reason: 'UNAUTHENTICATED' })
+yield * assert.equal(res.status, 401)
+yield * assert.deepEqual(yield * res.json<{ reason: string }>(), { reason: 'UNAUTHENTICATED' })
 
 // RIGHT — scope the browser test to the specific new UI control that does not exist
 // (clicking the Remove button that the feature will add, not just visiting /cart)
-yield* Effect.promise(() =>
-  page.locator(`li[data-product-id="${product.id}"]`)
-    .getByRole('button', { name: 'Remove' })
-    .click()
-)
+yield *
+  Effect.promise(() =>
+    page.locator(`li[data-product-id="${product.id}"]`).getByRole('button', { name: 'Remove' }).click()
+  )
 // The Remove button does not exist yet — the click fails. That is the correct goalpost.
 // When the button is added, clicking it without a session must redirect to /login.
 ```

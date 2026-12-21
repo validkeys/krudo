@@ -148,7 +148,11 @@ export const spin = (label: string): SpinHandle => {
   const { unmount } = render(<SpinnerWrapper />, { stderr: process.stderr })
 
   return {
-    update: (next: string) => { currentLabel = next },
-    stop: () => { unmount() }
+    update: (next: string) => {
+      currentLabel = next
+    },
+    stop: () => {
+      unmount()
+    }
   }
 }

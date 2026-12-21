@@ -487,7 +487,13 @@ describe('the real binary', () => {
   it('lints the example through the TypeScript loader', () => {
     const result = spawnSync(
       'node',
-      [join(fixtures, '../../bin/krudo.mjs'), 'claim', 'lint', '--root', join(import.meta.dirname, '../../../examples/cart')],
+      [
+        join(fixtures, '../../bin/krudo.mjs'),
+        'claim',
+        'lint',
+        '--root',
+        join(import.meta.dirname, '../../../examples/cart')
+      ],
       { encoding: 'utf8' }
     )
     // The example has all outcomes set; partial-removal is a new feature still awaiting constrained claims.

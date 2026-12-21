@@ -305,7 +305,11 @@ const resolveConflicts = (
   pkgPath: string,
   preExisting: ReadonlyArray<string>,
   inScope: ReadonlyArray<{ readonly name: string }>
-): { rewriteFiles: ReadonlyArray<string>; importOnly: ReadonlyArray<string>; nameByPath: ReadonlyMap<string, string> } => {
+): {
+  rewriteFiles: ReadonlyArray<string>
+  importOnly: ReadonlyArray<string>
+  nameByPath: ReadonlyMap<string, string>
+} => {
   const inScopeNames = new Set(inScope.map((r) => r.name))
   const existingNames = readExistingClaimNames(pkgPath, preExisting)
   const rewriteFiles: Array<string> = []
@@ -472,8 +476,14 @@ const runAuthorPhase = async (
   const batches = chunk(inScope, AUTHOR_BATCH_SIZE)
 
   for (const [bi, batch] of batches.entries()) {
-    err(quiet(`krudo: writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`))
-    spinner.update(`writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`)
+    err(
+      quiet(
+        `krudo: writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`
+      )
+    )
+    spinner.update(
+      `writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`
+    )
     // Build the Author input for this batch.
     const batchInput: AuthorInput = {
       requirements: batch.map((r) => ({
@@ -538,9 +548,7 @@ const runAuthorPhase = async (
     // A file in `rewriteFiles` for this batch is an overwrite: the Author was
     // explicitly allowed to replace it, so we use 'overwrite' so the existing
     // content is recorded for undo and the file is written regardless.
-    const batchRewriteSet = new Set(
-      rewriteFiles.filter((f) => batch.some((r) => nameByPath.get(f) === r.name))
-    )
+    const batchRewriteSet = new Set(rewriteFiles.filter((f) => batch.some((r) => nameByPath.get(f) === r.name)))
     const plan = authorOutput.files.map((f) => ({
       path: f.path,
       action: (batchRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',

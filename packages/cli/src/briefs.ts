@@ -66,7 +66,9 @@ const nextFor = (brief: Brief, pendingGaps: number): string => {
     case 'generating':
       return `krudo brief generate ${brief.id}`
     case 'gap-check':
-      return pendingGaps > 0 ? `krudo brief agree ${brief.id} proposals --pass <n,n>` : `krudo brief generate ${brief.id}`
+      return pendingGaps > 0
+        ? `krudo brief agree ${brief.id} proposals --pass <n,n>`
+        : `krudo brief generate ${brief.id}`
     case 'proposed':
       return `krudo brief agree ${brief.id} tests`
     case 'frozen':

@@ -548,7 +548,9 @@ Example:
       const [sub, ...rest] = args
       if (sub === 'check') return emitCheck(checkVerb, rest, cwd)
       if (sub === 'setup-rules') return emitCheck(setupRulesVerb, rest, cwd)
-      err(`krudo setup ai: expected "check" or "setup-rules"${sub === undefined ? '' : `, got "${sub}"`}\n\n${cmd.help}`)
+      err(
+        `krudo setup ai: expected "check" or "setup-rules"${sub === undefined ? '' : `, got "${sub}"`}\n\n${cmd.help}`
+      )
       return 2
     }
   }

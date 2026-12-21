@@ -323,7 +323,9 @@ Example:
       }
 
       if (ctx === undefined) {
-        err(`krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`)
+        err(
+          `krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`
+        )
       } else {
         const refereeInput: RefereeInput = {
           driftFacts: driftFacts.map((f) => ({ id: f.id, kind: f.kind, sentence: f.sentence })),
@@ -364,7 +366,9 @@ Example:
           }
         } else {
           // No model available.
-          err(`krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`)
+          err(
+            `krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`
+          )
         }
       }
     } else {

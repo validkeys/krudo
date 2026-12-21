@@ -135,7 +135,8 @@ export interface ClaimRow {
     readonly outcome?: 'fulfilled' | 'constrained' | undefined
     readonly tickets?: ReadonlyArray<string> | undefined
   }
-  readonly notProven?: ReadonlyArray<{ readonly boundary: string; readonly reason: string; readonly owner: string }> | undefined
+  readonly notProven?:
+    ReadonlyArray<{ readonly boundary: string; readonly reason: string; readonly owner: string }> | undefined
 }
 
 const RequirementRow: React.FC<{ claim: ClaimRow; indent: string }> = ({ claim, indent }) => {
@@ -259,9 +260,7 @@ export const DoneReport: React.FC<DoneReportProps> = ({ claims, evidenceAt, stal
 
   const boundaryStr = (c: ClaimVerdict): string => {
     const parts = [
-      ...c.boundaries.map((b) =>
-        b.status === 'passed' ? good(`✓ ${b.name}`) : bad(`✗ ${b.name}`)
-      ),
+      ...c.boundaries.map((b) => (b.status === 'passed' ? good(`✓ ${b.name}`) : bad(`✗ ${b.name}`))),
       ...c.notRun.map((nr) => quiet(`○ ${nr}`))
     ]
     return parts.length === 0 ? quiet('never run') : parts.join('  ')
@@ -269,9 +268,7 @@ export const DoneReport: React.FC<DoneReportProps> = ({ claims, evidenceAt, stal
 
   return (
     <Box flexDirection="column" gap={1}>
-      {evidenceAt !== undefined && (
-        <Text>{quiet(`Evidence: ${evidenceAt}`)}</Text>
-      )}
+      {evidenceAt !== undefined && <Text>{quiet(`Evidence: ${evidenceAt}`)}</Text>}
       {claims.map((claim) => (
         <Box key={claim.id} flexDirection="column">
           <Text>{`${claim.proven ? good('✓') : bad('✗')} ${claim.proven ? head(claim.name) : claim.name}  ${quiet(claim.feature)}`}</Text>
@@ -281,7 +278,9 @@ export const DoneReport: React.FC<DoneReportProps> = ({ claims, evidenceAt, stal
       {stale.length > 0 && (
         <Box flexDirection="column">
           <Text>{quiet('Stale (registered but not run):')}</Text>
-          {stale.map((s) => <Text key={s}>{quiet(`  ${s}`)}</Text>)}
+          {stale.map((s) => (
+            <Text key={s}>{quiet(`  ${s}`)}</Text>
+          ))}
         </Box>
       )}
       <Text>{head(`${proven}/${claims.length} proven`)}</Text>

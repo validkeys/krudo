@@ -133,9 +133,7 @@ export const makeClaimBrief = (): {
     }
 
     // Resolve workspace.
-    const workspace = await runEffect(
-      resolveWorkspace({ start: cwd, root: parsed.values.root })
-    )
+    const workspace = await runEffect(resolveWorkspace({ start: cwd, root: parsed.values.root }))
 
     // Load all claims.
     const pkg = workspace.packages[0]
@@ -153,10 +151,7 @@ export const makeClaimBrief = (): {
     // Find the target claim by code or id.
     const claim = idx.claims.find(
       (c) =>
-        c.code === claimTarget ||
-        c.id === claimTarget ||
-        c.id.endsWith(`.${claimTarget}`) ||
-        c.export === claimTarget
+        c.code === claimTarget || c.id === claimTarget || c.id.endsWith(`.${claimTarget}`) || c.export === claimTarget
     )
 
     if (!claim) {
@@ -176,9 +171,7 @@ export const makeClaimBrief = (): {
         const text = readFileSync(filePath, 'utf8')
         const src = readClaimSource(filePath, text)
         if (!('claims' in src)) continue
-        const found = src.claims.find(
-          (c) => c.export === claim.export || c.name === claim.name
-        )
+        const found = src.claims.find((c) => c.export === claim.export || c.name === claim.name)
         if (found) {
           claimFilePath = filePath
           executorSources = found.executors.map((e) => ({ tag: e.tag, act: e.act, observe: e.observe }))
@@ -193,10 +186,7 @@ export const makeClaimBrief = (): {
     // Read evidence to get boundary status.
     const evidenceFile = readLatest(workspace.root)
     const records = (evidenceFile?.records ?? []).filter(
-      (r) =>
-        r.code === claimTarget ||
-        r.id === claim.id ||
-        (r.code !== undefined && r.code === claim.code)
+      (r) => r.code === claimTarget || r.id === claim.id || (r.code !== undefined && r.code === claim.code)
     )
 
     // For each evidence record, determine status (last non-vacuous wins).
@@ -241,9 +231,7 @@ export const makeClaimBrief = (): {
     // A claim is done when all non-todo executors pass and none are missing.
     const nonTodo = executorBriefs.filter((e) => e.status !== 'todo')
     const done =
-      executorBriefs.length > 0 &&
-      nonTodo.every((e) => e.status === 'passed') &&
-      failingBoundaries.length === 0
+      executorBriefs.length > 0 && nonTodo.every((e) => e.status === 'passed') && failingBoundaries.length === 0
 
     // Find a model: a fulfilled claim in the same feature at the same boundary as the first failing one.
     const firstFailingBoundary = executorBriefs.find((e) => e.status === 'failed')?.boundary
@@ -252,10 +240,7 @@ export const makeClaimBrief = (): {
     if (firstFailingBoundary && claimFilePath) {
       // Look for a fulfilled claim in the same feature.
       const fulfilledCandidates = idx.claims.filter(
-        (c) =>
-          c.id !== claim.id &&
-          c.feature === claim.feature &&
-          c.meta.outcome === 'fulfilled'
+        (c) => c.id !== claim.id && c.feature === claim.feature && c.meta.outcome === 'fulfilled'
       )
 
       for (const candidate of fulfilledCandidates) {
@@ -269,7 +254,8 @@ export const makeClaimBrief = (): {
             if (!found) continue
             // Check if this claim has evidence passing at the target boundary.
             const candidateRecords = (evidenceFile?.records ?? []).filter(
-              (r) => (r.code === candidate.code || r.id === candidate.id) &&
+              (r) =>
+                (r.code === candidate.code || r.id === candidate.id) &&
                 r.boundary === firstFailingBoundary &&
                 !r.vacuous &&
                 r.status === 'passed'
@@ -303,9 +289,7 @@ export const makeClaimBrief = (): {
       }
     }
 
-    const relFile = claimFilePath
-      ? relativeTo(workspace.root, claimFilePath)
-      : claim.file
+    const relFile = claimFilePath ? relativeTo(workspace.root, claimFilePath) : claim.file
 
     const result: ClaimBriefResult = {
       code: claim.code ?? claim.id,

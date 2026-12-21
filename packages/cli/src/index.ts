@@ -60,7 +60,7 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [aiSetupRulesVerb.name]: aiSetupRulesVerb as Verb<unknown>,
   [examplesVerb.name]: examplesVerb as Verb<unknown>,
   [claimBriefVerb.name]: claimBriefVerb,
-  [claimNextVerb.name]: claimNextVerb,
+  [claimNextVerb.name]: claimNextVerb
 }
 
 /**
@@ -108,34 +108,34 @@ const mcpCmd = makeMcp(runVerbByName)
 /** Every leaf command, in the order the main help lists them. */
 export const commands: ReadonlyArray<Command> = [
   // flat shortcuts (unchanged)
-  { ...run,       name: 'run' },
-  { ...done,      name: 'done' },
+  { ...run, name: 'run' },
+  { ...done, name: 'done' },
   // brief group
-  { ...briefCmd,  name: 'brief' },
+  { ...briefCmd, name: 'brief' },
   { ...briefsCmd, name: 'brief list' },
   { ...answerCmd, name: 'brief answer' },
-  { ...agree,     name: 'brief agree' },
+  { ...agree, name: 'brief agree' },
   { ...generateCmd, name: 'brief generate' },
-  { ...review,    name: 'brief review' },
+  { ...review, name: 'brief review' },
   // claim group
-  { ...claims,    name: 'claim list' },
-  { ...lint,      name: 'claim lint' },
-  { ...guard,     name: 'claim guard' },
-  { ...gaps,      name: 'claim gaps' },
-  { ...healCmd,   name: 'claim heal' },
+  { ...claims, name: 'claim list' },
+  { ...lint, name: 'claim lint' },
+  { ...guard, name: 'claim guard' },
+  { ...gaps, name: 'claim gaps' },
+  { ...healCmd, name: 'claim heal' },
   { ...claimBriefCmd, name: 'claim brief' },
-  { ...claimNextCmd,  name: 'claim next' },
-  { ...codes,     name: 'claim codes' },
-  { ...agree,     name: 'claim agree' },
+  { ...claimNextCmd, name: 'claim next' },
+  { ...codes, name: 'claim codes' },
+  { ...agree, name: 'claim agree' },
   // setup group
-  { ...init,      name: 'setup init' },
-  { ...scaffold,  name: 'setup scaffold' },
-  { ...config,    name: 'setup config' },
-  { ...aiCmd,     name: 'setup ai' },
+  { ...init, name: 'setup init' },
+  { ...scaffold, name: 'setup scaffold' },
+  { ...config, name: 'setup config' },
+  { ...aiCmd, name: 'setup ai' },
   { ...examplesCmd, name: 'setup examples' },
   // daemon group
-  { ...up,        name: 'daemon up' },
-  { ...mcpCmd,    name: 'daemon mcp' },
+  { ...up, name: 'daemon up' },
+  { ...mcpCmd, name: 'daemon mcp' }
 ]
 
 // ---------------------------------------------------------------------------
@@ -160,37 +160,37 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   const map = new Map<string, DispatchEntry>()
 
   // Flat shortcuts — route to their underlying verbs directly.
-  map.set('run',  { verb: 'run',  cmd: run })
+  map.set('run', { verb: 'run', cmd: run })
   map.set('done', { verb: 'done', cmd: done })
 
   // brief group
-  map.set('brief',          { verb: 'brief',    cmd: briefCmd })
-  map.set('brief list',     { verb: 'briefs',   cmd: briefsCmd })
-  map.set('brief answer',   { verb: 'answer',   cmd: answerCmd })
-  map.set('brief agree',    { verb: 'agree',    cmd: agree })
+  map.set('brief', { verb: 'brief', cmd: briefCmd })
+  map.set('brief list', { verb: 'briefs', cmd: briefsCmd })
+  map.set('brief answer', { verb: 'answer', cmd: answerCmd })
+  map.set('brief agree', { verb: 'agree', cmd: agree })
   map.set('brief generate', { verb: 'generate', cmd: generateCmd })
-  map.set('brief review',   { verb: 'review',   cmd: review })
+  map.set('brief review', { verb: 'review', cmd: review })
 
   // claim group
-  map.set('claim list',  { verb: 'claims', cmd: claims })
-  map.set('claim lint',  { verb: 'lint',   cmd: lint })
-  map.set('claim guard', { verb: 'guard',  cmd: guard })
-  map.set('claim gaps',  { verb: 'gaps',   cmd: gaps })
-  map.set('claim heal',  { verb: 'heal',        cmd: healCmd })
+  map.set('claim list', { verb: 'claims', cmd: claims })
+  map.set('claim lint', { verb: 'lint', cmd: lint })
+  map.set('claim guard', { verb: 'guard', cmd: guard })
+  map.set('claim gaps', { verb: 'gaps', cmd: gaps })
+  map.set('claim heal', { verb: 'heal', cmd: healCmd })
   map.set('claim brief', { verb: 'claim-brief', cmd: claimBriefCmd })
-  map.set('claim next',  { verb: 'claim-next',  cmd: claimNextCmd })
-  map.set('claim codes', { verb: 'codes',  cmd: codes })
-  map.set('claim agree', { verb: 'agree',  cmd: agree })
+  map.set('claim next', { verb: 'claim-next', cmd: claimNextCmd })
+  map.set('claim codes', { verb: 'codes', cmd: codes })
+  map.set('claim agree', { verb: 'agree', cmd: agree })
 
   // setup group
-  map.set('setup init',     { verb: 'init',     cmd: init })
+  map.set('setup init', { verb: 'init', cmd: init })
   map.set('setup scaffold', { verb: 'scaffold', cmd: scaffold })
-  map.set('setup config',   { verb: 'config',   cmd: config })
-  map.set('setup ai',       { verb: 'ai',       cmd: aiCmd })
+  map.set('setup config', { verb: 'config', cmd: config })
+  map.set('setup ai', { verb: 'ai', cmd: aiCmd })
   map.set('setup examples', { verb: 'examples', cmd: examplesCmd })
 
   // daemon group
-  map.set('daemon up',  { verb: 'up',  cmd: up })
+  map.set('daemon up', { verb: 'up', cmd: up })
   map.set('daemon mcp', { verb: 'mcp', cmd: mcpCmd })
 
   return map
@@ -294,7 +294,7 @@ const groupHelp: Readonly<Record<string, string>> = {
   daemon: `krudo daemon — infrastructure
 
   krudo daemon up             run the daemon in the foreground
-  krudo daemon mcp            start the MCP server over stdio`,
+  krudo daemon mcp            start the MCP server over stdio`
 }
 
 // ---------------------------------------------------------------------------

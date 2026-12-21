@@ -36,10 +36,7 @@ interface ExampleResult {
   readonly body?: string
 }
 
-const run = async (
-  args: ReadonlyArray<string>,
-  cwd: string
-): Promise<VerbResult<ExampleResult>> => {
+const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<ExampleResult>> => {
   // Parse --get <id>
   const getIdx = args.indexOf('--get')
   const getId = getIdx !== -1 ? args[getIdx + 1] : undefined
@@ -74,7 +71,10 @@ const run = async (
     }
   }
 
-  const query = args.filter((a) => !a.startsWith('-')).join(' ').trim()
+  const query = args
+    .filter((a) => !a.startsWith('-'))
+    .join(' ')
+    .trim()
   const examples = query ? searchExamples(query, pkgPath) : listExamples(pkgPath)
 
   if (examples.length === 0) {
