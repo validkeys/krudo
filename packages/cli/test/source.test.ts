@@ -86,3 +86,82 @@ export const r = requirement('R', F).pipe(
     expect(claims[0]!.unreadable).toBeDefined()
   })
 })
+
+// ---------------------------------------------------------------------------
+// todo() and skip() parsing
+// ---------------------------------------------------------------------------
+
+describe('readClaimSource: todo() and skip() calls', () => {
+  it('parses todo(Tag, reason) and sets executor.todo', () => {
+    const text = `import { todo, requirement } from '@krudo/core'
+import { F } from './f.js'
+import { App } from './app.js'
+export const r = requirement('R', F).pipe(
+  todo(App, 'not built yet')
+)`
+    const claims = assertClaims(readClaimSource('test.ts', text))
+    expect(claims[0]!.executors).toHaveLength(1)
+    expect(claims[0]!.executors[0]!.tag).toBe('App')
+    expect(claims[0]!.executors[0]!.todo).toBe('not built yet')
+    expect(claims[0]!.executors[0]!.skip).toBeUndefined()
+  })
+
+  it('parses skip(Tag, reason) and sets executor.skip', () => {
+    const text = `import { skip, requirement } from '@krudo/core'
+import { F } from './f.js'
+import { Web } from './web.js'
+export const r = requirement('R', F).pipe(
+  skip(Web, 'anonymous users are redirected before the page loads')
+)`
+    const claims = assertClaims(readClaimSource('test.ts', text))
+    expect(claims[0]!.executors).toHaveLength(1)
+    expect(claims[0]!.executors[0]!.tag).toBe('Web')
+    expect(claims[0]!.executors[0]!.skip).toBe('anonymous users are redirected before the page loads')
+    expect(claims[0]!.executors[0]!.todo).toBeUndefined()
+  })
+
+  it('parses a mix of executor, todo, and skip in the same requirement', () => {
+    const text = `import { executor, todo, skip, requirement } from '@krudo/core'
+import { F } from './f.js'
+import { App } from './app.js'
+import { Api } from './api.js'
+import { Web } from './web.js'
+export const r = requirement('R', F).pipe(
+  executor(App, { act: Effect.void, observe: Effect.void }),
+  todo(Api, 'route not built yet'),
+  skip(Web, 'no browser action to exercise')
+)`
+    const claims = assertClaims(readClaimSource('test.ts', text))
+    const execs = claims[0]!.executors
+    expect(execs).toHaveLength(3)
+    expect(execs[0]!.tag).toBe('App')
+    expect(execs[0]!.todo).toBeUndefined()
+    expect(execs[0]!.skip).toBeUndefined()
+    expect(execs[1]!.tag).toBe('Api')
+    expect(execs[1]!.todo).toBe('route not built yet')
+    expect(execs[2]!.tag).toBe('Web')
+    expect(execs[2]!.skip).toBe('no browser action to exercise')
+  })
+
+  it('todo() with fewer than two arguments gives unreadable', () => {
+    const text = `import { todo, requirement } from '@krudo/core'
+import { F } from './f.js'
+import { App } from './app.js'
+export const r = requirement('R', F).pipe(
+  todo(App)
+)`
+    const claims = assertClaims(readClaimSource('test.ts', text))
+    expect(claims[0]!.unreadable).toBeDefined()
+  })
+
+  it('skip() with fewer than two arguments gives unreadable', () => {
+    const text = `import { skip, requirement } from '@krudo/core'
+import { F } from './f.js'
+import { Web } from './web.js'
+export const r = requirement('R', F).pipe(
+  skip(Web)
+)`
+    const claims = assertClaims(readClaimSource('test.ts', text))
+    expect(claims[0]!.unreadable).toBeDefined()
+  })
+})

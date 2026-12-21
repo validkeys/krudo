@@ -37,6 +37,15 @@ const recordTodo = (test: Test): void => {
   }
 }
 
+const recordSkipped = (test: Test): void => {
+  if (evidenceDir === undefined) return
+  try {
+    appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(test, 'skipped')) + '\n')
+  } catch {
+    // Best effort.
+  }
+}
+
 /**
  * Registers a feature's requirements as `it.effect` tests, nested inside
  * `describe` blocks that reflect the hierarchy (system › domain › feature).
@@ -65,6 +74,11 @@ export const register = (
             // Record todo evidence immediately so krudo done knows this boundary is claimed.
             vitestIt.todo(`${t.name} [todo: ${t.todo}]`)
             recordTodo(t)
+          } else if (t.skip !== undefined) {
+            // Emit a vitest skipped test with the permanent reason.
+            // Record skipped evidence immediately so krudo done knows this boundary is acknowledged.
+            vitestIt.skip(`${t.name} [skipped: ${t.skip}]`)
+            recordSkipped(t)
           } else {
             // The timeout sits below the runner's per-test kill: a hung act must
             // settle and be recorded, not be interrupted with nothing written.

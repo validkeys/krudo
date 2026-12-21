@@ -143,6 +143,96 @@ it.effect('with retries, the last attempt is the one that counts', () =>
   })
 )
 
+// ---------------------------------------------------------------------------
+// todo
+// ---------------------------------------------------------------------------
+
+it.effect('a todo boundary shows status todo and does not block done', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge([a], run([record(a.id, 'api', 'passed'), record(a.id, 'browser', 'todo')]))
+    expect(registration(v, 'a')).toEqual([
+      { boundary: 'api', status: 'passed' },
+      { boundary: 'browser', status: 'todo' }
+    ])
+    expect(v.done).toBe(true)
+    expect(v.reasons).toEqual([])
+  })
+)
+
+it.effect('a claim that is all-todo is considered done (claimed but not yet implemented)', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge([a], run([record(a.id, 'browser', 'todo')]))
+    expect(v.done).toBe(true)
+  })
+)
+
+it.effect('format shows a todo boundary with ○ marker', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const text = format(judge([a], run([record(a.id, 'api', 'passed'), record(a.id, 'browser', 'todo')])))
+    expect(text).toContain('✓ api')
+    expect(text).toContain('○ browser (todo)')
+  })
+)
+
+// ---------------------------------------------------------------------------
+// skipped
+// ---------------------------------------------------------------------------
+
+it.effect('a skipped boundary shows status skipped and does not block done', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge([a], run([record(a.id, 'api', 'passed'), record(a.id, 'browser', 'skipped')]))
+    expect(registration(v, 'a')).toEqual([
+      { boundary: 'api', status: 'passed' },
+      { boundary: 'browser', status: 'skipped' }
+    ])
+    expect(v.done).toBe(true)
+    expect(v.reasons).toEqual([])
+  })
+)
+
+it.effect('a claim that is all-skipped is considered done', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge([a], run([record(a.id, 'browser', 'skipped')]))
+    expect(v.done).toBe(true)
+  })
+)
+
+it.effect('a claim with passing + skipped is done', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge(
+      [a],
+      run([record(a.id, 'api', 'passed'), record(a.id, 'api', 'passed', true), record(a.id, 'browser', 'skipped')])
+    )
+    expect(v.done).toBe(true)
+  })
+)
+
+it.effect('format shows a skipped boundary with — marker', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const text = format(judge([a], run([record(a.id, 'api', 'passed'), record(a.id, 'browser', 'skipped')])))
+    expect(text).toContain('✓ api')
+    expect(text).toContain('— browser (skipped by design)')
+  })
+)
+
+it.effect('a failed boundary is not treated as skipped even when other browser records are skipped', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    // A retry that first skipped then somehow failed — the failed result wins.
+    const v = judge([a], run([record(a.id, 'browser', 'skipped'), record(a.id, 'browser', 'failed')]))
+    // Not all records are skipped, so it falls through to passed/failed logic.
+    expect(registration(v, 'a')).toEqual([{ boundary: 'browser', status: 'failed' }])
+    expect(v.done).toBe(false)
+  })
+)
+
 it.effect('text shows each claim with its executors, then why it is not done', () =>
   Effect.sync(() => {
     const a = claim('a')

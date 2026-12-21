@@ -92,6 +92,12 @@ export interface Test {
    * should not be run. Runners emit a todo/fixme entry. The string is the reason.
    */
   readonly todo?: string | undefined
+  /**
+   * When set, this test is permanently skipped: the boundary is acknowledged
+   * but will never run. The string is the reason explaining why the boundary
+   * structurally cannot prove this claim. Runners emit a skip/xfail entry.
+   */
+  readonly skip?: string | undefined
   /** The test body, with the requirement's givens and the executors already provided. */
   readonly effect: Effect.Effect<void, any, any>
 }
@@ -110,7 +116,7 @@ export interface Evidence {
   readonly code?: string | undefined
   readonly boundary: string
   readonly vacuous: boolean
-  readonly status: 'passed' | 'failed' | 'todo'
+  readonly status: 'passed' | 'failed' | 'todo' | 'skipped'
   /**
    * The failure message the runner reported, kept to its first five lines.
    * Absent for a passing test; the Healer reads it to propose a fix.
@@ -173,6 +179,17 @@ export const plan = (req: Requirement, options: RegisterOptions): ReadonlyArray<
         name,
         vacuous: false,
         todo: registration.todo,
+        effect: Effect.void
+      })
+      continue
+    }
+    // A skip registration: emit a single test flagged as skipped. No vacuity check.
+    if (registration.skip !== undefined) {
+      tests.push({
+        ...base,
+        name,
+        vacuous: false,
+        skip: registration.skip,
         effect: Effect.void
       })
       continue

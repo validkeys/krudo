@@ -86,6 +86,24 @@ export interface Registration {
    * Runners emit a todo/fixme test; evidence records status 'todo'.
    */
   readonly todo?: string | undefined
+  /**
+   * When set, this registration is permanently skipped: the boundary is
+   * acknowledged but the test will never run because the boundary structurally
+   * cannot prove this claim. The string is the reason explaining why.
+   *
+   * Use this — not removal — when a boundary is inapplicable by design, so the
+   * reason is preserved for future contributors who might otherwise re-add the
+   * test expecting it to work.
+   *
+   * Unlike `todo`, `skip` is not expected to be implemented later. It appears
+   * in `krudo done` as acknowledged and does not block claim coverage.
+   *
+   * @example
+   * // An anonymous user is redirected before they reach the page, so there is
+   * // no DOM action to exercise in a browser test.
+   * skip(Web, 'anonymous users are redirected to /login before the cart page loads — no browser action to exercise')
+   */
+  readonly skip?: string | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -340,16 +358,39 @@ export const executor =
  * todo(Web, 'remove button not built yet')
  */
 export const todo =
-  <Id>(
-    tag: Context.Key<Id, any>,
-    reason: string
-  ): ((req: Requirement) => Requirement) =>
+  <Id>(tag: Context.Key<Id, any>, reason: string): ((req: Requirement) => Requirement) =>
   (req) =>
     makeRequirement(
       req.name,
       req.parent,
       req.givens,
       [...req.registrations, { tag, spec: { act: Effect.void, observe: Effect.void }, todo: reason }],
+      req.meta,
+      req.context
+    )
+
+/**
+ * Pipeable operator that permanently skips an executor on a requirement.
+ * The boundary is acknowledged — it appears in `krudo done` as skipped — but
+ * the test will never run. Unlike `todo`, `skip` is not expected to be
+ * implemented later: use it when the boundary structurally cannot prove this
+ * claim by design.
+ *
+ * Recording the reason here prevents future contributors from re-adding the
+ * test, learning the same lesson, and removing it again.
+ *
+ * @example
+ * executor(Api, { act: ..., observe: ... }),
+ * skip(Web, 'anonymous users are redirected to /login before the cart page loads — no browser action to exercise')
+ */
+export const skip =
+  <Id>(tag: Context.Key<Id, any>, reason: string): ((req: Requirement) => Requirement) =>
+  (req) =>
+    makeRequirement(
+      req.name,
+      req.parent,
+      req.givens,
+      [...req.registrations, { tag, spec: { act: Effect.void, observe: Effect.void }, skip: reason }],
       req.meta,
       req.context
     )

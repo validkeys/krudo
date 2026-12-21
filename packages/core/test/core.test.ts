@@ -9,7 +9,9 @@ import {
   plan,
   registrationName,
   requirement,
-  run
+  run,
+  todo,
+  skip
 } from '../src/index.js'
 
 interface DoublerService {
@@ -122,5 +124,86 @@ it.effect('a vacuity check fails with VacuousPass when observe ignores what act 
     const [, vacuity] = plan(careless, { executors: DoublerLive })
     const error = yield* Effect.flip(vacuity!.effect)
     expect(error.test).toBe('careless › doubler')
+  })
+)
+
+// ---------------------------------------------------------------------------
+// todo()
+// ---------------------------------------------------------------------------
+
+it.effect('todo adds a registration flagged as todo with the reason', () =>
+  Effect.sync(() => {
+    const r = requirement('r', F).pipe(todo(Doubler, 'not built yet'))
+    expect(r.registrations).toHaveLength(1)
+    expect(r.registrations[0]!.todo).toBe('not built yet')
+    expect(r.registrations[0]!.skip).toBeUndefined()
+  })
+)
+
+it.effect('plan emits a single todo test with the reason in the name and no vacuity check', () =>
+  Effect.sync(() => {
+    const r = requirement('r', F).pipe(todo(Doubler, 'not built yet'))
+    const tests = plan(r, { executors: DoublerLive })
+    expect(tests).toHaveLength(1)
+    expect(tests[0]!.todo).toBe('not built yet')
+    expect(tests[0]!.skip).toBeUndefined()
+    expect(tests[0]!.name).toBe('r › doubler')
+    expect(tests[0]!.vacuous).toBe(false)
+  })
+)
+
+it.effect('evidence for a todo test has status todo', () =>
+  Effect.sync(() => {
+    const r = requirement('r', F).pipe(todo(Doubler, 'not built yet'))
+    const [t] = plan(r, { executors: DoublerLive })
+    expect(evidence(t!, 'todo')).toMatchObject({ boundary: 'doubler', status: 'todo', vacuous: false })
+  })
+)
+
+// ---------------------------------------------------------------------------
+// skip()
+// ---------------------------------------------------------------------------
+
+it.effect('skip adds a registration flagged as skip with the reason', () =>
+  Effect.sync(() => {
+    const r = requirement('r', F).pipe(skip(Doubler, 'structurally impossible at this boundary'))
+    expect(r.registrations).toHaveLength(1)
+    expect(r.registrations[0]!.skip).toBe('structurally impossible at this boundary')
+    expect(r.registrations[0]!.todo).toBeUndefined()
+  })
+)
+
+it.effect('plan emits a single skipped test with the reason and no vacuity check', () =>
+  Effect.sync(() => {
+    const r = requirement('r', F).pipe(skip(Doubler, 'structurally impossible at this boundary'))
+    const tests = plan(r, { executors: DoublerLive })
+    expect(tests).toHaveLength(1)
+    expect(tests[0]!.skip).toBe('structurally impossible at this boundary')
+    expect(tests[0]!.todo).toBeUndefined()
+    expect(tests[0]!.name).toBe('r › doubler')
+    expect(tests[0]!.vacuous).toBe(false)
+  })
+)
+
+it.effect('evidence for a skipped test has status skipped', () =>
+  Effect.sync(() => {
+    const r = requirement('r', F).pipe(skip(Doubler, 'structurally impossible at this boundary'))
+    const [t] = plan(r, { executors: DoublerLive })
+    expect(evidence(t!, 'skipped')).toMatchObject({ boundary: 'doubler', status: 'skipped', vacuous: false })
+  })
+)
+
+it.effect('a requirement can mix executor, todo, and skip registrations', () =>
+  Effect.sync(() => {
+    const r = requirement('r', F).pipe(
+      executor(Doubler, { act: Effect.map(Doubler, (d) => d.double(1)), observe: Effect.void }),
+      todo(Doubler, 'not yet'),
+      skip(Doubler, 'impossible')
+    )
+    expect(r.registrations).toHaveLength(3)
+    expect(r.registrations[0]!.todo).toBeUndefined()
+    expect(r.registrations[0]!.skip).toBeUndefined()
+    expect(r.registrations[1]!.todo).toBe('not yet')
+    expect(r.registrations[2]!.skip).toBe('impossible')
   })
 )

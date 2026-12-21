@@ -75,7 +75,21 @@ export const register = (
             if (evidenceDir !== undefined) {
               try {
                 appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(t, 'todo')) + '\n')
-              } catch { /* best effort */ }
+              } catch {
+                /* best effort */
+              }
+            }
+          } else if (t.skip !== undefined) {
+            // Emit a skipped test with the permanent reason and record skipped evidence.
+            // test.skip() with a body emits a skipped test entry in Playwright output.
+            const skipReason = t.skip
+            test.skip(`${t.name} [skipped: ${skipReason}]`, async () => {})
+            if (evidenceDir !== undefined) {
+              try {
+                appendFileSync(join(evidenceDir, `${process.pid}.jsonl`), JSON.stringify(evidence(t, 'skipped')) + '\n')
+              } catch {
+                /* best effort */
+              }
             }
           } else {
             test(t.name, async ({ browser, context, page }) => {
