@@ -40,6 +40,13 @@ export interface ToolError {
   readonly message: string
   /** What to do next: a command or a sentence. */
   readonly next: string
+  /**
+   * When true, this is a user-gate: the action requires a human to run the
+   * command in a terminal. The agent must not retry or work around it —
+   * it must surface the `next` command to the user and wait.
+   * Absent or false for all other error kinds.
+   */
+  readonly blocked?: true
 }
 
 /** No brief with that id is here. The message says so and names `krudo brief`. */
@@ -55,7 +62,8 @@ export const unknownBrief = (briefId: string): ToolError => ({
  */
 export const needsTheUser = (command: string): ToolError => ({
   error: true,
-  message: `Only the user can agree. Type this command in a terminal: ${command}`,
+  blocked: true,
+  message: `Only the user can run this. Ask them to type this command in a terminal: ${command}`,
   next: command
 })
 
@@ -185,6 +193,11 @@ export interface AgreeAnswer {
   report: string
   brief?: string
   state?: string
+  /**
+   * When true, this action requires a human to run the `next` command in a
+   * terminal. The agent must surface the command to the user and wait.
+   */
+  blocked?: true
 }
 
 export interface DoneAnswer {

@@ -15,7 +15,7 @@ import { loadKrudoConfig } from './krudoconfig.js'
 import { list as listBriefs, save as saveBrief, briefsDir } from './briefstore.js'
 import { reportCard, formatReportCard } from './reportcard.js'
 
-export type Status = 'passed' | 'failed' | 'vacuous' | 'todo'
+export type Status = 'passed' | 'failed' | 'vacuous' | 'todo' | 'skipped'
 
 /** One executor's result for a claim. */
 export interface Registration {
@@ -43,6 +43,18 @@ export interface Verdict {
   readonly reasons: ReadonlyArray<string>
   /** Fouls found by guard, if any. Empty when guard has not run. */
   readonly fouls: ReadonlyArray<Foul>
+  /**
+   * Fouls that belong to the current open brief (file in brief.applied).
+   * Only these block done when a brief is open. Empty when no brief is open
+   * or no fouls are in scope.
+   */
+  readonly briefFouls: ReadonlyArray<Foul>
+  /**
+   * Fouls that pre-date the current brief — claims added before the lock
+   * was agreed, or other pre-existing issues. These are shown separately
+   * and do not block done for the current brief's work.
+   */
+  readonly preExistingFouls: ReadonlyArray<Foul>
   /** Rule overrides from krudo.config.ts. Each names a rule and gives a reason. */
   readonly ruleOverrides: ReadonlyArray<{ readonly rule: string; readonly reason: string }>
 }
@@ -54,6 +66,8 @@ const registration = (records: ReadonlyArray<Evidence>): Registration => {
   const last = (vacuous: boolean): Evidence | undefined => records.filter((r) => r.vacuous === vacuous).at(-1)
   // A todo record means the boundary is claimed but intentionally not run.
   if (records.every((r) => r.status === 'todo')) return { boundary: records[0]?.boundary ?? '', status: 'todo' }
+  // A skipped record means the boundary is permanently excluded by design.
+  if (records.every((r) => r.status === 'skipped')) return { boundary: records[0]?.boundary ?? '', status: 'skipped' }
   const status: Status =
     last(false)?.status === 'failed' ? 'failed' : last(true)?.status === 'failed' ? 'vacuous' : 'passed'
   return { boundary: records[0]?.boundary ?? '', status }
@@ -100,6 +114,7 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
         reasons.push(`${claim.id} (${where(claim)}) still passes at ${boundary} when act does nothing`)
       }
       // todo boundaries are intentionally not run; they do not block done.
+      // skipped boundaries are permanently excluded by design; they do not block done.
     }
     return { claim, registrations, notRun }
   })
@@ -110,6 +125,8 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
     stale: [...stale],
     reasons,
     fouls: [],
+    briefFouls: [],
+    preExistingFouls: [],
     ruleOverrides: []
   }
 }
@@ -123,13 +140,13 @@ export const format = (verdict: Verdict): string => {
   ]
   for (const { claim, registrations, notRun } of verdict.claims) {
     const prefix = [claim.system, claim.domain].filter((s): s is string => s !== undefined).join(' › ')
-    // A claim is proven when all non-todo registrations pass and none are missing.
-    const nonTodo = registrations.filter((r) => r.status !== 'todo')
+    // A claim is proven when all non-todo, non-skipped registrations pass and none are missing.
+    const nonTodo = registrations.filter((r) => r.status !== 'todo' && r.status !== 'skipped')
     const proven =
       registrations.length > 0 &&
       nonTodo.every((r) => r.status === 'passed') &&
       notRun.length === 0 &&
-      (nonTodo.length > 0 || registrations.every((r) => r.status === 'todo'))
+      (nonTodo.length > 0 || registrations.every((r) => r.status === 'todo' || r.status === 'skipped'))
     const claimLine = `${proven ? good('✓') : bad('✗')} ${prefix ? prefix + '  ' : ''}${quiet(claim.feature)}  ${proven ? head(claim.name) : claim.name}`
     lines.push('', claimLine)
     const results = [
@@ -138,7 +155,9 @@ export const format = (verdict: Verdict): string => {
           ? good(`✓ ${r.boundary}`)
           : r.status === 'todo'
             ? quiet(`○ ${r.boundary} (todo)`)
-            : bad(`✗ ${r.boundary}`)
+            : r.status === 'skipped'
+              ? quiet(`— ${r.boundary} (skipped by design)`)
+              : bad(`✗ ${r.boundary}`)
       ),
       ...notRun.map((boundary) => quiet(`○ ${boundary}`))
     ]
@@ -146,6 +165,17 @@ export const format = (verdict: Verdict): string => {
   }
   if (verdict.stale.length > 0) {
     lines.push('', quiet('recorded in the run, but no longer a claim:'), ...verdict.stale.map((s) => quiet(`  ${s}`)))
+  }
+  // Show pre-existing fouls separately so they don't obscure whether the
+  // current brief's work is done. They need attention, but not right now.
+  if (verdict.preExistingFouls.length > 0) {
+    lines.push(
+      '',
+      quiet(
+        `pre-existing fouls (${verdict.preExistingFouls.length}) — not from the current brief, run "krudo claim guard" to fix:`
+      ),
+      ...verdict.preExistingFouls.map((f) => quiet(`  ${f.message}`))
+    )
   }
   lines.push(
     '',
@@ -166,6 +196,8 @@ export const toObject = (verdict: Verdict) => ({
   stale: verdict.stale,
   reasons: verdict.reasons,
   fouls: verdict.fouls,
+  briefFouls: verdict.briefFouls,
+  preExistingFouls: verdict.preExistingFouls,
   ruleOverrides: verdict.ruleOverrides
 })
 
@@ -202,6 +234,13 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
 
     // A claim in a file that did not load cannot be judged, so the workspace is not done.
     const judged = judge(indexed.claims, readLatest(workspace.root))
+
+    // Find the open frozen brief (if any) so we can partition fouls by scope.
+    // A brief's `applied` list names the claim files it wrote, as paths relative
+    // to the workspace root (e.g. 'krudo/CART-R.update-quantity.ts').
+    const pkg0 = workspace.packages[0]
+    const openBrief = pkg0 !== undefined ? listBriefs(pkg0.path).find((b) => b.state === 'frozen') : undefined
+    const briefApplied = new Set<string>((openBrief?.applied ?? []) as ReadonlyArray<string>)
 
     // Run the fouls check — a live foul keeps done false.
     // This mirrors the same check in review.ts, without the guard rails or model.
@@ -257,15 +296,26 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
       }
     }
 
+    // Partition fouls: those belonging to the current brief vs pre-existing ones.
+    // When a brief is open, only its fouls block done — pre-existing fouls are
+    // shown separately so the agent can tell its new work is done without noise
+    // from claims that pre-date the brief's lock agreement.
+    const briefFouls = briefApplied.size > 0 ? allFouls.filter((f) => briefApplied.has(f.file)) : allFouls
+    const preExistingFouls = briefApplied.size > 0 ? allFouls.filter((f) => !briefApplied.has(f.file)) : []
+    // The active blockers are brief fouls when a brief is open, all fouls otherwise.
+    const activeFouls = briefFouls
+
     const verdict: Verdict = {
       ...judged,
-      done: judged.done && indexed.errors.length === 0 && allFouls.length === 0,
+      done: judged.done && indexed.errors.length === 0 && activeFouls.length === 0,
       reasons: [
         ...indexed.errors.map(loadFailure),
         ...judged.reasons,
-        ...allFouls.map((f) => `foul: ${f.message} — run "krudo claim guard" to see what it found`)
+        ...activeFouls.map((f) => `foul: ${f.message} — run "krudo claim guard" to see what it found`)
       ],
       fouls: allFouls,
+      briefFouls,
+      preExistingFouls,
       ruleOverrides
     }
     // Load failures always go to stderr, in both text and json mode.
@@ -276,6 +326,7 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
     if (verdict.done) {
       const pkg = workspace.packages[0]
       if (pkg !== undefined) {
+        // Reuse the openBrief found above; re-check there is exactly one.
         const openBriefs = listBriefs(pkg.path).filter((b) => b.state === 'frozen')
         if (openBriefs.length === 1) {
           const brief = openBriefs[0]!

@@ -39,7 +39,14 @@ export interface Tool {
 /** Fields every tool output must have. */
 const baseOutput = {
   next: z.string().describe('What to do next, as a command or a sentence.'),
-  report: z.string().describe('The path of the full report file.')
+  report: z.string().describe('The path of the full report file.'),
+  blocked: z
+    .boolean()
+    .optional()
+    .describe(
+      'When true, this action requires a human to run the `next` command in a terminal. ' +
+        'The agent must surface the command to the user and wait — do not retry or work around it.'
+    )
 }
 
 // ---------------------------------------------------------------------------
