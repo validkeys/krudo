@@ -60,13 +60,34 @@ export const HealerChange = Schema.Struct({
 export type HealerChange = typeof HealerChange.Type
 
 /**
- * A refusal: the fix requires changing the promise.
+ * A refusal: the fix requires a product decision before act can be written.
  *
- * The Healer returns this when act cannot be fixed without touching observe
- * or the claim's intent. The new requirement and reason go to the user.
+ * The Healer returns this when it cannot write act without knowing something
+ * only the product owner can decide. It carries a `refusalKind` that
+ * distinguishes two fundamentally different situations:
+ *
+ * - `'confirmation'`: observe is already correct; the question is purely about
+ *   how act reaches the agreed outcome (e.g. "should act add the item via the
+ *   product page or directly via API?"). No new claim is needed. Once the user
+ *   answers, heal can run immediately against the still-frozen brief.
+ *
+ * - `'new-requirement'`: the answer would add observable behaviour that is not
+ *   in the frozen observe (e.g. "should the cart page show a running total?").
+ *   A new claim is needed; the full generate → agree tests cycle must run.
  */
 export const HealerRefusal = Schema.Struct({
   kind: Schema.Literal('refusal'),
+  /**
+   * Whether this is an implementation confirmation or a genuine new
+   * requirement.
+   *
+   * - `'confirmation'`: observe is already correct; the question is about how
+   *   act reaches the outcome, not about what the outcome should be. Approving
+   *   it leaves the brief frozen and heal runs immediately.
+   * - `'new-requirement'`: the answer adds observable behaviour not currently
+   *   in observe. Approving it triggers a new generate → freeze cycle.
+   */
+  refusalKind: Schema.Union([Schema.Literal('confirmation'), Schema.Literal('new-requirement')]),
   /**
    * The open question for the product owner, in plain English.
    * No code, no test mechanics. One or two sentences a non-technical person
@@ -99,7 +120,13 @@ export const HealerOutput = Schema.Struct({
   /** Why this change makes the test pass, or why the promise must change. */
   reason: Schema.NonEmptyString,
   /** The new requirement that this fix needs. Set for a refusal. */
-  newRequirement: Schema.optional(Schema.String)
+  newRequirement: Schema.optional(Schema.String),
+  /**
+   * Whether this refusal is a confirmation (observe correct, question is about
+   * how act gets there) or a new-requirement (answer adds observable behaviour).
+   * Set for a refusal; absent for a change.
+   */
+  refusalKind: Schema.optional(Schema.Union([Schema.Literal('confirmation'), Schema.Literal('new-requirement')]))
 })
 export type HealerOutput = typeof HealerOutput.Type
 
@@ -215,9 +242,23 @@ A change:
 A refusal:
 {
   "kind": "refusal",
+  "refusalKind": "confirmation" | "new-requirement",
   "newRequirement": "<an open question for the product owner in plain English — no code, no test mechanics, no jargon. One or two sentences a non-technical person can read and decide. Focus on the product behaviour: what should the product do in this situation? Example: 'Should anonymous shoppers see the Remove button on the cart page (and be redirected to sign in when they click it), or should the button only appear for signed-in shoppers?'>",
-  "reason": "<one technical sentence for the builder explaining why act cannot be fixed without changing the promise — keep it brief and mechanical>"
-}`,
+  "reason": "<one technical sentence for the builder explaining why act cannot be fixed — keep it brief and mechanical>"
+}
+
+For refusalKind:
+- Use "confirmation" when observe is already correct and your question is purely about
+  HOW act reaches the agreed outcome (e.g. navigation path, setup order, which API
+  call to use first). The product owner's answer lets you write act immediately — no
+  new claim, no new observe. This is the common case when a given does not add an item
+  and you need to know the right setup sequence.
+- Use "new-requirement" when the product owner's answer would add OBSERVABLE BEHAVIOUR
+  that is not currently in observe (e.g. a new field in the response, a new page
+  element, a new error message). This requires a new claim and a full agree cycle.
+
+When in doubt, ask yourself: "If the owner answers yes, do I need to change observe?"
+If no — it is a confirmation. If yes — it is a new-requirement.`,
 
   schema: HealerOutput,
 
@@ -249,6 +290,11 @@ A refusal:
       }
       if (!output.reason.trim()) {
         reasons.push('A refusal must give a reason why the promise must change.')
+      }
+      // A refusal must classify itself so the approval flow knows whether to
+      // reset the brief state or leave it frozen.
+      if (output.refusalKind === undefined) {
+        reasons.push('A refusal must set refusalKind to "confirmation" or "new-requirement".')
       }
     }
 

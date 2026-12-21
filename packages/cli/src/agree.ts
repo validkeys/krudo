@@ -604,6 +604,19 @@ interface StoredChangeRequest {
   readonly newRequirement: string
   readonly reason: string
   readonly observeTexts: ReadonlyArray<{ readonly boundary: string; readonly text: string }>
+  /**
+   * Whether this is an implementation confirmation or a genuine new requirement.
+   *
+   * - `'confirmation'`: observe is already correct; the question is about how
+   *   act reaches the outcome. Approving leaves the brief frozen and heal runs
+   *   immediately — no generate cycle needed.
+   * - `'new-requirement'`: the answer adds observable behaviour not in observe.
+   *   Approving triggers the full generate → agree tests cycle.
+   *
+   * Absent on legacy change requests (created before this field existed);
+   * treated as `'new-requirement'` for safety.
+   */
+  readonly refusalKind?: 'confirmation' | 'new-requirement'
 }
 
 /** Handles `krudo brief agree <brief> change <n>`. */
@@ -695,36 +708,53 @@ const runBriefChange = async (
   // claim describes behaviour that exists, and its test must pass.
   const isAmendment = brief.state === 'frozen' || brief.amendment === true
 
+  // A confirmation change request means observe is already correct — the
+  // question was about how act reaches the outcome, not what the outcome is.
+  // For confirmations on a frozen brief, we can leave the brief frozen and let
+  // heal run immediately without a generate → agree tests cycle.
+  const isConfirmation = (changeRequest.refusalKind ?? 'new-requirement') === 'confirmation'
+  const stayFrozen = isAmendment && isConfirmation
+
   // Mark the change request as agreed.
   const updatedChangeRequests = changeRequests.map((r) =>
     r.n === n ? { ...r, status: 'agreed' as const, agreedBy: by, agreedAt: at, agreedThrough: through } : r
   )
 
-  // Add the new requirement from the change request to the brief.
-  const maxN = brief.requirements.length > 0 ? Math.max(...brief.requirements.map((r) => r.n)) : 0
-  const newReq: Requirement = {
-    n: maxN + 1,
-    name: changeRequest.newRequirement,
-    outcome: 'constrained',
-    givens: [],
-    placement: {
-      feature: brief.requirements.find((r) => r.name === changeRequest.claimName)?.placement.feature ?? 'Unknown',
-      existing: false,
-      reason: changeRequest.reason
-    },
-    behaviour: isAmendment ? 'existing' : 'new',
-    covers: [changeRequest.claim],
-    agreed: true,
-    ...(isAmendment ? { amendment: true } : {})
-  }
+  let updatedBrief: Brief
+  if (stayFrozen) {
+    // Confirmation on a frozen brief: record the approval, stay frozen.
+    // No new requirement is added — the question was about act mechanics only.
+    updatedBrief = {
+      ...brief,
+      changeRequests: updatedChangeRequests
+    }
+  } else {
+    // Add the new requirement from the change request to the brief.
+    const maxN = brief.requirements.length > 0 ? Math.max(...brief.requirements.map((r) => r.n)) : 0
+    const newReq: Requirement = {
+      n: maxN + 1,
+      name: changeRequest.newRequirement,
+      outcome: 'constrained',
+      givens: [],
+      placement: {
+        feature: brief.requirements.find((r) => r.name === changeRequest.claimName)?.placement.feature ?? 'Unknown',
+        existing: false,
+        reason: changeRequest.reason
+      },
+      behaviour: isAmendment ? 'existing' : 'new',
+      covers: [changeRequest.claim],
+      agreed: true,
+      ...(isAmendment ? { amendment: true } : {})
+    }
 
-  // The brief goes back to agreed so generate can run with the updated requirement.
-  const updatedBrief: Brief = {
-    ...brief,
-    ...(isAmendment ? { amendment: true } : {}),
-    state: 'agreed',
-    changeRequests: updatedChangeRequests,
-    requirements: [...brief.requirements, newReq]
+    // The brief goes back to agreed so generate can run with the updated requirement.
+    updatedBrief = {
+      ...brief,
+      ...(isAmendment ? { amendment: true } : {}),
+      state: 'agreed',
+      changeRequests: updatedChangeRequests,
+      requirements: [...brief.requirements, newReq]
+    }
   }
 
   const briefFilePath = saveBrief(pkgPath, updatedBrief)
@@ -732,9 +762,14 @@ const runBriefChange = async (
 
   // Build the display text: show the old observe texts beside the new requirement.
   const observeLines = changeRequest.observeTexts.map((o) => `  ${o.boundary}: ${o.text}`).join('\n')
+  const nextStep = stayFrozen ? `krudo claim heal ${briefId} ${changeRequest.claim}` : `krudo brief generate ${briefId}`
   const displayText = [
     head(`Change request ${n} approved for brief ${briefId}.`),
-    ...(isAmendment ? [quiet('This is an amendment: the claims already frozen are not touched.')] : []),
+    ...(stayFrozen
+      ? [quiet('Implementation confirmation: the brief stays frozen — run heal immediately.')]
+      : isAmendment
+        ? [quiet('This is an amendment: the claims already frozen are not touched.')]
+        : []),
     ``,
     `Claim: ${changeRequest.claimName}`,
     `New requirement: ${changeRequest.newRequirement}`,
@@ -745,7 +780,7 @@ const runBriefChange = async (
     ``,
     `Agreed by: ${by} (${through})`,
     ``,
-    `${quiet('Next:')} ${cmd(`krudo brief generate ${briefId}`)}`
+    `${quiet('Next:')} ${cmd(nextStep)}`
   ].join('\n')
 
   return {
@@ -755,11 +790,11 @@ const runBriefChange = async (
       files: [briefFileRelative],
       through,
       brief: briefId,
-      state: 'agreed',
+      state: stayFrozen ? 'frozen' : 'agreed',
       changeRequest,
       observeTexts: changeRequest.observeTexts,
       report: briefFileRelative,
-      next: `krudo brief generate ${briefId}`
+      next: nextStep
     } as unknown as AgreeResult,
     text: displayText,
     diagnostics: []

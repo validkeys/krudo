@@ -411,6 +411,7 @@ describe('krudo heal', () => {
     writeReplay(pkg, [
       {
         kind: 'refusal',
+        refusalKind: 'new-requirement',
         newRequirement: 'A shopper can add an item using the new checkout button',
         reason: 'The checkout flow has been redesigned; act cannot be fixed without changing the promise'
       }

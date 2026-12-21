@@ -454,6 +454,7 @@ Example:
         claimName: claimSrc.name,
         newRequirement,
         reason: output.reason,
+        refusalKind: output.refusalKind ?? 'new-requirement',
         observeTexts: claimSrc.executors.map((e) => ({ boundary: e.tag, text: e.observe }))
       }
       changeRequests.push(changeRequest)
