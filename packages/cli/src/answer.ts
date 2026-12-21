@@ -384,7 +384,12 @@ export const answerVerb: Verb<BriefResult> = {
       const amendedBrief: Brief = {
         ...briefWithRounds,
         amendment: true,
-        state: 'requirements',
+        // Only reset to requirements when the Analyst produced genuinely new
+        // requirements. If amendmentReqs is empty the answer was a correction
+        // to the Author's approach (e.g. "use this feature file, not a new
+        // one") — the requirements list hasn't changed, so the brief stays
+        // frozen and the correction is kept as context for the next generate.
+        state: amendmentReqs.length > 0 ? 'requirements' : briefWithRounds.state,
         rounds: allRounds,
         requirements: [...kept, ...amendmentReqs],
         questions
@@ -392,7 +397,12 @@ export const answerVerb: Verb<BriefResult> = {
 
       const reportRelative = relative(workspace.root, saveBrief(pkg.path, amendedBrief))
 
-      const textLines: Array<string> = [`Brief ${amendedBrief.id} is frozen; your words open an amendment.`, '']
+      const textLines: Array<string> = [
+        amendmentReqs.length > 0
+          ? `Brief ${amendedBrief.id} is frozen; your words open an amendment.`
+          : `Brief ${amendedBrief.id}: correction recorded — no new requirements. Run generate to apply it.`,
+        ''
+      ]
       if (filesRead.length > 0) {
         textLines.push(`Read for this brief: ${filesRead.join(', ')}`, '')
       }
@@ -416,7 +426,7 @@ export const answerVerb: Verb<BriefResult> = {
       if (amendmentReqs.length > 0) {
         textLines.push(`  krudo brief agree ${amendedBrief.id} requirements`)
       } else {
-        textLines.push(`  krudo brief answer ${amendedBrief.id} "<your words>"`)
+        textLines.push(`  krudo brief generate ${amendedBrief.id}`)
       }
 
       return {

@@ -488,8 +488,9 @@ it('answering a frozen brief whose proposal repeats an agreed requirement adds n
 
   const brief = readBrief(pkg, briefId)
   // Nothing new: the proposal repeated the kept requirement by name.
+  // No amendment reqs → brief stays frozen, no re-agree cycle needed.
   expect(brief!.requirements).toHaveLength(1)
-  expect(brief!.state).toBe('requirements')
+  expect(brief!.state).toBe('frozen')
 })
 
 it('an ask verdict on a frozen brief keeps the requirements and the brief frozen', async () => {
