@@ -168,6 +168,10 @@ Rules:
 - Ask at most one question per round: the one whose answer most shapes the
   requirements. The user answers it, and the next round asks the next. The
   interview is a conversation, not a form.
+- When a round's answer ends with [selected option: "<label>"], that answer
+  is a direct selection of one of the options you offered. Treat it as fully
+  resolved — do not rephrase or re-ask that question. Move on to the next
+  open question, or write requirements if none remain.
 - When a requirement needs something the codebase does not have, say so as a question.
 - You change nothing. You propose; the user agrees.
 

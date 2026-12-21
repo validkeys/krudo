@@ -229,12 +229,33 @@ export const answerVerb: Verb<BriefResult> = {
     const updatedRounds = [...brief.rounds, userRound]
 
     // Map rounds back to Q&A pairs for the Analyst.
+    // When the user's answer exactly matches one of the options offered for
+    // that question (ignoring case and trailing "(Recommended)"), annotate
+    // it so the Analyst knows this was a direct option selection and treats
+    // it as fully resolved rather than rephrasing the question.
     const qaRounds: Array<{ question: string; answer: string }> = []
     for (let i = 0; i < updatedRounds.length - 1; i++) {
       const round = updatedRounds[i]!
       const next = updatedRounds[i + 1]
       if (round.by === 'agent' && next?.by === 'user') {
-        qaRounds.push({ question: round.text, answer: next.text })
+        const rawAnswer = next.text
+        // Find the matching question by text to get its options.
+        const matchedQuestion = brief.questions.find((q) => q.text === round.text)
+        let answer = rawAnswer
+        if (matchedQuestion?.options !== undefined && matchedQuestion.options.length > 0) {
+          const normalise = (s: string) =>
+            s
+              .replace(/\s*\(Recommended\)\s*$/i, '')
+              .trim()
+              .toLowerCase()
+          const normAnswer = normalise(rawAnswer)
+          const matched = matchedQuestion.options.find((o) => normalise(o.label) === normAnswer)
+          if (matched !== undefined) {
+            // Annotate so the Analyst treats this as a resolved option selection.
+            answer = `${rawAnswer} [selected option: "${matched.label}"]`
+          }
+        }
+        qaRounds.push({ question: round.text, answer })
       }
     }
 
