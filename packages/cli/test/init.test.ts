@@ -426,7 +426,10 @@ describe('krudo init -- agent hosts', () => {
       mcp: { servers: Record<string, unknown> }
     }
     expect(config.mcp.servers).toHaveProperty('context7')
-    expect(config.mcp.servers.krudo).toEqual({ type: 'local', command: ['npx', '--no-install', 'krudo', 'mcp'] })
+    expect(config.mcp.servers.krudo).toEqual({
+      type: 'local',
+      command: ['npx', '--no-install', 'krudo', 'daemon', 'mcp']
+    })
     expect(existsSync(join(root, '.mcp.json'))).toBe(false)
     expect(stdout).toContain('updated  opencode.json')
   })

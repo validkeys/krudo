@@ -4,7 +4,7 @@
     "servers": {
       "krudo": {
         "type": "local",
-        "command": ["npx", "--no-install", "krudo", "mcp"]
+        "command": ["npx", "--no-install", "krudo", "daemon", "mcp"]
       }
     }
   }

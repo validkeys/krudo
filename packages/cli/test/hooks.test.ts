@@ -177,7 +177,7 @@ describe('mergeMcpConfig (m10-010)', () => {
 
   it('a short array is written on one line, as a formatter keeps it', () => {
     const text = (mergeMcpConfig(undefined) as { text: string }).text
-    expect(text).toContain('"args": ["--no-install", "krudo", "mcp"]')
+    expect(text).toContain('"args": ["--no-install", "krudo", "daemon", "mcp"]')
   })
 })
 
@@ -193,7 +193,7 @@ describe('mergeOpenCodeConfig', () => {
     const parsed = JSON.parse(text) as { $schema: string; mcp: { servers: Record<string, unknown> } }
     expect(parsed.$schema).toBe('https://opencode.ai/config.json')
     expect(parsed.mcp.servers).toEqual({
-      krudo: { type: 'local', command: ['npx', '--no-install', 'krudo', 'mcp'] }
+      krudo: { type: 'local', command: ['npx', '--no-install', 'krudo', 'daemon', 'mcp'] }
     })
     expect(text).toContain('"$schema": "https://opencode.ai/config.json"')
   })
@@ -223,7 +223,7 @@ describe('mergeOpenCodeConfig', () => {
 
   it('a short array is written on one line, as a formatter keeps it', () => {
     const text = (mergeOpenCodeConfig(undefined) as { text: string }).text
-    expect(text).toContain('"command": ["npx", "--no-install", "krudo", "mcp"]')
+    expect(text).toContain('"command": ["npx", "--no-install", "krudo", "daemon", "mcp"]')
   })
 
   it('merging twice gives the same text', () => {

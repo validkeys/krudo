@@ -81,7 +81,7 @@ export const claudeHooks = (): Record<string, ReadonlyArray<HookGroup>> => ({
 // ---------------------------------------------------------------------------
 
 /** How a host starts the krudo MCP server: the project's own bin, over stdio. */
-const KRUDO_MCP_COMMAND = ['npx', '--no-install', 'krudo', 'mcp'] as const
+const KRUDO_MCP_COMMAND = ['npx', '--no-install', 'krudo', 'daemon', 'mcp'] as const
 
 /**
  * Writes the small config files below the way Prettier keeps them: two-space
@@ -111,7 +111,7 @@ const toJson = (value: unknown, indent = ''): string => {
 /**
  * Returns the MCP server entry that krudo writes into `.mcp.json`.
  *
- * The entry is named `krudo` and runs `npx --no-install krudo mcp`, which
+ * The entry is named `krudo` and runs `npx --no-install krudo daemon mcp`, which
  * finds the local krudo binary without a global install. This is what Claude
  * Code reads to start the MCP server over stdio when it opens the project.
  */

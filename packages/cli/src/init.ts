@@ -69,7 +69,7 @@ Writes five kinds of file, each path relative to the krudo root:
                     Cursor        .cursor/mcp.json
                     Gemini CLI    .gemini/settings.json
                   Each gets a "krudo" server that runs "npx --no-install
-                  krudo mcp". Other servers in the file are kept.
+                  krudo daemon mcp". Other servers in the file are kept.
                   A host counts as present when the project has one of its
                   files, or when krudo setup init runs inside it. When none is
                   found, Claude Code is written. Codex keeps its servers in
