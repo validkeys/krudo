@@ -1,4 +1,4 @@
-import { runEffect, type Command, out, UsageError } from './command.js'
+import { err, messageOf, runEffect, type Command, out, UsageError } from './command.js'
 import { renderRules, builderRules } from '@krudo/agents'
 import { serveMcp, tools, type ServedPrompt, type VerbAnswer } from '@krudo/mcp'
 import { resolveSkills } from './skillfiles.js'
@@ -101,7 +101,9 @@ Example:
 /**
  * The skills that resolve where the server starts, one prompt each (S10).
  * The root is the one the tools work on, found from the same directory. Where
- * krudo finds no root the tools still serve; only the prompts are left out.
+ * krudo finds no root the tools still serve and only the prompts are left
+ * out; a line on stderr says so, since a harness that lists no prompts
+ * should know it was krudo that found nothing, not the harness.
  */
 const skillPrompts = async (): Promise<ReadonlyArray<ServedPrompt>> => {
   try {
@@ -112,7 +114,8 @@ const skillPrompts = async (): Promise<ReadonlyArray<ServedPrompt>> => {
       description: skill.description,
       text: skill.body
     }))
-  } catch {
+  } catch (error) {
+    err(`krudo daemon mcp: no prompts: ${messageOf(error)}`)
     return []
   }
 }

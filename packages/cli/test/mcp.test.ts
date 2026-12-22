@@ -223,6 +223,33 @@ describe('krudo mcp through the real binary', () => {
     }
   }, 30_000)
 
+  it('where krudo finds no root the tools still serve, no prompt is advertised, and stderr says why', async () => {
+    const bare = scratch()
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+      cwd: bare,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    let stderr = ''
+    transport.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += String(chunk)
+    })
+    try {
+      expect(client.getServerCapabilities()?.prompts).toBeUndefined()
+      expect((await client.listTools()).tools).toHaveLength(17)
+      // The note was written before the connection; give the pipe a moment to drain.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(stderr).toContain('krudo daemon mcp: no prompts')
+      expect(stderr).toContain('no package.json')
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 30_000)
+
   it('the instructions hold the five titles of the rules for builders', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)
