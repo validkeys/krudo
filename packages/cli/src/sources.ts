@@ -1,0 +1,246 @@
+import {
+  type CallToolResult,
+  Client,
+  SdkError,
+  SdkErrorCode,
+  StreamableHTTPClientTransport
+} from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { type EvidenceSource, type EvidenceSourceName, type KrudoConfig } from '@krudo/core'
+
+// ---------------------------------------------------------------------------
+// The one MCP-client integration for type-aware evidence (F10)
+// ---------------------------------------------------------------------------
+
+/** What a source is called in an answer: `agent-lsp` (a language server) or `codebase-memory` (a graph). */
+export type SourceName = 'agent-lsp' | 'codebase-memory'
+
+/** The name of each configured source, as an answer spells it. */
+export const sourceNames: Readonly<Record<EvidenceSourceName, SourceName>> = {
+  agentLsp: 'agent-lsp',
+  codebaseMemory: 'codebase-memory'
+}
+
+/** One source as the config names it. */
+export interface ConfiguredSource {
+  readonly kind: EvidenceSourceName
+  readonly source: EvidenceSource
+}
+
+/** What `designs.sources` allows: the sources in the order of precedence, or a message saying why none could be read. */
+export type SourcesAllowed =
+  | { readonly ok: true; readonly sources: ReadonlyArray<ConfiguredSource> }
+  | { readonly ok: false; readonly message: string }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const kindName: Readonly<Record<string, EvidenceSourceName>> = {
+  agentLsp: 'agentLsp',
+  codebaseMemory: 'codebaseMemory'
+}
+
+/**
+ * Reads `designs.sources` of a loaded config: the sources in the order of
+ * precedence, the language server before the graph (F3). A source krudo does
+ * not know, or one that names other than exactly one of a command and a url,
+ * is refused: krudo would not know whether to start it or to look for it.
+ */
+export const sourcesOf = (config: KrudoConfig | undefined): SourcesAllowed => {
+  const named = config?.designs?.sources
+  if (named === undefined) return { ok: true, sources: [] }
+  if (!isRecord(named)) {
+    return {
+      ok: false,
+      message: `designs.sources in krudo.config.ts is not an object: give agentLsp or codebaseMemory, each a command or a url`
+    }
+  }
+  const sources: Array<ConfiguredSource> = []
+  for (const [key, value] of Object.entries(named)) {
+    const kind = kindName[key]
+    if (kind === undefined) {
+      return {
+        ok: false,
+        message: `designs.sources in krudo.config.ts names "${key}"; krudo knows agentLsp, codebaseMemory`
+      }
+    }
+    const at = `designs.sources.${kind} in krudo.config.ts`
+    if (!isRecord(value)) return { ok: false, message: `${at} is not an object: give a command or a url` }
+    const { command, args, url } = value as EvidenceSource
+    if (command !== undefined && url !== undefined) {
+      return {
+        ok: false,
+        message: `${at} names a command and a url; give one: a command krudo starts, or a url krudo expects running`
+      }
+    }
+    if (command === undefined && url === undefined) {
+      return {
+        ok: false,
+        message: `${at} names neither a command nor a url; give one: a command krudo starts, or a url krudo expects running`
+      }
+    }
+    if (command !== undefined) {
+      if (typeof command !== 'string' || command === '') return { ok: false, message: `${at} names an empty command` }
+      if (args !== undefined && (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string'))) {
+        return { ok: false, message: `${at} has args that are not a list of strings` }
+      }
+    }
+    if (url !== undefined) {
+      if (typeof url !== 'string' || !/^https?:\/\//.test(url)) {
+        return { ok: false, message: `${at} names a url that is not http or https: "${String(url)}"` }
+      }
+    }
+    sources.push({ kind, source: value as EvidenceSource })
+  }
+  // The table's order is the precedence, whatever order the config lists them in.
+  sources.sort((a, b) => Object.keys(kindName).indexOf(a.kind) - Object.keys(kindName).indexOf(b.kind))
+  return { ok: true, sources }
+}
+
+// ---------------------------------------------------------------------------
+// Reading an answer (decision 40)
+// ---------------------------------------------------------------------------
+
+/**
+ * What a source answered: `structuredContent` when it is an object, else the
+ * first text item parsed as JSON when it parses, else that text. Undefined
+ * when it said nothing. agent-lsp's results are arrays, which
+ * `structuredContent` cannot hold, so they arrive as text.
+ */
+export const payloadOf = (result: CallToolResult): unknown => {
+  const structured = result.structuredContent
+  if (isRecord(structured)) return structured
+  const text = result.content.find((item) => item.type === 'text')?.text
+  if (text === undefined) return undefined
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return text
+  }
+}
+
+/** The text a source said, whatever its items. */
+const textOf = (result: CallToolResult): string =>
+  result.content
+    .map((item) => (item.type === 'text' ? item.text : ''))
+    .join('\n')
+    .trim()
+
+// ---------------------------------------------------------------------------
+// Opening a source
+// ---------------------------------------------------------------------------
+
+/** A source that could not answer: which one, and why. */
+export class SourceFailure extends Error {
+  readonly source: SourceName
+  constructor(source: SourceName, message: string) {
+    super(message)
+    this.name = 'SourceFailure'
+    this.source = source
+  }
+}
+
+/** A connection to one source, for one question. */
+export interface SourceLink {
+  readonly name: SourceName
+  /**
+   * One tool call and what the source answered. Rejects with `SourceFailure`
+   * when the source did not answer: a timeout, a closed connection, a tool
+   * that reported an error.
+   */
+  readonly call: (tool: string, args: Record<string, unknown>) => Promise<unknown>
+  /** Stops what krudo started; a url source is left running. Safe to call twice. */
+  readonly close: () => Promise<void>
+}
+
+/** Options of `openSource`. */
+export interface OpenSourceOptions {
+  /** How long one call may take before the source is taken to have not answered. Default: 60 s. */
+  readonly timeoutMs?: number | undefined
+}
+
+/** A call may take a minute: a language server indexes a large tree before it answers the first time. */
+export const SOURCE_TIMEOUT_MS = 60_000
+
+/** Why a call did not answer, in a sentence. */
+const whyNot = (error: unknown, timeoutMs: number): string => {
+  if (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout) {
+    return `did not answer within ${timeoutMs / 1000} seconds (timed out)`
+  }
+  if (error instanceof SdkError && error.code === SdkErrorCode.ConnectionClosed) return 'closed the connection'
+  return error instanceof Error && error.message !== '' ? error.message : String(error)
+}
+
+/** The last lines a source said on stderr, for the message when it cannot be reached. */
+const stderrOf = (transport: StdioClientTransport): string => {
+  const stream = transport.stderr
+  if (stream === null) return ''
+  let tail = ''
+  stream.on('data', (chunk: Buffer) => {
+    tail = `${tail}${chunk.toString('utf8')}`.split('\n').slice(-4).join('\n').trimEnd()
+  })
+  return tail
+}
+
+/**
+ * Opens one configured source (F10, decision 11). A `command` is started by
+ * krudo in the krudo root and stopped by `close`, as krudo starts the memory
+ * server; a `url` is a server krudo expects to be running, which `close`
+ * leaves running. Rejects with `SourceFailure` when the source cannot be
+ * reached: the message names the source and the command or the url.
+ */
+export const openSource = async (
+  configured: ConfiguredSource,
+  root: string,
+  options: OpenSourceOptions = {}
+): Promise<SourceLink> => {
+  const name = sourceNames[configured.kind]
+  const timeoutMs = options.timeoutMs ?? SOURCE_TIMEOUT_MS
+  const { source } = configured
+  const client = new Client({ name: 'krudo', version: '0.0.0' })
+  const call = async (tool: string, args: Record<string, unknown>): Promise<unknown> => {
+    let result: CallToolResult
+    try {
+      result = await client.callTool({ name: tool, arguments: args }, { timeout: timeoutMs })
+    } catch (error) {
+      throw new SourceFailure(name, `krudo asked ${tool} and the source ${whyNot(error, timeoutMs)}`)
+    }
+    if (result.isError === true) throw new SourceFailure(name, `${tool} answered with an error: ${textOf(result)}`)
+    return payloadOf(result)
+  }
+  const close = async (): Promise<void> => {
+    await client.close().catch(() => undefined)
+  }
+
+  if (source.url !== undefined) {
+    const transport = new StreamableHTTPClientTransport(new URL(source.url))
+    try {
+      await client.connect(transport)
+    } catch (error) {
+      throw new SourceFailure(name, `nothing answered at ${source.url}: ${whyNot(error, timeoutMs)}`)
+    }
+    return { name, call, close }
+  }
+
+  // The output krudo reads is JSON: agent-lsp's default wire format is not.
+  const env = {
+    ...(process.env as Record<string, string | undefined>),
+    ...(configured.kind === 'agentLsp' ? { AGENT_LSP_OUTPUT_FORMAT: 'json' } : {})
+  }
+  const transport = new StdioClientTransport({
+    command: source.command!,
+    args: [...(source.args ?? [])],
+    cwd: root,
+    env,
+    stderr: 'pipe'
+  })
+  let stderr = ''
+  try {
+    stderr = stderrOf(transport)
+    await client.connect(transport)
+  } catch (error) {
+    const said = stderr === '' ? '' : `; it said: ${stderr}`
+    throw new SourceFailure(name, `could not start ${source.command!} in ${root}: ${whyNot(error, timeoutMs)}${said}`)
+  }
+  return { name, call, close }
+}

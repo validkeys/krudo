@@ -299,21 +299,31 @@ export const configUnloadable = (error: unknown): string => {
 }
 
 /**
- * Reads `designs.languages` from the krudo root's `krudo.config.ts`. Undefined
- * when it names none: every language krudo reads is in scope. A config that
- * cannot be loaded, an empty list, or a language krudo does not read stops the
- * lint: nothing could be checked, and that is never a pass (decision 27).
+ * The krudo root's `krudo.config.ts`: loaded, or absent. A config that cannot
+ * be loaded is a message, so every verb that reads `designs` stops before any
+ * file or source is asked for: nothing could be checked, and that is never a
+ * pass (decision 27).
  */
-export const allowedLanguages = async (root: string): Promise<Allowed> => {
-  let config: KrudoConfig
+export type DesignConfig =
+  { readonly ok: true; readonly config: KrudoConfig | undefined } | { readonly ok: false; readonly message: string }
+
+/** Reads the krudo root's `krudo.config.ts` once, for the languages and the sources of `designs`. */
+export const designConfig = async (root: string): Promise<DesignConfig> => {
   try {
     const loaded = await loadKrudoConfig(root, root)
-    if ('absent' in loaded) return { ok: true, languages: undefined }
-    config = loaded.config
+    return 'absent' in loaded ? { ok: true, config: undefined } : { ok: true, config: loaded.config }
   } catch (error) {
     return { ok: false, message: configUnloadable(error) }
   }
-  const named = config.designs?.languages
+}
+
+/**
+ * `designs.languages` of a loaded config. Undefined when it names none: every
+ * language krudo reads is in scope. An empty list, or a language krudo does
+ * not read, stops the check (decision 27).
+ */
+export const languagesOf = (config: KrudoConfig | undefined): Allowed => {
+  const named = config?.designs?.languages
   if (named === undefined) return { ok: true, languages: undefined }
   if (named.length === 0) {
     return {
@@ -329,6 +339,17 @@ export const allowedLanguages = async (root: string): Promise<Allowed> => {
     }
   }
   return { ok: true, languages: named }
+}
+
+/**
+ * Reads `designs.languages` from the krudo root's `krudo.config.ts`. Undefined
+ * when it names none: every language krudo reads is in scope. A config that
+ * cannot be loaded, an empty list, or a language krudo does not read stops the
+ * lint: nothing could be checked, and that is never a pass (decision 27).
+ */
+export const allowedLanguages = async (root: string): Promise<Allowed> => {
+  const loaded = await designConfig(root)
+  return loaded.ok ? languagesOf(loaded.config) : loaded
 }
 
 /** What `lint` returns: the result, or a usage error with its message. */
