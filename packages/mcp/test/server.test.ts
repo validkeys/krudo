@@ -101,7 +101,8 @@ describe('the MCP server', () => {
         'krudo_rule_lint',
         'krudo_skill_list',
         'krudo_skill_show',
-        'krudo_skill_lint'
+        'krudo_skill_lint',
+        'krudo_evidence_imports'
       ])
     } finally {
       await stop()
@@ -209,6 +210,7 @@ describe('the MCP server', () => {
         'krudo_briefs',
         'krudo_claims',
         'krudo_done',
+        'krudo_evidence_imports',
         'krudo_examples',
         'krudo_review',
         'krudo_rule_lint',

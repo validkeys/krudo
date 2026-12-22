@@ -839,6 +839,76 @@ const krudo_skill_lint: Tool = vocabTool({
   }
 })
 
+// ---------------------------------------------------------------------------
+// The evidence tools (F12, F13)
+// ---------------------------------------------------------------------------
+
+/** What one import resolves to: a path under the krudo root, a module kept as written, or unverified with what would verify it. */
+const resolution = z.union([
+  z.object({
+    kind: z.literal('path'),
+    path: z.string().describe('Where the import resolves, relative to the krudo root.')
+  }),
+  z.object({
+    kind: z.literal('external'),
+    specifier: z.string().describe('A package or a library, kept as written.')
+  }),
+  z.object({
+    kind: z.literal('unverified'),
+    reason: z.string().describe('Why krudo could not place it.'),
+    verifiedBy: z.string().describe('What would place it.')
+  })
+])
+
+/** An import krudo could not place, with what would verify it. */
+const unverifiedFile = z.object({
+  path: z.string().describe('The file, relative to the krudo root.'),
+  language: z.string().describe('The language of the file.'),
+  reason: z.string().describe('Why it could not be evaluated.'),
+  verifiedBy: z.string().describe('What would have verified it.')
+})
+
+/** Gives the imports of one file and where each resolves, read in process; what the rule gate itself reads (F13). */
+const krudo_evidence_imports: Tool = vocabTool({
+  noun: 'evidence',
+  verb: 'imports',
+  title: 'What does this file import?',
+  more:
+    'Gives every import of one file with the line it is on and where it resolves, read in process. ' +
+    'The answer carries coverage and the source it was read from; an import krudo could not place is ' +
+    'unverified, with what would verify it.',
+  inputSchema: z.strictObject({
+    path: relativePath.describe('The file to read, relative to the current directory.'),
+    root: z.string().optional().describe('The krudo root, relative to the current directory. Default: found upward.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    ...factOutput,
+    path: z.string().optional().describe('The file, relative to the krudo root.'),
+    language: z.string().optional().describe('The language of the file.'),
+    imports: z
+      .array(
+        z.object({
+          specifier: z.string().describe('The import as written.'),
+          line: z.number().describe('The line it is on, 1-based.'),
+          resolution: resolution.describe('Where it resolves.')
+        })
+      )
+      .optional()
+      .describe('Every import, in the order of the file.'),
+    unverified: z
+      .array(unverifiedFile)
+      .optional()
+      .describe('The file itself, when krudo could not evaluate it. Never clean (F9).')
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['path'] === 'string' && args['path']) a.push(args['path'])
+    return a
+  }
+})
+
 /**
  * The registry check (P9). Returns every reason a tool is refused; an empty
  * list accepts it. A name must be `krudo_<noun>_<verb>` with a verb from the
@@ -907,7 +977,13 @@ export const checkRegistry = (registry: ReadonlyArray<Tool>): ReadonlyArray<stri
 }
 
 /** The vocabulary tools, one per verb of a noun. Grows by slice; 26 in total at the end. */
-export const vocabTools: ReadonlyArray<Tool> = [krudo_rule_lint, krudo_skill_list, krudo_skill_show, krudo_skill_lint]
+export const vocabTools: ReadonlyArray<Tool> = [
+  krudo_rule_lint,
+  krudo_skill_list,
+  krudo_skill_show,
+  krudo_skill_lint,
+  krudo_evidence_imports
+]
 
 /** The thirteen tools that predate the vocabulary. They keep their names for now. */
 export const legacyTools: ReadonlyArray<Tool> = [

@@ -162,12 +162,13 @@ describe('the thirteen legacy tools', () => {
 // ---------------------------------------------------------------------------
 
 describe('the vocabulary tools (P6–P9)', () => {
-  it('the new tools so far, one per verb of a noun: rule lint, skill list, skill show, skill lint', () => {
+  it('the new tools so far, one per verb of a noun: rule lint, skill list, skill show, skill lint, evidence imports', () => {
     expect(vocabTools.map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_list',
       'krudo_skill_show',
-      'krudo_skill_lint'
+      'krudo_skill_lint',
+      'krudo_evidence_imports'
     ])
   })
 
@@ -421,5 +422,80 @@ describe('the skill tools (S9, S10)', () => {
       lint.outputSchema.safeParse({ next: 'x', report: '', findings: [{ kind: 'nope', path: 'p', reason: 'r' }] })
         .success
     ).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The evidence tools (F12, F13)
+// ---------------------------------------------------------------------------
+
+describe('the evidence tools (F12, F13)', () => {
+  const imports = vocabTools.find((t) => t.name === 'krudo_evidence_imports')!
+
+  it('krudo_evidence_imports reads only, never calls a model, and says so in its first line', () => {
+    expect(imports.verb).toBe('imports')
+    expect(imports.annotations.readOnlyHint).toBe(true)
+    expect(imports.readsOnly).toBe(true)
+    expect(imports.userGate).toBe(false)
+    expect(imports.description.split('\n')[0]).toBe(describeVerb('imports'))
+    expect(imports.title).toBe('What does this file import?')
+  })
+
+  it('it says what it answers, and what an unverified import carries', () => {
+    expect(imports.description).toContain('in process')
+    expect(imports.description).toContain('coverage')
+    expect(imports.description).toContain('unverified')
+  })
+
+  it('it takes one path, spelled after --root as the command line takes it, and nothing else', () => {
+    expect(imports.toArgs({ path: 'src/app/order.ts' })).toEqual(['src/app/order.ts'])
+    expect(imports.toArgs({ path: 'src/app/order.ts', root: 'svc' })).toEqual(['--root', 'svc', 'src/app/order.ts'])
+    expect(imports.inputSchema.safeParse({ path: 'src/app/order.ts' }).success).toBe(true)
+    expect(imports.inputSchema.safeParse({}).success).toBe(false)
+    expect(imports.inputSchema.safeParse({ path: '' }).success).toBe(false)
+    expect(imports.inputSchema.safeParse({ path: 'a.ts', file: 'b.ts' }).success).toBe(false)
+  })
+
+  it('the output accepts what the verb answers, and refuses a resolution of no known kind', () => {
+    const answer = {
+      next: 'krudo rule lint',
+      report: '',
+      path: 'src/app/order.ts',
+      language: 'ts',
+      imports: [
+        { specifier: './storage.js', line: 2, resolution: { kind: 'path', path: 'src/app/storage.ts' } },
+        { specifier: 'react', line: 3, resolution: { kind: 'external', specifier: 'react' } },
+        {
+          specifier: '@/config',
+          line: 5,
+          resolution: { kind: 'unverified', reason: 'a tsconfig path alias', verifiedBy: 'a tsconfig paths resolver' }
+        }
+      ],
+      unverified: [
+        {
+          path: 'src/app/order.ts',
+          language: 'ts',
+          reason: 'a tsconfig path alias',
+          verifiedBy: 'a tsconfig paths resolver'
+        }
+      ],
+      coverage: [{ language: 'ts', files: 1, imports: 3, resolved: 2, unresolved: 1, unverified: 1, parseErrors: 0 }],
+      sources: [{ source: 'tree-sitter', query: 'imports', revision: 'abc', digest: 'deadbeef' }]
+    }
+    expect(imports.outputSchema.safeParse(answer).success).toBe(true)
+    expect(
+      imports.outputSchema.safeParse({
+        ...answer,
+        imports: [{ specifier: 'x', line: 1, resolution: { kind: 'nowhere' } }]
+      }).success
+    ).toBe(false)
+    expect(
+      imports.outputSchema.safeParse({
+        ...answer,
+        imports: [{ specifier: 'x', line: 1, resolution: { kind: 'path' } }]
+      }).success
+    ).toBe(false)
+    // Only the two fields every output carries are required.
+    expect(imports.outputSchema.safeParse({ next: 'x', report: '' }).success).toBe(true)
   })
 })

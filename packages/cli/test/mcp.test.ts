@@ -182,7 +182,8 @@ describe('krudo mcp through the real binary', () => {
         'krudo_rule_lint',
         'krudo_skill_list',
         'krudo_skill_show',
-        'krudo_skill_lint'
+        'krudo_skill_lint',
+        'krudo_evidence_imports'
       ])
     } finally {
       await stop()
@@ -240,7 +241,7 @@ describe('krudo mcp through the real binary', () => {
     })
     try {
       expect(client.getServerCapabilities()?.prompts).toBeUndefined()
-      expect((await client.listTools()).tools).toHaveLength(17)
+      expect((await client.listTools()).tools).toHaveLength(18)
       // The note was written before the connection; give the pipe a moment to drain.
       await new Promise((resolve) => setTimeout(resolve, 300))
       expect(stderr).toContain('krudo daemon mcp: no prompts')
@@ -423,7 +424,7 @@ describe('krudo mcp through the real binary', () => {
 
       // After the error, the server should still be running
       const { tools } = await client.listTools()
-      expect(tools).toHaveLength(17)
+      expect(tools).toHaveLength(18)
     } finally {
       await stop()
     }
