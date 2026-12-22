@@ -26,6 +26,8 @@ import { examplesCmd, examplesVerb } from './examples.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
+export { type DiscoveryReport, discover } from './discover.js'
+
 // The commands and the verbs share one set of deps each, so the command line
 // proves a test the same way the daemon and the MCP door do.
 
