@@ -125,10 +125,10 @@ const scriptTest = (path: string): boolean => /\.(test|spec)\.[cm]?[jt]sx?$/.tes
 const jvmTest = (path: string): boolean => /(?:Test|Tests|TestCase|IT)\.(?:java|kts|kt)$/.test(path)
 
 /** The file krudo is configured in, at the krudo root. */
-const configFile = 'krudo.config.ts'
+export const krudoConfigFile = 'krudo.config.ts'
 
 /** krudo's own wiring at the krudo root: the config binds the runners, and `krudo/` holds the testing layer. Both import the whole application on purpose. */
-const krudoOwn = (path: string): boolean => path === configFile || path.startsWith('krudo/')
+const krudoOwn = (path: string): boolean => path === krudoConfigFile || path.startsWith('krudo/')
 
 /** Files that legitimately wire everything, so are never importers: the test files a framework collects, by language. */
 const testFileOf: Readonly<Record<Language, (path: string) => boolean>> = {
@@ -289,28 +289,28 @@ type Allowed =
  * cannot be loaded, an empty list, or a language krudo does not read stops the
  * lint: nothing could be checked, and that is never a pass (decision 27).
  */
-const allowedLanguages = async (root: string): Promise<Allowed> => {
+export const allowedLanguages = async (root: string): Promise<Allowed> => {
   let config: KrudoConfig
   try {
     const loaded = await loadKrudoConfig(root, root)
     if ('absent' in loaded) return { ok: true, languages: undefined }
     config = loaded.config
   } catch (error) {
-    return { ok: false, message: `${configFile} could not be loaded: ${messageOf(error)}` }
+    return { ok: false, message: `${krudoConfigFile} could not be loaded: ${messageOf(error)}` }
   }
   const named = config.designs?.languages
   if (named === undefined) return { ok: true, languages: undefined }
   if (named.length === 0) {
     return {
       ok: false,
-      message: `designs.languages in ${configFile} is empty: it names no language, so nothing could be checked. Name the languages this repository counts: ${languages.join(', ')}`
+      message: `designs.languages in ${krudoConfigFile} is empty: it names no language, so nothing could be checked. Name the languages this repository counts: ${languages.join(', ')}`
     }
   }
   const unknown = named.filter((language) => !languages.includes(language))
   if (unknown.length > 0) {
     return {
       ok: false,
-      message: `designs.languages in ${configFile} names ${unknown.map((name) => `"${name}"`).join(', ')}; krudo reads ${languages.join(', ')}`
+      message: `designs.languages in ${krudoConfigFile} names ${unknown.map((name) => `"${name}"`).join(', ')}; krudo reads ${languages.join(', ')}`
     }
   }
   return { ok: true, languages: named }
@@ -321,10 +321,40 @@ export type LintAnswer =
   { readonly ok: true; readonly result: RuleLintResult } | { readonly ok: false; readonly message: string }
 
 /** A tree to read: the working tree, or a revision. Its files are every file of the tree, source or not. */
-interface Tree {
+export interface Tree {
   readonly files: ReadonlyArray<string>
   readonly read: (path: string) => string | undefined
   readonly revision: string
+}
+
+/** The working tree of a krudo root, at HEAD: `none` when there is no git. */
+export const workingTree = (root: string): Tree => ({
+  files: worktreeFiles(root),
+  read: (path) => readWorktree(root, path),
+  revision: headSha(root) ?? 'none'
+})
+
+/**
+ * The facts of one file: extract, then resolve (F5, F13). Undefined when the
+ * file cannot be read or has no language krudo reads. The gate and `evidence
+ * imports` read a file through this one function.
+ */
+export const fileFacts = (tree: Tree, path: string, context: ResolveContext): FileFacts | undefined => {
+  const text = tree.read(path)
+  const language = languageOf(path)
+  const extraction = text === undefined || language === undefined ? undefined : extractImports(text, path)
+  if (text === undefined || language === undefined || extraction === undefined) return undefined
+  return {
+    path,
+    language,
+    digest: sha256(text),
+    extraction: {
+      kind: 'imports',
+      parseError: extraction.parseError,
+      importsComplete: extraction.importsComplete
+    },
+    imports: extraction.imports.flatMap((imported) => resolveImports(language, imported, path, context))
+  }
 }
 
 /** What one tree gave the evaluator. */
@@ -351,23 +381,10 @@ const factsOf = (tree: Tree, scope: string, allowed: ReadonlyArray<Language> | u
   const facts: Array<FileFacts> = []
   const digests: Array<string> = []
   for (const path of scoped) {
-    const text = tree.read(path)
-    const language = languageOf(path)
-    const extraction = text === undefined || language === undefined ? undefined : extractImports(text, path)
-    if (text === undefined || language === undefined || extraction === undefined) continue
-    const digest = sha256(text)
-    digests.push(`${path}:${digest}`)
-    facts.push({
-      path,
-      language,
-      digest,
-      extraction: {
-        kind: 'imports',
-        parseError: extraction.parseError,
-        importsComplete: extraction.importsComplete
-      },
-      imports: extraction.imports.flatMap((imported) => resolveImports(language, imported, path, context))
-    })
+    const fact = fileFacts(tree, path, context)
+    if (fact === undefined) continue
+    digests.push(`${path}:${fact.digest}`)
+    facts.push(fact)
   }
   return { facts, digest: sha256(digests.sort().join('\n')), context }
 }
@@ -408,11 +425,7 @@ export const lint = (options: LintOptions): LintAnswer => {
 
   const scope = (options.path ?? '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
   const headRevision = headSha(root) ?? 'none'
-  const headFacts = factsOf(
-    { files: worktreeFiles(root), read: (path) => readWorktree(root, path), revision: headRevision },
-    scope,
-    allowed
-  )
+  const headFacts = factsOf({ ...workingTree(root), revision: headRevision }, scope, allowed)
   const headEval = evaluate(parsed.rules, headFacts.facts, { go: headFacts.context.go, revision: headRevision })
 
   let baseline: Baseline = empty.baseline
