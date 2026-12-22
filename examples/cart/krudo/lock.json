@@ -661,6 +661,202 @@
       },
       "history": [],
       "notProven": []
+    },
+    "cartSummarySubtotal": {
+      "id": "cartSummarySubtotal",
+      "file": "krudo/CART-R.cart-summary-subtotal.ts",
+      "hash": "a81d43c8ddfaea444e9e2f703fc7b01b356792bdcc18f59d30ddf0315490ef35",
+      "name": "A shopper viewing their cart sees a subtotal calculated from the price and quantity of each item",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Web"
+      ],
+      "observes": [
+        {
+          "boundary": "Web",
+          "hash": "958c01e1176e206dd0d7cb8ebd40ae90ce0a45cf8fae4f78480f29df6fb9a66e",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        // Coffee at 1250p, qty 1 → subtotal = £12.50, rendered by money() as '£12.50'.\n        yield* assert.text(page.locator('#cart-subtotal'), '£12.50')\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-22T14:00:39.561Z",
+        "through": "terminal",
+        "brief": "b_5374d46f073f"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "cartSummaryTax": {
+      "id": "cartSummaryTax",
+      "file": "krudo/CART-R.cart-summary-tax.ts",
+      "hash": "83ac8ca12ac9789c62b6ed4572265291bc0cca081697ffe57ac930aad370e5c2",
+      "name": "A shopper viewing their cart sees a tax figure equal to 20% of the subtotal, rounded to the nearest penny",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Web"
+      ],
+      "observes": [
+        {
+          "boundary": "Web",
+          "hash": "2f7585e424d7902777ae6582f83dc4a7ae7c2729ad955f39db69f372cf440e01",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        // tax = Math.round(1250 × 0.20) = 250p → £2.50, rendered by money() as '£2.50'.\n        yield* assert.text(page.locator('#cart-tax'), '£2.50')\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-22T14:00:39.561Z",
+        "through": "terminal",
+        "brief": "b_5374d46f073f"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "cartSummaryTotal": {
+      "id": "cartSummaryTotal",
+      "file": "krudo/CART-R.cart-summary-total.ts",
+      "hash": "969120057476f97caa4d71cb80716bd94921bc72861f4d6518e92bf5a3734501",
+      "name": "A shopper viewing their cart sees a total that is the subtotal plus the tax",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Web"
+      ],
+      "observes": [
+        {
+          "boundary": "Web",
+          "hash": "9da5adf322e410e7285a38554e0ffe9b0bc953d9b3dabb73edc273ca4c740fa6",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        // total = 1250 + 250 = 1500p → £15.00, rendered by money() as '£15.00'.\n        yield* assert.text(page.locator('#cart-total'), '£15.00')\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-22T14:00:39.561Z",
+        "through": "terminal",
+        "brief": "b_5374d46f073f"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "cartApiNoSummary": {
+      "id": "cartApiNoSummary",
+      "file": "krudo/CART-R.cart-api-no-summary.ts",
+      "hash": "e301027efb18799bd24ab59d44c98cb83f6e8077808f815f5e83bec52c291ddd",
+      "name": "The cart API response does not include subtotal, tax, or total — only userId and items",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Api"
+      ],
+      "observes": [
+        {
+          "boundary": "Api",
+          "hash": "dff3231064b83cefade80e81e60b771e26dff5c5a692982d05b689113ff085c4",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        yield* assert.equal(res.status, 200)\n        const body = yield* res.json<Record<string, unknown>>()\n        // The response must have userId and items.\n        yield* assert.equal(typeof body.userId, 'string')\n        yield* assert.equal(Array.isArray(body.items), true)\n        // The response must NOT contain subtotal, tax, or total keys.\n        yield* assert.equal('subtotal' in body, false)\n        yield* assert.equal('tax' in body, false)\n        yield* assert.equal('total' in body, false)\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-22T14:00:39.561Z",
+        "through": "terminal",
+        "brief": "b_5374d46f073f"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "removeResponseIncludesSummary": {
+      "id": "removeResponseIncludesSummary",
+      "file": "krudo/CART-R.remove-response-includes-summary.ts",
+      "hash": "b585d47a9029f2da888c3abee58cb95994f0fac5b621151a065a2654ac5e9ce1",
+      "name": "After removing an item, the API response includes updated subtotal, tax, and total figures",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Api"
+      ],
+      "observes": [
+        {
+          "boundary": "Api",
+          "hash": "9c8b4e6f67567ca3bee5c81c4e0715ee273b3990015f6e96e2bcbff63cec97f4",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        // The route must return 200 (not the 404 fallthrough) with the updated cart.\n        yield* assert.equal(res.status, 200)\n        const body = yield* res.json<{ subtotal: number; tax: number; total: number }>()\n        // After removing the only item: subtotal=0, tax=0, total=0.\n        yield* assert.equal(body.subtotal, 0)\n        yield* assert.equal(body.tax, 0)\n        yield* assert.equal(body.total, 0)\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-22T14:00:39.561Z",
+        "through": "terminal",
+        "brief": "b_5374d46f073f"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "updateQuantityResponseSummary": {
+      "id": "updateQuantityResponseSummary",
+      "file": "krudo/CART-R.update-quantity-response-summary.ts",
+      "hash": "545c12b4bc34c6c6f1c4e6a379d8c60f5de1549173beb64789d6edf812fbddd4",
+      "name": "After updating an item's quantity, the API response includes updated subtotal, tax, and total figures",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Api"
+      ],
+      "observes": [
+        {
+          "boundary": "Api",
+          "hash": "054588c6c3fc2cf70118d1978208b2331ba92482c10a9b20b3636c399844f12a",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        yield* assert.equal(res.status, 200)\n        // Coffee priced at 1250 × 3 = 3750 subtotal.\n        // tax = Math.round(3750 * 0.20) = 750; total = 4500.\n        const body = yield* res.json<{ subtotal: number; tax: number; total: number }>()\n        yield* assert.equal(body.subtotal, 3750)\n        yield* assert.equal(body.tax, 750)\n        yield* assert.equal(body.total, 4500)\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-22T14:00:39.561Z",
+        "through": "terminal",
+        "brief": "b_5374d46f073f"
+      },
+      "history": [],
+      "notProven": []
+    },
+    "anonymousCartPageSummary": {
+      "id": "anonymousCartPageSummary",
+      "file": "krudo/CART-R.anonymous-cart-page-summary.ts",
+      "hash": "f4b751d084f201ae536d07e11b8ee44c816ec8e960ca7d7cf54ebfe8accd3ce6",
+      "name": "An anonymous shopper who visits the cart page sees a summary showing zero subtotal, zero tax, and zero total",
+      "givens": [
+        "shopper",
+        "cart"
+      ],
+      "registrations": [
+        "Web"
+      ],
+      "observes": [
+        {
+          "boundary": "Web",
+          "hash": "517c21bf334c2efa5e7444e21459bd65db3a048ec5ba9086c1875496a03325c1",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        // Anonymous cart: subtotal=0, tax=0, total=0 → all rendered as '£0.00'.\n        // These IDs must match what src/pages.ts emits for the summary section.\n        yield* assert.text(page.locator('#cart-subtotal'), '£0.00')\n        yield* assert.text(page.locator('#cart-tax'), '£0.00')\n        yield* assert.text(page.locator('#cart-total'), '£0.00')\n      })"
+        }
+      ],
+      "agreed": {
+        "by": "Kyle Davis <validkeys@gmail.com>",
+        "at": "2026-12-22T14:00:39.561Z",
+        "through": "terminal",
+        "brief": "b_5374d46f073f"
+      },
+      "history": [],
+      "notProven": []
     }
   }
 }
