@@ -52,6 +52,41 @@ Postgres is expected on `127.0.0.1:5432`; set `KRUDO_DATABASE_URL` to override. 
 - The claim's stable id is the feature slug plus the requirement's plain-text name, so the name in `requirement(...)` must be the agreed claim wording, word for word.
 - Any call that creates or resets shared state — including `createProduct`, `createUser`, and similar factories — must appear inside a `given`, never inline in `act` or `observe`.
 
+## Feature files
+
+Feature files live at `krudo/<NAMESPACE>-F.<slug>.feature.ts` and export the feature object that requirements attach to.
+
+### Call signature
+
+`feature()` takes a **name string** and an **options object** — not two strings:
+
+```ts
+import { context, feature } from '@krudo/core'
+import { Postgres } from './applications.js'
+
+export const Cart = feature('Shopping cart', {
+  code: 'CART-F.shopping-cart',   // <NAMESPACE>-F.<slug> — matches the filename
+  namespace: 'CART',              // uppercase prefix shared by all claim codes in this feature
+  applications: [Postgres as any] // array of application classes this feature runs against
+}).pipe(context('A shopper signs in and adds products to their cart.'))
+```
+
+This is taken directly from `CART-F.shopping-cart.feature.ts`.
+
+### Options
+
+| Field | Type | Meaning |
+|---|---|---|
+| `code` | `string` | Stable identifier in the form `<NAMESPACE>-F.<slug>`. Must match the filename. |
+| `namespace` | `string` | Uppercase prefix for all claim codes under this feature (e.g. `"CART"` → codes like `CART-R.001`). |
+| `applications` | `ApplicationClass[]` | Application classes (e.g. `[Postgres as any]`) that executors declared on this feature may target. |
+
+After construction, pipe a one-sentence description with `.pipe(context('...'))`.
+
+### Invalid form
+
+`feature('Name', 'some-string')` is **not** a valid overload. The second argument must be the options object shown above. TypeScript will raise `TS2769` if a string is passed instead.
+
 ## Approval
 
 The project owner approves requirements, claims and `observe` changes. Agreements are recorded through krudo itself: `krudo agree <brief> requirements` for the claim list, `krudo agree <brief> tests` to freeze the goalposts, after which `krudo guard` raises `observe-changed` on any quiet edit.
