@@ -3,7 +3,7 @@ import { ask } from '@krudo/ai'
 import type { KrudoConfig } from '@krudo/core'
 import type { ModelPort, ModelRequest } from '@krudo/agents'
 import { openMemory, type Memory } from './memory.js'
-import { gitRemote, gitCommonDir, repositoryKey, memoryFile } from './repoid.js'
+import { memoryFilePath } from './repoid.js'
 import { headlessAgentAsk } from './headless.js'
 import { resolveWorkspace } from './workspace.js'
 import { loadKrudoConfig } from './krudoconfig.js'
@@ -111,11 +111,7 @@ export const memoryOf = async (root: string): Promise<Memory> => {
     if (cached !== undefined) return cached
   }
 
-  // Resolve the repository key from git.
-  const remote = await Effect.runPromise(gitRemote(root))
-  const commonDir = await Effect.runPromise(gitCommonDir(root))
-  const key = repositoryKey(remote, commonDir)
-  const file = memoryFile(key)
+  const file = await Effect.runPromise(memoryFilePath(root))
 
   const memory = await openMemory({ file })
 

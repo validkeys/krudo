@@ -87,6 +87,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `evidence callers`         | Who calls a symbol, per the sources `designs.sources` names; unverified, never clean, without one                                                                     |
 | `evidence implementations` | What implements an interface, per the sources; unverified without one                                                                                                 |
 | `evidence search`          | Symbols by name from the sources, and the files of the krudo root by path, keyword and fuzzy                                                                          |
+| `recall search`            | What was decided before, and why: decisions, findings, report cards and lessons; no model                                                                             |
 
 ```text
 $ pnpm krudo done
@@ -487,6 +488,56 @@ The verbs ask through one function (`ask` in `evidencefacts.ts`), which is
 the one a gate asks through when it needs who calls a symbol (F13): an
 agent's answer and a gate's come from the same code path.
 
+## krudo recall
+
+`krudo recall search "<query>"` searches the memory of record and calls no
+model (F8). Artifacts are the memory: what a repository decided is in the
+files krudo already writes, and a search reads them.
+
+- **decision** — a brief: a gap the user passed over (with the reason), a gap
+  agreed, a rule narrowed, an agreement on the record.
+- **finding** — a brief's last refusal and its change requests; a foul
+  `krudo brief review` remembered.
+- **report-card** — the card `krudo done` writes beside a brief; the ones the
+  memory server holds.
+- **lesson** — what `krudo claim heal` and `agree --pass` remembered.
+
+The briefs and cards are every package's `krudo/briefs/`; an archived brief is
+left out, as it is everywhere. Lessons live in the repository's memory file
+(`~/.config/krudo/memory/<host>/<owner>/<repo>/memory.jsonl`, or
+`KRUDO_MEMORY_HOME`), which the search reads **as a file**: no memory server
+is started, nothing is written, and with no memory file the briefs still
+answer. Every word of the query must be in a document, as a whole word, the
+start of one, or a near miss; `--tag <feature>` keeps the search to the briefs
+of one feature.
+
+```sh
+pnpm krudo recall search "stock limit"
+pnpm krudo recall search --json "agreed" --tag "Shopping cart"
+```
+
+```text
+$ pnpm krudo recall search "stock"
+recall "stock": 1 hit
+
+  decision     brief b_a1b2c3d4e5f6: gap 1 passed over
+    "A shopper cannot add more than the stock allows" (limit-reached) in feature "Shopping cart" was passed over: Not worth a claim
+    examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json
+
+coverage: decision 12 documents · finding 4 documents · report-card 3 documents · lesson 2 documents
+sources: artifacts at 1a2b3c4 · memory at none
+
+next: Read what a hit names, or narrow the query: krudo recall search "stock" --tag <feature>.
+```
+
+Each hit names its `kind`, `title`, `text`, where it is (`path`), when (`at`)
+and the features of its brief (`tags`). The result carries `coverage` (how
+many documents of each kind were searched) and `sources` (the artifacts at
+the head, and the memory file), each with a digest (F12).
+
+**Exit codes:** 0 searched, found or not · 1 the memory file could not be
+read (the briefs were still searched) · 2 usage.
+
 ## krudo skill
 
 A skill is a folder with a `SKILL.md`: frontmatter with a `name` and a `description`, then the text an agent reads (the Agent Skills format; `scripts/` and `references/` may sit beside it). krudo finds skills, tells an agent which ones exist, reads one on request, and appends one to a role's instructions. Adding a skill changes no code.
@@ -549,7 +600,7 @@ The skill's body is appended to the instructions of the role that answers the sl
 
 Krudo bundles the reference MCP memory server (`@modelcontextprotocol/server-memory`) and starts it itself — nothing needs configuring. Memory is keyed by the git remote, so all worktrees of one repository share one memory and two separate repositories never see each other's.
 
-**Where the file is:** `~/.config/krudo/memory/<host>/<owner>/<repo>/memory.jsonl` (or the value of `KRUDO_MEMORY_HOME` when it is set). Each repository gets its own file and its own server process.
+**Where the file is:** `~/.config/krudo/memory/<host>/<owner>/<repo>/memory.jsonl` (or the value of `KRUDO_MEMORY_HOME` when it is set). Each repository gets its own file and its own server process. `krudo recall search` reads the file without the server (see [krudo recall](#krudo-recall)).
 
 **Nothing is ever deleted.** The client has no way to remove an entry. What stops being used sinks in rank: recall returns the most-used entries first, then the most recently used, then the newest. A rank sidecar (`memory.jsonl.rank.json`) tracks use counts without touching the memory file itself.
 

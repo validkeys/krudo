@@ -1010,6 +1010,36 @@ const runBriefProposal = async (
 }
 
 /**
+ * Remembers a passed-over gap as a lesson (F8): what was declined and why.
+ * The memory is a sink: when it cannot be written the pass-over still stands
+ * on the brief, where `krudo recall search` reads it.
+ */
+const rememberPassOver = async (
+  root: string,
+  brief: Brief,
+  proposals: ReadonlyArray<StoredProposal>,
+  reason: string | undefined
+): Promise<void> => {
+  try {
+    const { memoryOf } = await import('./roleport.js')
+    const memory = await memoryOf(root)
+    try {
+      for (const proposal of proposals) {
+        await memory.remember({
+          kind: 'lesson',
+          text: `Gap ${proposal.n} of brief ${brief.id} was passed over: "${proposal.sentence}" — ${reason ?? 'no reason was given'}`,
+          tags: brief.requirements.map((r) => r.placement.feature)
+        })
+      }
+    } finally {
+      if (process.env['KRUDO_SESSION'] !== '1') await memory.close()
+    }
+  } catch {
+    // Memory unavailable: the pass-over stands.
+  }
+}
+
+/**
  * Handles `krudo brief agree <brief> pass <n>`.
  *
  * Passes one pending gap over: the proposal is marked passed-over and no
@@ -1141,6 +1171,7 @@ const runBriefPass = async (
 
   const updatedBrief: Brief = { ...brief, proposals: updatedProposals }
   saveBrief(pkgPath, updatedBrief)
+  await rememberPassOver(ws.root, brief, [proposal], reason)
 
   const next = pendingRemain
     ? `Run ${cmd(`\`krudo brief generate ${briefId}\``)} again when you have settled every gap.`
@@ -1344,6 +1375,12 @@ const runBriefProposals = async (
     proposals: updatedProposals
   }
   saveBrief(pkgPath, updatedBrief)
+  await rememberPassOver(
+    ws.root,
+    brief,
+    updatedProposals.filter((p) => passNumbers.includes(p.n)),
+    reason
+  )
 
   const next = pendingRemain
     ? `Run ${cmd(`\`krudo brief generate ${briefId}\``)} again when you have settled every gap.`

@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { agree as agreeCmd, agreeVerb, howSent } from '../src/agree.js'
 import { lockFile, readLock } from '../src/lock.js'
 
@@ -10,6 +10,31 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   vi.restoreAllMocks()
 })
+
+// A pass-over remembers a lesson in the repository's memory (F8): never in the user's own.
+beforeEach(() => {
+  process.env['KRUDO_MEMORY_HOME'] = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-agree-memory-')))
+})
+
+/** The lessons the memory file holds. */
+const lessonsOf = async (): Promise<ReadonlyArray<{ kind: string; text: string; tags: ReadonlyArray<string> }>> => {
+  const home = process.env['KRUDO_MEMORY_HOME']!
+  const files = (readdirSync(home, { recursive: true }) as ReadonlyArray<string>)
+    .filter((name) => name.endsWith('memory.jsonl'))
+    .map((name) => join(home, name))
+  return files.flatMap((file) =>
+    readFileSync(file, 'utf8')
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line) as { type: string; entityType: string; name: string; observations: string[] })
+      .filter((entity) => entity.type === 'entity' && entity.entityType === 'krudo-lesson')
+      .map((entity) => ({
+        kind: 'lesson',
+        text: entity.observations[0] ?? '',
+        tags: /\[([^\]]*)\]/.exec(entity.name)?.[1]?.split(',').filter(Boolean) ?? []
+      }))
+  )
+}
 
 const scratch = (): string => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-agree-')))
@@ -671,6 +696,33 @@ describe('krudo agree <brief> pass <n> (through agree.main)', () => {
     expect(proposals.find((p) => p.n === 1)?.passedOverReason).toBe('Not worth a claim')
   })
 
+  it('a pass-over with a reason is remembered as a lesson: the gap, and why it was declined (F8)', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const exit = await run([briefId, 'pass', '1', '--reason', 'Not worth a claim'], pkg)
+    expect(exit).toBe(0)
+    expect(await lessonsOf()).toEqual([
+      {
+        kind: 'lesson',
+        text: `Gap 1 of brief ${briefId} was passed over: "A shopper cannot add more than the stock allows" — Not worth a claim`,
+        tags: ['Shopping cart']
+      }
+    ])
+  })
+
+  it('a pass-over with no reason is a lesson that says so', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    await run([briefId, 'pass', '2'], pkg)
+    expect(await lessonsOf()).toEqual([
+      {
+        kind: 'lesson',
+        text: `Gap 2 of brief ${briefId} was passed over: "A signed-out shopper sees an empty cart" — no reason was given`,
+        tags: ['Shopping cart']
+      }
+    ])
+  })
+
   it('passing every pending proposal leaves all of them passed-over', async () => {
     const pkg = makePackageForBrief()
     const briefId = await makeGapCheckBrief(pkg)
@@ -823,6 +875,19 @@ describe('krudo agree <brief> proposals (through agree.main)', () => {
 
     // No requirement was written for a passed-over gap.
     expect(updated!.requirements).toHaveLength(1)
+  })
+
+  it('a batch that passes a gap over remembers it as a lesson, with the reason the batch gave (F8)', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    await run([briefId, 'proposals', '--pass', '2', '--reason', 'Out of scope for now'], pkg)
+    expect(await lessonsOf()).toEqual([
+      {
+        kind: 'lesson',
+        text: `Gap 2 of brief ${briefId} was passed over: "Gap two" — Out of scope for now`,
+        tags: ['Shopping cart']
+      }
+    ])
   })
 
   it('a number that is both closed and passed over is a usage error and nothing is applied', async () => {

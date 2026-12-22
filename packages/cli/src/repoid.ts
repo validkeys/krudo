@@ -136,3 +136,15 @@ export const memoryHome = (): string =>
  * remote's host/owner/repo layout on disk.
  */
 export const memoryFile = (key: string): string => join(memoryHome(), key, 'memory.jsonl')
+
+/**
+ * The memory file of the repository at `root`: where `memoryOf` writes
+ * through the memory server, and where `krudo recall search` reads the same
+ * lessons back as a file.
+ */
+export const memoryFilePath = (root: string): Effect.Effect<string> =>
+  Effect.gen(function* () {
+    const remote = yield* gitRemote(root)
+    const commonDir = yield* gitCommonDir(root)
+    return memoryFile(repositoryKey(remote, commonDir))
+  })

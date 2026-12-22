@@ -24,6 +24,7 @@ import { makeMcp } from './mcp.js'
 import { examplesCmd, examplesVerb } from './examples.js'
 import { ruleLint, ruleLintVerb } from './rulelint.js'
 import { evidenceImports, evidenceImportsVerb } from './evidenceimports.js'
+import { recallSearch, recallSearchVerb } from './recall.js'
 import {
   evidenceCallers,
   evidenceCallersVerb,
@@ -79,7 +80,8 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [evidenceImportsVerb.name]: evidenceImportsVerb,
   [evidenceCallersVerb.name]: evidenceCallersVerb,
   [evidenceImplementationsVerb.name]: evidenceImplementationsVerb,
-  [evidenceSearchVerb.name]: evidenceSearchVerb
+  [evidenceSearchVerb.name]: evidenceSearchVerb,
+  [recallSearchVerb.name]: recallSearchVerb
 }
 
 /**
@@ -165,7 +167,9 @@ export const commands: ReadonlyArray<Command> = [
   { ...evidenceImports, name: 'evidence imports' },
   { ...evidenceCallers, name: 'evidence callers' },
   { ...evidenceImplementations, name: 'evidence implementations' },
-  { ...evidenceSearch, name: 'evidence search' }
+  { ...evidenceSearch, name: 'evidence search' },
+  // recall group
+  { ...recallSearch, name: 'recall search' }
 ]
 
 // ---------------------------------------------------------------------------
@@ -237,6 +241,9 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('evidence implementations', { verb: 'evidence_implementations', cmd: evidenceImplementations })
   map.set('evidence search', { verb: 'evidence_search', cmd: evidenceSearch })
 
+  // recall group
+  map.set('recall search', { verb: 'recall_search', cmd: recallSearch })
+
   return map
 }
 
@@ -305,6 +312,9 @@ krudo evidence — facts about the code
                                         what implements an interface, per the sources
   krudo evidence search "<query>"       symbols and files by name
 
+krudo recall — what was decided before
+  krudo recall search "<query>"   decisions, findings, report cards and lessons; no model
+
 Flat shortcuts:
   krudo run                   run the tests with evidence on
   krudo done                  answer "am I done?" from the claims and the latest evidence
@@ -366,6 +376,10 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo skill list            list every skill, with the copy that resolves and every other copy
   krudo skill show <name>     read one skill: its body, with the frontmatter stripped
   krudo skill lint            check every skill file and every skills.<slot> binding`,
+
+  recall: `krudo recall — what was decided before
+
+  krudo recall search "<query>"   decisions, findings, report cards and lessons; no model`,
 
   evidence: `krudo evidence — facts about the code
 
