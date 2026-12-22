@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
 import { runRole } from '@krudo/agents'
 import { analyst } from '@krudo/agents'
+import { verifier, renderVerifierInput, type VerifierInput } from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
@@ -19,7 +20,8 @@ import {
   toQuestions,
   type Brief,
   type Requirement,
-  type Round
+  type Round,
+  type Question
 } from './briefstore.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
@@ -272,7 +274,68 @@ export const briefVerb: Verb<BriefResult> = {
 
     const output = proposal.output!
     const requirements = toRequirements(output)
-    const questions = toQuestions(output, now)
+    const analystQuestions = toQuestions(output, now)
+
+    // -------------------------------------------------------------------------
+    // Verifier: check proposed requirements against existing claims in the same
+    // feature. Run one judgment call per feature that has overlapping claims.
+    // If any covered/partial findings arise, surface them as blocking questions
+    // before saving requirements — the user answers first.
+    // -------------------------------------------------------------------------
+    const verifierQuestions = await runVerifier(
+      requirements,
+      ctxResult.dictionary,
+      brief.text,
+      now
+    )
+
+    // When the Verifier raised questions, hold back the requirements and return
+    // only the questions. The user answers them; answer.ts re-runs the Analyst
+    // with the full round history, which now includes the clarification.
+    if (verifierQuestions.length > 0) {
+      const agentText = verifierQuestions.map((q) => q.text).join('\n')
+      const verifierRounds: Array<Round> = [
+        {
+          at: now.toISOString(),
+          by: 'agent',
+          text: agentText,
+          afterMs: 0
+        }
+      ]
+      const holdingBrief: Brief = {
+        ...brief,
+        requirements: [],
+        questions: verifierQuestions,
+        rounds: verifierRounds,
+        overlapping: output.overlapping
+      }
+      const reportRelative = relative(workspace.root, saveBrief(pkg.path, holdingBrief))
+      const result: BriefResult = {
+        brief: holdingBrief.id,
+        state: holdingBrief.state,
+        requirements: [],
+        openQuestions: verifierQuestions,
+        overlapping: output.overlapping,
+        filesRead,
+        ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })),
+        report: reportRelative
+      }
+      return {
+        exit: 0,
+        result,
+        text: askingText({
+          brief: holdingBrief.id,
+          questions: verifierQuestions,
+          filesRead,
+          report: reportRelative,
+          happened: `Brief ${holdingBrief.id} opened.`
+        }),
+        diagnostics: []
+      }
+    }
+
+    // No verifier questions — proceed normally.
+    const questions = analystQuestions
 
     // Append a round recording the Analyst's questions.
     const rounds: Array<Round> = []
@@ -359,6 +422,107 @@ const emptyResult = (): BriefResult => ({
   ruleOverrides: [],
   report: ''
 })
+
+/**
+ * Runs the Verifier on proposed requirements that overlap with existing claims.
+ *
+ * Groups requirements by feature, runs one Verifier judgment call per feature
+ * that has any overlapping claims, and returns blocking Question objects for
+ * every `covered` or `partial` finding. Returns an empty array when nothing
+ * needs asking.
+ */
+const runVerifier = async (
+  requirements: ReadonlyArray<Requirement>,
+  dictionary: import('@krudo/agents').Dictionary,
+  briefText: string,
+  now: Date
+): Promise<ReadonlyArray<Question>> => {
+  // Build a map of feature name → claims in that feature.
+  const featureClaims = new Map<string, typeof dictionary.features[number]['claims']>()
+  for (const feature of dictionary.features) {
+    featureClaims.set(feature.name, feature.claims)
+  }
+
+  // Build a map of claim id/code → feature name for fast lookup.
+  const claimToFeature = new Map<string, string>()
+  for (const feature of dictionary.features) {
+    for (const claim of feature.claims) {
+      claimToFeature.set(claim.id, feature.name)
+      if (claim.code) claimToFeature.set(claim.code, feature.name)
+    }
+  }
+
+  // Group requirements by the features their covers reference.
+  // A requirement with no covers is not checked.
+  const byFeature = new Map<string, Array<Requirement>>()
+  for (const req of requirements) {
+    if (req.covers.length === 0) continue
+    // Find the feature for the first cover (all covers should be in the same
+    // feature for a well-placed requirement, but we use the first to group).
+    const featureName = claimToFeature.get(req.covers[0]!) ?? req.placement.feature
+    const bucket = byFeature.get(featureName) ?? []
+    bucket.push(req)
+    byFeature.set(featureName, bucket)
+  }
+
+  if (byFeature.size === 0) return []
+
+  const questions: Array<Question> = []
+  let questionCounter = 0
+
+  for (const [featureName, reqs] of byFeature) {
+    const existingClaims = featureClaims.get(featureName) ?? []
+    if (existingClaims.length === 0) continue
+
+    const verifierInput: VerifierInput = {
+      feature: featureName,
+      requirements: reqs.map((r) => ({ name: r.name, outcome: r.outcome, covers: r.covers })),
+      existingClaims,
+      briefText
+    }
+
+    const proposal = await Effect.runPromise(
+      runRole(verifier, verifierInput, renderVerifierInput(verifierInput), modelPort)
+    )
+
+    // On refusal, skip quietly — don't block the brief over a Verifier error.
+    if (proposal.status === 'refused' || proposal.output === undefined) continue
+
+    for (const finding of proposal.output.findings) {
+      if (finding.verdict === 'unrelated') continue
+
+      questionCounter++
+      const qId = `v${questionCounter}`
+      const matchList = finding.matchingClaims.join(', ')
+
+      const questionText =
+        finding.verdict === 'covered'
+          ? `This may already exist: ${matchList} — "${finding.reason}" Does that meet your needs, or is there something different you want?`
+          : `Part of this may already exist: ${matchList} — "${finding.reason}" What specifically is missing or different from what already exists?`
+
+      questions.push({
+        id: qId,
+        text: questionText,
+        why: `Verifier found ${finding.verdict} overlap between "${finding.requirementName}" and existing claim(s) in feature "${featureName}".`,
+        askedAt: now.toISOString(),
+        ...(finding.verdict === 'covered'
+          ? {
+              options: [
+                { label: 'Yes, that covers it', description: 'Drop this requirement — the existing claim is enough.' },
+                {
+                  label: 'No, I need something different',
+                  description: 'Keep the requirement — explain what is missing.'
+                }
+              ],
+              recommended: 'Yes, that covers it'
+            }
+          : {})
+      })
+    }
+  }
+
+  return questions
+}
 
 /** Reads all of stdin as UTF-8. */
 const readStdin = (): Promise<string> =>

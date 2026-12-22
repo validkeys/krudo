@@ -15,6 +15,7 @@ export type RoleName =
   | 'rules'
   | 'gatekeeper'
   | 'reviser'
+  | 'verifier'
 
 /**
  * Whether the role produces a judgment (high-stakes decision: Analyst, Critic,

@@ -54,3 +54,11 @@ export type {
   GatekeeperOutput
 } from './roles/gatekeeper.js'
 export { gatekeeper, rulingOf, renderGatekeeperInput } from './roles/gatekeeper.js'
+export type {
+  VerifierInput,
+  VerifierOutput,
+  VerifierFinding,
+  VerifierVerdict,
+  VerifierRequirement
+} from './roles/verifier.js'
+export { verifier, renderVerifierInput } from './roles/verifier.js'
