@@ -145,11 +145,15 @@ export const evaluate = (rules: Rules, files: ReadonlyArray<FileFacts>, context:
   )
   const tally = (language: Language, bumps: Partial<Record<keyof Coverage, number>>): void => {
     const c = perLanguage.get(language)!
-    const next = { ...c }
-    for (const [field, by] of Object.entries(bumps) as Array<[keyof Coverage, number]>) {
-      ;(next as Record<string, unknown>)[field] = ((c[field] as number) ?? 0) + by
-    }
-    perLanguage.set(language, next)
+    perLanguage.set(language, {
+      language,
+      files: c.files + (bumps.files ?? 0),
+      imports: c.imports + (bumps.imports ?? 0),
+      resolved: c.resolved + (bumps.resolved ?? 0),
+      unresolved: c.unresolved + (bumps.unresolved ?? 0),
+      unverified: c.unverified + (bumps.unverified ?? 0),
+      parseErrors: c.parseErrors + (bumps.parseErrors ?? 0)
+    })
   }
 
   for (const file of files) {
@@ -426,8 +430,29 @@ export const textOf = (result: RuleLintResult): string => {
   } else if (result.unverified.length === 0) {
     lines.push(good(`The architecture rules are kept (${result.rules}).`), '')
   } else {
-    lines.push(`Nothing new violates the rules. ${count(result.unverified.length, 'file')} could not be evaluated:`, '')
-    for (const u of result.unverified) lines.push(`  ${quiet(u.path)}  ${u.reason} — verified by ${u.verifiedBy}`)
+    // Unverified files are grouped by language and reason: a tree with a
+    // hundred TypeScript files should read as one fact, not a hundred lines.
+    const groups = new Map<string, { language: string; reason: string; verifiedBy: string; paths: Array<string> }>()
+    for (const u of result.unverified) {
+      const key = `${u.language}\n${u.reason}`
+      const group = groups.get(key) ?? { language: u.language, reason: u.reason, verifiedBy: u.verifiedBy, paths: [] }
+      group.paths.push(u.path)
+      groups.set(key, group)
+    }
+    lines.push(
+      `Nothing new violates the rules. ${count(result.unverified.length, 'file')} could not be evaluated; none of them counts as a pass:`,
+      ''
+    )
+    for (const g of groups.values()) {
+      const shown = g.paths
+        .slice(0, 3)
+        .map((p) => quiet(p))
+        .join(', ')
+      const more = g.paths.length > 3 ? ` and ${g.paths.length - 3} more` : ''
+      lines.push(
+        `  ${g.language}: ${count(g.paths.length, 'file')} ${g.reason} (${shown}${more}) — verified by ${g.verifiedBy}`
+      )
+    }
     lines.push('')
   }
   if (result.grandfathered.length > 0) {

@@ -79,6 +79,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `setup examples` | Lists, searches, and reads built-in and project-local example claims                                                                         |
 | `daemon up`      | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                       |
 | `daemon mcp`     | Starts the MCP server over stdio for a harness; thirteen tools, with instructions that say what krudo is, where to start, and the five rules |
+| `rule lint`      | Evaluates imports against `krudo/architecture/rules.yaml`; only violations new since the baseline fail, with a coverage line per language    |
 
 ```text
 $ pnpm krudo done
@@ -271,6 +272,62 @@ A not-proven record narrows the rule for one claim. A project-wide rule override
 - `KRUDO_DAEMON=off` — Disable daemon routing; nothing starts or contacts one
 
 **Exit codes:** 0 when the daemon exits cleanly (idle or signal), 1 when another daemon is already listening or the socket cannot be bound.
+
+## krudo rule lint
+
+`krudo rule lint` evaluates the imports of the krudo root against the
+architecture rules in `krudo/architecture/rules.yaml`, and fails only on the
+violations that are new since a baseline.
+
+**The rules file** is a layers file in plainer-code's `v1alpha1` schema, and a
+plainer-code rules file loads unchanged. Each layer selects its files by
+path globs (`include.paths`) or by import-path globs (`include.packages`),
+and forbids import targets, each with a `rationale` and a `remediation` and a
+`severity` of `error` (the default) or `warning`:
+
+```yaml
+version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ['internal/domain/**']
+    forbid_import:
+      - targets: ['internal/storage']
+        rationale: The domain depends only on the ports it declares.
+        remediation: Declare a port and wire it in internal/app
+```
+
+Without the file the exit is 2 and the message names the path to create.
+
+**Freeze semantics:** a violation also present at the baseline is
+grandfathered and kept on the record; only new ones fail. The default
+baseline is the merge-base with the default branch (`origin/HEAD`, else `main`
+or `master`); `--baseline <rev>` names another. On a tree with no git every
+violation is new.
+
+**Coverage, always:** the last line before `next` says, per language, what
+krudo resolved and what it could not. A file krudo could not evaluate is
+`unverified` — with the reason and what would verify it — and is never clean:
+the exit is 1 even when no violation is new. Go imports resolve today; the
+other languages krudo recognises (TypeScript and JavaScript, Python, Java and
+Kotlin) are reported unverified until their extractors and resolvers land.
+
+**A finding** names the rule (`layer/target`), the file and line of the
+import, the evidence (`importer → imported`), the severity, the rationale, the
+remediation, and the source, revision and digest it rests on.
+
+```sh
+pnpm krudo rule lint            # the text: findings, then the coverage line
+pnpm krudo rule lint --json     # the same result the daemon and MCP return
+pnpm krudo rule lint internal   # one folder
+```
+
+**Exit codes:** 0 nothing new and every file evaluated · 1 new violations or
+unverified files · 2 usage error, including no rules file.
+
+Through MCP the same verb is `krudo_rule_lint`, read-only. It is the first
+tool named by the vocabulary: `krudo_<noun>_<verb>`, where the verb alone says
+what a call costs.
 
 ## Memory
 
@@ -554,6 +611,10 @@ mcp` finds the project's own krudo without a global install.
 - **generate returns at once**: `krudo_generate` returns the current state immediately.
   A second call brings the result once the Author has finished.
 - **Nothing listens on a port**: the server speaks JSON-RPC over stdin/stdout only.
+- **The architecture rules**: `krudo_rule_lint` is the first tool named by the
+  vocabulary (`krudo_<noun>_<verb>`): `lint` reads only and never calls a model,
+  and its annotations and description are derived from the verb, so an agent can
+  tell what a call costs from its name.
 
 The server's instructions open with two lines on what krudo is and where to
 start (begin with a brief, and wait for the user to agree), then the five rules

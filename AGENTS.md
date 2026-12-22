@@ -28,10 +28,11 @@ krudo/
 │   ├── agents/      # @krudo/agents — the rules, the roles and their gates; no krudo dep
 │   ├── vitest/      # @krudo/vitest — registers requirements as vitest tests
 │   ├── playwright/  # @krudo/playwright — registers requirements as Playwright tests
-│   ├── mcp/         # @krudo/mcp — ten tools over stdio; transport and schemas only, no krudo dep
-│   ├── cli/         # @krudo/cli — twenty commands: claims, codes, scaffold, config, ai, lint, run,
+│   ├── mcp/         # @krudo/mcp — the tools over stdio; transport, schemas and the verb
+│   │                #              vocabulary; no krudo dep
+│   ├── cli/         # @krudo/cli — the commands: claims, codes, scaffold, config, ai, lint, run,
 │                    #              done, init, guard, up, brief, briefs, answer, agree, generate,
-│                    #              gaps, heal, review, mcp
+│                    #              gaps, heal, review, mcp, rule lint
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
 └── scripts/         # Dev tooling
@@ -136,6 +137,7 @@ pnpm krudo claim brief <claim>         # show the goalpost for one claim before 
 pnpm krudo claim next                  # find the next uncovered claim and show its brief
 pnpm krudo brief review <brief>        # answer "am I on course?"
 pnpm krudo daemon mcp                  # start the MCP server over stdio (for a harness)
+pnpm krudo rule lint                   # imports against krudo/architecture/rules.yaml; only new violations fail
 pnpm krudo setup examples              # list built-in and project-local example claims
 pnpm krudo setup examples <query>      # search examples by id, title, tag, or description
 pnpm krudo setup examples --get <id>   # print one example in full

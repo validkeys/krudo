@@ -7,3 +7,5 @@ playwright-report/
 pnpm-lock.yaml
 .oxlint/
 .agents/
+# plainer-code's own rules file, kept byte for byte to prove it loads unchanged
+packages/cli/test/fixtures/rules/
