@@ -23,6 +23,7 @@ import { makeAi } from './ai.js'
 import { makeMcp } from './mcp.js'
 import { examplesCmd, examplesVerb } from './examples.js'
 import { ruleLint, ruleLintVerb } from './rulelint.js'
+import { skillList, skillLint, skillListVerb, skillShow, skillShowVerb, skillLintVerb } from './skill.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
@@ -62,7 +63,10 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [examplesVerb.name]: examplesVerb as Verb<unknown>,
   [claimBriefVerb.name]: claimBriefVerb,
   [claimNextVerb.name]: claimNextVerb,
-  [ruleLintVerb.name]: ruleLintVerb
+  [ruleLintVerb.name]: ruleLintVerb,
+  [skillListVerb.name]: skillListVerb,
+  [skillShowVerb.name]: skillShowVerb,
+  [skillLintVerb.name]: skillLintVerb
 }
 
 /**
@@ -139,7 +143,11 @@ export const commands: ReadonlyArray<Command> = [
   { ...up, name: 'daemon up' },
   { ...mcpCmd, name: 'daemon mcp' },
   // rule group
-  { ...ruleLint, name: 'rule lint' }
+  { ...ruleLint, name: 'rule lint' },
+  // skill group
+  { ...skillList, name: 'skill list' },
+  { ...skillShow, name: 'skill show' },
+  { ...skillLint, name: 'skill lint' }
 ]
 
 // ---------------------------------------------------------------------------
@@ -200,6 +208,11 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   // rule group
   map.set('rule lint', { verb: 'rule_lint', cmd: ruleLint })
 
+  // skill group
+  map.set('skill list', { verb: 'skill_list', cmd: skillList })
+  map.set('skill show', { verb: 'skill_show', cmd: skillShow })
+  map.set('skill lint', { verb: 'skill_lint', cmd: skillLint })
+
   return map
 }
 
@@ -256,6 +269,11 @@ krudo rule — the architecture
   krudo rule lint             evaluate imports against the architecture rules;
                               only violations new since the baseline fail
 
+krudo skill — what an agent can be told
+  krudo skill list            list every skill with the copy that resolves and every other copy
+  krudo skill show <name>     read one skill: its body, with the frontmatter stripped
+  krudo skill lint            check every skill file and every skills.<slot> binding
+
 Flat shortcuts:
   krudo run                   run the tests with evidence on
   krudo done                  answer "am I done?" from the claims and the latest evidence
@@ -310,7 +328,13 @@ const groupHelp: Readonly<Record<string, string>> = {
   rule: `krudo rule — the architecture
 
   krudo rule lint             evaluate imports against the architecture rules;
-                              only violations new since the baseline fail`
+                              only violations new since the baseline fail`,
+
+  skill: `krudo skill — what an agent can be told
+
+  krudo skill list            list every skill, with the copy that resolves and every other copy
+  krudo skill show <name>     read one skill: its body, with the frontmatter stripped
+  krudo skill lint            check every skill file and every skills.<slot> binding`
 }
 
 // ---------------------------------------------------------------------------

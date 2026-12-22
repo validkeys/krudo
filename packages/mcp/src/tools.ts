@@ -802,6 +802,7 @@ const krudo_skill_lint: Tool = vocabTool({
   inputSchema: z.strictObject({ root: skillRoot }),
   outputSchema: z.object({
     ...baseOutput,
+    skills: z.number().optional().describe('How many skills resolve. A file that is not a skill is not among them.'),
     findings: z
       .array(
         z.object({
