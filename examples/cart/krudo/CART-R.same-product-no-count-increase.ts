@@ -57,8 +57,9 @@ export const sameProductNoCountIncrease = requirement(
       // The app now counts distinct lines, so after the second add the count stays '1'.
       // Wait for the second fetch to resolve by waiting for the count to remain '1'
       // (using a small settled-state check via waitForFunction).
+      // waitForFunction with a string runs inside the browser context where `document` exists
       yield* Effect.promise(() => page.waitForFunction(
-        () => document.querySelector('#cart-count')?.textContent === '1'
+        "document.querySelector('#cart-count')?.textContent === '1'"
       ))
       return page
     }),

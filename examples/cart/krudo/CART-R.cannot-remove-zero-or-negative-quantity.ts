@@ -25,7 +25,7 @@ export const cannotRemoveZeroOrNegativeQuantity = requirement(
   shopper,
   cart
 ).pipe(
-  meta({ code: 'CART-R.cannot-remove-zero-or-negative-quantity', outcome: 'constrained' }),
+  meta({ code: 'CART-R.cannot-remove-zero-or-negative-quantity', outcome: 'fulfilled' }),
 
   // Domain: addItem with quantity 0 must fail with INVALID_QUANTITY.
   // Today the domain does not validate quantity — the effect either succeeds or

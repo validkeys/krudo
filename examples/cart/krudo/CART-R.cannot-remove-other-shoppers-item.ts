@@ -20,7 +20,7 @@ export const cannotRemoveOtherShoppersItem = requirement(
   cart,
   intruder
 ).pipe(
-  meta({ code: 'CART-R.cannot-remove-other-shoppers-item', outcome: 'constrained' }),
+  meta({ code: 'CART-R.cannot-remove-other-shoppers-item', outcome: 'fulfilled' }),
 
   // Domain: removeItem called by the intruder (who has no row for this product)
   // must fail with reason PRODUCT_NOT_IN_CART.

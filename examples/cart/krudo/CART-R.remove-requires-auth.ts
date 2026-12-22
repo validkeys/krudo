@@ -22,7 +22,7 @@ export const removeRequiresAuth = requirement(
   shopper,
   cart
 ).pipe(
-  meta({ code: 'CART-R.remove-requires-auth', outcome: 'constrained' }),
+  meta({ code: 'CART-R.remove-requires-auth', outcome: 'fulfilled' }),
 
   // No domain executor — the domain has no session concept.
 

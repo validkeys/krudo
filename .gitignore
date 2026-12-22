@@ -13,6 +13,7 @@ playwright-report/
 **/krudo/evidence/
 **/krudo/briefs/
 **/krudo/proposals/
+.krudo-proposals/
 .krudo/
 
 # Agent-generated notes

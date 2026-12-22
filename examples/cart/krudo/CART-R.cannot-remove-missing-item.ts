@@ -11,7 +11,7 @@ export const cannotRemoveMissingItem = requirement(
   shopper,
   cart
 ).pipe(
-  meta({ code: 'CART-R.cannot-remove-missing-item', outcome: 'constrained' }),
+  meta({ code: 'CART-R.cannot-remove-missing-item', outcome: 'fulfilled' }),
 
   // Domain: removeItem must fail with reason PRODUCT_NOT_IN_CART for an unknown productId.
   // Today the domain method throws without a structured CartError — this observe is the goalpost.

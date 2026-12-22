@@ -20,7 +20,7 @@ export const removeUpdatesTotal = requirement(
   shopper,
   cart
 ).pipe(
-  meta({ code: 'CART-R.remove-updates-total', outcome: 'constrained' }),
+  meta({ code: 'CART-R.remove-updates-total', outcome: 'fulfilled' }),
 
   executor(Api, {
     act: Effect.gen(function* () {

@@ -22,7 +22,7 @@ export const removePersists = requirement(
   shopper,
   cart
 ).pipe(
-  meta({ code: 'CART-R.remove-persists', outcome: 'constrained' }),
+  meta({ code: 'CART-R.remove-persists', outcome: 'fulfilled' }),
 
   executor(App, {
     act: Effect.gen(function* () {

@@ -19,7 +19,7 @@ export const removeLastItemEmptiesCart = requirement(
   shopper,
   cart
 ).pipe(
-  meta({ code: 'CART-R.remove-last-item-empties-cart', outcome: 'constrained' }),
+  meta({ code: 'CART-R.remove-last-item-empties-cart', outcome: 'fulfilled' }),
 
   executor(App, {
     act: Effect.gen(function* () {
