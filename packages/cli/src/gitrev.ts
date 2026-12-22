@@ -1,0 +1,139 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
+import { sourceFiles } from './syntax.js'
+
+// ---------------------------------------------------------------------------
+// Git: paths, revisions and the working tree (§4b) — read only
+// ---------------------------------------------------------------------------
+
+/** Runs git in `root` and returns its stdout as it is; undefined when git refuses or is not there. */
+const git = (root: string, args: ReadonlyArray<string>): string | undefined => {
+  try {
+    return execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 256 * 1024 * 1024
+    })
+  } catch {
+    return undefined
+  }
+}
+
+const SHA = /^[0-9a-f]{40}$/
+
+/** The commit a revision names, or undefined when the revision does not exist or this is not a git repository. */
+export const revParse = (root: string, revision: string): string | undefined => {
+  const out = git(root, ['rev-parse', '--verify', '--quiet', `${revision}^{commit}`])?.trim()
+  return out !== undefined && SHA.test(out) ? out : undefined
+}
+
+/** The commit HEAD points at; undefined outside a git repository or before the first commit. */
+export const headSha = (root: string): string | undefined => revParse(root, 'HEAD')
+
+/** The default branch of the repository: the remote's HEAD, else `main` or `master`, local or remote. */
+export const defaultBranch = (root: string): { readonly name: string; readonly ref: string } | undefined => {
+  const remoteHead = git(root, ['symbolic-ref', '--short', '--quiet', 'refs/remotes/origin/HEAD'])?.trim()
+  if (remoteHead !== undefined && remoteHead !== '' && revParse(root, remoteHead) !== undefined) {
+    return { name: remoteHead, ref: remoteHead }
+  }
+  for (const ref of ['origin/main', 'origin/master', 'main', 'master']) {
+    if (revParse(root, ref) !== undefined) return { name: ref, ref }
+  }
+  return undefined
+}
+
+/** The commit HEAD and `ref` diverge from; undefined when they share no history. */
+export const mergeBase = (root: string, ref: string): string | undefined => {
+  const out = git(root, ['merge-base', 'HEAD', ref])?.trim()
+  return out !== undefined && SHA.test(out) ? out : undefined
+}
+
+/** Every file of the tree at a revision, relative to the krudo root and in posix form. */
+export const filesAt = (root: string, revision: string): ReadonlyArray<string> =>
+  (git(root, ['ls-tree', '-r', '--name-only', '-z', revision, '--', '.']) ?? '')
+    .split('\0')
+    .filter((path) => path !== '')
+
+/** The text of one file at a revision, exactly as committed; undefined when it is not there. */
+export const readBlob = (root: string, revision: string, path: string): string | undefined =>
+  git(root, ['show', `${revision}:./${path}`])
+
+/** Directories that hold dependencies or build output, never the project's own code. */
+const SKIPPED_DIRS = new Set(['node_modules', '.git', 'dist', 'vendor', '.krudo'])
+
+/** Walks a directory for its source files when git cannot list them. */
+const walk = (dir: string, root: string, out: Array<string>): void => {
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    if (SKIPPED_DIRS.has(entry.name) || entry.name.startsWith('.')) continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) walk(full, root, out)
+    else if (entry.isFile())
+      out.push(
+        full
+          .split(sep)
+          .join('/')
+          .slice(root.split(sep).join('/').length + 1)
+      )
+  }
+}
+
+/**
+ * The source files of the working tree, relative to the krudo root and in
+ * posix form: tracked and untracked files git lists, or a walk of the
+ * directory when there is no git. Dependencies and build output are left out.
+ */
+export const worktreeSourceFiles = (root: string): ReadonlyArray<string> => {
+  const listed = git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.'])
+  const files =
+    listed !== undefined
+      ? listed.split('\0').filter((path) => path !== '')
+      : (() => {
+          const out: Array<string> = []
+          walk(root, root, out)
+          return out
+        })()
+  return sourceFiles(files).filter((path) => existsSync(join(root, path)))
+}
+
+/** The text of a working-tree file; undefined when it cannot be read. */
+export const readWorktree = (root: string, path: string): string | undefined => {
+  try {
+    const abs = join(root, path)
+    return statSync(abs).isFile() ? readFileSync(abs, 'utf8') : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** True when a directory is where krudo keeps its own files for a project. */
+const usesKrudo = (dir: string): boolean =>
+  existsSync(join(dir, 'krudo.config.ts')) ||
+  existsSync(join(dir, 'krudo', 'architecture', 'rules.yaml')) ||
+  existsSync(join(dir, 'krudo', 'AGENTS.md'))
+
+/**
+ * The krudo root for a command that reads code rather than claims: `--root`
+ * when given; else the nearest directory upward that uses krudo; else the
+ * git repository's top; else where the command ran. Unlike `resolveWorkspace`
+ * this assumes no Node project: a Go repository is a krudo root too.
+ */
+export const codeRoot = (start: string, root?: string | undefined): string => {
+  if (root !== undefined && root !== '') return resolve(start, root)
+  let dir = realpathSync(start)
+  for (;;) {
+    if (usesKrudo(dir)) return dir
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  const top = git(start, ['rev-parse', '--show-toplevel'])?.trim()
+  return top !== undefined && top !== '' ? top : realpathSync(start)
+}

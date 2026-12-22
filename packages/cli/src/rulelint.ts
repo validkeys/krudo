@@ -1,0 +1,574 @@
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import {
+  type Rules,
+  type Severity,
+  defaultRulesPath,
+  matchGlob,
+  matchGlobPath,
+  parseRules,
+  ruleId
+} from './archrules.js'
+import { count, coverageLine, type Coverage, type Source, type UnverifiedFile } from './codefacts.js'
+import { type Command, err, UsageError } from './command.js'
+import {
+  codeRoot,
+  defaultBranch,
+  filesAt,
+  headSha,
+  mergeBase,
+  readBlob,
+  readWorktree,
+  revParse,
+  worktreeSourceFiles
+} from './gitrev.js'
+import { goModule, type GoContext, type Resolution, resolveImport } from './resolvers.js'
+import { extractImports, languageOf, languages, type Language } from './syntax.js'
+import { bad, caution, good, head, quiet } from './style.js'
+import { emit, type Verb, type VerbResult } from './verb.js'
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/** One architecture violation (A3): the rule, the file and line, and what it saw. */
+export interface Finding {
+  /** The rule id: the layer and the target it forbids. */
+  readonly rule: string
+  readonly layer: string
+  readonly severity: Severity
+  /** The file with the import, relative to the krudo root. */
+  readonly path: string
+  /** The import line, 1-based. */
+  readonly line: number
+  /** The importing file; the same as `path`, spelled out so the evidence reads `importer → imported`. */
+  readonly importer: string
+  /** What was imported: its path under the krudo root, or the specifier when it is external. */
+  readonly imported: string
+  readonly rationale: string
+  readonly remediation: string
+  /** What saw the import (F1). */
+  readonly source: 'tree-sitter'
+  /** The revision the file was read at. */
+  readonly revision: string
+  /** A digest of the file the finding rests on. */
+  readonly digest: string
+}
+
+/** What a lint was measured from: the revision, and the branch or revision that named it. */
+export interface Baseline {
+  readonly revision: string
+  readonly from: string
+}
+
+/** The result of `krudo rule lint`, identical on every door (P1). */
+export interface RuleLintResult {
+  /** The rules file, relative to the krudo root. */
+  readonly rules: string
+  readonly baseline: Baseline
+  /** The violations new since the baseline. These fail the lint. */
+  readonly findings: ReadonlyArray<Finding>
+  /** The violations already present at the baseline: kept on the record, never failing (A2). */
+  readonly grandfathered: ReadonlyArray<Finding>
+  readonly unverified: ReadonlyArray<UnverifiedFile>
+  readonly coverage: ReadonlyArray<Coverage>
+  readonly sources: ReadonlyArray<Source>
+  readonly next: string
+  /** A lint writes nothing, so there is no report. */
+  readonly report: ''
+}
+
+/** The facts of one file, as the extractor and the resolver produced them (F5). */
+export interface FileFacts {
+  readonly path: string
+  readonly language: Language
+  /** A digest of the file as read. */
+  readonly digest: string
+  readonly extraction:
+    | { readonly kind: 'imports'; readonly parseError: boolean }
+    | { readonly kind: 'unverified'; readonly reason: string; readonly verifiedBy: string }
+  readonly imports: ReadonlyArray<{
+    readonly specifier: string
+    readonly line: number
+    readonly resolution: Resolution
+  }>
+}
+
+/** What the evaluator needs: the resolvers' context and the revision the facts were read at. */
+export interface EvaluateContext {
+  readonly go: GoContext
+  readonly revision: string
+}
+
+/** What the evaluator returns. */
+export interface Evaluation {
+  readonly findings: ReadonlyArray<Finding>
+  readonly unverified: ReadonlyArray<UnverifiedFile>
+  readonly coverage: ReadonlyArray<Coverage>
+}
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
+
+/** Files that legitimately wire everything: never importers. */
+const testFile = (path: string): boolean => path.endsWith('_test.go')
+
+/** The Go package path of a file: the module path and its directory. */
+const goPackageOf = (path: string, module: string | undefined): string | undefined => {
+  if (module === undefined) return undefined
+  const at = path.lastIndexOf('/')
+  const dir = at === -1 ? '' : path.slice(0, at)
+  return dir === '' ? module : `${module}/${dir}`
+}
+
+/** Whether a layer claims a file: by a path glob on its path, or by a package glob on its Go package path. */
+const layerClaims = (layer: Rules['layers'][number], file: FileFacts, go: GoContext): boolean => {
+  if (layer.include.paths.some((pattern) => matchGlob(pattern, file.path))) return true
+  const pkg = goPackageOf(file.path, go.module)
+  return pkg !== undefined && layer.include.packages.some((pattern) => matchGlob(pattern, pkg))
+}
+
+/**
+ * Evaluates rules over import lists (F5). Pure: the same rules over the same
+ * facts give the same findings, whatever language or extractor produced the
+ * lists. Findings are ordered by path, line, imported, then rule.
+ */
+export const evaluate = (rules: Rules, files: ReadonlyArray<FileFacts>, context: EvaluateContext): Evaluation => {
+  const findings: Array<Finding> = []
+  const unverified: Array<UnverifiedFile> = []
+  const perLanguage = new Map<Language, Coverage>(
+    languages.map((language) => [
+      language,
+      { language, files: 0, imports: 0, resolved: 0, unresolved: 0, unverified: 0, parseErrors: 0 }
+    ])
+  )
+  const tally = (language: Language, bumps: Partial<Record<keyof Coverage, number>>): void => {
+    const c = perLanguage.get(language)!
+    const next = { ...c }
+    for (const [field, by] of Object.entries(bumps) as Array<[keyof Coverage, number]>) {
+      ;(next as Record<string, unknown>)[field] = ((c[field] as number) ?? 0) + by
+    }
+    perLanguage.set(language, next)
+  }
+
+  for (const file of files) {
+    tally(file.language, { files: 1 })
+    if (file.extraction.kind === 'unverified') {
+      unverified.push({
+        path: file.path,
+        language: file.language,
+        reason: file.extraction.reason,
+        verifiedBy: file.extraction.verifiedBy
+      })
+      tally(file.language, { unverified: 1 })
+      continue
+    }
+    if (file.extraction.parseError) {
+      unverified.push({
+        path: file.path,
+        language: file.language,
+        reason: 'parse error',
+        verifiedBy: `a ${file.language} grammar that parses this file`
+      })
+      tally(file.language, { unverified: 1, parseErrors: 1 })
+      continue
+    }
+    let resolved = 0
+    let unresolved: { readonly reason: string; readonly verifiedBy: string } | undefined
+    for (const imported of file.imports) {
+      if (imported.resolution.kind === 'unverified') {
+        unresolved ??= imported.resolution
+        continue
+      }
+      resolved++
+      if (testFile(file.path)) continue
+      const target = imported.resolution.kind === 'path' ? imported.resolution.path : imported.resolution.specifier
+      for (const layer of rules.layers) {
+        if (!layerClaims(layer, file, context.go)) continue
+        for (const forbid of layer.forbidImport) {
+          const hit = forbid.targets.find((candidate) => matchGlobPath(candidate, target))
+          if (hit === undefined) continue
+          findings.push({
+            rule: ruleId(layer.name, hit),
+            layer: layer.name,
+            severity: forbid.severity,
+            path: file.path,
+            line: imported.line,
+            importer: file.path,
+            imported: target,
+            rationale: forbid.rationale,
+            remediation: forbid.remediation,
+            source: 'tree-sitter',
+            revision: context.revision,
+            digest: file.digest
+          })
+        }
+      }
+    }
+    if (unresolved === undefined) {
+      tally(file.language, { imports: file.imports.length, resolved })
+    } else {
+      unverified.push({
+        path: file.path,
+        language: file.language,
+        reason: unresolved.reason,
+        verifiedBy: unresolved.verifiedBy
+      })
+      tally(file.language, { imports: file.imports.length, resolved, unresolved: 1, unverified: 1 })
+    }
+  }
+
+  findings.sort(
+    (a, b) =>
+      a.path.localeCompare(b.path) ||
+      a.line - b.line ||
+      a.imported.localeCompare(b.imported) ||
+      a.rule.localeCompare(b.rule)
+  )
+  unverified.sort((a, b) => a.path.localeCompare(b.path))
+  return { findings, unverified, coverage: [...perLanguage.values()].filter((c) => c.files > 0) }
+}
+
+// ---------------------------------------------------------------------------
+// lint — gather the facts of the working tree and of the baseline, then evaluate
+// ---------------------------------------------------------------------------
+
+/** Options of a lint. */
+export interface LintOptions {
+  /** The krudo root, absolute. */
+  readonly root: string
+  /** Only this folder, relative to the root. */
+  readonly path?: string | undefined
+  /** The revision to measure from; default: the merge-base with the default branch. */
+  readonly baseline?: string | undefined
+}
+
+/** What `lint` returns: the result, or a usage error with its message. */
+export type LintAnswer =
+  { readonly ok: true; readonly result: RuleLintResult } | { readonly ok: false; readonly message: string }
+
+/** A tree to read: the working tree, or a revision. */
+interface Tree {
+  readonly files: ReadonlyArray<string>
+  readonly read: (path: string) => string | undefined
+  readonly revision: string
+}
+
+/** What one tree gave the evaluator. */
+interface TreeFacts {
+  readonly facts: ReadonlyArray<FileFacts>
+  /** A digest of every file read, so the same facts are the same digest (F1). */
+  readonly digest: string
+  readonly go: GoContext
+}
+
+/** Reads a tree's files into facts within `scope`: extract, then resolve. Files that cannot be read are left out. */
+const factsOf = (tree: Tree, scope: string): TreeFacts => {
+  const goFiles = tree.files.filter((path) => path.endsWith('.go'))
+  const go: GoContext = {
+    module: goModule(tree.read('go.mod')),
+    dirs: new Set(goFiles.map((file) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '.')))
+  }
+  const scoped = tree.files.filter((path) => scope === '' || path === scope || path.startsWith(`${scope}/`))
+  const facts: Array<FileFacts> = []
+  const digests: Array<string> = []
+  for (const path of scoped) {
+    const text = tree.read(path)
+    const language = languageOf(path)
+    if (text === undefined || language === undefined) continue
+    const digest = sha256(text)
+    digests.push(`${path}:${digest}`)
+    const extraction = extractImports(text, path)
+    if (extraction === undefined || extraction.kind === 'unverified') {
+      facts.push({
+        path,
+        language,
+        digest,
+        extraction: {
+          kind: 'unverified',
+          reason: extraction?.kind === 'unverified' ? extraction.reason : 'no extractor yet',
+          verifiedBy: extraction?.kind === 'unverified' ? extraction.verifiedBy : `a ${language} import extractor`
+        },
+        imports: []
+      })
+      continue
+    }
+    facts.push({
+      path,
+      language,
+      digest,
+      extraction: { kind: 'imports', parseError: extraction.parseError },
+      imports: extraction.imports.map((imported) => ({
+        ...imported,
+        resolution: resolveImport(language, imported.specifier, { go })
+      }))
+    })
+  }
+  return { facts, digest: sha256(digests.sort().join('\n')), go }
+}
+
+const keyOf = (finding: Pick<Finding, 'rule' | 'path' | 'imported'>): string =>
+  `${finding.rule}\n${finding.path}\n${finding.imported}`
+
+const empty: RuleLintResult = {
+  rules: defaultRulesPath,
+  baseline: { revision: 'none', from: 'none' },
+  findings: [],
+  grandfathered: [],
+  unverified: [],
+  coverage: [],
+  sources: [],
+  next: '',
+  report: ''
+}
+
+/**
+ * Runs the lint: the working tree against the rules, measured from the
+ * baseline (A1, A2). A violation also present at the baseline is grandfathered;
+ * an unverified file is reported at head and never grandfathered (A5, F9).
+ */
+export const lint = (options: LintOptions): LintAnswer => {
+  const { root } = options
+  const rulesRel = defaultRulesPath
+  const rulesAbs = join(root, rulesRel)
+  if (!existsSync(rulesAbs)) {
+    return {
+      ok: false,
+      message: `no rules file at ${rulesRel}; create one (a layers file in the plainer-code v1alpha1 schema)`
+    }
+  }
+  const parsed = parseRules(readFileSync(rulesAbs, 'utf8'))
+  if (!parsed.ok)
+    return { ok: false, message: `the rules file at ${rulesRel} does not load:\n  ${parsed.reasons.join('\n  ')}` }
+
+  const scope = (options.path ?? '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+  const headRevision = headSha(root) ?? 'none'
+  const headFacts = factsOf(
+    { files: worktreeSourceFiles(root), read: (path) => readWorktree(root, path), revision: headRevision },
+    scope
+  )
+  const headEval = evaluate(parsed.rules, headFacts.facts, { go: headFacts.go, revision: headRevision })
+
+  let baseline: Baseline = empty.baseline
+  if (options.baseline !== undefined) {
+    const sha = revParse(root, options.baseline)
+    if (sha === undefined) return { ok: false, message: `unknown revision "${options.baseline}"` }
+    baseline = { revision: sha, from: options.baseline }
+  } else {
+    const branch = defaultBranch(root)
+    const sha = branch === undefined ? undefined : mergeBase(root, branch.ref)
+    if (branch !== undefined && sha !== undefined) baseline = { revision: sha, from: branch.name }
+  }
+
+  let baselineFindings: ReadonlyArray<Finding> = []
+  const sources: Array<Source> = [
+    { source: 'tree-sitter', query: 'imports', revision: headRevision, digest: headFacts.digest }
+  ]
+  if (baseline.revision !== 'none') {
+    const revision = baseline.revision
+    const baseFacts = factsOf(
+      { files: filesAt(root, revision), read: (path) => readBlob(root, revision, path), revision },
+      scope
+    )
+    baselineFindings = evaluate(parsed.rules, baseFacts.facts, { go: baseFacts.go, revision }).findings
+    sources.push({ source: 'tree-sitter', query: 'imports', revision, digest: baseFacts.digest })
+  }
+
+  const baselineKeys = new Set(baselineFindings.map(keyOf))
+  const findings = headEval.findings.filter((f) => !baselineKeys.has(keyOf(f)))
+  const grandfathered = headEval.findings.filter((f) => baselineKeys.has(keyOf(f)))
+  const next =
+    findings.length > 0
+      ? `Fix the ${count(findings.length, 'violation')} the lint named, then run krudo rule lint again.`
+      : headEval.unverified.length > 0
+        ? 'Nothing new violates the rules, but some files could not be evaluated; see coverage.'
+        : 'The architecture rules are kept. Run krudo rule lint again after moving code.'
+
+  return {
+    ok: true,
+    result: {
+      ...empty,
+      baseline,
+      findings,
+      grandfathered,
+      unverified: headEval.unverified,
+      coverage: headEval.coverage,
+      sources,
+      next
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Text
+// ---------------------------------------------------------------------------
+
+const findingLines = (f: Finding): ReadonlyArray<string> => [
+  `  ${bad(`${f.path}:${f.line}`)}  ${f.severity === 'warning' ? caution(f.rule) : f.rule}  [${f.severity}]`,
+  quiet(`    ${f.importer} → ${f.imported}`),
+  `    ${f.rationale}`,
+  `    ${quiet('→')} ${f.remediation}`,
+  ''
+]
+
+const baselineNote = (baseline: Baseline): string =>
+  baseline.revision === 'none'
+    ? 'none — every violation is new'
+    : `${baseline.revision.slice(0, 7)} (merge-base with ${baseline.from})`
+
+/** The text the command prints without `--json`: findings, grandfathered, the coverage line, then next. */
+export const textOf = (result: RuleLintResult): string => {
+  const lines: Array<string> = []
+  if (result.findings.length > 0) {
+    lines.push(head(`${count(result.findings.length, 'violation')} new since ${result.baseline.from}:`), '')
+    lines.push(...result.findings.flatMap(findingLines))
+  } else if (result.unverified.length === 0) {
+    lines.push(good(`The architecture rules are kept (${result.rules}).`), '')
+  } else {
+    lines.push(`Nothing new violates the rules. ${count(result.unverified.length, 'file')} could not be evaluated:`, '')
+    for (const u of result.unverified) lines.push(`  ${quiet(u.path)}  ${u.reason} — verified by ${u.verifiedBy}`)
+    lines.push('')
+  }
+  if (result.grandfathered.length > 0) {
+    lines.push(
+      quiet(
+        `${count(result.grandfathered.length, 'violation')} already at ${result.baseline.from}, kept on the record:`
+      )
+    )
+    for (const f of result.grandfathered) lines.push(quiet(`  ${f.path}:${f.line}  ${f.rule}`))
+    lines.push('')
+  }
+  lines.push(`${quiet('coverage:')} ${coverageLine(result.coverage, result.unverified)}`)
+  lines.push(quiet(`baseline: ${baselineNote(result.baseline)}`))
+  lines.push('', `${quiet('next:')} ${result.next}`)
+  return lines.join('\n')
+}
+
+// ---------------------------------------------------------------------------
+// The verb and the command
+// ---------------------------------------------------------------------------
+
+const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+
+/** What the arguments of `krudo rule lint` say. */
+interface Parsed {
+  readonly root: string | undefined
+  readonly path: string | undefined
+  readonly baseline: string | undefined
+  readonly help: boolean
+}
+
+/** Parses the arguments of `krudo rule lint`. Throws `UsageError` on a bad flag. */
+const parse = (args: ReadonlyArray<string>): Parsed => {
+  try {
+    const { values, positionals } = parseArgs({
+      args: [...args],
+      allowPositionals: true,
+      options: {
+        root: { type: 'string' },
+        baseline: { type: 'string' },
+        json: { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' }
+      }
+    })
+    if (positionals.length > 1) throw new UsageError({ message: 'rule lint takes at most one path' })
+    return { root: values.root, path: positionals[0], baseline: values.baseline, help: values.help ?? false }
+  } catch (e) {
+    throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+  }
+}
+
+const help = `krudo rule lint: evaluate imports against the architecture rules
+
+Reads krudo/architecture/rules.yaml, a layers file in the plainer-code
+v1alpha1 schema that loads unchanged, and evaluates the imports of every file
+krudo can read under the krudo root. A violation present at the baseline is
+grandfathered: only violations new since then fail. Go imports resolve today;
+the other languages krudo recognises are reported unverified until their
+extractor lands, and an unverified file never counts as clean.
+
+The krudo root is --root, else the nearest directory upward that uses krudo,
+else the git repository's top; a path is relative to the current directory.
+
+Usage:
+  krudo rule lint [path] [--baseline <rev>] [--json]
+  krudo rule lint --help
+
+Arguments:
+  path   A folder to lint, relative to the current directory.
+         Default: the whole krudo root.
+
+Options:
+  --root <dir>       The krudo root. Default: found as described above
+  --baseline <rev>   Violations present at this revision are grandfathered.
+                     Default: the merge-base with the default branch
+  --json             Print JSON instead of text
+  -h, --help         Show what this command does
+
+Exit codes:
+  0  Nothing new violates the rules and every file was evaluated
+  1  New violations, or files krudo could not evaluate
+  2  Usage error, including no rules file
+
+Example:
+  $ krudo rule lint
+  1 violation new since main:
+
+    internal/domain/order.go:3  domain/internal/storage  [error]
+      internal/domain/order.go → internal/storage
+      The domain depends only on its own ports.
+      → Declare a port and wire it in internal/app
+
+  coverage: go 1,326 imports resolved · python 3 files unverified (no extractor yet)
+  baseline: 8f2a91c (merge-base with main)
+
+  next: Fix the 1 violation the lint named, then run krudo rule lint again.`
+
+const usage = (message: string): VerbResult<RuleLintResult> => ({
+  exit: 2,
+  result: empty,
+  text: '',
+  diagnostics: [`krudo: ${message}`]
+})
+
+/** The `rule lint` verb: the daemon and the MCP door call it directly; it prints nothing (P4). */
+export const ruleLintVerb: Verb<RuleLintResult> = {
+  name: 'rule_lint',
+  run: async (args, cwd) => {
+    let parsed: Parsed
+    try {
+      parsed = parse(args)
+    } catch (e) {
+      return usage(e instanceof Error ? e.message : String(e))
+    }
+    if (parsed.help) return { exit: 0, result: empty, text: help, diagnostics: [] }
+    if (parsed.baseline !== undefined && !REVISION.test(parsed.baseline)) {
+      return usage(`not a revision: "${parsed.baseline}"`)
+    }
+    const answer = lint({ root: codeRoot(cwd, parsed.root), path: parsed.path, baseline: parsed.baseline })
+    if (!answer.ok) return usage(answer.message)
+    const exit = answer.result.findings.length > 0 || answer.result.unverified.length > 0 ? 1 : 0
+    return { exit, result: answer.result, text: textOf(answer.result), diagnostics: [] }
+  }
+}
+
+/** The `krudo rule lint` command. */
+export const ruleLint: Command = {
+  name: 'rule lint',
+  summary: 'Evaluate imports against the architecture rules; only new violations fail',
+  help,
+  main: async (args, cwd) => {
+    try {
+      const result = await ruleLintVerb.run(args, cwd)
+      return emit(result, args.includes('--json'))
+    } catch (e) {
+      if (e instanceof UsageError) {
+        err(`krudo: ${e.message}\n\n${help}`)
+        return 2
+      }
+      err(`krudo: ${e instanceof Error ? e.message : String(e)}`)
+      return 1
+    }
+  }
+}

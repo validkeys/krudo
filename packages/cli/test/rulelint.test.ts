@@ -1,0 +1,519 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { type Rules, parseRules } from '../src/archrules.js'
+import { coverageLine } from '../src/codefacts.js'
+import { evaluate, ruleLint, type RuleLintResult, ruleLintVerb, type FileFacts } from '../src/rulelint.js'
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const mustRules = (text: string): Rules => {
+  const parsed = parseRules(text)
+  if (!parsed.ok) throw new Error(parsed.reasons.join('\n'))
+  return parsed.rules
+}
+
+const rules = mustRules(`version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/storage", "github.com/sirupsen/logrus"]
+        rationale: The domain depends only on its own ports.
+        remediation: Declare a port and wire it in internal/app
+      - targets: ["internal/rpc"]
+        severity: warning
+        rationale: The domain does not know the transport.
+        remediation: Move the call behind a port.
+`)
+
+type Import = [specifier: string, line: number, kind: 'path' | 'external' | 'unverified', value: string]
+
+const facts = (path: string, imports: ReadonlyArray<Import>, parseError = false): FileFacts => {
+  const language = path.endsWith('.py') ? 'python' : path.endsWith('.ts') ? 'ts' : 'go'
+  return {
+    path,
+    language,
+    digest: `digest-of-${path}`,
+    extraction:
+      language === 'go'
+        ? { kind: 'imports', parseError }
+        : { kind: 'unverified', reason: 'no extractor yet', verifiedBy: `a ${language} import extractor` },
+    imports: imports.map(([specifier, line, kind, value]) => ({
+      specifier,
+      line,
+      resolution:
+        kind === 'path'
+          ? { kind, path: value }
+          : kind === 'external'
+            ? { kind, specifier: value }
+            : { kind, reason: value, verifiedBy: `a ${value}` }
+    }))
+  }
+}
+
+const goCtx = { module: 'github.com/x/mod', dirs: new Set(['internal/domain', 'internal/app', 'pkg']) }
+const revision = 'abc123'
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  vi.restoreAllMocks()
+})
+
+/** A temp directory that is removed after the test. */
+const scratch = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'krudo-rulelint-'))
+  dirs.push(dir)
+  return dir
+}
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+
+const write = (root: string, path: string, text: string): void => {
+  mkdirSync(dirname(join(root, path)), { recursive: true })
+  writeFileSync(join(root, path), text)
+}
+
+/** Stages everything and commits; returns the commit. */
+const commit = (root: string, message: string): string => {
+  git(root, 'add', '-A')
+  git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', message)
+  return git(root, 'rev-parse', 'HEAD')
+}
+
+/** A git repository on `main` holding the files, with the rules file unless it is given. */
+const repo = (files: Record<string, string>): string => {
+  const root = scratch()
+  git(root, 'init', '-q', '-b', 'main')
+  write(root, 'go.mod', 'module github.com/x/mod\n\ngo 1.25\n')
+  write(root, 'krudo/architecture/rules.yaml', RULES_FILE)
+  write(root, 'internal/storage/store.go', 'package storage\n\nvar X = 1\n')
+  for (const [path, text] of Object.entries(files)) write(root, path, text)
+  git(root, 'add', '-A')
+  git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init')
+  return root
+}
+
+const RULES_FILE = `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/storage"]
+        rationale: The domain depends only on its own ports.
+        remediation: Declare a port and wire it in internal/app
+  - name: tools
+    include:
+      paths: ["pkg/**"]
+    forbid_import:
+      - targets: ["internal/storage"]
+        rationale: Tools go through the app, never the storage.
+        remediation: Call the app instead.
+`
+
+const GO_STORAGE = `package domain
+
+import "github.com/x/mod/internal/storage"
+
+var _ = storage.X
+`
+
+const GO_CLEAN = `package domain
+
+import "github.com/x/mod/internal/app"
+
+var _ = app.X
+`
+
+const GO_APP = 'package app\n\nvar X = 1\n'
+
+// ---------------------------------------------------------------------------
+// evaluate — pure: the same rules over the same facts give the same findings (F5)
+// ---------------------------------------------------------------------------
+
+describe('evaluate: rules over import lists (A3, F5)', () => {
+  it('a resolved import the layer forbids is a finding that names the rule, the file and line, and what it saw', () => {
+    const { findings } = evaluate(
+      rules,
+      [facts('internal/domain/order.go', [['github.com/x/mod/internal/storage', 3, 'path', 'internal/storage']])],
+      {
+        go: goCtx,
+        revision
+      }
+    )
+    expect(findings).toHaveLength(1)
+    expect(findings[0]).toEqual({
+      rule: 'domain/internal/storage',
+      layer: 'domain',
+      severity: 'error',
+      path: 'internal/domain/order.go',
+      line: 3,
+      importer: 'internal/domain/order.go',
+      imported: 'internal/storage',
+      rationale: 'The domain depends only on its own ports.',
+      remediation: 'Declare a port and wire it in internal/app',
+      source: 'tree-sitter',
+      revision,
+      digest: 'digest-of-internal/domain/order.go'
+    })
+  })
+
+  it('a target may name an external module by its import path', () => {
+    const { findings } = evaluate(
+      rules,
+      [facts('internal/domain/log.go', [['github.com/sirupsen/logrus', 4, 'external', 'github.com/sirupsen/logrus']])],
+      { go: goCtx, revision }
+    )
+    expect(findings.map((f) => [f.rule, f.imported])).toEqual([
+      ['domain/github.com/sirupsen/logrus', 'github.com/sirupsen/logrus']
+    ])
+  })
+
+  it('a constraint may be a warning', () => {
+    const { findings } = evaluate(
+      rules,
+      [facts('internal/domain/rpc.go', [['github.com/x/mod/internal/rpc', 9, 'path', 'internal/rpc']])],
+      { go: goCtx, revision }
+    )
+    expect(findings.map((f) => [f.rule, f.severity])).toEqual([['domain/internal/rpc', 'warning']])
+  })
+
+  it('a file outside every layer, and a test file, are not importers', () => {
+    const { findings } = evaluate(
+      rules,
+      [
+        facts('internal/app/wire.go', [['github.com/x/mod/internal/storage', 3, 'path', 'internal/storage']]),
+        facts('internal/domain/order_test.go', [['github.com/x/mod/internal/storage', 3, 'path', 'internal/storage']])
+      ],
+      { go: goCtx, revision }
+    )
+    expect(findings).toEqual([])
+  })
+
+  it('a layer may claim files by their Go package path', () => {
+    const byPackage = mustRules(`version: v1alpha1
+layers:
+  - name: domain
+    include:
+      packages: ["github.com/x/mod/internal/domain"]
+    forbid_import:
+      - targets: ["internal/storage"]
+        rationale: r
+        remediation: m
+`)
+    const { findings } = evaluate(
+      byPackage,
+      [facts('internal/domain/order.go', [['github.com/x/mod/internal/storage', 3, 'path', 'internal/storage']])],
+      { go: goCtx, revision }
+    )
+    expect(findings.map((f) => f.rule)).toEqual(['domain/internal/storage'])
+  })
+
+  it('findings are ordered by path, line, imported, then rule, whatever order the files came in', () => {
+    const { findings } = evaluate(
+      rules,
+      [
+        facts('internal/domain/b.go', [['github.com/x/mod/internal/storage', 10, 'path', 'internal/storage']]),
+        facts('internal/domain/a.go', [
+          ['github.com/x/mod/internal/rpc', 5, 'path', 'internal/rpc'],
+          ['github.com/x/mod/internal/storage', 5, 'path', 'internal/storage'],
+          ['github.com/x/mod/internal/storage', 2, 'path', 'internal/storage']
+        ])
+      ],
+      { go: goCtx, revision }
+    )
+    expect(findings.map((f) => `${f.path}:${f.line} ${f.imported}`)).toEqual([
+      'internal/domain/a.go:2 internal/storage',
+      'internal/domain/a.go:5 internal/rpc',
+      'internal/domain/a.go:5 internal/storage',
+      'internal/domain/b.go:10 internal/storage'
+    ])
+  })
+})
+
+describe('evaluate: coverage per language, and unverified never clean (A5, F9)', () => {
+  const files = [
+    facts('internal/domain/a.go', [
+      ['github.com/x/mod/internal/storage', 3, 'path', 'internal/storage'],
+      ['fmt', 4, 'external', 'fmt']
+    ]),
+    facts('pkg/b.go', [['github.com/x/mod/nowhere', 3, 'unverified', 'package directory not found']]),
+    facts('pkg/c.go', [], true),
+    facts('pkg/d.py', []),
+    facts('web/e.ts', [])
+  ]
+
+  it('counts, per language, the files, the imports, and what resolved', () => {
+    const { coverage } = evaluate(rules, files, { go: goCtx, revision })
+    expect(coverage).toEqual([
+      { language: 'go', files: 3, imports: 3, resolved: 2, unresolved: 1, unverified: 2, parseErrors: 1 },
+      { language: 'ts', files: 1, imports: 0, resolved: 0, unresolved: 0, unverified: 1, parseErrors: 0 },
+      { language: 'python', files: 1, imports: 0, resolved: 0, unresolved: 0, unverified: 1, parseErrors: 0 }
+    ])
+  })
+
+  it('every file krudo could not evaluate is unverified, with the reason and what would verify it', () => {
+    const { unverified } = evaluate(rules, files, { go: goCtx, revision })
+    expect(unverified).toEqual([
+      {
+        path: 'pkg/b.go',
+        language: 'go',
+        reason: 'package directory not found',
+        verifiedBy: 'a package directory not found'
+      },
+      { path: 'pkg/c.go', language: 'go', reason: 'parse error', verifiedBy: 'a go grammar that parses this file' },
+      { path: 'pkg/d.py', language: 'python', reason: 'no extractor yet', verifiedBy: 'a python import extractor' },
+      { path: 'web/e.ts', language: 'ts', reason: 'no extractor yet', verifiedBy: 'a ts import extractor' }
+    ])
+  })
+
+  it('the coverage line says what was resolved and what was not, per language', () => {
+    const { coverage, unverified } = evaluate(rules, files, { go: goCtx, revision })
+    expect(coverageLine(coverage, unverified)).toBe(
+      'go 2 imports resolved, 1 import unresolved, 2 files unverified · ts 1 file unverified (no extractor yet) · python 1 file unverified (no extractor yet)'
+    )
+  })
+
+  it('a language with nothing to report is one clean clause', () => {
+    expect(
+      coverageLine([
+        { language: 'go', files: 12, imports: 40, resolved: 40, unresolved: 0, unverified: 0, parseErrors: 0 }
+      ])
+    ).toBe('go 40 imports resolved')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// rule lint — the verb over a real tree (A1, A2, A4)
+// ---------------------------------------------------------------------------
+
+describe('krudo rule lint', () => {
+  it('a tree that keeps the rules is clean: exit 0, no findings, nothing unverified', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result).toMatchObject({
+      findings: [],
+      grandfathered: [],
+      unverified: [],
+      baseline: { revision: expect.stringMatching(/^[0-9a-f]{40}$/) }
+    })
+    expect(answer.diagnostics).toEqual([])
+  })
+
+  it('a violation is a finding with the import line, and the exit is 1', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    write(root, 'internal/domain/order.go', GO_STORAGE)
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(1)
+    const result = answer.result as RuleLintResult
+    expect(result.findings).toHaveLength(1)
+    expect(result.findings[0]).toMatchObject({
+      rule: 'domain/internal/storage',
+      path: 'internal/domain/order.go',
+      line: 3,
+      imported: 'internal/storage'
+    })
+    expect(result.findings[0]!.revision).toMatch(/^[0-9a-f]{40}$/)
+    expect(result.findings[0]!.digest).toMatch(/^[0-9a-f]{64}$/)
+    expect(result.coverage).toEqual([
+      { language: 'go', files: 3, imports: 1, resolved: 1, unresolved: 0, unverified: 0, parseErrors: 0 }
+    ])
+    expect(result.sources[0]).toMatchObject({ source: 'tree-sitter', query: 'imports' })
+    expect(result.report).toBe('')
+  })
+
+  it('the text names each finding by file and line with its remediation, then the coverage line', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    write(root, 'internal/domain/order.go', GO_STORAGE)
+    const answer = await ruleLintVerb.run(['--root', root], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.text).toContain('internal/domain/order.go:3  domain/internal/storage')
+    expect(answer.text).toContain('internal/domain/order.go → internal/storage')
+    expect(answer.text).toContain('Declare a port and wire it in internal/app')
+    expect(answer.text).toContain('go 1 import resolved')
+  })
+
+  it('a file krudo could not evaluate is unverified, is named in the coverage line, and fails the lint', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    write(root, 'scripts/tool.py', 'import os\n')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(1)
+    const result = answer.result as RuleLintResult
+    expect(result.unverified).toEqual([
+      {
+        path: 'scripts/tool.py',
+        language: 'python',
+        reason: 'no extractor yet',
+        verifiedBy: 'a python import extractor'
+      }
+    ])
+    const text = await ruleLintVerb.run(['--root', root], root)
+    expect(text.text).toContain('python 1 file unverified (no extractor yet)')
+    expect(text.text).not.toMatch(/clean|no violations/i)
+  })
+
+  it('without a rules file the exit is 2 and the message names the file to create (A4)', async () => {
+    const root = repo({})
+    rmSync(join(root, 'krudo/architecture/rules.yaml'))
+    git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'no rules')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics.join('\n')).toContain('krudo/architecture/rules.yaml')
+  })
+
+  it('a rules file that does not load is a usage error that says why', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN })
+    write(root, 'krudo/architecture/rules.yaml', 'version: v1\nlayers: []\n')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics.join('\n')).toContain('v1alpha1')
+  })
+
+  it('an unknown option and an unknown revision are usage errors', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN })
+    expect((await ruleLintVerb.run(['--nope', '--root', root], root)).exit).toBe(2)
+    const answer = await ruleLintVerb.run(['--baseline', 'no-such-rev', '--root', root], root)
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics.join('\n')).toContain('no-such-rev')
+  })
+
+  it('only the folder named is linted', async () => {
+    const root = repo({
+      'internal/domain/order.go': GO_CLEAN,
+      'pkg/other.go': 'package other\n\nvar _ = 1\n',
+      'internal/app/app.go': GO_APP
+    })
+    write(root, 'internal/domain/order.go', GO_STORAGE)
+    write(root, 'pkg/other.go', 'package other\n\nimport "github.com/x/mod/internal/storage"\n\nvar _ = storage.X\n')
+    const all = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect((all.result as RuleLintResult).findings).toHaveLength(2)
+    const one = await ruleLintVerb.run(['--json', '--root', root, 'internal'], root)
+    expect((one.result as RuleLintResult).findings.map((f) => f.path)).toEqual(['internal/domain/order.go'])
+  })
+
+  it('prints nothing itself; the CLI prints and the MCP door returns (P4)', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    const out = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    const err = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    await ruleLintVerb.run(['--json', '--root', root], root)
+    await ruleLintVerb.run(['--root', root], root)
+    expect(out).not.toHaveBeenCalled()
+    expect(err).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Freeze semantics (A2): a violation present at the baseline is grandfathered
+// ---------------------------------------------------------------------------
+
+describe('freeze semantics (A2)', () => {
+  it('a violation on the baseline passes; one added since fails', async () => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    git(root, 'checkout', '-q', '-b', 'feat')
+    write(root, 'internal/domain/new.go', GO_STORAGE.replace('package domain', 'package domain\n'))
+    commit(root, 'new violation')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(1)
+    const result = answer.result as RuleLintResult
+    expect(result.findings.map((f) => f.path)).toEqual(['internal/domain/new.go'])
+    expect(result.grandfathered.map((f) => f.path)).toEqual(['internal/domain/old.go'])
+    const main = git(root, 'rev-parse', 'main')
+    expect(result.baseline).toEqual({ revision: main, from: 'main' })
+  })
+
+  it('with only the old violation on the branch the lint passes', async () => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    git(root, 'checkout', '-q', '-b', 'feat')
+    write(root, 'docs/readme.md', 'nothing\n')
+    commit(root, 'docs')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as RuleLintResult
+    expect(result.findings).toEqual([])
+    expect(result.grandfathered).toHaveLength(1)
+  })
+
+  it('the same violation at another line, or in the working tree only, is still the baseline one', async () => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    git(root, 'checkout', '-q', '-b', 'feat')
+    write(
+      root,
+      'internal/domain/old.go',
+      `package domain\n\n// a comment moves the import down\n\nimport "github.com/x/mod/internal/storage"\n\nvar _ = storage.X\n`
+    )
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    expect((answer.result as RuleLintResult).grandfathered.map((f) => [f.path, f.line])).toEqual([
+      ['internal/domain/old.go', 5]
+    ])
+  })
+
+  it('--baseline names the revision to measure from', async () => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    const first = git(root, 'rev-parse', 'HEAD')
+    write(root, 'internal/domain/newer.go', GO_STORAGE)
+    commit(root, 'second')
+    const fromFirst = await ruleLintVerb.run(['--json', '--root', root, '--baseline', first], root)
+    expect((fromFirst.result as RuleLintResult).findings.map((f) => f.path)).toEqual(['internal/domain/newer.go'])
+    const fromHead = await ruleLintVerb.run(['--json', '--root', root, '--baseline', 'HEAD'], root)
+    expect((fromHead.result as RuleLintResult).findings).toEqual([])
+  })
+
+  it('without a baseline every violation is new', async () => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    git(root, 'branch', '-q', '-m', 'trunk')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    const result = answer.result as RuleLintResult
+    expect(result.baseline).toEqual({ revision: 'none', from: 'none' })
+    expect(result.findings.map((f) => f.path)).toEqual(['internal/domain/old.go'])
+    expect(result.grandfathered).toEqual([])
+  })
+
+  it('a tree with no git at all lints the working tree against no baseline', async () => {
+    const root = scratch()
+    write(root, 'go.mod', 'module github.com/x/mod\n\ngo 1.25\n')
+    write(root, 'krudo/architecture/rules.yaml', RULES_FILE)
+    write(root, 'internal/storage/store.go', 'package storage\n\nvar X = 1\n')
+    write(root, 'internal/domain/old.go', GO_STORAGE)
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({
+      baseline: { revision: 'none', from: 'none' },
+      findings: [{ path: 'internal/domain/old.go' }]
+    })
+  })
+
+  it('an unverified file at the baseline is not grandfathered: unverified is never a pass', async () => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'scripts/tool.py': 'import os\n' })
+    git(root, 'checkout', '-q', '-b', 'feat')
+    write(root, 'docs/readme.md', 'nothing\n')
+    commit(root, 'docs')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(1)
+    expect((answer.result as RuleLintResult).unverified.map((u) => u.path)).toEqual(['scripts/tool.py'])
+  })
+})
+
+describe('the rule lint command', () => {
+  it('prints its help with --help and exits 0', async () => {
+    let out = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      out += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    expect(await ruleLint.main(['--help'], process.cwd())).toBe(0)
+    expect(out).toContain('krudo rule lint')
+    expect(out).toContain('relative to the current directory')
+    expect(out).toContain('--baseline')
+  })
+})
