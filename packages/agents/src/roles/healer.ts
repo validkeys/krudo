@@ -39,6 +39,16 @@ export interface HealerInput {
    * code or the product to cause this failure.
    */
   readonly builderRequest?: string | undefined
+  /**
+   * Live DOM evidence from the app at the time of healing.
+   * Provided when the failing boundary is 'browser' and discovery succeeds.
+   */
+  readonly discovery?: {
+    readonly url: string
+    readonly selectors: ReadonlyArray<string>
+    readonly roles: ReadonlyArray<string>
+    readonly text: ReadonlyArray<string>
+  } | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -179,6 +189,18 @@ export const renderHealerInput = (input: HealerInput): string => {
       '<!-- /DATA -->'
     )
   }
+  if (input.discovery !== undefined) {
+    const { url, selectors, roles, text } = input.discovery
+    lines.push(
+      '',
+      '<!-- DATA: live DOM at the time of healing — use these selectors, do not invent others -->',
+      `URL: ${url}`,
+      `data-testid selectors found: ${selectors.length > 0 ? selectors.join(', ') : 'none'}`,
+      `Button/link text found: ${roles.length > 0 ? roles.join(', ') : 'none'}`,
+      `Headings found: ${text.length > 0 ? text.join(', ') : 'none'}`,
+      '<!-- /DATA -->'
+    )
+  }
   return lines.join('\n')
 }
 
@@ -215,6 +237,8 @@ Rules:
   and the technical note. That goes to the user, who is the only one who
   can change the promise.
 - A change that leaves act identical to the original is not a change.
+- When a "live DOM" DATA block is present, use only the selectors listed
+  there and do not invent others.
 
 Understanding givens:
 - Givens seed the test world. A given named "cart" that creates a user and

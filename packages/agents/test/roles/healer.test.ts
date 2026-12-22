@@ -64,6 +64,27 @@ it('the rendered input carries the builder request when there is one', () => {
   expect(renderHealerInput(input)).toContain('The button label changed')
 })
 
+it('the rendered input includes the discovery DATA block when discovery is set', () => {
+  const input = makeInput({
+    discovery: {
+      url: 'http://localhost:3000/cart',
+      selectors: ['remove-prod-123', 'cart-subtotal'],
+      roles: ['Remove', 'Update'],
+      text: ['Your cart']
+    }
+  })
+  const rendered = renderHealerInput(input)
+  expect(rendered).toContain('remove-prod-123, cart-subtotal')
+  expect(rendered).toContain('http://localhost:3000/cart')
+  expect(rendered).toContain('live DOM')
+})
+
+it('the rendered input omits the discovery block when discovery is undefined', () => {
+  const input = makeInput({ discovery: undefined })
+  const rendered = renderHealerInput(input)
+  expect(rendered).not.toContain('live DOM')
+})
+
 it('a change that is different from the old act passes the gate', () => {
   const reasons = healer.gate(goodChange, makeInput())
   expect(reasons).toHaveLength(0)

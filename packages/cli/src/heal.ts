@@ -28,6 +28,12 @@ export type HealEvidence = RunRecord
 export interface HealDeps {
   /** Runs the tests in the workspace and returns what they showed. */
   readonly runClaims: (codes: ReadonlyArray<string>, workspaceRoot: string) => Promise<ReadonlyArray<HealEvidence>>
+  /**
+   * Optional. When provided and the failing boundary is 'browser',
+   * called before the Healer to supply live DOM evidence.
+   * Tests omit this field; real deps supply it.
+   */
+  readonly discoverOf?: (claimCode: string, pkgPath: string, wsRoot: string) => Promise<import('./discover.js').DiscoveryReport | undefined>
 }
 
 // ---------------------------------------------------------------------------
@@ -182,6 +188,7 @@ Options:
   --executor <key>    The executor identifier as written in the claim file, e.g. App, Api, Web
   --request "<text>"  What changed in the product that caused this failure
   --root <path>       The krudo root (resolved from the current directory when absent)
+  --discover          Run live DOM discovery before healing and print what the app currently renders
   --json              Print JSON instead of text
 
 Exit codes:
@@ -197,7 +204,7 @@ Example:
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<HealResult>> => {
     // Parse args.
     let parsed: {
-      values: { executor?: string; boundary?: string; request?: string; root?: string; json?: boolean }
+      values: { executor?: string; boundary?: string; request?: string; root?: string; json?: boolean; discover?: boolean }
       positionals: string[]
     }
     try {
@@ -209,7 +216,8 @@ Example:
           executor: { type: 'string' },
           request: { type: 'string' },
           root: { type: 'string' },
-          json: { type: 'boolean' }
+          json: { type: 'boolean' },
+          discover: { type: 'boolean' }
         }
       })
     } catch (e) {
@@ -225,6 +233,7 @@ Example:
     const boundaryFilter = parsed.values.boundary
     const executorKey = parsed.values.executor
     const builderRequest = parsed.values.request
+    const shouldDiscover = parsed.values.discover === true
 
     if (!briefId || !claimTarget) {
       throw new UsageError({ message: 'heal requires <brief> and <claim>' })
@@ -396,6 +405,29 @@ Example:
       // Best effort: if the directory cannot be read, proceed without feature file givens.
     }
 
+    // Discovery: when the failing boundary is browser, get live DOM evidence.
+    // Run once — used for --discover diagnostics and for the Healer.
+    let discovery: import('./discover.js').DiscoveryReport | undefined
+    if (targetBoundary === 'browser' && deps.discoverOf !== undefined) {
+      try {
+        discovery = await deps.discoverOf(claimTarget, pkgPath, workspace.root)
+      } catch (e) {
+        // Discovery failure is non-fatal — heal proceeds without it.
+      }
+    }
+
+    // Print discovery report when --discover flag was passed.
+    if (shouldDiscover && discovery !== undefined) {
+      if (discovery.error) {
+        err(`krudo: discovery failed: ${discovery.error}`)
+      } else {
+        err(`krudo: discovery at ${discovery.url}`)
+        err(`  selectors: ${discovery.selectors.length > 0 ? discovery.selectors.join(', ') : 'none'}`)
+        err(`  buttons/links: ${discovery.roles.length > 0 ? discovery.roles.join(', ') : 'none'}`)
+        err(`  headings: ${discovery.text.length > 0 ? discovery.text.join(', ') : 'none'}`)
+      }
+    }
+
     const healerInput: HealerInput = {
       claim: { name: claimSrc.name, givens: claimSrc.givens },
       executor: { key: executorSrc.tag, handle: executorSrc.tag },
@@ -403,7 +435,8 @@ Example:
       currentAct: executorSrc.act,
       observe: executorSrc.observe,
       givenSources: givenSources.size > 0 ? givenSources : undefined,
-      builderRequest
+      builderRequest,
+      discovery
     }
 
     // Build a minimal index stub for role context.
@@ -651,7 +684,8 @@ Example:
  * daemon and the MCP door all use these.
  */
 export const healDeps: HealDeps = {
-  runClaims: (codes, workspaceRoot) => runTests(workspaceRoot, codes.length > 0 ? codes : undefined)
+  runClaims: (codes, workspaceRoot) => runTests(workspaceRoot, codes.length > 0 ? codes : undefined),
+  discoverOf: (claimCode, pkgPath, wsRoot) => import('./discover.js').then(m => m.discover(claimCode, pkgPath, wsRoot))
 }
 
 /** The `krudo heal` verb (for the verb registry). */
