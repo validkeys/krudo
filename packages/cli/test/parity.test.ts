@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { call, serve } from '../src/daemon.js'
 import { main } from '../src/index.js'
 import { evidenceImportsVerb } from '../src/evidenceimports.js'
-import { ruleLintVerb } from '../src/rulelint.js'
+import { type RuleLintResult, ruleLintVerb } from '../src/rulelint.js'
 import { skillLintVerb, skillListVerb, skillShowVerb } from '../src/skill.js'
 
 // ---------------------------------------------------------------------------
@@ -378,7 +378,7 @@ describe('one verb, three doors (P1): krudo evidence imports', () => {
     const reference = await evidenceImportsVerb.run([...own, '--json'], root)
     expect(reference.exit).toBe(1)
     expect(reference.diagnostics).toEqual([])
-    expect((reference.result as { imports: unknown[] }).imports).toHaveLength(3)
+    expect(reference.result.imports).toHaveLength(3)
 
     // The CLI, in process.
     vi.stubEnv('KRUDO_DAEMON', 'off')
@@ -495,7 +495,7 @@ describe('one verb, three doors (P1): krudo rule lint over five languages', () =
     const root = polyglot()
     const reference = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(reference.exit).toBe(1)
-    const result = reference.result as { findings: { path: string }[]; coverage: { language: string }[] }
+    const result = reference.result as RuleLintResult
     expect(result.coverage.map((c) => c.language)).toEqual(['go', 'ts', 'python', 'java', 'kotlin'])
     expect(result.findings).toHaveLength(5)
 
