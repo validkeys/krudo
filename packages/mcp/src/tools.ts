@@ -592,7 +592,10 @@ const findingSchema = z.object({
   importer: z.string().describe('The importing file, relative to the krudo root.'),
   imported: z.string().describe('What was imported: the resolved path, or the specifier.'),
   rationale: z.string(),
-  remediation: z.string()
+  remediation: z.string(),
+  source: z.string().describe('What saw the import (F1).'),
+  revision: z.string().describe('The revision the file was read at.'),
+  digest: z.string().describe('A digest of the file the finding rests on.')
 })
 
 /** A revision: a hex sha, or a branch or tag name. No shell characters. */
@@ -665,7 +668,13 @@ const krudo_rule_lint: Tool = vocabTool({
     ...baseOutput,
     ...factOutput,
     rules: z.string().optional().describe('The rules file that was evaluated, relative to the krudo root.'),
-    baseline: z.string().optional().describe('The baseline revision, or "none".'),
+    baseline: z
+      .object({
+        revision: z.string().describe('The commit, or "none".'),
+        from: z.string().describe('The branch or revision it was taken from.')
+      })
+      .optional()
+      .describe('What new findings are measured from.'),
     findings: z.array(findingSchema).optional().describe('The new violations.'),
     grandfathered: z.array(findingSchema).optional().describe('The violations already present at the baseline.'),
     unverified: z

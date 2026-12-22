@@ -22,6 +22,7 @@ import { review, reviewVerb } from './review.js'
 import { makeAi } from './ai.js'
 import { makeMcp } from './mcp.js'
 import { examplesCmd, examplesVerb } from './examples.js'
+import { ruleLint, ruleLintVerb } from './rulelint.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
@@ -60,7 +61,8 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [aiSetupRulesVerb.name]: aiSetupRulesVerb as Verb<unknown>,
   [examplesVerb.name]: examplesVerb as Verb<unknown>,
   [claimBriefVerb.name]: claimBriefVerb,
-  [claimNextVerb.name]: claimNextVerb
+  [claimNextVerb.name]: claimNextVerb,
+  [ruleLintVerb.name]: ruleLintVerb
 }
 
 /**
@@ -135,7 +137,9 @@ export const commands: ReadonlyArray<Command> = [
   { ...examplesCmd, name: 'setup examples' },
   // daemon group
   { ...up, name: 'daemon up' },
-  { ...mcpCmd, name: 'daemon mcp' }
+  { ...mcpCmd, name: 'daemon mcp' },
+  // rule group
+  { ...ruleLint, name: 'rule lint' }
 ]
 
 // ---------------------------------------------------------------------------
@@ -193,6 +197,9 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('daemon up', { verb: 'up', cmd: up })
   map.set('daemon mcp', { verb: 'mcp', cmd: mcpCmd })
 
+  // rule group
+  map.set('rule lint', { verb: 'rule_lint', cmd: ruleLint })
+
   return map
 }
 
@@ -245,6 +252,10 @@ krudo daemon — infrastructure
   krudo daemon up             run the daemon in the foreground
   krudo daemon mcp            start the MCP server over stdio for a harness
 
+krudo rule — the architecture
+  krudo rule lint             evaluate imports against the architecture rules;
+                              only violations new since the baseline fail
+
 Flat shortcuts:
   krudo run                   run the tests with evidence on
   krudo done                  answer "am I done?" from the claims and the latest evidence
@@ -294,7 +305,12 @@ const groupHelp: Readonly<Record<string, string>> = {
   daemon: `krudo daemon — infrastructure
 
   krudo daemon up             run the daemon in the foreground
-  krudo daemon mcp            start the MCP server over stdio`
+  krudo daemon mcp            start the MCP server over stdio for a harness`,
+
+  rule: `krudo rule — the architecture
+
+  krudo rule lint             evaluate imports against the architecture rules;
+                              only violations new since the baseline fail`
 }
 
 // ---------------------------------------------------------------------------

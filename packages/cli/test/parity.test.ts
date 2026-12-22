@@ -1,0 +1,166 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { call, serve } from '../src/daemon.js'
+import { main } from '../src/index.js'
+import { ruleLintVerb } from '../src/rulelint.js'
+
+// ---------------------------------------------------------------------------
+// A fixture repository with one uncommitted violation
+// ---------------------------------------------------------------------------
+
+const krudoBin = join(import.meta.dirname, '../bin/krudo.mjs')
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
+
+const scratch = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'krudo-parity-'))
+  dirs.push(dir)
+  return dir
+}
+
+const write = (root: string, path: string, text: string): void => {
+  mkdirSync(dirname(join(root, path)), { recursive: true })
+  writeFileSync(join(root, path), text)
+}
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+
+const fixture = (): string => {
+  const root = scratch()
+  git(root, 'init', '-q', '-b', 'main')
+  write(root, 'go.mod', 'module github.com/x/mod\n\ngo 1.25\n')
+  write(
+    root,
+    'krudo/architecture/rules.yaml',
+    `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/storage"]
+        rationale: The domain depends only on its own ports.
+        remediation: Declare a port and wire it in internal/app
+`
+  )
+  write(root, 'internal/storage/store.go', 'package storage\n\nvar X = 1\n')
+  write(root, 'internal/domain/order.go', 'package domain\n\nvar _ = 1\n')
+  git(root, 'add', '-A')
+  git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init')
+  // The violation is in the working tree only, so it is new.
+  write(
+    root,
+    'internal/domain/order.go',
+    'package domain\n\nimport "github.com/x/mod/internal/storage"\n\nvar _ = storage.X\n'
+  )
+  return root
+}
+
+/** Runs the CLI with stdout and stderr captured and returns what it printed on stdout. */
+const throughCli = async (args: ReadonlyArray<string>, cwd: string): Promise<{ exit: number; stdout: string }> => {
+  let stdout = ''
+  vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+    stdout += String(text)
+    return true
+  })
+  vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  const exit = await main(args, cwd)
+  vi.restoreAllMocks()
+  return { exit, stdout }
+}
+
+describe('one verb, three doors (P1): krudo rule lint', () => {
+  it('the CLI --json, the verb, the daemon and MCP answer the same result', async () => {
+    const root = fixture()
+
+    // The verb itself.
+    const verb = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(verb.exit).toBe(1)
+    expect((verb.result as { findings: ReadonlyArray<unknown> }).findings).toHaveLength(1)
+
+    // The CLI.
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['rule', 'lint', '--json', '--root', root], root)
+    expect(cli.exit).toBe(1)
+    expect(JSON.parse(cli.stdout)).toEqual(verb.result)
+
+    // The daemon.
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      const response = await call({ id: 1, verb: 'rule_lint', args: ['--json', '--root', root], cwd: root }, { socket })
+      expect(response.exit).toBe(1)
+      expect(response.result).toEqual(verb.result)
+    } finally {
+      await daemon.close()
+    }
+
+    // MCP, through the real binary.
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+      cwd: root,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    try {
+      const listed = (await client.listTools()).tools.find((t) => t.name === 'krudo_rule_lint')
+      expect(listed?.annotations?.readOnlyHint).toBe(true)
+      expect(listed?.description).toMatch(/^Deterministic checks, re-runnable at head\. Never calls a model\./)
+      const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: { root } })
+      expect(answer.isError).toBeFalsy()
+      expect(answer.structuredContent).toEqual(verb.result)
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 60_000)
+
+  it('the CLI prints the text when --json is not given, and the exit is the same', async () => {
+    const root = fixture()
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['rule', 'lint', '--root', root], root)
+    expect(cli.exit).toBe(1)
+    expect(cli.stdout).toContain('internal/domain/order.go:3  domain/internal/storage')
+    expect(cli.stdout).toContain('coverage: go 1 import resolved')
+  })
+
+  it('a usage error through MCP is an error answer, not a crash', async () => {
+    const root = scratch()
+    write(root, 'go.mod', 'module github.com/x/mod\n\ngo 1.25\n')
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+      cwd: root,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    try {
+      const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: {} })
+      expect(answer.isError).toBe(true)
+      const content = answer.content as Array<{ text?: string }>
+      const parsed = JSON.parse(content[0]!.text!) as Record<string, unknown>
+      expect(parsed['error']).toBe(true)
+      expect(parsed['blocked']).toBeUndefined()
+      expect(content[0]!.text).toContain('krudo/architecture/rules.yaml')
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 60_000)
+})

@@ -240,7 +240,10 @@ describe('a vocabulary tool through the door', () => {
             importer: 'internal/code/x.go',
             imported: 'internal/storage',
             rationale: 'SQLite stays behind domain ports',
-            remediation: 'Declare a port'
+            remediation: 'Declare a port',
+            source: 'tree-sitter',
+            revision: 'abc123',
+            digest: 'f'.repeat(64)
           }
         ],
         unverified: [{ path: 'pkg/a.py', language: 'python', reason: 'no resolver', verifiedBy: 'a python resolver' }],
@@ -249,7 +252,7 @@ describe('a vocabulary tool through the door', () => {
         ],
         sources: [{ source: 'tree-sitter', query: 'go/imports', revision: 'abc123', baseline: 'def456' }],
         rules: 'krudo/architecture/rules.yaml',
-        baseline: 'def456',
+        baseline: { revision: 'def456', from: 'main' },
         next: 'Fix the findings, then run krudo rule lint again.',
         report: ''
       },

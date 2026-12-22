@@ -159,7 +159,7 @@ const startMcpServerWithElicitation = async (
 // ---------------------------------------------------------------------------
 
 describe('krudo mcp through the real binary', () => {
-  it('listTools gives the twelve names', async () => {
+  it('listTools gives the thirteen legacy names, then the vocabulary tools', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)
     try {
@@ -177,7 +177,8 @@ describe('krudo mcp through the real binary', () => {
         'krudo_done',
         'krudo_ai_check',
         'krudo_ai_setup_rules',
-        'krudo_examples'
+        'krudo_examples',
+        'krudo_rule_lint'
       ])
     } finally {
       await stop()
@@ -325,7 +326,7 @@ describe('krudo mcp through the real binary', () => {
 
       // After the error, the server should still be running
       const { tools } = await client.listTools()
-      expect(tools).toHaveLength(13)
+      expect(tools).toHaveLength(14)
     } finally {
       await stop()
     }
