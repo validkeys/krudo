@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -10,7 +11,7 @@ import {
 } from 'node:fs'
 import { execSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { init } from '../src/init.js'
 import { skills } from '../src/skills.js'
@@ -540,6 +541,56 @@ describe('krudo init -- agent hosts', () => {
     expect(exit).toBe(0)
     expect(existsSync(join(root, '.pi', 'mcp.json'))).toBe(false)
     expect(stdout).toContain('.pi/mcp.json')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Ownership (S4): krudo writes only krudo-* skills under .agents/skills
+// ---------------------------------------------------------------------------
+
+describe('krudo init owns only krudo-* skills under .agents/skills (S4)', () => {
+  const OWN = "---\nname: code-review\ndescription: Review the changes.\n---\n\nThe project's own skill.\n"
+  const THEIRS = "---\nname: their-skill\ndescription: Written by another tool.\n---\n\nNot krudo's to touch.\n"
+
+  const withOtherSkills = (root: string): { own: string; theirs: string } => {
+    const own = join(root, '.agents', 'skills', 'code-review', 'SKILL.md')
+    const theirs = join(root, '.claude', 'skills', 'their-skill', 'SKILL.md')
+    for (const [file, text] of [
+      [own, OWN],
+      [theirs, THEIRS]
+    ] as const) {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, text, 'utf8')
+    }
+    return { own, theirs }
+  }
+
+  it('every skill path it writes is .agents/skills/krudo-*/SKILL.md; a skill of another name there, and anything under .claude/skills, is left byte for byte', async () => {
+    const root = makeWorkspace()
+    const { own, theirs } = withOtherSkills(root)
+
+    expect(await run(['--root', root, '--json'], root)).toBe(0)
+
+    const result = JSON.parse(stdout) as { skills: Array<{ path: string; action: string }> }
+    expect(result.skills.length).toBeGreaterThan(0)
+    for (const entry of result.skills) expect(entry.path).toMatch(/^\.agents\/skills\/krudo-[a-z0-9-]+\/SKILL\.md$/)
+    expect(readFileSync(own, 'utf8')).toBe(OWN)
+    expect(readFileSync(theirs, 'utf8')).toBe(THEIRS)
+    expect(readdirSync(join(root, '.claude', 'skills'))).toEqual(['their-skill'])
+    expect(readdirSync(join(root, '.agents', 'skills')).sort()).toEqual(
+      [...skills.map((skill) => skill.name), 'code-review'].sort()
+    )
+  })
+
+  it('with --hooks the one file under .claude is settings.json, and still no skill', async () => {
+    const root = makeWorkspace()
+    const { theirs } = withOtherSkills(root)
+
+    expect(await run(['--root', root, '--hooks'], root)).toBe(0)
+
+    expect(existsSync(join(root, '.claude', 'settings.json'))).toBe(true)
+    expect(readFileSync(theirs, 'utf8')).toBe(THEIRS)
+    expect(readdirSync(join(root, '.claude', 'skills'))).toEqual(['their-skill'])
   })
 })
 
