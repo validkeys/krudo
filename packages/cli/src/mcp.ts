@@ -1,7 +1,7 @@
 import { err, messageOf, runEffect, type Command, out, UsageError } from './command.js'
 import { renderRules, builderRules } from '@krudo/agents'
 import { serveMcp, tools, type ServedPrompt, type VerbAnswer } from '@krudo/mcp'
-import { resolveSkills } from './skillfiles.js'
+import { resolveSkills, skillsHomeTooHigh } from './skillfiles.js'
 import type { VerbContext } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
 
@@ -109,6 +109,12 @@ const skillPrompts = async (): Promise<ReadonlyArray<ServedPrompt>> => {
   try {
     const workspace = await runEffect(resolveWorkspace({ start: process.cwd() }))
     const root = workspace.packages[0]?.path ?? workspace.root
+    const tooHigh = skillsHomeTooHigh()
+    if (tooHigh !== undefined) {
+      err(
+        `krudo daemon mcp: no skills from ${tooHigh.home}: KRUDO_SKILLS_HOME names the folder that holds the skills themselves; set it to ${tooHigh.skills}`
+      )
+    }
     return resolveSkills({ root }).skills.map(({ skill }) => ({
       name: skill.name,
       description: skill.description,

@@ -493,3 +493,94 @@ describe('krudo skill through the command line', () => {
     expect(stderr).toContain('no skill named "nope"')
   })
 })
+
+// ---------------------------------------------------------------------------
+// The text of a skill with a description of several lines
+// ---------------------------------------------------------------------------
+
+describe('a description of several lines in the list', () => {
+  it('reads as one line in the text, indented like the others; the JSON keeps it as written', async () => {
+    const { root } = project()
+    write(
+      root,
+      'krudo/skills/essay/SKILL.md',
+      [
+        '---',
+        'name: essay',
+        'description: >',
+        '  A first paragraph,',
+        '',
+        '  and a second one.',
+        '---',
+        '',
+        'Body.'
+      ].join('\n')
+    )
+
+    const answer = await skillListVerb.run(['--root', root], root)
+    const lines = answer.text.split('\n')
+
+    expect(lines).toContain('    A first paragraph, and a second one.')
+    expect(lines).not.toContain('and a second one.')
+    expect((answer.result as SkillListResult).skills.find((skill) => skill.name === 'essay')?.description).toBe(
+      'A first paragraph,\nand a second one.'
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A KRUDO_SKILLS_HOME that names the folder above the skills
+// ---------------------------------------------------------------------------
+
+describe('a KRUDO_SKILLS_HOME that names the folder above the skills', () => {
+  /** A user root that holds the skills one folder down, under `skills/`. */
+  const tooHigh = (): { root: string; above: string; skills: string } => {
+    const { root } = project()
+    const above = scratch()
+    const skills = join(above, 'skills')
+    write(skills, 'mine/SKILL.md', skillFile('mine', 'Mine alone.', '# Mine\n\nOnly mine.'))
+    vi.stubEnv('KRUDO_SKILLS_HOME', above)
+    return { root, above, skills }
+  }
+
+  it('skill list still exits 0 with the skills it could read, and says on stderr where the others are', async () => {
+    const { root, above, skills } = tooHigh()
+
+    const answer = await skillListVerb.run(['--root', root], root)
+
+    expect(answer.exit).toBe(0)
+    expect((answer.result as SkillListResult).skills.some((skill) => skill.name === 'mine')).toBe(false)
+    expect(answer.diagnostics).toEqual([
+      `krudo: KRUDO_SKILLS_HOME names the folder that holds the skills themselves; ${above} holds none, and ${skills} holds 1 skill. Set KRUDO_SKILLS_HOME to ${skills}.`
+    ])
+  })
+
+  it('skill show of a skill in that folder says no skill has the name, then where it is', async () => {
+    const { root, above, skills } = tooHigh()
+
+    const answer = await skillShowVerb.run(['mine', '--root', root], root)
+
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics).toEqual([
+      'krudo: no skill named "mine"; krudo skill list names the skills',
+      `krudo: KRUDO_SKILLS_HOME names the folder that holds the skills themselves; ${above} holds none, and ${skills} holds 1 skill. Set KRUDO_SKILLS_HOME to ${skills}.`
+    ])
+  })
+
+  it('skill lint reports it as a finding at the folder that holds the skills, and the exit is 1', async () => {
+    const { root, above, skills } = tooHigh()
+    rmSync(join(root, 'krudo/skills/broken/SKILL.md'))
+
+    const answer = await skillLintVerb.run(['--root', root], root)
+
+    expect(answer.exit).toBe(1)
+    expect((answer.result as SkillLintResult).findings).toEqual([
+      {
+        kind: 'config',
+        path: skills,
+        reason: `KRUDO_SKILLS_HOME names the folder that holds the skills themselves; ${above} holds none, and this folder holds 1 skill. Set KRUDO_SKILLS_HOME to it.`
+      }
+    ])
+    expect(answer.text).toContain(`  ${skills}`)
+  })
+})

@@ -11,6 +11,7 @@ import {
   skillBindings,
   skillSlotOf,
   skillSources,
+  skillsHomeTooHigh,
   userSkillsHome,
   withSkill
 } from '../src/skillfiles.js'
@@ -433,5 +434,48 @@ describe('boundSkill', () => {
     expect(boundSkill({ planner: 'ship-it' }, 'referee', root)).toBeUndefined()
     expect(boundSkill({ review: 'no-such-skill' }, 'referee', root)).toBeUndefined()
     expect(boundSkill(undefined, 'referee', root)).toBeUndefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A user root that was moved one folder too high
+// ---------------------------------------------------------------------------
+
+describe('skillsHomeTooHigh', () => {
+  /** A folder that holds skill folders directly. */
+  const skillsIn = (dir: string, ...names: ReadonlyArray<string>): string => {
+    for (const name of names) write(dir, `${name}/SKILL.md`, skillFile(name))
+    return dir
+  }
+
+  it('says nothing when the variable is unset, when the root holds skills itself, or when it is empty', () => {
+    vi.stubEnv('KRUDO_SKILLS_HOME', '')
+    expect(skillsHomeTooHigh()).toBeUndefined()
+
+    const holds = skillsIn(scratch(), 'mine', 'yours')
+    vi.stubEnv('KRUDO_SKILLS_HOME', holds)
+    expect(skillsHomeTooHigh()).toBeUndefined()
+
+    const empty = scratch()
+    vi.stubEnv('KRUDO_SKILLS_HOME', empty)
+    expect(skillsHomeTooHigh()).toBeUndefined()
+    vi.stubEnv('KRUDO_SKILLS_HOME', join(empty, 'not-there'))
+    expect(skillsHomeTooHigh()).toBeUndefined()
+  })
+
+  it('names the folder that holds the skills when KRUDO_SKILLS_HOME names the folder above it', () => {
+    const above = scratch()
+    skillsIn(join(above, 'skills'), 'mine', 'yours')
+    vi.stubEnv('KRUDO_SKILLS_HOME', above)
+
+    expect(skillsHomeTooHigh()).toEqual({ home: above, skills: join(above, 'skills'), held: 2 })
+  })
+
+  it('finds the skills one folder down, whatever that folder is called', () => {
+    const above = scratch()
+    skillsIn(join(above, 'nested'), 'mine')
+    vi.stubEnv('KRUDO_SKILLS_HOME', above)
+
+    expect(skillsHomeTooHigh()).toEqual({ home: above, skills: join(above, 'nested'), held: 1 })
   })
 })

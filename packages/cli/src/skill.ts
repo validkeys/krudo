@@ -3,12 +3,14 @@ import { type Command, err, messageOf, runEffect, UsageError } from './command.j
 import {
   resolveSkills,
   skillBindings,
+  skillsHomeTooHigh,
   type InvalidSkillFile,
   type SkillBinding,
   type SkillFile,
   type SkillFinding,
   type SkillIndex,
-  type SkillSource
+  type SkillSource,
+  type SkillsHomeTooHigh
 } from './skillfiles.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
@@ -77,6 +79,16 @@ export interface SkillLintResult {
 
 const copyOf = (file: SkillFile): SkillCopy => ({ source: file.source, path: file.path })
 
+/** A `KRUDO_SKILLS_HOME` that names the folder above the skills: said on stderr, as the other diagnostics are. */
+const tooHighNote = (tooHigh: SkillsHomeTooHigh): string =>
+  `krudo: KRUDO_SKILLS_HOME names the folder that holds the skills themselves; ${tooHigh.home} holds none, and ${tooHigh.skills} holds ${plurality(tooHigh.held, 'skill')}. Set KRUDO_SKILLS_HOME to ${tooHigh.skills}.`
+
+/** The diagnostics of a read: a user root that was moved one folder too high. */
+const readDiagnostics = (): ReadonlyArray<string> => {
+  const tooHigh = skillsHomeTooHigh()
+  return tooHigh === undefined ? [] : [tooHighNote(tooHigh)]
+}
+
 const plurality = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 // ---------------------------------------------------------------------------
@@ -121,7 +133,8 @@ export const listText = (result: SkillListResult): string => {
   for (const skill of result.skills) {
     const where = skill.path === undefined ? '' : `  ${skill.path}`
     lines.push(`  ${skill.name.padEnd(width)}  ${skill.source.padEnd(8)}${where}`)
-    lines.push(`    ${skill.description}`)
+    // A description of several lines reads as one here; the JSON keeps it as written.
+    lines.push(`    ${skill.description.replace(/\s+/g, ' ').trim()}`)
     for (const copy of skill.copies.slice(1)) lines.push(`    also ${copy.path ?? copy.source}`)
   }
   if (result.invalid.length > 0) {
@@ -239,7 +252,7 @@ it is for. krudo reads four roots, and a name in several resolves to the
 first: krudo/skills (the repository, for krudo; it overrides a built-in),
 .agents/skills and .claude/skills (the host repository; read only), the
 built-ins krudo ships, then ~/.config/krudo/skills (yours; KRUDO_SKILLS_HOME
-names another folder).`
+names another folder for it: the one that holds the skill folders).`
 
 const options = `Options:
   --root <dir>   The krudo root, as a path relative to the current directory.
@@ -359,7 +372,7 @@ export const skillListVerb: Verb<SkillListResult> = {
     const root = await rootOf(cwd, parsed.root)
     if (root instanceof UsageError) return usage(emptyList, root.message)
     const result = listResult(resolveSkills({ root }))
-    return { exit: 0, result, text: listText(result), diagnostics: [] }
+    return { exit: 0, result, text: listText(result), diagnostics: readDiagnostics() }
   }
 }
 
@@ -376,7 +389,10 @@ export const skillShowVerb: Verb<SkillShowResult> = {
     const root = await rootOf(cwd, parsed.root)
     if (root instanceof UsageError) return usage(emptyShow, root.message)
     const found = resolveSkills({ root }).skills.find((skill) => skill.name === name)
-    if (found === undefined) return usage(emptyShow, `no skill named "${name}"; krudo skill list names the skills`)
+    if (found === undefined) {
+      const notFound = usage<SkillShowResult>(emptyShow, `no skill named "${name}"; krudo skill list names the skills`)
+      return { ...notFound, diagnostics: [...notFound.diagnostics, ...readDiagnostics()] }
+    }
     const result: SkillShowResult = {
       name,
       description: found.skill.description,
@@ -409,6 +425,15 @@ export const skillLintVerb: Verb<SkillLintResult> = {
     }))
     const { findings: bindingFindings, bindings } = await bindingsOf(root, index)
     findings.push(...bindingFindings)
+    // A user root read as empty is a check that could not run: never a pass.
+    const tooHigh = skillsHomeTooHigh()
+    if (tooHigh !== undefined) {
+      findings.push({
+        kind: 'config',
+        path: tooHigh.skills,
+        reason: `KRUDO_SKILLS_HOME names the folder that holds the skills themselves; ${tooHigh.home} holds none, and this folder holds ${plurality(tooHigh.held, 'skill')}. Set KRUDO_SKILLS_HOME to it.`
+      })
+    }
     const result: SkillLintResult = {
       skills: index.skills.length,
       findings,

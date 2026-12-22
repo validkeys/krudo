@@ -250,6 +250,38 @@ describe('krudo mcp through the real binary', () => {
     }
   }, 30_000)
 
+  it('a KRUDO_SKILLS_HOME that names the folder above the skills is said on stderr, and its skills are not served', async () => {
+    const pkg = makePackage()
+    const above = scratch()
+    mkdirSync(join(above, 'skills', 'mine'), { recursive: true })
+    writeFileSync(
+      join(above, 'skills', 'mine', 'SKILL.md'),
+      '---\nname: mine\ndescription: Mine alone.\n---\n\nOnly mine.\n'
+    )
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off', KRUDO_SKILLS_HOME: above },
+      cwd: pkg,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    let stderr = ''
+    transport.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += String(chunk)
+    })
+    try {
+      const { prompts } = await client.listPrompts()
+      expect(prompts.map((prompt) => prompt.name)).not.toContain('mine')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(stderr).toContain(`krudo daemon mcp: no skills from ${above}`)
+      expect(stderr).toContain(`set it to ${join(above, 'skills')}`)
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 30_000)
+
   it('the instructions hold the five titles of the rules for builders', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)

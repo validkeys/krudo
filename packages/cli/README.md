@@ -339,14 +339,16 @@ A skill is a folder with a `SKILL.md`: frontmatter with a `name` and a `descript
 
 **Four roots, first match wins.** A name in several roots resolves to the first, and `krudo skill list` names every copy:
 
-| Precedence | Root                                 | Owner                                                                                   |
-| ---------- | ------------------------------------ | --------------------------------------------------------------------------------------- |
-| 1          | `krudo/skills/<name>/SKILL.md`       | The repository, for krudo. Overrides a shipped skill by name                            |
-| 2          | `.agents/skills/`, `.claude/skills/` | The host repository. Read only                                                          |
-| 3          | Built-ins in the binary (`built-in`) | krudo: `krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint` |
-| 4          | `~/.config/krudo/skills/`            | You. `KRUDO_SKILLS_HOME` names another folder                                           |
+| Precedence | Root                                 | Owner                                                                                      |
+| ---------- | ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| 1          | `krudo/skills/<name>/SKILL.md`       | The repository, for krudo. Overrides a shipped skill by name                               |
+| 2          | `.agents/skills/`, `.claude/skills/` | The host repository. Read only                                                             |
+| 3          | Built-ins in the binary (`built-in`) | krudo: `krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint`    |
+| 4          | `~/.config/krudo/skills/`            | You. `KRUDO_SKILLS_HOME` names another folder for it: the one that holds the skill folders |
 
 krudo writes only `krudo-*` skills under `.agents/skills/`, which is what `krudo setup init` does. It never writes `.claude/skills/` or a skill of another name.
+
+`KRUDO_SKILLS_HOME` replaces the last root with the folder it names, and that folder is the one that holds the skill folders. When it names the folder above them, `krudo skill lint` reports it as a finding and `krudo skill list` says so on stderr, so the skills do not simply vanish.
 
 **Three verbs, read only:**
 

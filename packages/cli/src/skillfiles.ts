@@ -227,6 +227,43 @@ export const resolveSkills = (options: SkillRoots): SkillIndex => {
   return { skills: found, invalid }
 }
 
+/** The skill folders directly under a folder: those with a `SKILL.md`. */
+const skillFoldersIn = (dir: string): ReadonlyArray<string> =>
+  foldersUnder(dir).filter((folder) => {
+    try {
+      return statSync(join(dir, folder, 'SKILL.md')).isFile()
+    } catch {
+      return false
+    }
+  })
+
+/** A `KRUDO_SKILLS_HOME` that names the folder above the skills, so none are read. */
+export interface SkillsHomeTooHigh {
+  /** What `KRUDO_SKILLS_HOME` names. It holds no skill folder. */
+  readonly home: string
+  /** The folder under it that holds the skills. */
+  readonly skills: string
+  /** How many skills that folder holds. */
+  readonly held: number
+}
+
+/**
+ * Finds a `KRUDO_SKILLS_HOME` that names the folder above the skills: it
+ * holds no skill folder itself, and a folder under it holds some. krudo reads
+ * none from there; the verbs say so, rather than let the skills vanish.
+ */
+export const skillsHomeTooHigh = (): SkillsHomeTooHigh | undefined => {
+  const given = process.env['KRUDO_SKILLS_HOME']
+  if (given === undefined || given === '') return undefined
+  const home = userSkillsHome()
+  if (skillFoldersIn(home).length > 0) return undefined
+  for (const sub of foldersUnder(home)) {
+    const held = skillFoldersIn(join(home, sub)).length
+    if (held > 0) return { home, skills: join(home, sub), held }
+  }
+  return undefined
+}
+
 // ---------------------------------------------------------------------------
 // Bindings: a skill for a role slot (S5)
 // ---------------------------------------------------------------------------
