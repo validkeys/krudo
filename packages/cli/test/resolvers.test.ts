@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { languages } from '../src/syntax.js'
 import {
   goDirs,
   goModule,
@@ -75,12 +76,10 @@ describe('resolveImport: one entry for every language, a table (F5, F11)', () =>
     })
   })
 
-  it('a language without a resolver is unverified, and says which resolver would verify it', () => {
-    expect(resolveImport('kotlin', 'kotlin.math.PI', 'x.kt', context)).toEqual({
-      kind: 'unverified',
-      reason: 'no resolver yet',
-      verifiedBy: 'a kotlin import resolver'
-    })
+  it('every language krudo reads has a resolver: none answers "no resolver yet"', () => {
+    for (const language of languages) {
+      expect(resolveImport(language, 'zzz', 'f', context), language).not.toMatchObject({ reason: 'no resolver yet' })
+    }
   })
 })
 
@@ -305,5 +304,89 @@ describe('the edges one Python import stands for', () => {
     expect(
       resolveImports('ts', { specifier: './a.js', line: 2 }, 'src/b.ts', tree()).map((edge) => edge.specifier)
     ).toEqual(['./a.js'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Java and Kotlin (decision 26)
+// ---------------------------------------------------------------------------
+
+const jvmFiles = [
+  'app/src/main/java/com/example/app/App.java',
+  'app/src/main/java/com/example/app/service/OrderService.java',
+  'app/src/test/java/com/example/app/service/OrderServiceTest.java',
+  'app/src/main/kotlin/com/example/app/model/Cart.kt',
+  'lib/src/main/java/com/example/lib/Util.java',
+  'lib/src/main/java/com/example/lib/internal/Secret.java',
+  'tests/java/com/example/lib/Util.java'
+]
+
+const jvm = (): ResolveContext => resolveContext(jvmFiles, () => undefined)
+
+const inJvm = (
+  language: 'java' | 'kotlin',
+  specifier: string,
+  file = 'app/src/main/java/com/example/app/App.java'
+): unknown => resolveImport(language, specifier, file, jvm())
+
+describe('resolveJvm: a type by the end of its path, a package by its directory', () => {
+  it('a class is its file, in Java or in Kotlin, under whichever source root', () => {
+    expect(inJvm('java', 'com.example.app.service.OrderService')).toEqual({
+      kind: 'path',
+      path: 'app/src/main/java/com/example/app/service/OrderService.java'
+    })
+    expect(inJvm('java', 'com.example.app.model.Cart')).toEqual({
+      kind: 'path',
+      path: 'app/src/main/kotlin/com/example/app/model/Cart.kt'
+    })
+    expect(inJvm('java', 'com.example.lib.Util')).toEqual({
+      kind: 'path',
+      path: 'lib/src/main/java/com/example/lib/Util.java'
+    })
+    expect(inJvm('kotlin', 'com.example.lib.internal.Secret', 'App.kt')).toEqual({
+      kind: 'path',
+      path: 'lib/src/main/java/com/example/lib/internal/Secret.java'
+    })
+  })
+
+  it('a nested type or a static member names the class it sits in', () => {
+    expect(inJvm('java', 'com.example.app.service.OrderService.Builder')).toEqual({
+      kind: 'path',
+      path: 'app/src/main/java/com/example/app/service/OrderService.java'
+    })
+    expect(inJvm('java', 'com.example.lib.Util.toHexString')).toEqual({
+      kind: 'path',
+      path: 'lib/src/main/java/com/example/lib/Util.java'
+    })
+  })
+
+  it('a star import is the package directory', () => {
+    expect(inJvm('java', 'com.example.app.service.*')).toEqual({
+      kind: 'path',
+      path: 'app/src/main/java/com/example/app/service'
+    })
+    expect(inJvm('kotlin', 'com.example.lib.*')).toEqual({ kind: 'path', path: 'lib/src/main/java/com/example/lib' })
+  })
+
+  it('a library is external, kept as written: the JDK, a framework, a package the tree does not hold', () => {
+    expect(inJvm('java', 'java.util.List')).toEqual({ kind: 'external', specifier: 'java.util.List' })
+    expect(inJvm('java', 'java.util.*')).toEqual({ kind: 'external', specifier: 'java.util.*' })
+    expect(inJvm('java', 'org.junit.jupiter.api.Test')).toEqual({
+      kind: 'external',
+      specifier: 'org.junit.jupiter.api.Test'
+    })
+    expect(inJvm('kotlin', 'kotlin.math.PI')).toEqual({ kind: 'external', specifier: 'kotlin.math.PI' })
+    expect(inJvm('kotlin', 'com.example.app.nowhere.*')).toEqual({
+      kind: 'external',
+      specifier: 'com.example.app.nowhere.*'
+    })
+  })
+
+  it('the same class in a main and a test source root: the one outside a test directory', () => {
+    expect(inJvm('java', 'com.example.lib.Util')).toEqual({
+      kind: 'path',
+      path: 'lib/src/main/java/com/example/lib/Util.java'
+    })
+    expect(inJvm('java', 'Util')).toEqual({ kind: 'path', path: 'lib/src/main/java/com/example/lib/Util.java' })
   })
 })

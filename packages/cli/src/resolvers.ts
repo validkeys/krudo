@@ -42,6 +42,8 @@ export interface ResolveContext {
   readonly aliasesOf: (dir: string) => ReadonlyArray<PathAlias> | undefined
   /** Every Python module and package, by every dotted name it can be imported under. */
   readonly python: ReadonlyMap<string, ReadonlyArray<PythonPlace>>
+  /** Every Java and Kotlin type and package, by every dotted name it can be imported under. */
+  readonly jvm: JvmPlaces
 }
 
 /** A resolver: one specifier, read from one file, to one resolution. */
@@ -75,17 +77,29 @@ const TEST_SEGMENT = /^(test|tests|__tests__|androidTest)$/
 const inTests = (path: string): boolean => path.split('/').some((segment) => TEST_SEGMENT.test(segment))
 
 /**
- * Among several places of one name, the one a plain import most likely
+ * Among several paths of one name, the one a plain import most likely
  * reaches: outside a test directory, then the shallowest, then the first in
  * sort order. A resolver uses it wherever the tree cannot say which one.
  */
-const pick = <P extends { readonly path: string }>(places: ReadonlyArray<P>): P | undefined =>
-  [...places].sort(
-    (a, b) =>
-      Number(inTests(a.path)) - Number(inTests(b.path)) ||
-      a.path.split('/').length - b.path.split('/').length ||
-      a.path.localeCompare(b.path)
+const pickPath = (paths: ReadonlyArray<string>): string | undefined =>
+  [...paths].sort(
+    (a, b) => Number(inTests(a)) - Number(inTests(b)) || a.split('/').length - b.split('/').length || a.localeCompare(b)
   )[0]
+
+/** The place whose path `pickPath` would choose. */
+const pickPlace = (places: ReadonlyArray<PythonPlace>): PythonPlace | undefined => {
+  const path = pickPath(places.map((place) => place.path))
+  return places.find((place) => place.path === path)
+}
+
+/** Adds a path under a dotted name, keeping every path already there. */
+const addUnder = (index: Map<string, Array<string>>, name: string, path: string): void => {
+  index.set(name, [...(index.get(name) ?? []), path])
+}
+
+/** Every dotted name a path can end with, shortest first: `a/b/C` is `C`, `b.C`, `a.b.C`. */
+const dottedSuffixes = (names: ReadonlyArray<string>): ReadonlyArray<string> =>
+  names.map((_, index) => names.slice(index).join('.'))
 
 // ---------------------------------------------------------------------------
 // Python (decision 26)
@@ -107,10 +121,7 @@ const pythonIndex = (files: ReadonlyArray<string>): Map<string, Array<PythonPlac
     const names = isPackage ? parts.slice(0, -1) : parts
     if (names.length === 0) continue
     const place: PythonPlace = isPackage ? { kind: 'package', path: names.join('/') } : { kind: 'module', path: file }
-    for (let take = 1; take <= names.length; take++) {
-      const key = names.slice(-take).join('.')
-      index.set(key, [...(index.get(key) ?? []), place])
-    }
+    for (const key of dottedSuffixes(names)) index.set(key, [...(index.get(key) ?? []), place])
   }
   return index
 }
@@ -140,7 +151,7 @@ export const resolvePython = (specifier: string, file: string, context: ResolveC
   if (dots === '') {
     const parts = specifier.split('.')
     for (let take = parts.length; take >= 1; take--) {
-      const place = pick(context.python.get(parts.slice(0, take).join('.')) ?? [])
+      const place = pickPlace(context.python.get(parts.slice(0, take).join('.')) ?? [])
       if (place !== undefined) return { kind: 'path', path: place.path }
     }
     return { kind: 'external', specifier }
@@ -151,6 +162,57 @@ export const resolvePython = (specifier: string, file: string, context: ResolveC
   if (context.paths.has(`${at}.py`)) return { kind: 'path', path: `${at}.py` }
   if (context.paths.has(`${at}/__init__.py`)) return { kind: 'path', path: at }
   return { kind: 'unverified', reason: 'module not found', verifiedBy: `a module at ${at} under the krudo root` }
+}
+
+// ---------------------------------------------------------------------------
+// Java and Kotlin (decision 26)
+// ---------------------------------------------------------------------------
+
+/** Where the types and packages of a tree are. */
+export interface JvmPlaces {
+  /** Every Java and Kotlin file, by each dotted name it can be imported under. */
+  readonly classes: ReadonlyMap<string, ReadonlyArray<string>>
+  /** Every directory that holds a Java or Kotlin file, by each dotted name its path can end with. */
+  readonly packages: ReadonlyMap<string, ReadonlyArray<string>>
+}
+
+const JVM_EXTENSIONS = ['.java', '.kt', '.kts']
+
+/** The types and packages of a tree. A directory is a package only when a Java or Kotlin file sits directly in it. */
+const jvmIndex = (files: ReadonlyArray<string>): JvmPlaces => {
+  const classes = new Map<string, Array<string>>()
+  const packages = new Map<string, Array<string>>()
+  const known = new Set<string>()
+  for (const file of files) {
+    const extension = JVM_EXTENSIONS.find((candidate) => file.endsWith(candidate))
+    if (extension === undefined) continue
+    const names = file.slice(0, -extension.length).split('/')
+    for (const name of dottedSuffixes(names)) addUnder(classes, name, file)
+    const dir = names.slice(0, -1)
+    if (dir.length === 0 || known.has(dir.join('/'))) continue
+    known.add(dir.join('/'))
+    for (const name of dottedSuffixes(dir)) addUnder(packages, name, dir.join('/'))
+  }
+  return { classes, packages }
+}
+
+/**
+ * Java and Kotlin: a type is the longest prefix of the import that is a file
+ * (a nested type or a static member names the class it sits in), found by the
+ * end of its path under whichever source root; `a.b.*` is the package
+ * directory. None is a library, kept as written.
+ */
+export const resolveJvm = (specifier: string, _file: string, context: ResolveContext): Resolution => {
+  if (specifier.endsWith('.*')) {
+    const dir = pickPath(context.jvm.packages.get(specifier.slice(0, -'.*'.length)) ?? [])
+    return dir === undefined ? { kind: 'external', specifier } : { kind: 'path', path: dir }
+  }
+  const parts = specifier.split('.')
+  for (let take = parts.length; take >= 1; take--) {
+    const file = pickPath(context.jvm.classes.get(parts.slice(0, take).join('.')) ?? [])
+    if (file !== undefined) return { kind: 'path', path: file }
+  }
+  return { kind: 'external', specifier }
 }
 
 // ---------------------------------------------------------------------------
@@ -339,7 +401,8 @@ export const resolveContext = (
     go: { module: goModule(read('go.mod')), dirs: goDirs(files.filter((path) => path.endsWith('.go'))) },
     paths,
     aliasesOf,
-    python: pythonIndex(files)
+    python: pythonIndex(files),
+    jvm: jvmIndex(files)
   }
 }
 
@@ -348,7 +411,9 @@ const resolvers: Partial<Record<Language, Resolver>> = {
   go: (specifier, _file, context) => resolveGo(specifier, context.go),
   ts: resolveJs,
   js: resolveJs,
-  python: resolvePython
+  python: resolvePython,
+  java: resolveJvm,
+  kotlin: resolveJvm
 }
 
 /** Resolves one import of one language, read from one file, with that language's resolver. */
