@@ -24,6 +24,7 @@ afterEach(() => {
 beforeEach(() => {
   process.env['KRUDO_DAEMON'] = 'off'
   process.env['KRUDO_MEMORY_HOME'] = mkdtempSync(join(tmpdir(), 'krudo-mcp-mem-'))
+  process.env['KRUDO_SKILLS_HOME'] = mkdtempSync(join(tmpdir(), 'krudo-mcp-skills-'))
 })
 
 const scratch = (): string => {
@@ -183,6 +184,40 @@ describe('krudo mcp through the real binary', () => {
         'krudo_skill_show',
         'krudo_skill_lint'
       ])
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('serves one prompt per skill that resolves where it starts, and prompts/get gives the body (S10)', async () => {
+    const pkg = makePackage()
+    mkdirSync(join(pkg, 'krudo', 'skills', 'ship-it'), { recursive: true })
+    writeFileSync(
+      join(pkg, 'krudo', 'skills', 'ship-it', 'SKILL.md'),
+      '---\nname: ship-it\ndescription: Use before a release.\n---\n\nShip only what is green.\n'
+    )
+    const { client, stop } = await startMcpServer(pkg)
+    try {
+      expect(client.getServerCapabilities()?.prompts).toBeDefined()
+      const { prompts } = await client.listPrompts()
+      expect(prompts.map((prompt) => prompt.name)).toEqual([
+        'krudo-brief',
+        'krudo-build',
+        'krudo-done',
+        'krudo-goalposts',
+        'krudo-rule-lint',
+        'ship-it'
+      ])
+      expect(prompts.find((prompt) => prompt.name === 'ship-it')?.description).toBe('Use before a release.')
+      // The prompt is the skill's body, as krudo skill show prints it: no frontmatter.
+      const shown = await client.getPrompt({ name: 'ship-it' })
+      expect(shown.messages).toEqual([{ role: 'user', content: { type: 'text', text: 'Ship only what is green.' } }])
+      const done = await client.getPrompt({ name: 'krudo-done' })
+      const text = (done.messages[0]!.content as { text: string }).text
+      expect(text.startsWith('Before acting, read `krudo/AGENTS.md` in this repository.')).toBe(true)
+      expect(text).not.toContain('description:')
+      // A name that is no skill is refused.
+      await expect(client.getPrompt({ name: 'no-such-skill' })).rejects.toBeDefined()
     } finally {
       await stop()
     }
