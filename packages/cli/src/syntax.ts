@@ -1,14 +1,15 @@
 import { createRequire } from 'node:module'
+import { type ArchitectureLanguage, architectureLanguages } from '@krudo/core'
 
 // ---------------------------------------------------------------------------
 // Languages krudo reads (F4, F11)
 // ---------------------------------------------------------------------------
 
-/** A language krudo recognises by file extension. */
-export type Language = 'go' | 'ts' | 'js' | 'python' | 'java' | 'kotlin'
+/** A language krudo recognises by file extension: the names `designs.languages` takes. */
+export type Language = ArchitectureLanguage
 
 /** Every language krudo recognises, in the order the coverage line lists them. */
-export const languages: ReadonlyArray<Language> = ['go', 'ts', 'js', 'python', 'java', 'kotlin']
+export const languages: ReadonlyArray<Language> = architectureLanguages
 
 /** One import as extracted: what was imported, and the line it is on. */
 export interface ImportSpec {

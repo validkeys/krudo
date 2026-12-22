@@ -3,10 +3,12 @@ import { expect, it } from '@effect/vitest'
 import {
   type AgentName,
   type AgentTriggers,
+  type ArchitectureLanguage,
   type RuleOverride,
   type SkillBindings,
   type SkillSlot,
   type Trigger,
+  architectureLanguages,
   defineConfig
 } from '../src/index.js'
 
@@ -108,6 +110,27 @@ it.effect('defineConfig accepts a skill bound to each of the five slots, and lea
 )
 
 // ---------------------------------------------------------------------------
+// 5b. The languages the architecture checks read (§11 `designs.languages`)
+// ---------------------------------------------------------------------------
+
+it.effect(
+  'defineConfig accepts designs.languages with the six languages krudo reads, and leaves it unset otherwise',
+  () =>
+    Effect.sync(() => {
+      const cfg = defineConfig({ runners: [], designs: { languages: ['go', 'ts'] } })
+      expect(cfg.designs?.languages).toEqual(['go', 'ts'])
+      expect(defineConfig({ runners: [] }).designs).toBeUndefined()
+      // A language is one of the six krudo reads imports in.
+      defineConfig({
+        runners: [],
+        // @ts-expect-error a language krudo does not read is refused
+        designs: { languages: ['typescript'] }
+      })
+      expect(architectureLanguages).toEqual(['go', 'ts', 'js', 'python', 'java', 'kotlin'])
+    })
+)
+
+// ---------------------------------------------------------------------------
 // 6. Type checks — these would cause TS errors if the types were wrong.
 //    Verified by pnpm typecheck, not at runtime.
 // ---------------------------------------------------------------------------
@@ -118,6 +141,7 @@ const _agentTriggers: AgentTriggers = { on: ['save', 'commit'] }
 const _ruleOverride: RuleOverride = { rule: 't2', reason: 'justified' }
 const _slot: SkillSlot = 'review'
 const _skills: SkillBindings = { summarize: 'what-it-does' }
+const _language: ArchitectureLanguage = 'kotlin'
 // Suppress unused-variable warnings.
 void _agentName
 void _trigger
@@ -125,3 +149,4 @@ void _agentTriggers
 void _ruleOverride
 void _slot
 void _skills
+void _language

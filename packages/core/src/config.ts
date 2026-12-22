@@ -127,6 +127,16 @@ export type SkillSlot = 'review' | 'design' | 'planner' | 'summarize' | 'explain
 export type SkillBindings = Partial<Record<SkillSlot, string>>
 
 // ---------------------------------------------------------------------------
+// The languages krudo reads imports in
+// ---------------------------------------------------------------------------
+
+/** A language krudo reads imports in, named as `designs.languages` takes it. */
+export type ArchitectureLanguage = 'go' | 'ts' | 'js' | 'python' | 'java' | 'kotlin'
+
+/** Every language krudo reads, in the order a coverage line lists them. */
+export const architectureLanguages: ReadonlyArray<ArchitectureLanguage> = ['go', 'ts', 'js', 'python', 'java', 'kotlin']
+
+// ---------------------------------------------------------------------------
 // KrudoConfig
 // ---------------------------------------------------------------------------
 
@@ -178,6 +188,13 @@ export interface KrudoConfig {
    * built-ins, then `~/.config/krudo/skills/`; `krudo skill lint` checks it.
    */
   readonly skills?: SkillBindings
+  /**
+   * What the architecture checks read. `languages` narrows them to the
+   * languages this repository counts; a file of another language is out of
+   * scope for `krudo rule lint`, not unverified. Unset: every language krudo
+   * reads, found by file extension.
+   */
+  readonly designs?: { readonly languages?: ReadonlyArray<ArchitectureLanguage> }
 }
 
 /**
