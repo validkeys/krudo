@@ -32,7 +32,7 @@ krudo/
 │   │                #              schemas and the verb vocabulary; no krudo dep
 │   ├── cli/         # @krudo/cli — the commands: claims, codes, scaffold, config, ai, lint, run,
 │                    #              done, init, guard, up, brief, briefs, answer, agree, generate,
-│                    #              gaps, heal, review, mcp, rule lint, skill list/show/lint
+│                    #              gaps, heal, review, mcp, rule lint, skill list/show/lint, evidence imports
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
 └── scripts/         # Dev tooling
@@ -141,6 +141,7 @@ pnpm krudo rule lint                   # imports against krudo/architecture/rule
 pnpm krudo skill list                  # every skill: the copy that resolves and every other copy
 pnpm krudo skill show <name>           # one skill's body, its frontmatter stripped
 pnpm krudo skill lint                  # every skill file and every skills.<slot> binding
+pnpm krudo evidence imports <path>     # the imports of one file, and where each resolves
 pnpm krudo setup examples              # list built-in and project-local example claims
 pnpm krudo setup examples <query>      # search examples by id, title, tag, or description
 pnpm krudo setup examples --get <id>   # print one example in full

@@ -23,6 +23,7 @@ import { makeAi } from './ai.js'
 import { makeMcp } from './mcp.js'
 import { examplesCmd, examplesVerb } from './examples.js'
 import { ruleLint, ruleLintVerb } from './rulelint.js'
+import { evidenceImports, evidenceImportsVerb } from './evidenceimports.js'
 import { skillList, skillLint, skillListVerb, skillShow, skillShowVerb, skillLintVerb } from './skill.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
@@ -66,7 +67,8 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [ruleLintVerb.name]: ruleLintVerb,
   [skillListVerb.name]: skillListVerb,
   [skillShowVerb.name]: skillShowVerb,
-  [skillLintVerb.name]: skillLintVerb
+  [skillLintVerb.name]: skillLintVerb,
+  [evidenceImportsVerb.name]: evidenceImportsVerb
 }
 
 /**
@@ -147,7 +149,9 @@ export const commands: ReadonlyArray<Command> = [
   // skill group
   { ...skillList, name: 'skill list' },
   { ...skillShow, name: 'skill show' },
-  { ...skillLint, name: 'skill lint' }
+  { ...skillLint, name: 'skill lint' },
+  // evidence group
+  { ...evidenceImports, name: 'evidence imports' }
 ]
 
 // ---------------------------------------------------------------------------
@@ -213,6 +217,9 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('skill show', { verb: 'skill_show', cmd: skillShow })
   map.set('skill lint', { verb: 'skill_lint', cmd: skillLint })
 
+  // evidence group
+  map.set('evidence imports', { verb: 'evidence_imports', cmd: evidenceImports })
+
   return map
 }
 
@@ -274,6 +281,9 @@ krudo skill — what an agent can be told
   krudo skill show <name>     read one skill: its body, with the frontmatter stripped
   krudo skill lint            check every skill file and every skills.<slot> binding
 
+krudo evidence — facts about the code, read in process
+  krudo evidence imports <path>  the imports of one file, and where each resolves
+
 Flat shortcuts:
   krudo run                   run the tests with evidence on
   krudo done                  answer "am I done?" from the claims and the latest evidence
@@ -334,7 +344,11 @@ const groupHelp: Readonly<Record<string, string>> = {
 
   krudo skill list            list every skill, with the copy that resolves and every other copy
   krudo skill show <name>     read one skill: its body, with the frontmatter stripped
-  krudo skill lint            check every skill file and every skills.<slot> binding`
+  krudo skill lint            check every skill file and every skills.<slot> binding`,
+
+  evidence: `krudo evidence — facts about the code, read in process
+
+  krudo evidence imports <path>  the imports of one file, and where each resolves; no model`
 }
 
 // ---------------------------------------------------------------------------

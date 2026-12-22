@@ -124,7 +124,7 @@ describe('Verb contract', () => {
 // ---------------------------------------------------------------------------
 
 describe('verbs registry', () => {
-  it('the names in verbs are exactly claims, lint, done, guard, brief, briefs, answer, agree, generate, gaps, heal, review, ai_check, ai_setup_rules, examples, claim-brief, claim-next, rule_lint, skill_list, skill_show and skill_lint, in that order', () => {
+  it('the names in verbs are exactly claims, lint, done, guard, brief, briefs, answer, agree, generate, gaps, heal, review, ai_check, ai_setup_rules, examples, claim-brief, claim-next, rule_lint, skill_list, skill_show, skill_lint and evidence_imports, in that order', () => {
     expect(Object.keys(verbs)).toEqual([
       'claims',
       'lint',
@@ -146,7 +146,8 @@ describe('verbs registry', () => {
       'rule_lint',
       'skill_list',
       'skill_show',
-      'skill_lint'
+      'skill_lint',
+      'evidence_imports'
     ])
   })
 

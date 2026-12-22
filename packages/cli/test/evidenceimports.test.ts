@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { commands, main, verbs } from '../src/index.js'
 import { evidenceImports, evidenceImportsVerb, type EvidenceImportsResult } from '../src/evidenceimports.js'
 
 // ---------------------------------------------------------------------------
@@ -319,5 +320,66 @@ describe('krudo evidence imports: the door rules', () => {
     expect(await evidenceImports.main(['--root', root, 'src/app/order.ts'], root)).toBe(1)
     expect(out).toContain('src/app/order.ts (ts): 3 imports')
     expect(statSync(root).isDirectory()).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Through the dispatcher
+// ---------------------------------------------------------------------------
+
+describe('krudo evidence imports through the command line', () => {
+  const through = async (
+    args: ReadonlyArray<string>,
+    cwd: string
+  ): Promise<{ exit: number; stdout: string; stderr: string }> => {
+    let stdout = ''
+    let stderr = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+      stdout += String(text)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+      stderr += String(text)
+      return true
+    })
+    const exit = await main([...args], cwd)
+    return { exit, stdout, stderr }
+  }
+
+  it('the registry names evidence_imports, and krudo evidence imports dispatches to it', () => {
+    expect(verbs['evidence_imports']).toBe(evidenceImportsVerb)
+    expect(commands.map((command) => command.name)).toContain('evidence imports')
+    expect(evidenceImports.name).toBe('evidence imports')
+  })
+
+  it('--help prints the help of the command; the group alone prints the group help; the main help lists it', async () => {
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    const command = await through(['evidence', 'imports', '--help'], process.cwd())
+    expect(command.exit).toBe(0)
+    expect(command.stdout).toContain('krudo evidence imports: the imports of one file')
+    const group = await through(['evidence'], process.cwd())
+    expect(group.exit).toBe(0)
+    expect(group.stdout).toContain('krudo evidence imports')
+    const help = await through(['--help'], process.cwd())
+    expect(help.stdout).toContain('krudo evidence imports <path>')
+    expect(help.stdout).toContain('krudo evidence imports')
+  })
+
+  it('without --json it prints the text with a blank line first, with it the JSON of the result, and a usage error goes to stderr', async () => {
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const { root, head } = tsProject()
+    const reference = await evidenceImportsVerb.run(['--root', root, 'src/app/order.ts'], root)
+    const text = await through(['evidence', 'imports', '--root', root, 'src/app/order.ts'], root)
+    expect(text.exit).toBe(1)
+    expect(text.stdout).toBe(`\n${reference.text}\n`)
+    const json = await through(['evidence', 'imports', '--json', '--root', root, 'src/app/order.ts'], root)
+    expect(json.exit).toBe(1)
+    expect(JSON.parse(json.stdout)).toEqual(reference.result)
+    expect((JSON.parse(json.stdout) as { sources: { revision: string }[] }).sources[0]!.revision).toBe(head)
+    const usage = await through(['evidence', 'imports', '--root', root], root)
+    expect(usage.exit).toBe(2)
+    expect(usage.stdout).toBe('')
+    expect(usage.stderr).toContain('evidence imports takes one path')
   })
 })
