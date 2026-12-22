@@ -48,11 +48,7 @@ export type GateFailureObserveAssertsNothing = typeof GateFailureObserveAssertsN
  * The union of all typed gate failures the Reviser can receive.
  * Each kind carries the specific data needed to fix the act.
  */
-export const GateFailure = Schema.Union([
-  GateFailureVacuous,
-  GateFailureTypecheck,
-  GateFailureObserveAssertsNothing
-])
+export const GateFailure = Schema.Union([GateFailureVacuous, GateFailureTypecheck, GateFailureObserveAssertsNothing])
 export type GateFailure = typeof GateFailure.Type
 
 // ---------------------------------------------------------------------------

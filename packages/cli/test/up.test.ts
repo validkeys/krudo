@@ -57,11 +57,12 @@ describe('krudo up', () => {
       stderr += c.toString()
     })
 
-    // Wait for the socket to appear (up to 10 s).
+    // Wait for the socket to appear and for the daemon to say it is listening (up to 10 s).
+    // The socket file exists a moment before the log line is written, so both are waited for.
     const socketAppeared = await new Promise<boolean>((resolve) => {
       const start = Date.now()
       const check = (): void => {
-        if (existsSync(socketPath)) {
+        if (existsSync(socketPath) && stderr.includes('listening')) {
           resolve(true)
           return
         }

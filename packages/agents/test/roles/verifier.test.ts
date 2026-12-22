@@ -1,12 +1,7 @@
 import { Effect } from 'effect'
 import { expect, it } from '@effect/vitest'
 import { runRole, type ModelPort } from '../../src/index.js'
-import {
-  verifier,
-  renderVerifierInput,
-  type VerifierInput,
-  type VerifierOutput
-} from '../../src/roles/verifier.js'
+import { verifier, renderVerifierInput, type VerifierInput, type VerifierOutput } from '../../src/roles/verifier.js'
 
 // ---------------------------------------------------------------------------
 // Test infrastructure

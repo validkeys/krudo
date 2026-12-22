@@ -41,7 +41,8 @@ const goodChange: HealerOutput = {
 const goodRefusal: HealerOutput = {
   kind: 'refusal',
   newRequirement: 'A shopper can add an item to the cart using the new checkout flow',
-  reason: 'The page no longer has an "Add to cart" button at all; the whole checkout flow changed'
+  reason: 'The page no longer has an "Add to cart" button at all; the whole checkout flow changed',
+  refusalKind: 'new-requirement'
 }
 
 // ---------------------------------------------------------------------------
