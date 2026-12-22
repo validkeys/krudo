@@ -420,9 +420,9 @@ describe('krudo rule lint', () => {
 // ---------------------------------------------------------------------------
 
 const languageOfPath = (path: string): FileFacts['language'] =>
-  ({ py: 'python', ts: 'ts', tsx: 'ts', mjs: 'js', java: 'java', kt: 'kotlin' })[
+  (({ py: 'python', ts: 'ts', tsx: 'ts', mjs: 'js', java: 'java', kt: 'kotlin' })[
     path.slice(path.lastIndexOf('.') + 1)
-  ] ?? 'go'
+  ] ?? 'go') as FileFacts['language']
 
 /** Facts of a file read whole, its language taken from its extension. */
 const factsIn = (path: string, imported: ReadonlyArray<Import>): FileFacts => ({
@@ -443,7 +443,7 @@ const factsIn = (path: string, imported: ReadonlyArray<Import>): FileFacts => ({
 })
 
 describe('a test file is not an importer, in every language (decision 25)', () => {
-  const edge = [['internal/storage', 3, 'path', 'internal/storage']] as const
+  const edge: ReadonlyArray<Import> = [['internal/storage', 3, 'path', 'internal/storage']]
 
   it('the test files a framework collects are exempt, by file name', () => {
     const tests = [
@@ -461,7 +461,7 @@ describe('a test file is not an importer, in every language (decision 25)', () =
     expect(
       evaluate(
         rules,
-        tests.map((path) => factsIn(path, [...edge])),
+        tests.map((path) => factsIn(path, edge)),
         { go: goCtx, revision }
       ).findings
     ).toEqual([])
@@ -480,7 +480,7 @@ describe('a test file is not an importer, in every language (decision 25)', () =
     ]
     const { findings } = evaluate(
       rules,
-      importers.map((path) => factsIn(path, [...edge])),
+      importers.map((path) => factsIn(path, edge)),
       { go: goCtx, revision }
     )
     expect(findings.map((f) => f.path)).toEqual([...importers].sort((a, b) => a.localeCompare(b)))
