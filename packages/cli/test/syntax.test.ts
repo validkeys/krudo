@@ -285,9 +285,24 @@ describe('sourceFiles: the files of a tree that krudo can read, in a stable orde
       'vendor/golang.org/x/y.go',
       'README.md',
       'krudo/architecture/rules.yaml',
-      'web/src/App.tsx'
+      'web/src/App.tsx',
+      '.venv/lib/site-packages/pkg/__init__.py',
+      'venv/lib/x.py',
+      '__pycache__/y.cpython-313.pyc',
+      'docs/__pycache__/x.py',
+      'target/classes/Maven/x.java',
+      'internal/target/x.go'
     ]
-    expect(sourceFiles(all)).toEqual(['a.go', 'b_test.go', 'internal/x.go', 'internal/y.py', 'web/src/App.tsx'])
+    // `target` and `build` are source directory names too: a tree leaves them to its .gitignore.
+    expect(sourceFiles(all)).toEqual([
+      'a.go',
+      'b_test.go',
+      'internal/target/x.go',
+      'internal/x.go',
+      'internal/y.py',
+      'target/classes/Maven/x.java',
+      'web/src/App.tsx'
+    ])
   })
 
   it('sorts and de-duplicates', () => {

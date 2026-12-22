@@ -204,6 +204,7 @@ const jvmIndex = (files: ReadonlyArray<string>): JvmPlaces => {
  */
 export const resolveJvm = (specifier: string, _file: string, context: ResolveContext): Resolution => {
   if (specifier.endsWith('.*')) {
+    // A star import names one package, exactly.
     const dir = pickPath(context.jvm.packages.get(specifier.slice(0, -'.*'.length)) ?? [])
     return dir === undefined ? { kind: 'external', specifier } : { kind: 'path', path: dir }
   }

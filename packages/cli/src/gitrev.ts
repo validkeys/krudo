@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
-import { sourceFiles } from './syntax.js'
 
 // ---------------------------------------------------------------------------
 // Git: paths, revisions and the working tree (§4b) — read only
@@ -60,8 +59,8 @@ export const filesAt = (root: string, revision: string): ReadonlyArray<string> =
 export const readBlob = (root: string, revision: string, path: string): string | undefined =>
   git(root, ['show', `${revision}:./${path}`])
 
-/** Directories that hold dependencies or build output, never the project's own code. */
-const SKIPPED_DIRS = new Set(['node_modules', '.git', 'dist', 'vendor', '.krudo'])
+/** Directories that hold dependencies or build output under a name no source directory takes. A dot directory is never walked. */
+const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'vendor', 'venv', '__pycache__'])
 
 /** Walks a directory for its source files when git cannot list them. */
 const walk = (dir: string, root: string, out: Array<string>): void => {
@@ -86,11 +85,12 @@ const walk = (dir: string, root: string, out: Array<string>): void => {
 }
 
 /**
- * The source files of the working tree, relative to the krudo root and in
- * posix form: tracked and untracked files git lists, or a walk of the
- * directory when there is no git. Dependencies and build output are left out.
+ * Every file of the working tree, relative to the krudo root and in posix
+ * form: tracked and untracked files git lists, or a walk of the directory
+ * when there is no git. Dependencies and build output are left out. The
+ * resolvers read the whole tree; `sourceFiles` picks what has a language.
  */
-export const worktreeSourceFiles = (root: string): ReadonlyArray<string> => {
+export const worktreeFiles = (root: string): ReadonlyArray<string> => {
   const listed = git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.'])
   const files =
     listed !== undefined
@@ -100,7 +100,7 @@ export const worktreeSourceFiles = (root: string): ReadonlyArray<string> => {
           walk(root, root, out)
           return out
         })()
-  return sourceFiles(files).filter((path) => existsSync(join(root, path)))
+  return [...new Set(files)].filter((path) => existsSync(join(root, path))).sort()
 }
 
 /** The text of a working-tree file; undefined when it cannot be read. */

@@ -88,12 +88,12 @@ const commit = (root: string, message: string): string => {
   return git(root, 'rev-parse', 'HEAD')
 }
 
-/** A git repository on `main` holding the files, with the rules file unless it is given. */
-const repo = (files: Record<string, string>): string => {
+/** A git repository on `main` holding the files, with the rules file unless another is given. */
+const repo = (files: Record<string, string>, rulesFile: string = RULES_FILE): string => {
   const root = scratch()
   git(root, 'init', '-q', '-b', 'main')
   write(root, 'go.mod', 'module github.com/x/mod\n\ngo 1.25\n')
-  write(root, 'krudo/architecture/rules.yaml', RULES_FILE)
+  write(root, 'krudo/architecture/rules.yaml', rulesFile)
   write(root, 'internal/storage/store.go', 'package storage\n\nvar X = 1\n')
   for (const [path, text] of Object.entries(files)) write(root, path, text)
   git(root, 'add', '-A')
@@ -412,6 +412,242 @@ describe('krudo rule lint', () => {
     await ruleLintVerb.run(['--root', root], root)
     expect(out).not.toHaveBeenCalled()
     expect(err).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Every v1 language through one evaluator (F4, F5, A5, F9)
+// ---------------------------------------------------------------------------
+
+const languageOfPath = (path: string): FileFacts['language'] =>
+  ({ py: 'python', ts: 'ts', tsx: 'ts', mjs: 'js', java: 'java', kt: 'kotlin' })[
+    path.slice(path.lastIndexOf('.') + 1)
+  ] ?? 'go'
+
+/** Facts of a file read whole, its language taken from its extension. */
+const factsIn = (path: string, imported: ReadonlyArray<Import>): FileFacts => ({
+  path,
+  language: languageOfPath(path),
+  digest: `digest-of-${path}`,
+  extraction: { kind: 'imports', parseError: false },
+  imports: imported.map(([specifier, line, kind, value]) => ({
+    specifier,
+    line,
+    resolution:
+      kind === 'path'
+        ? { kind, path: value }
+        : kind === 'external'
+          ? { kind, specifier: value }
+          : { kind, reason: value, verifiedBy: `a ${value}` }
+  }))
+})
+
+describe('a test file is not an importer, in every language (decision 25)', () => {
+  const edge = [['internal/storage', 3, 'path', 'internal/storage']] as const
+
+  it('the test files a framework collects are exempt, by file name', () => {
+    const tests = [
+      'internal/domain/order_test.go',
+      'internal/domain/order.test.ts',
+      'internal/domain/order.spec.tsx',
+      'internal/domain/order.test.mjs',
+      'internal/domain/test_order.py',
+      'internal/domain/order_test.py',
+      'internal/domain/OrderTest.java',
+      'internal/domain/OrderTests.java',
+      'internal/domain/OrderIT.java',
+      'internal/domain/OrderTestCase.kt'
+    ]
+    expect(
+      evaluate(
+        rules,
+        tests.map((path) => factsIn(path, [...edge])),
+        { go: goCtx, revision }
+      ).findings
+    ).toEqual([])
+  })
+
+  it('any other file is an importer', () => {
+    const importers = [
+      'internal/domain/order.go',
+      'internal/domain/order.ts',
+      'internal/domain/order.py',
+      'internal/domain/Order.java',
+      'internal/domain/Order.kt',
+      'internal/domain/OrderLatest.java',
+      'internal/domain/contest.py',
+      'internal/domain/test_helpers/order.ts'
+    ]
+    const { findings } = evaluate(
+      rules,
+      importers.map((path) => factsIn(path, [...edge])),
+      { go: goCtx, revision }
+    )
+    expect(findings.map((f) => f.path)).toEqual([...importers].sort((a, b) => a.localeCompare(b)))
+  })
+})
+
+describe('every v1 language through one evaluator', () => {
+  const STORAGE_RULES = `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**", "**/internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/**"]
+        rationale: The domain depends only on its own ports.
+        remediation: Declare a port and wire it in internal/app
+`
+
+  /** A polyglot tree: each language has a storage and a domain that imports it, each where that language keeps its sources. */
+  const MIXED: Record<string, string> = {
+    'internal/storage/store.go': 'package storage\n\nvar X = 1\n',
+    'internal/domain/order.go': 'package domain\n\nimport "github.com/x/mod/internal/storage"\n\nvar _ = storage.X\n',
+    'internal/storage/store.ts': 'export const x = 1\n',
+    'internal/domain/order.ts': "import { x } from '../storage/store.js'\n\nexport const y = x\n",
+    'internal/storage/__init__.py': '',
+    'internal/storage/repo.py': 'X = 1\n',
+    'internal/domain/order.py': 'from ..storage.repo import X\n',
+    'src/main/java/com/x/mod/internal/storage/Store.java':
+      'package com.x.mod.internal.storage;\n\npublic class Store {}\n',
+    'src/main/java/com/x/mod/internal/domain/OrderService.java':
+      'package com.x.mod.internal.domain;\n\nimport com.x.mod.internal.storage.Store;\n\npublic class OrderService {}\n',
+    'src/main/kotlin/com/x/mod/internal/storage/Repo.kt': 'package com.x.mod.internal.storage\n\nclass Repo\n',
+    'src/main/kotlin/com/x/mod/internal/domain/OrderService.kt':
+      'package com.x.mod.internal.domain\n\nimport com.x.mod.internal.storage.*\n\nclass OrderService\n'
+  }
+
+  const JAVA = 'src/main/java/com/x/mod/internal/'
+  const KOTLIN = 'src/main/kotlin/com/x/mod/internal/'
+  const domain = (path: string): boolean => path.includes('/domain/')
+
+  /** The tree with every domain import left uncommitted: new since the baseline. */
+  const mixedRepo = (): string => {
+    const root = repo(Object.fromEntries(Object.entries(MIXED).filter(([path]) => !domain(path))), STORAGE_RULES)
+    write(root, 'internal/app/app.go', GO_APP)
+    for (const [path, text] of Object.entries(MIXED)) if (domain(path)) write(root, path, text)
+    return root
+  }
+
+  it('the same rule over five languages gives findings of the same shape, and coverage per language', async () => {
+    const root = mixedRepo()
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(1)
+    const result = answer.result as RuleLintResult
+    expect(result.findings.map((f) => [f.path, f.line, f.imported])).toEqual([
+      ['internal/domain/order.go', 3, 'internal/storage'],
+      ['internal/domain/order.py', 1, 'internal/storage/repo.py'],
+      ['internal/domain/order.ts', 1, 'internal/storage/store.ts'],
+      [`${JAVA}domain/OrderService.java`, 3, `${JAVA}storage/Store.java`],
+      // Both source roots hold the package `internal.storage`: the first in sort order is taken (decision 26).
+      [`${KOTLIN}domain/OrderService.kt`, 3, `${JAVA}storage`]
+    ])
+    for (const finding of result.findings) {
+      expect(finding).toMatchObject({
+        rule: 'domain/internal/**',
+        layer: 'domain',
+        severity: 'error',
+        importer: finding.path,
+        rationale: 'The domain depends only on its own ports.',
+        remediation: 'Declare a port and wire it in internal/app',
+        source: 'tree-sitter',
+        revision: result.baseline.revision
+      })
+      expect(finding.digest).toMatch(/^[0-9a-f]{64}$/)
+    }
+    // The same shape: the same fields, whichever language saw the import.
+    expect(new Set(result.findings.map((f) => Object.keys(f).join(','))).size).toBe(1)
+    expect(result.coverage).toEqual([
+      { language: 'go', files: 3, imports: 1, resolved: 1, unresolved: 0, unverified: 0, parseErrors: 0 },
+      { language: 'ts', files: 2, imports: 1, resolved: 1, unresolved: 0, unverified: 0, parseErrors: 0 },
+      { language: 'python', files: 3, imports: 1, resolved: 1, unresolved: 0, unverified: 0, parseErrors: 0 },
+      { language: 'java', files: 2, imports: 1, resolved: 1, unresolved: 0, unverified: 0, parseErrors: 0 },
+      { language: 'kotlin', files: 2, imports: 1, resolved: 1, unresolved: 0, unverified: 0, parseErrors: 0 }
+    ])
+    expect(result.unverified).toEqual([])
+  })
+
+  it('the text names each finding, then one coverage clause per language', async () => {
+    const root = mixedRepo()
+    const { text } = await ruleLintVerb.run(['--root', root], root)
+    expect(text).toContain(`${KOTLIN}domain/OrderService.kt:3  domain/internal/**`)
+    expect(text).toContain(`${KOTLIN}domain/OrderService.kt → ${JAVA}storage`)
+    expect(text).toContain(
+      'coverage: go 1 import resolved · ts 1 import resolved · python 1 import resolved · java 1 import resolved · kotlin 1 import resolved'
+    )
+  })
+
+  it('a file krudo could not place fails the lint in each language, with the reason of that language', async () => {
+    const root = mixedRepo()
+    write(
+      root,
+      'internal/domain/missing.go',
+      'package domain\n\nimport "github.com/x/mod/internal/nowhere"\n\nvar _ = nowhere.X\n'
+    )
+    write(root, 'internal/domain/missing.ts', "import { x } from './nope.js'\n\nexport const y = x\n")
+    write(root, 'internal/domain/missing.py', 'from .nowhere import X\n')
+    write(root, 'internal/domain/Broken.java', 'package com.x.mod.internal.domain;\n\nimport ;\n\nclass Broken {}\n')
+    write(root, 'internal/domain/Broken.kt', 'package com.x.mod.internal.domain\n\nimport ;\n\nclass Broken\n')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(1)
+    const result = answer.result as RuleLintResult
+    expect(result.unverified).toEqual([
+      {
+        path: 'internal/domain/Broken.java',
+        language: 'java',
+        reason: 'parse error',
+        verifiedBy: 'a java grammar that parses this file'
+      },
+      {
+        path: 'internal/domain/Broken.kt',
+        language: 'kotlin',
+        reason: 'parse error',
+        verifiedBy: 'a kotlin grammar that parses this file'
+      },
+      {
+        path: 'internal/domain/missing.go',
+        language: 'go',
+        reason: 'package directory not found',
+        verifiedBy: 'a directory internal/nowhere under the krudo root'
+      },
+      {
+        path: 'internal/domain/missing.py',
+        language: 'python',
+        reason: 'module not found',
+        verifiedBy: 'a module at internal/domain/nowhere under the krudo root'
+      },
+      {
+        path: 'internal/domain/missing.ts',
+        language: 'ts',
+        reason: 'file not found',
+        verifiedBy: 'a file at internal/domain/nope.js under the krudo root'
+      }
+    ])
+    const { text } = await ruleLintVerb.run(['--root', root], root)
+    expect(text).toContain(
+      'coverage: go 1 import resolved, 1 import unresolved, 1 file unverified (package directory not found)'
+    )
+    expect(text).toContain('python 1 import resolved, 1 import unresolved, 1 file unverified (module not found)')
+    expect(text).toContain('kotlin 1 import resolved, 1 file unverified (parse error)')
+  })
+
+  it('a relative import of a file that is not source still resolves: every file of the tree is within reach', async () => {
+    const root = repo(
+      { 'web/data.json': '{"a":1}\n', 'internal/domain/order.ts': 'export const clean = true\n' },
+      STORAGE_RULES
+    )
+    write(root, 'internal/domain/order.ts', "import data from '../../web/data.json'\n\nexport const y = data\n")
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    expect((answer.result as RuleLintResult).coverage.find((c) => c.language === 'ts')).toEqual({
+      language: 'ts',
+      files: 1,
+      imports: 1,
+      resolved: 1,
+      unresolved: 0,
+      unverified: 0,
+      parseErrors: 0
+    })
   })
 })
 

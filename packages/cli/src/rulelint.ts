@@ -22,10 +22,10 @@ import {
   readBlob,
   readWorktree,
   revParse,
-  worktreeSourceFiles
+  worktreeFiles
 } from './gitrev.js'
 import { type GoContext, type Resolution, type ResolveContext, resolveContext, resolveImports } from './resolvers.js'
-import { extractImports, languageOf, languages, type Language } from './syntax.js'
+import { extractImports, languageOf, languages, type Language, sourceFiles } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 
@@ -111,8 +111,21 @@ export interface Evaluation {
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 
-/** Files that legitimately wire everything: never importers. */
-const testFile = (path: string): boolean => path.endsWith('_test.go')
+/** A script test file, as vitest, jest and Playwright collect them: `a.test.ts`, `a.spec.tsx`, `a.test.mjs`. */
+const scriptTest = (path: string): boolean => /\.(test|spec)\.[cm]?[jt]sx?$/.test(path)
+
+/** A JVM test class, as Maven and Gradle collect them: a name ending `Test`, `Tests`, `TestCase` or `IT`. */
+const jvmTest = (path: string): boolean => /(?:Test|Tests|TestCase|IT)\.(?:java|kts|kt)$/.test(path)
+
+/** Files that legitimately wire everything, so are never importers: the test files a framework collects, by language. */
+const testFileOf: Readonly<Record<Language, (path: string) => boolean>> = {
+  go: (path) => path.endsWith('_test.go'),
+  ts: scriptTest,
+  js: scriptTest,
+  python: (path) => /(?:^|\/)test_[^/]*\.py$/.test(path) || path.endsWith('_test.py'),
+  java: jvmTest,
+  kotlin: jvmTest
+}
 
 /** The Go package path of a file: the module path and its directory. */
 const goPackageOf = (path: string, module: string | undefined): string | undefined => {
@@ -186,7 +199,7 @@ export const evaluate = (rules: Rules, files: ReadonlyArray<FileFacts>, context:
         continue
       }
       resolved++
-      if (testFile(file.path)) continue
+      if (testFileOf[file.language](file.path)) continue
       const target = imported.resolution.kind === 'path' ? imported.resolution.path : imported.resolution.specifier
       for (const layer of rules.layers) {
         if (!layerClaims(layer, file, context.go)) continue
@@ -252,7 +265,7 @@ export interface LintOptions {
 export type LintAnswer =
   { readonly ok: true; readonly result: RuleLintResult } | { readonly ok: false; readonly message: string }
 
-/** A tree to read: the working tree, or a revision. */
+/** A tree to read: the working tree, or a revision. Its files are every file of the tree, source or not. */
 interface Tree {
   readonly files: ReadonlyArray<string>
   readonly read: (path: string) => string | undefined
@@ -270,7 +283,9 @@ interface TreeFacts {
 /** Reads a tree's files into facts within `scope`: extract, then resolve. Files that cannot be read are left out. */
 const factsOf = (tree: Tree, scope: string): TreeFacts => {
   const context = resolveContext(tree.files, tree.read)
-  const scoped = tree.files.filter((path) => scope === '' || path === scope || path.startsWith(`${scope}/`))
+  const scoped = sourceFiles(tree.files).filter(
+    (path) => scope === '' || path === scope || path.startsWith(`${scope}/`)
+  )
   const facts: Array<FileFacts> = []
   const digests: Array<string> = []
   for (const path of scoped) {
@@ -328,7 +343,7 @@ export const lint = (options: LintOptions): LintAnswer => {
   const scope = (options.path ?? '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
   const headRevision = headSha(root) ?? 'none'
   const headFacts = factsOf(
-    { files: worktreeSourceFiles(root), read: (path) => readWorktree(root, path), revision: headRevision },
+    { files: worktreeFiles(root), read: (path) => readWorktree(root, path), revision: headRevision },
     scope
   )
   const headEval = evaluate(parsed.rules, headFacts.facts, { go: headFacts.context.go, revision: headRevision })

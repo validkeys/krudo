@@ -317,8 +317,8 @@ export const languageOf = (path: string): Language | undefined => specOf(path)?.
 const specOf = (path: string): Extractor | undefined =>
   extractors.find((spec) => spec.extensions.some((extension) => path.toLowerCase().endsWith(extension)))
 
-/** Directories that hold dependencies or build output, never the project's own code. */
-const SKIPPED_DIRS = ['node_modules', '.git', 'dist', 'vendor', '.krudo']
+/** Directories that hold dependencies or build output under a name no source directory takes. */
+const SKIPPED_DIRS = ['node_modules', '.git', 'dist', 'vendor', '.krudo', '.venv', 'venv', '__pycache__']
 
 /** Of a list of files, the source files krudo can read: sorted, unique, outside dependencies and build output. */
 export const sourceFiles = (files: ReadonlyArray<string>): ReadonlyArray<string> => {
