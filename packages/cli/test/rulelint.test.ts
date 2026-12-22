@@ -781,12 +781,20 @@ describe('a parse error matters where it touches the imports, through the verb',
     )
     write(root, 'internal/domain/late.ts', "import { x } from '../storage/store.js'\n\nconst broken = = 1\n")
     write(root, 'internal/domain/swallowed.ts', TS_BROKEN)
+    // An import that names no module has no parse error: it must not hide the files whose error sits after their imports.
+    write(root, 'internal/domain/loader.ts', 'const load = (file: string) => import(file)\n')
     const answer = await ruleLintVerb.run(['--json', '--root', root], root)
     const result = answer.result as RuleLintResult
     expect(result.findings.map((f) => [f.path, f.imported])).toEqual([
       ['internal/domain/late.ts', 'internal/storage/store.ts']
     ])
     expect(result.unverified).toEqual([
+      {
+        path: 'internal/domain/loader.ts',
+        language: 'ts',
+        reason: 'an import names no module',
+        verifiedBy: 'a module written where the import is'
+      },
       {
         path: 'internal/domain/swallowed.ts',
         language: 'ts',
@@ -796,16 +804,16 @@ describe('a parse error matters where it touches the imports, through the verb',
     ])
     expect(result.coverage.find((c) => c.language === 'ts')).toEqual({
       language: 'ts',
-      files: 3,
+      files: 4,
       imports: 1,
       resolved: 1,
       unresolved: 0,
-      unverified: 1,
+      unverified: 2,
       parseErrors: 2
     })
     const { text } = await ruleLintVerb.run(['--root', root], root)
     expect(text).toContain(
-      'coverage: go 1 import resolved · ts 1 import resolved, 1 file unverified (parse error), 1 file with a parse error after their imports'
+      'coverage: go 1 import resolved · ts 1 import resolved, 2 files unverified, 1 file with a parse error after their imports'
     )
   })
 

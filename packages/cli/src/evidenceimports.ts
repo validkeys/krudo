@@ -219,7 +219,7 @@ export const evidenceImportsVerb: Verb<EvidenceImportsResult> = {
     const allowed = await allowedLanguages(root)
     if (!allowed.ok) return usage(allowed.message)
 
-    const path = underRoot(root, resolve(here, named))
+    const path = underRoot(root, resolve(here, isAbsolute(named) ? canonical(named) : named))
     if (path === undefined) return usage(`"${named}" is outside the krudo root ${root}`)
     const tree = workingTree(root)
     if (tree.read(path) === undefined) return usage(`no file at ${path} under the krudo root`)

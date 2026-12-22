@@ -65,7 +65,8 @@ export const coverageLine = (
     if (c.unresolved > 0) parts.push(`${count(c.unresolved, 'import')} unresolved`)
     if (c.unverified > 0) parts.push(`${count(c.unverified, 'file')} unverified${why}`)
     // A file whose parse error sits after a whole import list is evaluated; this says its grammar could not read all of it.
-    const notWhole = unverified.filter((u) => u.language === c.language && shortListReasons.includes(u.reason)).length
+    // Only an error made the list short here: an import that names no module has no error to count.
+    const notWhole = unverified.filter((u) => u.language === c.language && u.reason === 'parse error').length
     if (c.parseErrors > notWhole)
       parts.push(`${count(c.parseErrors - notWhole, 'file')} with a parse error after their imports`)
     if (parts.length === 0) parts.push(`${c.language} ${count(c.files, 'file')} read`)

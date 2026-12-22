@@ -298,6 +298,10 @@ describe('krudo evidence imports: usage', () => {
       const otherWay = await run(['--json', '--root', canonical, 'src/app/order.ts'], root)
       expect(otherWay.exit).toBe(1)
       expect((otherWay.result as EvidenceImportsResult).path).toBe('src/app/order.ts')
+      // An absolute path named the other way from the root is still under it.
+      const absolute = await run(['--json', '--root', canonical, join(root, 'src/app/order.ts')], scratch())
+      expect(absolute.exit, absolute.diagnostics.join('\n')).toBe(1)
+      expect((absolute.result as EvidenceImportsResult).path).toBe('src/app/order.ts')
     }
   )
 
