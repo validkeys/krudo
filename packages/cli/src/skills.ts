@@ -179,5 +179,28 @@ krudo brief agree <brief> tests
 - Never add a skip, a stub or a sleep to a test.
 - Never call \`krudo brief agree\` or \`krudo claim agree\` for requirements, tests or changes on behalf of the user.`
     )
+  },
+  {
+    name: 'krudo-rule-lint',
+    description:
+      'Use before opening a change and after moving code between packages. Runs `krudo rule lint` against the architecture rules, reads its findings and its coverage line, and fixes the code rather than the rules.',
+    text: skill(
+      'krudo-rule-lint',
+      'Use before opening a change and after moving code between packages. Runs `krudo rule lint` against the architecture rules, reads its findings and its coverage line, and fixes the code rather than the rules.',
+      `## When to lint
+
+Run \`krudo rule lint\` before you open a change, and again after moving code between packages. It reads \`krudo/architecture/rules.yaml\`, evaluates the imports krudo can resolve, and fails only on violations that are new since the baseline.
+
+## How to read it
+
+Each finding names the file and line, the rule, what was imported (importer → imported), why the rule exists, and what to do instead. Fix the code as the remediation says.
+
+The coverage line says what krudo could and could not evaluate, per language. A file marked unverified was not checked and is never clean: it counts as a failure until a resolver or extractor for its language lands.
+
+## Never
+
+- Never edit \`krudo/architecture/rules.yaml\` to silence a finding. Only the user changes the rules.
+- Never call a violation clean because the lint passed on another machine; read the coverage line.`
+    )
   }
 ]
