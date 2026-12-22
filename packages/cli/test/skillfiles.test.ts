@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SkillBindings } from '@krudo/core'
 import { referee } from '@krudo/agents'
 import {
+  boundSkill,
   readSkill,
   resolveSkills,
   skillBindings,
   skillSlotOf,
   skillSources,
-  userSkillsHome
+  userSkillsHome,
+  withSkill
 } from '../src/skillfiles.js'
 import { skills } from '../src/skills.js'
 
@@ -399,5 +401,37 @@ describe('skillBindings', () => {
     expect(skillBindings(['ship-it'] as unknown as SkillBindings, index).findings).toEqual([
       { kind: 'config', path: at, reason: 'skills must map a slot to a skill name' }
     ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The text a bound skill adds to a role (S5)
+// ---------------------------------------------------------------------------
+
+describe('withSkill', () => {
+  it('puts the skill under its own heading after the instructions, its body as skill show prints it', () => {
+    const read = readSkill(skillFile('ship-it', 'Use before a release.', 'Ship only what is green.'), {
+      source: 'repo',
+      path: 'krudo/skills/ship-it/SKILL.md',
+      folder: 'ship-it'
+    })
+    if (!read.ok) throw new Error(read.reason)
+    expect(withSkill('You are the Referee.', read.skill)).toBe(
+      'You are the Referee.\n\n### Skill: ship-it\n\nShip only what is green.'
+    )
+  })
+})
+
+describe('boundSkill', () => {
+  it('gives the Referee the skill bound to review; a role with no slot, or a binding that names no skill, gets none', () => {
+    const root = project()
+    write(root, 'krudo/skills/ship-it/SKILL.md', skillFile('ship-it'))
+    vi.stubEnv('KRUDO_SKILLS_HOME', nowhere(root))
+
+    expect(boundSkill({ planner: 'krudo-done', review: 'ship-it' }, 'referee', root)?.name).toBe('ship-it')
+    expect(boundSkill({ review: 'ship-it' }, 'analyst', root)).toBeUndefined()
+    expect(boundSkill({ planner: 'ship-it' }, 'referee', root)).toBeUndefined()
+    expect(boundSkill({ review: 'no-such-skill' }, 'referee', root)).toBeUndefined()
+    expect(boundSkill(undefined, 'referee', root)).toBeUndefined()
   })
 })

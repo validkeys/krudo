@@ -240,6 +240,26 @@ const slotsOf: Readonly<Partial<Record<string, SkillSlot>>> = { referee: 'review
 /** The slot a role answers, or undefined when it answers none. */
 export const skillSlotOf = (role: string): SkillSlot | undefined => slotsOf[role]
 
+/**
+ * A role's instructions with a skill appended (S5): the instructions, then the
+ * skill under a heading of its own, so the rules that follow still read as
+ * separate from it.
+ */
+export const withSkill = (instructions: string, skill: SkillFile): string =>
+  `${instructions}\n\n### Skill: ${skill.name}\n\n${skill.body}`
+
+/**
+ * The skill bound to the slot a role answers (S5): the copy that resolves, or
+ * undefined when the role answers no slot, nothing is bound to it, or what is
+ * bound names no skill.
+ */
+export const boundSkill = (bindings: SkillBindings | undefined, role: string, root: string): SkillFile | undefined => {
+  const slot = skillSlotOf(role)
+  const name = slot === undefined ? undefined : bindings?.[slot]
+  if (name === undefined) return undefined
+  return resolveSkills({ root }).skills.find((skill) => skill.name === name)?.skill
+}
+
 /** The file a binding is written in. */
 const configFile = 'krudo.config.ts'
 

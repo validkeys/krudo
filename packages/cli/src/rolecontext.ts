@@ -8,6 +8,7 @@ import { codeMap, type CodeMap } from './codemap.js'
 import { toDictionary } from './dictionary.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { memoryOf } from './roleport.js'
+import { boundSkill, withSkill, type SkillFile } from './skillfiles.js'
 import type { Brief } from './briefstore.js'
 import { claimBelongsToPackage, relativeTo, type WorkspacePackage } from './workspace.js'
 
@@ -78,7 +79,8 @@ export interface RoleContextResult {
  * turns the code map off. The files a caller read for the brief follow the
  * code layer. Rule narrowings agreed on the brief are applied:
  * the narrowed rule is left out of the project rules, and a line names it
- * with its reason.
+ * with its reason. A skill bound in krudo.config.ts to the slot this role
+ * answers is appended to the role's instructions (S5).
  *
  * Nothing here decides anything. It gathers, and `buildContext` orders.
  */
@@ -129,9 +131,12 @@ export const roleContext = async <I, O>(source: RoleContextSource, role: Role<I,
   }
   const dictionary = toDictionary(pkgIndex, pkg.dir)
 
-  // 4. Load krudo.config.ts: the rule overrides, and the code map setting.
+  // 4. Load krudo.config.ts: the rule overrides, the code map setting, and
+  //    the skill bound to the slot this role answers (S5). A config that
+  //    cannot be loaded adds nothing, as it never did.
   let ruleOverrides: ReadonlyArray<RuleOverride> = []
   let codeMapSetting: KrudoConfig['codeMap']
+  let skill: SkillFile | undefined
   try {
     const configResult = await loadKrudoConfig(pkgPath, index.root)
     if ('config' in configResult) {
@@ -140,6 +145,7 @@ export const roleContext = async <I, O>(source: RoleContextSource, role: Role<I,
         reason: r.reason
       }))
       codeMapSetting = configResult.config.codeMap
+      skill = boundSkill(configResult.config.skills, role.name, pkgPath)
     }
   } catch {
     ruleOverrides = []
@@ -183,7 +189,7 @@ export const roleContext = async <I, O>(source: RoleContextSource, role: Role<I,
 
   // 8. Build the layers and call buildContext.
   const layers: ContextLayers = {
-    role: role.instructions,
+    role: skill === undefined ? role.instructions : withSkill(role.instructions, skill),
     projectRules,
     dictionary: renderDictionary(dictionary),
     code: code || undefined,
