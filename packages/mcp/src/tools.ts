@@ -615,14 +615,15 @@ const relativePath = z
 /**
  * Builds a vocabulary tool. The name, the annotations, `readsOnly`,
  * `userGate` and the first line of the description all derive from the verb;
- * `checkTool` refuses a tool where they disagree.
+ * what the tool specifically does follows on the next line. `checkTool`
+ * refuses a tool where they disagree.
  */
 export const vocabTool = (spec: VocabToolSpec): Tool => {
   const proposal = spec.proposal ?? true
   return {
     name: `krudo_${spec.noun}_${spec.verb}`,
     title: spec.title,
-    description: [describeVerb(spec.verb, proposal), spec.more].filter((part) => part !== '').join(' '),
+    description: [describeVerb(spec.verb, proposal), spec.more].filter((part) => part !== '').join('\n'),
     inputSchema: spec.inputSchema,
     outputSchema: spec.outputSchema,
     annotations: annotationsFor(spec.verb),
@@ -732,7 +733,7 @@ export const checkTool = (tool: Tool): ReadonlyArray<string> => {
   }
   if (tool.readsOnly !== c.readOnly) reasons.push(`${tool.name}: readsOnly disagrees with the verb "${verb}"`)
   if ((tool.userGate === true) !== c.userGate) reasons.push(`${tool.name}: userGate disagrees with the verb "${verb}"`)
-  if (!tool.description.startsWith(describeVerb(verb, tool.proposal ?? true))) {
+  if (tool.description.split('\n')[0] !== describeVerb(verb, tool.proposal ?? true)) {
     reasons.push(
       `${tool.name}: the first line of the description is not "${describeVerb(verb, tool.proposal ?? true)}"`
     )

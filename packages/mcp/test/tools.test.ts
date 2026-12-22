@@ -232,10 +232,19 @@ describe('the vocabulary tools (P6–P9)', () => {
       expect(tool.annotations.readOnlyHint, tool.name).toBe(c.readOnly)
       expect(tool.readsOnly, tool.name).toBe(c.readOnly)
       expect(tool.userGate === true, tool.name).toBe(c.userGate)
-      expect(tool.description.startsWith(describeVerb(verb, tool.proposal)), tool.name).toBe(true)
+      expect(tool.description.split('\n')[0], tool.name).toBe(describeVerb(verb, tool.proposal))
       expect(tool.name, tool.name).toBe(`krudo_${tool.noun}_${verb}`)
-      expect(tool.description.split('\n').length, tool.name).toBe(1)
     }
+  })
+
+  it("the first line of a tool's description is exactly the line its verb derives; the rest follows below it", () => {
+    const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
+    const [first, ...rest] = lint.description.split('\n')
+    expect(first).toBe(describeVerb('lint'))
+    expect(rest.join('\n')).toContain('krudo/architecture/rules.yaml')
+    // The registry refuses a first line that carries more than the derived line.
+    const extra = checkTool({ ...lint, description: `${describeVerb('lint')} and more` })
+    expect(extra.join('\n')).toContain('description')
   })
 
   it('every new tool output declares next and report, and carries an answer of its own', () => {
