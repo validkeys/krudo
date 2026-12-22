@@ -13,7 +13,7 @@ import {
   ruleId
 } from './archrules.js'
 import { count, coverageLine, type Coverage, type Source, type UnverifiedFile } from './codefacts.js'
-import { type Command, err, messageOf, UsageError } from './command.js'
+import { type Command, err, UsageError } from './command.js'
 import {
   codeRoot,
   defaultBranch,
@@ -290,6 +290,15 @@ type Allowed =
   | { readonly ok: false; readonly message: string }
 
 /**
+ * Why `krudo.config.ts` could not be loaded. The loader's first line names the
+ * failure and its next lines say where in the file; a diagnostic keeps them.
+ */
+export const configUnloadable = (error: unknown): string => {
+  const [first, ...rest] = (error instanceof Error ? error.message : String(error)).split('\n')
+  return [`${krudoConfigFile} could not be loaded: ${first}`, ...rest.map((line) => `  ${line.trim()}`)].join('\n')
+}
+
+/**
  * Reads `designs.languages` from the krudo root's `krudo.config.ts`. Undefined
  * when it names none: every language krudo reads is in scope. A config that
  * cannot be loaded, an empty list, or a language krudo does not read stops the
@@ -302,7 +311,7 @@ export const allowedLanguages = async (root: string): Promise<Allowed> => {
     if ('absent' in loaded) return { ok: true, languages: undefined }
     config = loaded.config
   } catch (error) {
-    return { ok: false, message: `${krudoConfigFile} could not be loaded: ${messageOf(error)}` }
+    return { ok: false, message: configUnloadable(error) }
   }
   const named = config.designs?.languages
   if (named === undefined) return { ok: true, languages: undefined }

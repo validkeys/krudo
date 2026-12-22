@@ -4,8 +4,28 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type Rules, parseRules } from '../src/archrules.js'
+it("a config that cannot be loaded says where: the loader's detail follows its first line", () => {
+  // The real binary refuses a file with a syntax error; vitest's own loader reads it, so the wording is checked here.
+  expect(
+    configUnloadable(
+      new Error(
+        'could not load krudo.config.ts: Transform failed with 1 error:\n/x/krudo.config.ts:1:31: ERROR: Syntax error "n"'
+      )
+    )
+  ).toBe(
+    'krudo.config.ts could not be loaded: could not load krudo.config.ts: Transform failed with 1 error:\n  /x/krudo.config.ts:1:31: ERROR: Syntax error "n"'
+  )
+  expect(configUnloadable('plain')).toBe('krudo.config.ts could not be loaded: plain')
+})
 import { coverageLine } from '../src/codefacts.js'
-import { evaluate, ruleLint, type RuleLintResult, ruleLintVerb, type FileFacts } from '../src/rulelint.js'
+import {
+  configUnloadable,
+  evaluate,
+  ruleLint,
+  type RuleLintResult,
+  ruleLintVerb,
+  type FileFacts
+} from '../src/rulelint.js'
 
 // ---------------------------------------------------------------------------
 // Helpers
