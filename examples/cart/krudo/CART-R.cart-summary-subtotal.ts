@@ -4,6 +4,7 @@ import { App } from './executors/app.js'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { CartSummary, cart, shopper } from './CART-F.cart-summary.feature.js'
+import { addProductToCart, navigateToCart } from './helpers/browser.js'
 
 // ---------------------------------------------------------------------------
 // Requirement 1: subtotal on the cart page
@@ -33,11 +34,9 @@ export const cartSummarySubtotal = requirement(
       const web = yield* Web
       const { user, product } = yield* cart
       const page = yield* web.as(user)
-      // Navigate to the product page and add to cart via the UI button.
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
-      yield* Effect.promise(() => page.getByRole('button', { name: 'Add to cart' }).click())
-      // Now navigate to the cart page to observe the summary.
-      yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
+      // Add via product page then navigate to cart.
+      yield* addProductToCart(page, web, product)
+      yield* navigateToCart(page, web)
       return page
     }),
     observe: (page) =>

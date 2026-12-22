@@ -5,6 +5,7 @@ import { App } from './executors/app.js'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
+import { addProductToCart, navigateToCart } from './helpers/browser.js'
 
 /**
  * A shopper who removes an item and then views their cart no longer sees that
@@ -75,10 +76,8 @@ export const removePersists = requirement(
       const web = yield* Web
       const { user, product } = yield* cart
       const page = yield* web.as(user)
-      // Add the item so the cart has something to remove.
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
-      yield* Effect.promise(() => page.getByRole('button', { name: 'Add to cart' }).click())
-      yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
+      yield* addProductToCart(page, web, product)
+      yield* navigateToCart(page, web)
       // The Remove button does not exist yet — this click will time out.
       yield* Effect.promise(() => page.getByTestId(`remove-${product.id}`).click())
       return { page, productId: product.id }

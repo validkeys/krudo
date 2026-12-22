@@ -2,6 +2,7 @@ import { Effect } from 'effect'
 import { executor, meta, requirement } from '@krudo/core'
 import { Web } from './executors/web.js'
 import { CartSummary, cart, shopper } from './CART-F.cart-summary.feature.js'
+import { addProductToCart, navigateToCart } from './helpers/browser.js'
 
 // ---------------------------------------------------------------------------
 // Requirement 2: tax figure on the cart page
@@ -31,9 +32,8 @@ export const cartSummaryTax = requirement(
       const web = yield* Web
       const { user, product } = yield* cart
       const page = yield* web.as(user)
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
-      yield* Effect.promise(() => page.getByRole('button', { name: 'Add to cart' }).click())
-      yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
+      yield* addProductToCart(page, web, product)
+      yield* navigateToCart(page, web)
       return page
     }),
     observe: (page) =>

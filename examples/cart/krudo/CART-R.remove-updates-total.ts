@@ -3,6 +3,7 @@ import { executor, meta, requirement } from '@krudo/core'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
+import { addProductToCart, navigateToCart } from './helpers/browser.js'
 
 /**
  * A shopper who removes an item sees the cart total update to reflect the removal.
@@ -62,10 +63,8 @@ export const removeUpdatesTotal = requirement(
       const web = yield* Web
       const { user, product } = yield* cart
       const page = yield* web.as(user)
-      // Add the item so there is something to remove.
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
-      yield* Effect.promise(() => page.getByRole('button', { name: 'Add to cart' }).click())
-      yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
+      yield* addProductToCart(page, web, product)
+      yield* navigateToCart(page, web)
       // Capture count before removal.
       const beforeCount = yield* Effect.promise(() =>
         page

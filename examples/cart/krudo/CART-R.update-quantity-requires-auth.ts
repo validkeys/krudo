@@ -3,6 +3,7 @@ import { executor, meta, requirement } from '@krudo/core'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
+import { addProductToCartAndWait, navigateToCart } from './helpers/browser.js'
 
 /**
  * A shopper must be signed in to update an item's quantity.
@@ -58,11 +59,9 @@ export const updateQuantityRequiresAuth = requirement(
       const { user, product } = yield* cart
       // Sign in and add the item so the cart page renders with items
       const page = yield* web.as(user)
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
-      yield* Effect.promise(() => page.locator('#add').click())
-      yield* Effect.promise(() => page.locator('#status').waitFor({ state: 'visible' }))
+      yield* addProductToCartAndWait(page, web, product)
       // Navigate to cart to see the item
-      yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
+      yield* navigateToCart(page, web)
       // Clear cookies to simulate an anonymous visitor
       yield* Effect.promise(() => page.context().clearCookies())
       // Fill the quantity input and click Update — the PATCH call returns 401 and redirects to /login

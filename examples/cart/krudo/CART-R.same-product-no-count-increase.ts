@@ -4,6 +4,7 @@ import { expect } from '@playwright/test'
 import { Web } from './executors/web.js'
 import { Cart, shopper } from './CART-F.shopping-cart.feature.js'
 import { createUser, createProduct } from './env.js'
+import { navigateToProduct } from './helpers/browser.js'
 
 /**
  * A signed-in shopper with one product available to add.
@@ -45,7 +46,7 @@ export const sameProductNoCountIncrease = requirement(
       const web = yield* Web
       const { user, coffee } = yield* shopperWithProduct
       const page = yield* web.as(user)
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${coffee.slug}`))
+      yield* navigateToProduct(page, web, coffee)
       // First add — creates the product line. Count becomes 1 on both old and new logic.
       yield* Effect.promise(() => page.getByRole('button', { name: 'Add to cart' }).click())
       // Wait for #cart-count to show '1' — confirms the first add resolved.

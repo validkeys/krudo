@@ -4,6 +4,7 @@ import { App } from './executors/app.js'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
+import { addProductToCart, addProductToCartAndWait, navigateToCart } from './helpers/browser.js'
 
 // ---------------------------------------------------------------------------
 // Private given — the shopper and product from the shared cart given.
@@ -85,10 +86,8 @@ export const updateQuantityPersists = requirement(
       const web = yield* Web
       const { user, product } = yield* shopperWithCart
       const page = yield* web.as(user)
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
-      yield* Effect.promise(() => page.locator('#add').click())
-      yield* Effect.promise(() => page.locator('#status').waitFor({ state: 'visible' }))
-      yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
+      yield* addProductToCartAndWait(page, web, product)
+      yield* navigateToCart(page, web)
       // The quantity input does not exist yet — this fails as the goalpost.
       yield* Effect.promise(() => page.locator(`li[data-product-id="${product.id}"] input[name="quantity"]`).fill('3'))
       yield* Effect.promise(() =>
