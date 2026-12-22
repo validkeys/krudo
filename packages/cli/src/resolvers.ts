@@ -1,4 +1,4 @@
-import { type ImportSpec, type Language } from './syntax.js'
+import { type ImportSpec, type Language, languageOf, parseTree, queryTree } from './syntax.js'
 
 // ---------------------------------------------------------------------------
 // Resolvers (F5, F11): a resolver maps an import specifier to a path under
@@ -174,14 +174,33 @@ export interface JvmPlaces {
   readonly classes: ReadonlyMap<string, ReadonlyArray<string>>
   /** Every directory that holds a Java or Kotlin file, by each dotted name its path can end with. */
   readonly packages: ReadonlyMap<string, ReadonlyArray<string>>
+  /** Every package the files declare, with the directories of the files that declare it. */
+  readonly declared: ReadonlyMap<string, ReadonlyArray<string>>
 }
 
 const JVM_EXTENSIONS = ['.java', '.kt', '.kts']
 
-/** The types and packages of a tree. A directory is a package only when a Java or Kotlin file sits directly in it. */
-const jvmIndex = (files: ReadonlyArray<string>): JvmPlaces => {
+/** Where Java and Kotlin state a file's package. */
+const JVM_PACKAGE: Readonly<Record<'java' | 'kotlin', string>> = {
+  java: '(package_declaration) @declaration',
+  kotlin: '(package_header) @declaration'
+}
+
+/** The package a Java or Kotlin file declares; undefined when it declares none or cannot be read. */
+const declaredPackage = (file: string, read: (path: string) => string | undefined): string | undefined => {
+  const language = languageOf(file)
+  const text = read(file)
+  if ((language !== 'java' && language !== 'kotlin') || text === undefined) return undefined
+  const parsed = parseTree(text, file)
+  const declaration = parsed === undefined ? undefined : queryTree(parsed, JVM_PACKAGE[language])[0]?.captures[0]?.node
+  return declaration?.namedChildren[0]?.text
+}
+
+/** The types and packages of a tree. A directory is a package by its path only when a Java or Kotlin file sits directly in it. */
+const jvmIndex = (files: ReadonlyArray<string>, read: (path: string) => string | undefined): JvmPlaces => {
   const classes = new Map<string, Array<string>>()
   const packages = new Map<string, Array<string>>()
+  const declared = new Map<string, Array<string>>()
   const known = new Set<string>()
   for (const file of files) {
     const extension = JVM_EXTENSIONS.find((candidate) => file.endsWith(candidate))
@@ -189,11 +208,16 @@ const jvmIndex = (files: ReadonlyArray<string>): JvmPlaces => {
     const names = file.slice(0, -extension.length).split('/')
     for (const name of dottedSuffixes(names)) addUnder(classes, name, file)
     const dir = names.slice(0, -1)
-    if (dir.length === 0 || known.has(dir.join('/'))) continue
-    known.add(dir.join('/'))
-    for (const name of dottedSuffixes(dir)) addUnder(packages, name, dir.join('/'))
+    if (dir.length === 0) continue
+    const dirPath = dir.join('/')
+    // A file states its package: that is where a star import of it goes, whatever the source root is called.
+    const stated = declaredPackage(file, read)
+    if (stated !== undefined) addUnder(declared, stated, dirPath)
+    if (known.has(dirPath)) continue
+    known.add(dirPath)
+    for (const name of dottedSuffixes(dir)) addUnder(packages, name, dirPath)
   }
-  return { classes, packages }
+  return { classes, packages, declared }
 }
 
 /**
@@ -204,8 +228,10 @@ const jvmIndex = (files: ReadonlyArray<string>): JvmPlaces => {
  */
 export const resolveJvm = (specifier: string, _file: string, context: ResolveContext): Resolution => {
   if (specifier.endsWith('.*')) {
-    // A star import names one package, exactly.
-    const dir = pickPath(context.jvm.packages.get(specifier.slice(0, -'.*'.length)) ?? [])
+    // A star import names one package, exactly: the one the files declare. Only a tree whose files cannot be read is asked for a path that ends with it.
+    const name = specifier.slice(0, -'.*'.length)
+    const stated = context.jvm.declared
+    const dir = pickPath((stated.size > 0 ? stated.get(name) : context.jvm.packages.get(name)) ?? [])
     return dir === undefined ? { kind: 'external', specifier } : { kind: 'path', path: dir }
   }
   const parts = specifier.split('.')
@@ -403,7 +429,7 @@ export const resolveContext = (
     paths,
     aliasesOf,
     python: pythonIndex(files),
-    jvm: jvmIndex(files)
+    jvm: jvmIndex(files, read)
   }
 }
 

@@ -390,3 +390,51 @@ describe('resolveJvm: a type by the end of its path, a package by its directory'
     expect(inJvm('java', 'Util')).toEqual({ kind: 'path', path: 'lib/src/main/java/com/example/lib/Util.java' })
   })
 })
+
+describe('a star import finds the package its files declare', () => {
+  const withText = (texts: Record<string, string>): ResolveContext =>
+    resolveContext(Object.keys(texts), (path) => texts[path])
+  const ORDER = 'src/internal/domain/Order.kt'
+
+  it('wherever the source root sits: the directory of the files that declare that package', () => {
+    const context = withText({
+      'src/internal/storage/Repo.kt': 'package com.x.repo.internal.storage\n\nclass Repo\n',
+      'src/internal/domain/Order.kt':
+        'package com.x.repo.internal.domain\n\nimport com.x.repo.internal.storage.*\n\nclass Order\n'
+    })
+    expect(resolveImport('kotlin', 'com.x.repo.internal.storage.*', ORDER, context)).toEqual({
+      kind: 'path',
+      path: 'src/internal/storage'
+    })
+    expect(resolveImport('kotlin', 'com.x.repo.internal.nowhere.*', ORDER, context)).toEqual({
+      kind: 'external',
+      specifier: 'com.x.repo.internal.nowhere.*'
+    })
+    expect(resolveImport('kotlin', 'internal.storage.*', ORDER, context)).toEqual({
+      kind: 'external',
+      specifier: 'internal.storage.*'
+    })
+  })
+
+  it('a commented-out package is not the package, and a file that cannot be read falls back to its path', () => {
+    const context = withText({
+      'src/java/com/x/y/Store.java': '// package com.x.old;\npackage com.x.y;\n\npublic class Store {}\n',
+      'src/java/com/x/y/Order.java':
+        'package com.x.y;\n\nimport static com.x.y.Store.sharedInstance;\n\npublic class Order {}\n'
+    })
+    expect(resolveImport('java', 'com.x.y.*', 'src/java/com/x/y/Order.java', context)).toEqual({
+      kind: 'path',
+      path: 'src/java/com/x/y'
+    })
+    expect(resolveImport('java', 'com.x.old.*', 'src/java/com/x/y/Order.java', context)).toEqual({
+      kind: 'external',
+      specifier: 'com.x.old.*'
+    })
+    // Unreadable files: the end of the path still names the package.
+    const unreadable = resolveContext(['src/java/com/x/y/Store.java'], () => undefined)
+    expect(resolveImport('java', 'com.x.y.*', 'src/java/com/x/y/Order.java', unreadable)).toEqual({
+      kind: 'path',
+      path: 'src/java/com/x/y'
+    })
+  })
+})
