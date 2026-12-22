@@ -61,6 +61,10 @@ export const coverageLine = (
     if (c.resolved > 0) parts.push(`${c.language} ${count(c.resolved, 'import')} resolved`)
     if (c.unresolved > 0) parts.push(`${count(c.unresolved, 'import')} unresolved`)
     if (c.unverified > 0) parts.push(`${count(c.unverified, 'file')} unverified${why}`)
+    // A file whose parse error sits after a whole import list is evaluated; this says its grammar could not read all of it.
+    const notWhole = unverified.filter((u) => u.language === c.language && u.reason === 'parse error').length
+    if (c.parseErrors > notWhole)
+      parts.push(`${count(c.parseErrors - notWhole, 'file')} with a parse error after their imports`)
     if (parts.length === 0) parts.push(`${c.language} ${count(c.files, 'file')} read`)
     // A clause that never named its language would be unreadable beside the others.
     return parts[0]!.startsWith(`${c.language} `) ? parts.join(', ') : `${c.language} ${parts.join(', ')}`

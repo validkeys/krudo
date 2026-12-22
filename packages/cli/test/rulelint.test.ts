@@ -42,7 +42,7 @@ const facts = (path: string, imports: ReadonlyArray<Import>, parseError = false)
     digest: `digest-of-${path}`,
     extraction:
       language === 'go'
-        ? { kind: 'imports', parseError }
+        ? { kind: 'imports', parseError, importsComplete: !parseError }
         : { kind: 'unverified', reason: 'no extractor yet', verifiedBy: `a ${language} import extractor` },
     imports: imports.map(([specifier, line, kind, value]) => ({
       specifier,
@@ -100,6 +100,18 @@ const repo = (files: Record<string, string>, rulesFile: string = RULES_FILE): st
   git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init')
   return root
 }
+
+/** The domain rule in both forms a resolver places: the Go package directory, and the files a TypeScript import names. */
+const BOTH_FORMS_OF_RULES = `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/storage", "internal/storage/**"]
+        rationale: The domain depends only on its own ports.
+        remediation: Declare a port and wire it in internal/app
+`
 
 const RULES_FILE = `version: v1alpha1
 layers:
@@ -283,6 +295,10 @@ describe('evaluate: coverage per language, and unverified never clean (A5, F9)',
     expect(coverageLine(coverage, unverified)).toBe(
       'go 2 imports resolved, 1 import unresolved, 2 files unverified · ts 1 file unverified (no extractor yet) · python 1 file unverified (no extractor yet)'
     )
+    // Without the files, a parse error cannot be told from one that left the imports whole.
+    expect(coverageLine(coverage)).toBe(
+      'go 2 imports resolved, 1 import unresolved, 2 files unverified, 1 file with a parse error after their imports · ts 1 file unverified · python 1 file unverified'
+    )
   })
 
   it('a language with nothing to report is one clean clause', () => {
@@ -429,7 +445,7 @@ const factsIn = (path: string, imported: ReadonlyArray<Import>): FileFacts => ({
   path,
   language: languageOfPath(path),
   digest: `digest-of-${path}`,
-  extraction: { kind: 'imports', parseError: false },
+  extraction: { kind: 'imports', parseError: false, importsComplete: true },
   imports: imported.map(([specifier, line, kind, value]) => ({
     specifier,
     line,
@@ -740,6 +756,184 @@ describe('freeze semantics (A2)', () => {
     const answer = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(answer.exit).toBe(1)
     expect((answer.result as RuleLintResult).unverified.map((u) => u.path)).toEqual(['scripts/broken.ts'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A parse error and the import list, through the verb (decision 24)
+// ---------------------------------------------------------------------------
+
+describe('a parse error matters where it touches the imports, through the verb', () => {
+  it('an error after a whole import list leaves the file evaluated and counted; one that holds an import leaves it unverified', async () => {
+    const root = repo(
+      {
+        'internal/domain/order.go': GO_CLEAN,
+        'internal/app/app.go': GO_APP,
+        'internal/storage/store.ts': 'export const x = 1\n'
+      },
+      BOTH_FORMS_OF_RULES
+    )
+    write(root, 'internal/domain/late.ts', "import { x } from '../storage/store.js'\n\nconst broken = = 1\n")
+    write(root, 'internal/domain/swallowed.ts', TS_BROKEN)
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    const result = answer.result as RuleLintResult
+    expect(result.findings.map((f) => [f.path, f.imported])).toEqual([
+      ['internal/domain/late.ts', 'internal/storage/store.ts']
+    ])
+    expect(result.unverified).toEqual([
+      {
+        path: 'internal/domain/swallowed.ts',
+        language: 'ts',
+        reason: 'parse error',
+        verifiedBy: 'a ts grammar that parses this file'
+      }
+    ])
+    expect(result.coverage.find((c) => c.language === 'ts')).toEqual({
+      language: 'ts',
+      files: 3,
+      imports: 1,
+      resolved: 1,
+      unresolved: 0,
+      unverified: 1,
+      parseErrors: 2
+    })
+    const { text } = await ruleLintVerb.run(['--root', root], root)
+    expect(text).toContain(
+      'coverage: go 1 import resolved · ts 1 import resolved, 1 file unverified (parse error), 1 file with a parse error after their imports'
+    )
+  })
+
+  it('in Go too: a call left open after the imports leaves them evaluated', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    write(
+      root,
+      'internal/domain/late.go',
+      'package domain\n\nimport "github.com/x/mod/internal/storage"\n\nfunc F() { _ = fmt.Sprint(\n'
+    )
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    const result = answer.result as RuleLintResult
+    expect(result.findings.map((f) => f.path)).toEqual(['internal/domain/late.go'])
+    expect(result.unverified).toEqual([])
+    expect(result.coverage.find((c) => c.language === 'go')).toMatchObject({ unverified: 0, parseErrors: 1 })
+    expect((await ruleLintVerb.run(['--root', root], root)).text).toContain(
+      'go 2 imports resolved, 1 file with a parse error after their imports'
+    )
+  })
+})
+
+describe('a target names what a resolver places: a package directory, or a file', () => {
+  const over = (targets: string, imported: Import) =>
+    evaluate(
+      mustRules(`version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: [${targets}]
+        rationale: r
+        remediation: m
+`),
+      [factsIn('internal/domain/x.ts', [imported])],
+      { go: goCtx, revision }
+    ).findings.map((f) => f.imported)
+
+  it('a directory target matches the Go package, and what is under it matches the TypeScript file', () => {
+    // A Go import of `…/internal/storage` resolves to the directory `internal/storage`.
+    expect(over('"internal/storage"', ['../storage/index.js', 3, 'path', 'internal/storage'])).toEqual([
+      'internal/storage'
+    ])
+    expect(over('"internal/storage"', ['../storage/store.js', 3, 'path', 'internal/storage/store.ts'])).toEqual([])
+    expect(over('"internal/storage/**"', ['../storage/store.js', 3, 'path', 'internal/storage/store.ts'])).toEqual([
+      'internal/storage/store.ts'
+    ])
+    // `dir/**` is the directory itself, but as the end of a deeper path (a Kotlin or Java source root) only what is under it.
+    expect(over('"internal/storage/**"', ['../storage/index.js', 3, 'path', 'internal/storage'])).toEqual([
+      'internal/storage'
+    ])
+    expect(
+      over('"internal/storage/**"', ['../storage/index.js', 3, 'path', 'src/main/kotlin/internal/storage'])
+    ).toEqual([])
+    expect(over('"internal/storage"', ['../storage/index.js', 3, 'path', 'src/main/kotlin/internal/storage'])).toEqual([
+      'src/main/kotlin/internal/storage'
+    ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// designs.languages scopes what the lint reads (§11, decision 27)
+// ---------------------------------------------------------------------------
+
+describe('designs.languages scopes what krudo rule lint reads', () => {
+  const config = (body: string): string => `export default { runners: [], ${body} }\n`
+
+  it('a file of a language outside the list is out of scope: not read, not counted, not unverified', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    write(root, 'scripts/tool.py', 'import os\n')
+    write(root, 'web/a.ts', "import './nope.js'\n")
+    // Without the allowlist the TypeScript file is unverified and fails the lint.
+    expect((await ruleLintVerb.run(['--json', '--root', root], root)).exit).toBe(1)
+    write(root, 'krudo.config.ts', config("designs: { languages: ['go'] }"))
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as RuleLintResult
+    expect(result.coverage.map((c) => c.language)).toEqual(['go'])
+    expect(result.unverified).toEqual([])
+  })
+
+  it('the list may repeat a language and name them in any order; the coverage line keeps its own order', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    write(root, 'krudo.config.ts', config("designs: { languages: ['ts', 'go', 'ts'] }"))
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as RuleLintResult
+    // krudo.config.ts is the one TypeScript file: read and counted, never an importer.
+    expect(result.coverage.map((c) => [c.language, c.files])).toEqual([
+      ['go', 3],
+      ['ts', 1]
+    ])
+  })
+
+  it("krudo's own wiring is never an importer: krudo.config.ts and everything under krudo/", async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    write(root, 'krudo.config.ts', "export default { runners: [] }\nimport './internal/storage/store.js'\n")
+    mkdirSync(join(root, 'krudo/executors'), { recursive: true })
+    write(root, 'krudo/executors/app.ts', "import '../../internal/storage/store.js'\n")
+    write(root, 'internal/storage/store.ts', 'export const x = 1\n')
+    write(root, 'krudo/architecture/rules.yaml', BOTH_FORMS_OF_RULES)
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as RuleLintResult
+    expect(result.findings).toEqual([])
+    expect(result.coverage.find((c) => c.language === 'ts')).toMatchObject({
+      files: 3,
+      imports: 2,
+      resolved: 2,
+      unverified: 0
+    })
+  })
+
+  it('a language krudo does not read, an empty list, and a config that cannot be loaded are usage errors', async () => {
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const unknown = repo({ 'internal/domain/order.go': GO_CLEAN })
+    write(unknown, 'krudo.config.ts', config("designs: { languages: ['go', 'rust'] }"))
+    const first = await ruleLintVerb.run(['--json', '--root', unknown], unknown)
+    expect(first.exit).toBe(2)
+    expect(first.diagnostics.join('\n')).toContain(
+      'designs.languages in krudo.config.ts names "rust"; krudo reads go, ts, js, python, java, kotlin'
+    )
+
+    const empty = repo({ 'internal/domain/order.go': GO_CLEAN })
+    write(empty, 'krudo.config.ts', config('designs: { languages: [] }'))
+    const second = await ruleLintVerb.run(['--json', '--root', empty], empty)
+    expect(second.exit).toBe(2)
+    expect(second.diagnostics.join('\n')).toContain('designs.languages in krudo.config.ts is empty')
+
+    const broken = repo({ 'internal/domain/order.go': GO_CLEAN })
+    write(broken, 'krudo.config.ts', 'export default [1, 2, 3]\n')
+    const third = await ruleLintVerb.run(['--json', '--root', broken], broken)
+    expect(third.exit).toBe(2)
+    expect(third.diagnostics.join('\n')).toContain('krudo.config.ts could not be loaded')
   })
 })
 

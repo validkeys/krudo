@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import type { KrudoConfig } from '@krudo/core'
 import {
   type Rules,
   type Severity,
@@ -12,7 +13,7 @@ import {
   ruleId
 } from './archrules.js'
 import { count, coverageLine, type Coverage, type Source, type UnverifiedFile } from './codefacts.js'
-import { type Command, err, UsageError } from './command.js'
+import { type Command, err, messageOf, UsageError } from './command.js'
 import {
   codeRoot,
   defaultBranch,
@@ -27,6 +28,7 @@ import {
 import { type GoContext, type Resolution, type ResolveContext, resolveContext, resolveImports } from './resolvers.js'
 import { extractImports, languageOf, languages, type Language, sourceFiles } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
+import { loadKrudoConfig } from './krudoconfig.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 
 // ---------------------------------------------------------------------------
@@ -87,7 +89,12 @@ export interface FileFacts {
   /** A digest of the file as read. */
   readonly digest: string
   readonly extraction:
-    | { readonly kind: 'imports'; readonly parseError: boolean }
+    | {
+        readonly kind: 'imports'
+        readonly parseError: boolean
+        /** False when the list may be short: an import is inside an error, or an error reads as one (decision 24). */
+        readonly importsComplete: boolean
+      }
     | { readonly kind: 'unverified'; readonly reason: string; readonly verifiedBy: string }
   readonly imports: ReadonlyArray<{
     readonly specifier: string
@@ -116,6 +123,12 @@ const scriptTest = (path: string): boolean => /\.(test|spec)\.[cm]?[jt]sx?$/.tes
 
 /** A JVM test class, as Maven and Gradle collect them: a name ending `Test`, `Tests`, `TestCase` or `IT`. */
 const jvmTest = (path: string): boolean => /(?:Test|Tests|TestCase|IT)\.(?:java|kts|kt)$/.test(path)
+
+/** The file krudo is configured in, at the krudo root. */
+const configFile = 'krudo.config.ts'
+
+/** krudo's own wiring at the krudo root: the config binds the runners, and `krudo/` holds the testing layer. Both import the whole application on purpose. */
+const krudoOwn = (path: string): boolean => path === configFile || path.startsWith('krudo/')
 
 /** Files that legitimately wire everything, so are never importers: the test files a framework collects, by language. */
 const testFileOf: Readonly<Record<Language, (path: string) => boolean>> = {
@@ -181,14 +194,16 @@ export const evaluate = (rules: Rules, files: ReadonlyArray<FileFacts>, context:
       tally(file.language, { unverified: 1 })
       continue
     }
-    if (file.extraction.parseError) {
+    // tree-sitter reads left to right: an error after a whole import list cannot change the imports (decision 24).
+    if (file.extraction.parseError) tally(file.language, { parseErrors: 1 })
+    if (!file.extraction.importsComplete) {
       unverified.push({
         path: file.path,
         language: file.language,
         reason: 'parse error',
         verifiedBy: `a ${file.language} grammar that parses this file`
       })
-      tally(file.language, { unverified: 1, parseErrors: 1 })
+      tally(file.language, { unverified: 1 })
       continue
     }
     let resolved = 0
@@ -199,7 +214,7 @@ export const evaluate = (rules: Rules, files: ReadonlyArray<FileFacts>, context:
         continue
       }
       resolved++
-      if (testFileOf[file.language](file.path)) continue
+      if (krudoOwn(file.path) || testFileOf[file.language](file.path)) continue
       const target = imported.resolution.kind === 'path' ? imported.resolution.path : imported.resolution.specifier
       for (const layer of rules.layers) {
         if (!layerClaims(layer, file, context.go)) continue
@@ -259,6 +274,46 @@ export interface LintOptions {
   readonly path?: string | undefined
   /** The revision to measure from; default: the merge-base with the default branch. */
   readonly baseline?: string | undefined
+  /** The languages in scope (`designs.languages`); undefined: every language krudo reads. */
+  readonly languages?: ReadonlyArray<Language> | undefined
+}
+
+/** What `designs.languages` allows: every language, a list of them, or a message saying why the lint cannot run. */
+type Allowed =
+  | { readonly ok: true; readonly languages: ReadonlyArray<Language> | undefined }
+  | { readonly ok: false; readonly message: string }
+
+/**
+ * Reads `designs.languages` from the krudo root's `krudo.config.ts`. Undefined
+ * when it names none: every language krudo reads is in scope. A config that
+ * cannot be loaded, an empty list, or a language krudo does not read stops the
+ * lint: nothing could be checked, and that is never a pass (decision 27).
+ */
+const allowedLanguages = async (root: string): Promise<Allowed> => {
+  let config: KrudoConfig
+  try {
+    const loaded = await loadKrudoConfig(root, root)
+    if ('absent' in loaded) return { ok: true, languages: undefined }
+    config = loaded.config
+  } catch (error) {
+    return { ok: false, message: `${configFile} could not be loaded: ${messageOf(error)}` }
+  }
+  const named = config.designs?.languages
+  if (named === undefined) return { ok: true, languages: undefined }
+  if (named.length === 0) {
+    return {
+      ok: false,
+      message: `designs.languages in ${configFile} is empty: it names no language, so nothing could be checked. Name the languages this repository counts: ${languages.join(', ')}`
+    }
+  }
+  const unknown = named.filter((language) => !languages.includes(language))
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      message: `designs.languages in ${configFile} names ${unknown.map((name) => `"${name}"`).join(', ')}; krudo reads ${languages.join(', ')}`
+    }
+  }
+  return { ok: true, languages: named }
 }
 
 /** What `lint` returns: the result, or a usage error with its message. */
@@ -280,11 +335,18 @@ interface TreeFacts {
   readonly context: ResolveContext
 }
 
-/** Reads a tree's files into facts within `scope`: extract, then resolve. Files that cannot be read are left out. */
-const factsOf = (tree: Tree, scope: string): TreeFacts => {
+/**
+ * Reads a tree's files into facts within `scope`: extract, then resolve.
+ * Files that cannot be read are left out, and so is a language outside
+ * `allowed`: it is out of scope, neither read nor unverified. The resolvers
+ * still see every file of the tree, since an import can end in any of them.
+ */
+const factsOf = (tree: Tree, scope: string, allowed: ReadonlyArray<Language> | undefined): TreeFacts => {
   const context = resolveContext(tree.files, tree.read)
   const scoped = sourceFiles(tree.files).filter(
-    (path) => scope === '' || path === scope || path.startsWith(`${scope}/`)
+    (path) =>
+      (allowed === undefined || allowed.includes(languageOf(path)!)) &&
+      (scope === '' || path === scope || path.startsWith(`${scope}/`))
   )
   const facts: Array<FileFacts> = []
   const digests: Array<string> = []
@@ -299,7 +361,11 @@ const factsOf = (tree: Tree, scope: string): TreeFacts => {
       path,
       language,
       digest,
-      extraction: { kind: 'imports', parseError: extraction.parseError },
+      extraction: {
+        kind: 'imports',
+        parseError: extraction.parseError,
+        importsComplete: extraction.importsComplete
+      },
       imports: extraction.imports.flatMap((imported) => resolveImports(language, imported, path, context))
     })
   }
@@ -327,7 +393,7 @@ const empty: RuleLintResult = {
  * an unverified file is reported at head and never grandfathered (A5, F9).
  */
 export const lint = (options: LintOptions): LintAnswer => {
-  const { root } = options
+  const { root, languages: allowed } = options
   const rulesRel = defaultRulesPath
   const rulesAbs = join(root, rulesRel)
   if (!existsSync(rulesAbs)) {
@@ -344,7 +410,8 @@ export const lint = (options: LintOptions): LintAnswer => {
   const headRevision = headSha(root) ?? 'none'
   const headFacts = factsOf(
     { files: worktreeFiles(root), read: (path) => readWorktree(root, path), revision: headRevision },
-    scope
+    scope,
+    allowed
   )
   const headEval = evaluate(parsed.rules, headFacts.facts, { go: headFacts.context.go, revision: headRevision })
 
@@ -367,7 +434,8 @@ export const lint = (options: LintOptions): LintAnswer => {
     const revision = baseline.revision
     const baseFacts = factsOf(
       { files: filesAt(root, revision), read: (path) => readBlob(root, revision, path), revision },
-      scope
+      scope,
+      allowed
     )
     baselineFindings = evaluate(parsed.rules, baseFacts.facts, { go: baseFacts.context.go, revision }).findings
     sources.push({ source: 'tree-sitter', query: 'imports', revision, digest: baseFacts.digest })
@@ -565,7 +633,10 @@ export const ruleLintVerb: Verb<RuleLintResult> = {
     if (parsed.baseline !== undefined && !REVISION.test(parsed.baseline)) {
       return usage(`not a revision: "${parsed.baseline}"`)
     }
-    const answer = lint({ root: codeRoot(cwd, parsed.root), path: parsed.path, baseline: parsed.baseline })
+    const root = codeRoot(cwd, parsed.root)
+    const allowed = await allowedLanguages(root)
+    if (!allowed.ok) return usage(allowed.message)
+    const answer = lint({ root, path: parsed.path, baseline: parsed.baseline, languages: allowed.languages })
     if (!answer.ok) return usage(answer.message)
     const exit = answer.result.findings.length > 0 || answer.result.unverified.length > 0 ? 1 : 0
     return { exit, result: answer.result, text: textOf(answer.result), diagnostics: [] }
