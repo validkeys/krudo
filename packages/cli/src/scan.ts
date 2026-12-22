@@ -1,5 +1,6 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { type Language, languageOf, parseTree, queryTree, type SyntaxNode } from './syntax.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -19,41 +20,36 @@ export interface Finding {
 }
 
 // ---------------------------------------------------------------------------
-// Rule patterns
+// Line patterns
+//
+// `sleep`, `retry` and `implementation-check` are read this way. For
+// `skipped-test`, `stub` and `tautology` the line is the floor under the
+// syntax tree: a file that does not parse is read this way too.
 // ---------------------------------------------------------------------------
 
 // Strips a line-comment from text, returning the code part only.
 // Comments start with // (outside strings, but we approximate: strip from //).
 // This catches `// krudo-stub:` and similar.
 const stripLineComment = (line: string): [code: string, comment: string | undefined] => {
-  // Find // not inside a string — simple heuristic: find the first //
-  // that is not preceded by a string character count making it inside a string.
-  // For simplicity: find // and split there.
   const idx = line.indexOf('//')
   if (idx === -1) return [line, undefined]
   return [line.slice(0, idx), line.slice(idx)]
 }
 
+/** True when a line carries a justified krudo-stub or krudo-wait comment, with a reason after the marker. */
+const hasReason = (line: string, kind: 'stub' | 'sleep'): boolean => {
+  const marker = kind === 'stub' ? 'krudo-stub:' : 'krudo-wait:'
+  const trimmed = line.trim()
+  if (!trimmed.includes(marker)) return false
+  const after = trimmed.slice(trimmed.indexOf(marker) + marker.length).trim()
+  return after.length > 0
+}
+
 /** True when a line (or the previous line) carries a justified krudo-stub or krudo-wait comment. */
 const isJustified = (lines: ReadonlyArray<string>, lineIdx: number, kind: 'stub' | 'sleep'): boolean => {
-  const marker = kind === 'stub' ? 'krudo-stub:' : 'krudo-wait:'
-  const checkLine = (l: string): boolean => {
-    const trimmed = l.trim()
-    if (!trimmed.includes(marker)) return false
-    // The comment must have a non-empty reason after the marker.
-    const idx = trimmed.indexOf(marker)
-    const after = trimmed.slice(idx + marker.length).trim()
-    return after.length > 0
-  }
-
-  // Check the current line's own comment.
   const [, comment] = stripLineComment(lines[lineIdx] ?? '')
-  if (comment !== undefined && checkLine(comment)) return true
-
-  // Check the line above.
-  if (lineIdx > 0 && checkLine(lines[lineIdx - 1] ?? '')) return true
-
-  return false
+  if (comment !== undefined && hasReason(comment, kind)) return true
+  return lineIdx > 0 && hasReason(lines[lineIdx - 1] ?? '', kind)
 }
 
 // ---------------------------------------------------------------------------
@@ -110,83 +106,209 @@ const TAUTOLOGY_PATTERNS = [
 ]
 
 // ---------------------------------------------------------------------------
+// The same fouls as syntax trees (F6)
+//
+// Each query captures the foul as `@foul`, on the node whose first line the
+// finding names. A text predicate sits inside its pattern's parentheses.
+// ---------------------------------------------------------------------------
+
+/** The languages whose tests are written on `it`, `test`, `describe` and `specify`. */
+const SCRIPTS: ReadonlyArray<Language> = ['ts', 'js']
+
+const DECLARED_ON = '^(it|test|describe|specify)$'
+
+/** A test that does not run: skipped, the only one run, a placeholder, or fixed-later. */
+const TS_SKIP = `
+(call_expression
+  function: (member_expression object: (identifier) @obj property: (property_identifier) @via)
+  (arguments)
+  (#match? @obj "${DECLARED_ON}")
+  (#match? @via "^(skip|only|todo|fixme)$")) @foul
+(call_expression
+  function: (call_expression
+    function: (member_expression
+      object: (member_expression object: (identifier) @obj property: (property_identifier) @via)
+      property: (property_identifier)))
+  (#match? @obj "${DECLARED_ON}")
+  (#match? @via "^(skip|only)$")) @foul
+(call_expression
+  function: (call_expression
+    function: (member_expression object: (identifier) @obj property: (property_identifier) @via))
+  (#match? @obj "${DECLARED_ON}")
+  (#match? @via "^(skipIf|runIf)$")) @foul
+(call_expression function: (identifier) @fn (arguments) (#match? @fn "^(xit|xtest|xdescribe|xspecify)$")) @foul
+(pair key: (property_identifier) @skip value: (true) (#eq? @skip "skip")) @foul
+`
+
+const TS_STUB = `
+(call_expression
+  function: (member_expression object: (identifier) @obj property: (property_identifier) @prop)
+  (#eq? @obj "vi")
+  (#match? @prop "^(mock|fn|spyOn|doMock)$")) @foul
+(call_expression
+  function: (member_expression object: (identifier) @obj property: (property_identifier) @prop)
+  (#eq? @obj "jest")
+  (#match? @prop "^(fn|mock|spyOn)$")) @foul
+(call_expression function: (member_expression property: (property_identifier) @prop) (#eq? @prop "stub")) @foul
+((identifier) @foul (#match? @foul "^(sinon|nock)$"))
+`
+
+const TS_TAUTOLOGY = `
+(call_expression function: (identifier) @fn (arguments (true)) (#eq? @fn "expect")) @foul
+(call_expression function: (identifier) @fn (arguments (false)) (#eq? @fn "expect")) @foul
+(call_expression
+  function: (member_expression object: (identifier) @obj)
+  (arguments (identifier) @a (identifier) @b)
+  (#eq? @obj "assert")
+  (#eq? @a @b)) @foul
+`
+
+const GO_SKIP = `
+(call_expression
+  function: (selector_expression operand: (identifier) @recv field: (field_identifier) @method)
+  (#match? @recv "^(t|b|f)$")
+  (#match? @method "^(Skip|Skipf|SkipNow)$")) @foul
+`
+
+/** The decorator's last name is the one that says the test does not run: `@unittest.skip`, `@pytest.mark.skip`, `@pytest.mark.xfail`. */
+const PY_SKIP = `
+(decorator
+  (call function: (attribute attribute: (identifier) @name) (argument_list))
+  (#match? @name "^(skip|skipIf|skipUnless|xfail)$")) @foul
+(decorator
+  (attribute attribute: (identifier) @name)
+  (#match? @name "^(skip|skipIf|skipUnless|xfail)$")) @foul
+`
+
+const NOT_RUN = '^(Ignore|Disabled)$'
+
+/** `@Ignore` (JUnit 4) and `@Disabled` (JUnit 5), written short or in full. */
+const JAVA_SKIP = `
+(modifiers (marker_annotation name: (identifier) @ann) (#match? @ann "${NOT_RUN}")) @foul
+(modifiers (annotation name: (identifier) @ann) (#match? @ann "${NOT_RUN}")) @foul
+(modifiers (marker_annotation name: (scoped_identifier name: (identifier) @ann)) (#match? @ann "${NOT_RUN}")) @foul
+(modifiers (annotation name: (scoped_identifier name: (identifier) @ann)) (#match? @ann "${NOT_RUN}")) @foul
+`
+
+const KOTLIN_SKIP = `
+(annotation (user_type (identifier) @ann) (#match? @ann "${NOT_RUN}")) @foul
+(annotation (constructor_invocation (user_type (identifier) @ann)) (#match? @ann "${NOT_RUN}")) @foul
+(annotation (user_type (user_type) (identifier) @ann) (#match? @ann "${NOT_RUN}")) @foul
+(annotation (constructor_invocation (user_type (user_type) (identifier) @ann)) (#match? @ann "${NOT_RUN}")) @foul
+`
+
+interface TreeRule {
+  readonly query: string
+  readonly rule: ScanRule
+}
+
+const SCRIPT_RULES: ReadonlyArray<TreeRule> = [
+  { query: TS_SKIP, rule: 'skipped-test' },
+  { query: TS_STUB, rule: 'stub' },
+  { query: TS_TAUTOLOGY, rule: 'tautology' }
+]
+
+const skippedOnly = (query: string): ReadonlyArray<TreeRule> => [{ query, rule: 'skipped-test' }]
+
+/** What the tree reads in each language. */
+const TREE_RULES: Partial<Record<Language, ReadonlyArray<TreeRule>>> = {
+  ts: SCRIPT_RULES,
+  js: SCRIPT_RULES,
+  go: skippedOnly(GO_SKIP),
+  python: skippedOnly(PY_SKIP),
+  java: skippedOnly(JAVA_SKIP),
+  kotlin: skippedOnly(KOTLIN_SKIP)
+}
+
+const MESSAGE: Readonly<Record<ScanRule, string>> = {
+  'skipped-test': 'test is skipped',
+  stub: 'stub or mock found',
+  sleep: 'sleep or wait found',
+  retry: 'retry found',
+  'implementation-check': 'asserts on the implementation',
+  tautology: 'assertion that cannot fail'
+}
+
+const RULE_ORDER: Readonly<Record<ScanRule, number>> = {
+  'skipped-test': 0,
+  stub: 1,
+  sleep: 2,
+  retry: 3,
+  'implementation-check': 4,
+  tautology: 5
+}
+
+/** A stub is excused by a krudo-stub reason on the line above it, or on one of the lines it is written over. */
+const stubExcused = (lines: ReadonlyArray<string>, node: SyntaxNode): boolean => {
+  const first = node.startPosition.row
+  if (first > 0 && hasReason(lines[first - 1] ?? '', 'stub')) return true
+  for (let i = first; i <= node.endPosition.row; i++) {
+    const [, comment] = stripLineComment(lines[i] ?? '')
+    if (comment !== undefined && hasReason(comment, 'stub')) return true
+  }
+  return false
+}
+
+/** `expect(true)` with a matcher after it asserts something; alone, it cannot fail. */
+const followedByMatcher = (node: SyntaxNode): boolean => {
+  const parent = node.parent
+  const object = parent?.type === 'member_expression' ? parent.childForFieldName('object') : null
+  return object !== null && object.id === node.id
+}
+
+// ---------------------------------------------------------------------------
 // Core scan function
 // ---------------------------------------------------------------------------
 
 /**
- * Scans a file's text line-by-line for the six foul patterns.
- * Pure — no I/O.
+ * Scans a file for the six fouls. Pure: no I/O.
  *
- * Comments are stripped before pattern matching, so a sentence about a stub
- * is not a stub.
+ * `skipped-test`, `stub` and `tautology` are read from the syntax tree, so
+ * they hold however the foul is written and in every language krudo reads
+ * (F6). The line patterns are the floor under the tree: a file that does not
+ * parse is read by both. `sleep`, `retry` and `implementation-check` are line
+ * patterns still, and are read in TypeScript and JavaScript only.
  */
 export const scan = (file: string, text: string): ReadonlyArray<Finding> => {
-  const findings: Array<Finding> = []
+  const language = languageOf(file)
+  if (language === undefined) return []
   const lines = text.split('\n')
+  const found = new Map<string, Finding>()
 
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i]!
-    const lineNum = i + 1
-    const [code] = stripLineComment(rawLine)
+  const add = (rule: ScanRule, line: number): void => {
+    const key = `${rule}\n${line}`
+    if (found.has(key)) return
+    found.set(key, { rule, file, line, message: `${lines[line - 1]?.trim() ?? ''} — ${MESSAGE[rule]}` })
+  }
 
-    const add = (rule: ScanRule, message: string): void => {
-      findings.push({ rule, file, line: lineNum, message })
-    }
-
-    // skipped-test
-    for (const pat of SKIP_PATTERNS) {
-      if (pat.test(code)) {
-        add('skipped-test', `${rawLine.trim()} — test is skipped`)
-        break
-      }
-    }
-
-    // stub
-    for (const pat of STUB_PATTERNS) {
-      if (pat.test(code)) {
-        if (!isJustified(lines, i, 'stub')) {
-          add('stub', `${rawLine.trim()} — stub or mock found`)
-        }
-        break
-      }
-    }
-
-    // sleep
-    for (const pat of SLEEP_PATTERNS) {
-      if (pat.test(code)) {
-        if (!isJustified(lines, i, 'sleep')) {
-          add('sleep', `${rawLine.trim()} — sleep or wait found`)
-        }
-        break
-      }
-    }
-
-    // retry
-    for (const pat of RETRY_PATTERNS) {
-      if (pat.test(code)) {
-        add('retry', `${rawLine.trim()} — retry found`)
-        break
-      }
-    }
-
-    // implementation-check
-    for (const pat of IMPL_PATTERNS) {
-      if (pat.test(code)) {
-        add('implementation-check', `${rawLine.trim()} — asserts on the implementation`)
-        break
-      }
-    }
-
-    // tautology
-    for (const pat of TAUTOLOGY_PATTERNS) {
-      if (pat.test(code)) {
-        add('tautology', `${rawLine.trim()} — assertion that cannot fail`)
-        break
-      }
+  // The tree.
+  const tree = parseTree(text, file)!
+  for (const { query, rule } of TREE_RULES[language] ?? []) {
+    for (const match of queryTree(tree, query)) {
+      const node = match.captures.find((capture) => capture.name === 'foul')!.node
+      if (rule === 'stub' && stubExcused(lines, node)) continue
+      if (rule === 'tautology' && followedByMatcher(node)) continue
+      add(rule, node.startPosition.row + 1)
     }
   }
 
-  return findings
+  // The line patterns.
+  const byLine = tree.parseError
+  for (let i = 0; SCRIPTS.includes(language) && i < lines.length; i++) {
+    const rawLine = lines[i]!
+    const lineNum = i + 1
+    const [code] = stripLineComment(rawLine)
+    const hit = (patterns: ReadonlyArray<RegExp>): boolean => patterns.some((pattern) => pattern.test(code))
+
+    if (byLine && hit(SKIP_PATTERNS)) add('skipped-test', lineNum)
+    if (byLine && hit(STUB_PATTERNS) && !isJustified(lines, i, 'stub')) add('stub', lineNum)
+    if (hit(SLEEP_PATTERNS) && !isJustified(lines, i, 'sleep')) add('sleep', lineNum)
+    if (hit(RETRY_PATTERNS)) add('retry', lineNum)
+    if (hit(IMPL_PATTERNS)) add('implementation-check', lineNum)
+    if (byLine && hit(TAUTOLOGY_PATTERNS)) add('tautology', lineNum)
+  }
+
+  return [...found.values()].sort((a, b) => a.line - b.line || RULE_ORDER[a.rule] - RULE_ORDER[b.rule])
 }
 
 // ---------------------------------------------------------------------------

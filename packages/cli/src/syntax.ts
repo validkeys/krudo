@@ -103,14 +103,14 @@ const queryFor = (grammar: unknown, source: string): Query => {
 }
 
 /** A file parsed with the grammar its extension names. */
-interface Parsed {
+export interface ParsedTree {
   readonly grammar: unknown
   readonly root: SyntaxNode
   readonly parseError: boolean
 }
 
 /** Parses a file. Undefined when krudo does not read that kind of file. One parser serves every grammar: it is set afresh for each file. */
-const parseFile = (source: string, path: string): Parsed | undefined => {
+export const parseTree = (source: string, path: string): ParsedTree | undefined => {
   const spec = specOf(path)
   if (spec === undefined) return undefined
   const grammar = grammarOf(spec.grammar)
@@ -120,28 +120,13 @@ const parseFile = (source: string, path: string): Parsed | undefined => {
   return { grammar, root: tree.rootNode, parseError: tree.rootNode.hasError }
 }
 
-const runQuery = (parsed: Parsed, query: string): ReadonlyArray<QueryMatch> =>
-  queryFor(parsed.grammar, query).matches(parsed.root)
-
 /**
- * Parses a file and runs a query over its tree. Undefined when krudo does not
- * read that kind of file.
- *
- * A text predicate in a query must sit inside its pattern's parentheses: this
- * binding ignores one written after the closing parenthesis.
+ * Runs a query over a parsed file. A text predicate in a query must sit
+ * inside its pattern's parentheses: this binding ignores one written after
+ * the closing parenthesis.
  */
-export const queryTree = (
-  source: string,
-  path: string,
-  query: string
-):
-  | { readonly matches: ReadonlyArray<QueryMatch>; readonly root: SyntaxNode; readonly parseError: boolean }
-  | undefined => {
-  const parsed = parseFile(source, path)
-  return parsed === undefined
-    ? undefined
-    : { matches: runQuery(parsed, query), root: parsed.root, parseError: parsed.parseError }
-}
+export const queryTree = (parsed: ParsedTree, query: string): ReadonlyArray<QueryMatch> =>
+  queryFor(parsed.grammar, query).matches(parsed.root)
 
 const lineOf = (node: SyntaxNode): number => node.startPosition.row + 1
 
@@ -178,9 +163,9 @@ const READS_AS_IMPORT = /\bimport\b|\brequire\s*\(/
  * and no error reads as an import. A file that parsed cleanly and has no
  * import is whole.
  */
-const importsCompleteOf = (parsed: Parsed, read: ReadonlyArray<Read>, all: string): boolean => {
+const importsCompleteOf = (parsed: ParsedTree, read: ReadonlyArray<Read>, all: string): boolean => {
   const reached = new Set(read.map((r) => r.node.id))
-  const every = runQuery(parsed, all).every((match) => reached.has(match.captures[0]!.node.id))
+  const every = queryTree(parsed, all).every((match) => reached.has(match.captures[0]!.node.id))
   return every && !(parsed.parseError && errorTexts(parsed.root).some((text) => READS_AS_IMPORT.test(text)))
 }
 
@@ -352,10 +337,10 @@ export const sourceFiles = (files: ReadonlyArray<string>): ReadonlyArray<string>
  * the list can be trusted.
  */
 export const extractImports = (source: string, path: string): Extraction | undefined => {
-  const parsed = parseFile(source, path)
+  const parsed = parseTree(source, path)
   if (parsed === undefined) return undefined
   const spec = specOf(path)!
-  const read = spec.read(runQuery(parsed, spec.query))
+  const read = spec.read(queryTree(parsed, spec.query))
   return {
     kind: 'imports',
     imports: specsOf(read),
