@@ -162,8 +162,13 @@ describe('the thirteen legacy tools', () => {
 // ---------------------------------------------------------------------------
 
 describe('the vocabulary tools (P6–P9)', () => {
-  it('the new tools so far, one per verb: rule lint', () => {
-    expect(vocabTools.map((t) => t.name)).toEqual(['krudo_rule_lint'])
+  it('the new tools so far, one per verb of a noun: rule lint, skill list, skill show, skill lint', () => {
+    expect(vocabTools.map((t) => t.name)).toEqual([
+      'krudo_rule_lint',
+      'krudo_skill_list',
+      'krudo_skill_show',
+      'krudo_skill_lint'
+    ])
   })
 
   it('every new tool passes the registry check', () => {
@@ -219,10 +224,25 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(reasons.join('\n')).toContain('next')
   })
 
-  it('two new tools with one verb are refused', () => {
-    const tool = vocabTools[0]!
-    const reasons = checkRegistry([...vocabTools, { ...tool, name: 'krudo_design_lint', noun: 'design' }])
-    expect(reasons.join('\n')).toContain('krudo_design_lint')
+  it('two new tools may share a verb when their nouns differ: rule lint and skill lint', () => {
+    expect(checkRegistry(vocabTools)).toEqual([])
+    expect(vocabTools.filter((t) => t.verb === 'lint').map((t) => t.name)).toEqual([
+      'krudo_rule_lint',
+      'krudo_skill_lint'
+    ])
+  })
+
+  it('two new tools with one noun and verb are refused', () => {
+    const tool = vocabTools.find((t) => t.name === 'krudo_skill_lint')!
+    const reasons = checkRegistry([...vocabTools, { ...tool, title: 'The same verb twice' }])
+    expect(reasons.join('\n')).toContain('krudo_skill_lint')
+    expect(reasons.join('\n')).toContain('two tools with the noun and verb "skill_lint"')
+  })
+
+  it('a tool whose noun disagrees with its name is refused', () => {
+    const tool = vocabTools.find((t) => t.name === 'krudo_skill_lint')!
+    const reasons = checkTool({ ...tool, name: 'krudo_rule_lint' })
+    expect(reasons.join('\n')).toContain('the noun in the name is not the noun it carries')
   })
 
   it('every new tool agrees with its verb: annotations, readsOnly, userGate and the description first line', () => {
@@ -274,5 +294,132 @@ describe('the vocabulary tools (P6–P9)', () => {
     const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
     expect(lint.inputSchema.safeParse({ baseline: 'main; rm -rf /' }).success).toBe(false)
     expect(lint.inputSchema.safeParse({ path: '' }).success).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The skill tools (S10): one per verb, on the noun skill
+// ---------------------------------------------------------------------------
+
+describe('the skill tools (S9, S10)', () => {
+  const list = vocabTools.find((t) => t.name === 'krudo_skill_list')!
+  const show = vocabTools.find((t) => t.name === 'krudo_skill_show')!
+  const lint = vocabTools.find((t) => t.name === 'krudo_skill_lint')!
+
+  it('each reads only, never calls a model, and says so in its first line', () => {
+    expect([list.verb, show.verb, lint.verb]).toEqual(['list', 'show', 'lint'])
+    for (const tool of [list, show, lint]) {
+      expect(tool.annotations.readOnlyHint, tool.name).toBe(true)
+      expect(tool.readsOnly, tool.name).toBe(true)
+      expect(tool.userGate, tool.name).toBe(false)
+    }
+    expect(list.description.split('\n')[0]).toBe('Reads. Never calls a model.')
+    expect(show.description.split('\n')[0]).toBe('Reads. Never calls a model.')
+    expect(lint.description.split('\n')[0]).toBe(describeVerb('lint'))
+  })
+
+  it('the descriptions say what each tool does, and name the roots', () => {
+    expect(list.title).toBe('Which skills can I use?')
+    expect(list.description).toContain('krudo/skills')
+    expect(list.description).toContain('.agents/skills')
+    expect(list.description).toContain('.claude/skills')
+    expect(list.description).toContain('~/.config/krudo/skills')
+    expect(show.description).toContain('frontmatter stripped')
+    expect(lint.title).toBe('Are the skills and their bindings sound?')
+    expect(lint.description).toContain('krudo.config.ts')
+    expect(lint.description).toContain('skills.<slot>')
+  })
+
+  it('krudo_skill_list spells its arguments as the command line takes them, and nothing else', () => {
+    expect(list.toArgs({})).toEqual([])
+    expect(list.toArgs({ root: 'svc' })).toEqual(['--root', 'svc'])
+    expect(list.inputSchema.safeParse({ root: 'svc', nope: 1 }).success).toBe(false)
+    expect(list.inputSchema.safeParse({ root: '' }).success).toBe(false)
+  })
+
+  it('krudo_skill_show takes one name, spelled after --root', () => {
+    expect(show.title).toBe('Read one skill')
+    expect(show.toArgs({ name: 'ship-it' })).toEqual(['ship-it'])
+    expect(show.toArgs({ name: 'ship-it', root: 'svc' })).toEqual(['--root', 'svc', 'ship-it'])
+    expect(show.inputSchema.safeParse({}).success).toBe(false)
+    expect(show.inputSchema.safeParse({ name: '' }).success).toBe(false)
+    expect(show.inputSchema.safeParse({ name: 'a b' }).success).toBe(false)
+    expect(show.inputSchema.safeParse({ name: 'ship-it', path: 'x' }).success).toBe(false)
+  })
+
+  it('krudo_skill_lint takes only --root', () => {
+    expect(lint.toArgs({})).toEqual([])
+    expect(lint.toArgs({ root: 'svc' })).toEqual(['--root', 'svc'])
+    expect(lint.inputSchema.safeParse({ skill: 'x' }).success).toBe(false)
+  })
+
+  it('the outputs accept what the verbs answer', () => {
+    const copies = [
+      { source: 'repo', path: 'krudo/skills/krudo-done/SKILL.md' },
+      { source: 'agents', path: '.agents/skills/krudo-done/SKILL.md' },
+      { source: 'built-in' }
+    ]
+    expect(
+      list.outputSchema.safeParse({
+        next: 'krudo skill show <name>',
+        report: '',
+        skills: [
+          { name: 'krudo-done', description: 'Use before stopping.', source: 'repo', path: copies[0]!.path, copies },
+          {
+            name: 'mine',
+            description: 'Mine.',
+            source: 'user',
+            path: '/home/me/.config/krudo/skills/mine/SKILL.md',
+            copies: []
+          }
+        ],
+        invalid: [{ path: 'krudo/skills/x/SKILL.md', reason: 'the frontmatter has no name' }]
+      }).success
+    ).toBe(true)
+    expect(
+      list.outputSchema.safeParse({ next: 'x', report: '', skills: [{ name: 'a', source: 'nowhere' }] }).success
+    ).toBe(false)
+
+    expect(
+      show.outputSchema.safeParse({
+        next: 'krudo skill list',
+        report: '',
+        name: 'krudo-done',
+        description: 'Use before stopping.',
+        source: 'built-in',
+        text: 'Before acting, read `krudo/AGENTS.md`.',
+        copies
+      }).success
+    ).toBe(true)
+    expect(
+      show.outputSchema.safeParse({ next: 'x', report: '', name: 'a', text: 'b', source: 'built-in', path: 'p' })
+        .success
+    ).toBe(true)
+    expect(
+      show.outputSchema.safeParse({ next: 'x', report: '', name: 'a', text: 'b', source: 'nowhere' }).success
+    ).toBe(false)
+
+    expect(
+      lint.outputSchema.safeParse({
+        next: 'Fix the findings',
+        report: '',
+        findings: [
+          { kind: 'file', path: 'krudo/skills/x/SKILL.md', reason: 'the frontmatter has no name' },
+          { kind: 'binding', path: 'krudo.config.ts', slot: 'review', skill: 'nope', reason: 'names no skill' },
+          { kind: 'config', path: 'krudo.config.ts', reason: 'skills.build is not a slot' }
+        ],
+        bindings: [
+          { slot: 'review', skill: 'ship-it', source: 'repo', path: 'krudo/skills/ship-it/SKILL.md' },
+          { slot: 'planner', skill: 'krudo-done', source: 'built-in' }
+        ]
+      }).success
+    ).toBe(true)
+    expect(
+      lint.outputSchema.safeParse({ next: 'x', report: '', findings: [{ kind: 'file', reason: 'no path' }] }).success
+    ).toBe(false)
+    expect(
+      lint.outputSchema.safeParse({ next: 'x', report: '', findings: [{ kind: 'nope', path: 'p', reason: 'r' }] })
+        .success
+    ).toBe(false)
   })
 })

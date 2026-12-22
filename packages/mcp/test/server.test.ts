@@ -96,7 +96,10 @@ describe('the MCP server', () => {
         'krudo_ai_check',
         'krudo_ai_setup_rules',
         'krudo_examples',
-        'krudo_rule_lint'
+        'krudo_rule_lint',
+        'krudo_skill_list',
+        'krudo_skill_show',
+        'krudo_skill_lint'
       ])
     } finally {
       await stop()
@@ -193,7 +196,7 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
-  it('the seven read-only tools are listed with readOnlyHint true', async () => {
+  it('the ten read-only tools are listed with readOnlyHint true', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -206,7 +209,10 @@ describe('the MCP server', () => {
         'krudo_done',
         'krudo_examples',
         'krudo_review',
-        'krudo_rule_lint'
+        'krudo_rule_lint',
+        'krudo_skill_lint',
+        'krudo_skill_list',
+        'krudo_skill_show'
       ])
     } finally {
       await stop()
@@ -295,6 +301,86 @@ describe('a vocabulary tool through the door', () => {
       expect(result.isError).toBe(true)
       const content = result.content as Array<{ text?: string }>
       expect(JSON.parse(content[0]!.text!)).toMatchObject({ error: true, message: 'krudo: no rules file' })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('the skill tools answer their verb result as it is, against the schema they advertise', async () => {
+    const copy = { source: 'agents', path: '.agents/skills/krudo-done/SKILL.md' }
+    const { client, stop } = await startServer({
+      krudo_skill_list: {
+        exit: 0,
+        result: {
+          skills: [
+            {
+              name: 'krudo-done',
+              description: 'Use before stopping.',
+              source: 'agents',
+              path: copy.path,
+              copies: [copy]
+            }
+          ],
+          invalid: [{ path: 'krudo/skills/x/SKILL.md', reason: 'the frontmatter has no name' }],
+          next: 'krudo skill show <name>',
+          report: ''
+        },
+        text: '',
+        diagnostics: []
+      },
+      krudo_skill_show: {
+        exit: 0,
+        result: {
+          name: 'krudo-done',
+          description: 'Use before stopping.',
+          source: 'built-in',
+          text: 'Before acting, read `krudo/AGENTS.md` in this repository.',
+          copies: [{ source: 'built-in' }],
+          next: 'krudo skill list',
+          report: ''
+        },
+        text: 'Before acting, read `krudo/AGENTS.md` in this repository.',
+        diagnostics: []
+      },
+      krudo_skill_lint: {
+        exit: 1,
+        result: {
+          findings: [
+            { kind: 'file', path: 'krudo/skills/x/SKILL.md', reason: 'the frontmatter has no name' },
+            {
+              kind: 'binding',
+              path: 'krudo.config.ts',
+              slot: 'review',
+              skill: 'nope',
+              reason: 'skills.review names "nope", which resolves to no skill'
+            }
+          ],
+          bindings: [{ slot: 'planner', skill: 'krudo-done', source: 'built-in' }],
+          next: 'Fix the findings, then run krudo skill lint again.',
+          report: ''
+        },
+        text: '2 findings',
+        diagnostics: []
+      }
+    })
+    try {
+      // The server validates structuredContent against the tool's output schema before it answers.
+      for (const [name, args] of [
+        ['krudo_skill_list', {}],
+        ['krudo_skill_show', { name: 'krudo-done' }],
+        ['krudo_skill_lint', {}]
+      ] as const) {
+        const result = await client.callTool({ name, arguments: args })
+        expect(result.isError, name).toBeFalsy()
+        expect(result.structuredContent, name).toHaveProperty('report')
+      }
+      const shown = await client.callTool({ name: 'krudo_skill_show', arguments: { name: 'krudo-done' } })
+      expect((shown.structuredContent as Record<string, unknown>)['text']).toBe(
+        'Before acting, read `krudo/AGENTS.md` in this repository.'
+      )
+      // An argument a tool does not take is refused before its verb runs.
+      const extra = await client.callTool({ name: 'krudo_skill_list', arguments: { name: 'krudo-done' } })
+      expect(extra.isError).toBe(true)
     } finally {
       await stop()
     }

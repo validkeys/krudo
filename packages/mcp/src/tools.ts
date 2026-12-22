@@ -699,6 +699,145 @@ const krudo_rule_lint: Tool = vocabTool({
   }
 })
 
+// ---------------------------------------------------------------------------
+// The skill tools (S9, S10)
+// ---------------------------------------------------------------------------
+
+/** The roots a skill can come from, in the order of precedence. */
+const skillSource = z.enum(['repo', 'agents', 'claude', 'built-in', 'user'])
+
+/** One copy of a skill: where it is, and its file when it has one (a built-in does not). */
+const skillCopy = z.object({
+  source: skillSource.describe(
+    'krudo/skills (repo), .agents/skills (agents), .claude/skills (claude), a built-in, or ~/.config/krudo/skills (user).'
+  ),
+  path: z.string().optional().describe('The file, relative to the krudo root. Absent for a built-in.')
+})
+
+/** A skill name, as the Agent Skills standard writes it. */
+const skillName = z
+  .string()
+  .min(1)
+  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+  .describe('The skill name: lower-case letters, digits and hyphens, the same as its folder.')
+
+/** `--root`, the one option the skill tools share. */
+const skillRoot = z
+  .string()
+  .min(1)
+  .optional()
+  .describe('The krudo root, relative to the current directory. Default: found upward.')
+
+/** Lists every skill that resolves for this project, with every copy and every file that is not a skill. */
+const krudo_skill_list: Tool = vocabTool({
+  noun: 'skill',
+  verb: 'list',
+  title: 'Which skills can I use?',
+  more:
+    'Lists every skill this project has and the copy of each that resolves: krudo/skills, then .agents/skills and ' +
+    '.claude/skills, then the built-ins, then ~/.config/krudo/skills. A skill in several roots resolves to the first ' +
+    'and lists every copy; a file that is not a skill is listed with its reason.',
+  inputSchema: z.strictObject({ root: skillRoot }),
+  outputSchema: z.object({
+    ...baseOutput,
+    skills: z
+      .array(
+        z.object({
+          name: skillName,
+          description: z.string().describe('What the skill does and when to use it.'),
+          source: skillSource.describe('The root of the copy that resolves.'),
+          path: z.string().optional().describe('The file of the copy that resolves. Absent for a built-in.'),
+          copies: z.array(skillCopy).optional().describe('Every copy, the one that resolves first.')
+        })
+      )
+      .optional()
+      .describe('Every skill, by name.'),
+    invalid: z
+      .array(z.object({ path: z.string(), reason: z.string() }))
+      .optional()
+      .describe('Files that are not skills krudo can read, each with its reason. They resolve to nothing.')
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    return a
+  }
+})
+
+/** Reads one skill: the text of the copy that resolves, its frontmatter stripped. */
+const krudo_skill_show: Tool = vocabTool({
+  noun: 'skill',
+  verb: 'show',
+  title: 'Read one skill',
+  more:
+    'Reads one skill by name and gives the text of the copy that resolves, with its frontmatter stripped, and ' +
+    'where that copy is. A skill in several roots resolves to the first.',
+  inputSchema: z.strictObject({ name: skillName, root: skillRoot }),
+  outputSchema: z.object({
+    ...baseOutput,
+    name: skillName.optional(),
+    description: z.string().optional().describe('What the skill does and when to use it.'),
+    source: skillSource.optional().describe('The root of the copy that resolves.'),
+    path: z.string().optional().describe('The file of the copy that resolves. Absent for a built-in.'),
+    text: z.string().optional().describe('The body of the skill: the file with its frontmatter stripped.'),
+    copies: z.array(skillCopy).optional().describe('Every copy, the one that resolves first.')
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['name'] === 'string' && args['name']) a.push(args['name'])
+    return a
+  }
+})
+
+/** Checks every skill file and every binding in krudo.config.ts; deterministic, never a model. */
+const krudo_skill_lint: Tool = vocabTool({
+  noun: 'skill',
+  verb: 'lint',
+  title: 'Are the skills and their bindings sound?',
+  more:
+    'Checks every skill file under krudo/skills, .agents/skills, .claude/skills and ~/.config/krudo/skills against the ' +
+    'Agent Skills format, and every skills.<slot> binding in krudo.config.ts against the skills that resolve. Each ' +
+    'finding names the file to fix and the reason.',
+  inputSchema: z.strictObject({ root: skillRoot }),
+  outputSchema: z.object({
+    ...baseOutput,
+    findings: z
+      .array(
+        z.object({
+          kind: z
+            .enum(['file', 'config', 'binding'])
+            .describe('A file that is not a skill, a bad skills field, or a binding that names no skill.'),
+          path: z.string().describe('The file to fix.'),
+          slot: z
+            .enum(['review', 'design', 'planner', 'summarize', 'explain'])
+            .optional()
+            .describe('The slot of a binding finding.'),
+          skill: z.string().optional().describe('The skill a binding finding names.'),
+          reason: z.string().describe('What is wrong, in a sentence.')
+        })
+      )
+      .optional()
+      .describe('Everything that needs a fix.'),
+    bindings: z
+      .array(
+        z.object({
+          slot: z.enum(['review', 'design', 'planner', 'summarize', 'explain']),
+          skill: skillName,
+          source: skillSource.describe('The root of the copy that resolves.'),
+          path: z.string().optional().describe('The file of the copy that resolves. Absent for a built-in.')
+        })
+      )
+      .optional()
+      .describe('Every binding that resolves, and where its skill comes from.')
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    return a
+  }
+})
+
 /**
  * The registry check (P9). Returns every reason a tool is refused; an empty
  * list accepts it. A name must be `krudo_<noun>_<verb>` with a verb from the
@@ -747,24 +886,27 @@ export const checkTool = (tool: Tool): ReadonlyArray<string> => {
 
 /**
  * The registry as a whole (P5): every tool passes `checkTool`, and no two
- * tools share a verb. Returns every reason; an empty list accepts the registry.
+ * tools share a noun and a verb. Two nouns may share a verb (`rule lint` and
+ * `skill lint`); one noun never has two tools for a verb. Returns every
+ * reason; an empty list accepts the registry.
  */
 export const checkRegistry = (registry: ReadonlyArray<Tool>): ReadonlyArray<string> => {
   const reasons: string[] = []
-  const byVerb = new Map<Verb, string>()
+  const byVerb = new Map<string, string>()
   for (const tool of registry) {
     reasons.push(...checkTool(tool))
-    const verb = tool.verb
-    if (verb === undefined) continue
-    const first = byVerb.get(verb)
-    if (first !== undefined) reasons.push(`${tool.name}: two tools with the verb "${verb}" (${first} and ${tool.name})`)
-    else byVerb.set(verb, tool.name)
+    if (tool.verb === undefined) continue
+    const key = `${tool.noun}_${tool.verb}`
+    const first = byVerb.get(key)
+    if (first !== undefined)
+      reasons.push(`${tool.name}: two tools with the noun and verb "${key}" (${first} and ${tool.name})`)
+    else byVerb.set(key, tool.name)
   }
   return reasons
 }
 
-/** The vocabulary tools, one per verb. Grows by slice; 26 in total at the end. */
-export const vocabTools: ReadonlyArray<Tool> = [krudo_rule_lint]
+/** The vocabulary tools, one per verb of a noun. Grows by slice; 26 in total at the end. */
+export const vocabTools: ReadonlyArray<Tool> = [krudo_rule_lint, krudo_skill_list, krudo_skill_show, krudo_skill_lint]
 
 /** The thirteen tools that predate the vocabulary. They keep their names for now. */
 export const legacyTools: ReadonlyArray<Tool> = [
