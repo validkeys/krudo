@@ -1,0 +1,46 @@
+# plainer-code architectural boundary rules (dogfood, issue #24).
+#
+# These are the platform's own architectural laws encoded in the audit
+# plane's v1alpha1 schema. The law is enforced by the audit plane's own
+# evaluation (internal/audit/dogfood_test.go proves zero findings against a
+# scan of this repository) and, for the fact plane, additionally by
+# internal/governance/governance_test.go at the import-graph level.
+version: v1alpha1
+layers:
+  - name: code-domain
+    include:
+      paths:
+        - "internal/code/**"
+    forbid_import:
+      - targets:
+          - "internal/storage"
+          - "internal/rpc"
+          - "internal/app"
+          - "internal/indexers/**"
+        severity: error
+        rationale: >-
+          The fact-plane domain depends only on the ports it declares
+          (R-12): SQLite stays behind domain ports, RPC is transport, the
+          composition root wires adapters, and providers live behind the
+          IndexProvider port. A domain file that imports any of them couples
+          the fact model to one implementation.
+        remediation: >-
+          Move the dependency behind a port declared in internal/code and
+          wire the concrete adapter in internal/app (the composition root).
+  - name: audit-plane
+    include:
+      paths:
+        - "internal/audit/**"
+    forbid_import:
+      - targets:
+          - "internal/storage"
+          - "internal/indexers/**"
+        severity: error
+        rationale: >-
+          Audits evaluate only persisted snapshot facts delivered through
+          domain read ports (issue #24 AC2, R-12); reading storage internals
+          or extractor internals would make conformance depend on
+          implementation detail instead of published evidence (R-20).
+        remediation: >-
+          Consume the code-plane read ports (package/imports facts) and let
+          the RPC layer fetch the snapshot facts for you.
