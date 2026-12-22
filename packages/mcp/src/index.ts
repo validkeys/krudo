@@ -18,5 +18,5 @@ export {
   needsTheUser,
   notReady
 } from './answers.js'
-export type { ServeOptions, CallContext } from './server.js'
+export type { ServeOptions, CallContext, ServedPrompt } from './server.js'
 export { serveMcp } from './server.js'

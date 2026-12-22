@@ -28,6 +28,20 @@ export interface CallContext {
 }
 
 /**
+ * One prompt the door serves beside its tools. A skill is served as a prompt
+ * under its name, so a client that lists prompts shows the project's skills
+ * (S10).
+ */
+export interface ServedPrompt {
+  /** The prompt's name: the skill's name. */
+  readonly name: string
+  /** What it is for, as a client lists it. */
+  readonly description: string
+  /** The text a client is given: the skill's body. */
+  readonly text: string
+}
+
+/**
  * Options for `serveMcp`. The server knows nothing about how a verb works;
  * it only knows how to call one and format its answer.
  */
@@ -36,6 +50,8 @@ export interface ServeOptions {
   readonly instructions: string
   /** Every tool: the legacy thirteen, then the vocabulary tools. */
   readonly tools: ReadonlyArray<Tool>
+  /** The prompts the door serves, one per skill. Unset: it serves none and advertises no prompts. */
+  readonly prompts?: ReadonlyArray<ServedPrompt> | undefined
   /**
    * Runs the verb behind a tool. The server does not run verbs itself —
    * it passes each call to this function and formats the answer.
@@ -101,13 +117,16 @@ const agreeQuestion = (args: Record<string, unknown>): string => {
 }
 
 /**
- * Serves the nine krudo tools over stdio.
+ * Serves the krudo tools, and a prompt per skill when any are given, over stdio.
  *
  * Returns a promise that resolves when stdin closes (the server is done).
  * stdout is the protocol channel; log with console.error or not at all.
  */
 export const serveMcp = (options: ServeOptions): Promise<void> => {
   const { instructions, tools, call } = options
+  // The prompts are fixed when the client connects, as the tools are: a
+  // skill added while a session is open is served to the next session.
+  const prompts = options.prompts ?? []
   const cwd = process.cwd()
   const agentContext: CallContext = { channel: 'agent' }
 
@@ -116,10 +135,17 @@ export const serveMcp = (options: ServeOptions): Promise<void> => {
       const server = new McpServer(
         { name: 'krudo', version: '0.0.0' },
         {
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, ...(prompts.length > 0 ? { prompts: {} } : {}) },
           instructions
         }
       )
+
+      for (const prompt of prompts) {
+        server.registerPrompt(prompt.name, { description: prompt.description }, () => ({
+          description: prompt.description,
+          messages: [{ role: 'user', content: { type: 'text', text: prompt.text } }]
+        }))
+      }
 
       for (const tool of tools) {
         server.registerTool(

@@ -30,7 +30,7 @@ const mcpSrc = join(import.meta.dirname, '../src/index.ts')
 // Server script template — a TypeScript file run with tsx.
 // ---------------------------------------------------------------------------
 
-const makeServerScript = (callTable: Record<string, unknown>): string => `
+const makeServerScript = (callTable: Record<string, unknown>, prompts: ReadonlyArray<unknown> = []): string => `
 import { serveMcp, tools } from '${mcpSrc}';
 
 const answers: Record<string, unknown> = ${JSON.stringify(callTable)};
@@ -38,6 +38,7 @@ const answers: Record<string, unknown> = ${JSON.stringify(callTable)};
 serveMcp({
   instructions: 'Rule 1\\nRule 2\\nRule 3\\nRule 4\\nRule 5',
   tools,
+  prompts: ${JSON.stringify(prompts)},
   call: async (name: string, args: ReadonlyArray<string>, cwd: string, context: { channel: 'agent' }) => {
     if (answers[name] === 'throw') throw new Error('simulated tool error');
     const result = answers[name];
@@ -49,11 +50,12 @@ serveMcp({
 
 /** Spawn the server and return a connected client. */
 const startServer = async (
-  callTable: Record<string, unknown> = {}
+  callTable: Record<string, unknown> = {},
+  prompts: ReadonlyArray<unknown> = []
 ): Promise<{ client: Client; stop: () => Promise<void> }> => {
   const dir = scratch()
   const scriptPath = join(dir, 'server.ts')
-  writeFileSync(scriptPath, makeServerScript(callTable))
+  writeFileSync(scriptPath, makeServerScript(callTable, prompts))
 
   const transport = new StdioClientTransport({
     command: tsxBin,
@@ -381,6 +383,44 @@ describe('a vocabulary tool through the door', () => {
       // An argument a tool does not take is refused before its verb runs.
       const extra = await client.callTool({ name: 'krudo_skill_list', arguments: { name: 'krudo-done' } })
       expect(extra.isError).toBe(true)
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+})
+
+// ---------------------------------------------------------------------------
+// Prompts: one per skill (S10)
+// ---------------------------------------------------------------------------
+
+describe('prompts beside the tools', () => {
+  const prompts = [
+    { name: 'ship-it', description: 'Use before a release.', text: 'Ship only what is green.' },
+    { name: 'krudo-done', description: 'Use before stopping any piece of work.', text: 'Run `krudo done`.' }
+  ]
+
+  it('with prompts, the server advertises the prompts capability, lists each by name and description, and gives its text as one user message', async () => {
+    const { client, stop } = await startServer({}, prompts)
+    try {
+      expect(client.getServerCapabilities()?.prompts).toBeDefined()
+      expect((await client.listPrompts()).prompts).toEqual([
+        { name: 'ship-it', description: 'Use before a release.' },
+        { name: 'krudo-done', description: 'Use before stopping any piece of work.' }
+      ])
+      expect(await client.getPrompt({ name: 'ship-it' })).toEqual({
+        description: 'Use before a release.',
+        messages: [{ role: 'user', content: { type: 'text', text: 'Ship only what is green.' } }]
+      })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('with no prompts, the capability is not advertised', async () => {
+    const { client, stop } = await startServer()
+    try {
+      expect(client.getServerCapabilities()?.prompts).toBeUndefined()
+      expect(client.getServerCapabilities()?.tools).toBeDefined()
     } finally {
       await stop()
     }
