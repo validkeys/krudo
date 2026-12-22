@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { KrudoConfig } from '@krudo/core'
-import { CliError, err, messageOf } from './command.js'
+import { CliError, err } from './command.js'
 import { relativeTo } from './workspace.js'
 
 // ---------------------------------------------------------------------------
@@ -45,7 +45,8 @@ export const loadKrudoConfig = async (pkgPath: string, root: string): Promise<Kr
         mod = await import(url)
       } catch (e) {
         const rel = relativeTo(root, candidate)
-        throw new CliError({ message: `could not load ${rel}: ${messageOf(e)}` })
+        // The whole message: its first line names the failure, the next ones say where in the file.
+        throw new CliError({ message: `could not load ${rel}: ${e instanceof Error ? e.message : String(e)}` })
       }
       const cfg = (mod as { default?: unknown }).default
       const rel = relativeTo(root, candidate)
