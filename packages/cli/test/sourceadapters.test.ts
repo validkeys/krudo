@@ -151,8 +151,9 @@ describe('a source is pointed at the krudo root (decision 32)', () => {
           graph.root
         )
       ).toEqual(['ts'])
+      // Asked in JSON, as everything is asked of the graph: its tree format would read as no language.
       expect(callsOf(graph.file)).toEqual([
-        { name: 'get_architecture', arguments: { project: graph.root, aspects: ['languages'] } }
+        { name: 'get_architecture', arguments: { project: graph.root, aspects: ['languages'], format: 'json' } }
       ])
     } finally {
       await graph.close()

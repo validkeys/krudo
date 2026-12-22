@@ -22,6 +22,14 @@ const withRoot = (value) => {
 }
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
+const TREE_TOOLS = new Set([
+  'search_graph',
+  'trace_path',
+  'query_graph',
+  'check_index_coverage',
+  'get_architecture',
+  'index_status'
+])
 
 createInterface({ input: process.stdin }).on('line', (line) => {
   let message
@@ -64,6 +72,15 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const canned = answers.tools[tool]
     if (canned === undefined) {
       send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `Unknown tool: ${tool}` } })
+      return
+    }
+    // As the real graph does: without format json these tools answer in their tree format, which is not JSON.
+    if (canned.treeFormat !== false && TREE_TOOLS.has(tool) && message.params?.arguments?.format !== 'json') {
+      send({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: { content: [{ type: 'text', text: `project: stub\n${tool}: 1 (cols: name)` }] }
+      })
       return
     }
     if (canned.sleepMs !== undefined) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, canned.sleepMs)

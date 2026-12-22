@@ -122,7 +122,8 @@ const parse = (args: ReadonlyArray<string>, takesRev: boolean): Parsed => {
   }
 }
 
-const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+/** What git can name a revision by: a sha, a branch or tag, `HEAD~1`, `HEAD^`. No shell metacharacter. */
+const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/^~-]*$/
 
 /** A folder as the system names it: macOS hands out `/var/…` where it reports `/private/var/…` for one folder. A folder that is not there is kept as given. */
 const canonical = (path: string): string => {

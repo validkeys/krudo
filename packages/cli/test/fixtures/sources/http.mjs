@@ -5,6 +5,14 @@ import { createServer } from 'node:http'
 
 const [name, answersFile] = process.argv.slice(2)
 const answers = JSON.parse(readFileSync(answersFile, 'utf8'))
+const TREE_TOOLS = new Set([
+  'search_graph',
+  'trace_path',
+  'query_graph',
+  'check_index_coverage',
+  'get_architecture',
+  'index_status'
+])
 const root = process.cwd()
 const withRoot = (value) => {
   if (typeof value === 'string') return value.split('$ROOT').join(root)
@@ -34,6 +42,10 @@ const resultOf = (message) => {
     )
     const canned = answers.tools[tool]
     if (canned === undefined) throw new Error(`Unknown tool: ${tool}`)
+    // As the real graph does: without format json these tools answer in their tree format, which is not JSON.
+    if (canned.treeFormat !== false && TREE_TOOLS.has(tool) && message.params?.arguments?.format !== 'json') {
+      return { content: [{ type: 'text', text: `project: stub\n${tool}: 1 (cols: name)` }] }
+    }
     if (canned.sleepMs !== undefined) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, canned.sleepMs)
     if (canned.isError === true) return { isError: true, content: [{ type: 'text', text: canned.text }] }
     // A canned result that echoes the paths it was asked about, as codebase-memory's coverage check does.

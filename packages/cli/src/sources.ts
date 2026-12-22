@@ -340,7 +340,10 @@ export const languagesServed = async (
         )
       ]
     }
-    const architecture = recordOf(await link.call('get_architecture', { project: root, aspects: ['languages'] }))
+    // Asked in JSON, as everything is asked of the graph: its tree format is not JSON.
+    const architecture = recordOf(
+      await link.call('get_architecture', { project: root, aspects: ['languages'], format: 'json' })
+    )
     const languages = recordOf(architecture?.['languages'])
     const rows = Array.isArray(languages?.['rows']) ? (languages['rows'] as unknown[]) : []
     return [

@@ -276,6 +276,21 @@ describe('krudo evidence callers: the answer', () => {
     expect(unknown.diagnostics.join('\n')).toContain('unknown revision "nope"')
   })
 
+  it('--rev takes what git takes: a branch, a relative name such as HEAD~1, or a sha', async () => {
+    const { root, head, configure } = project()
+    configure({ graph: false })
+    git(root, 'branch', '-q', 'before')
+    expect((await evidenceCallersVerb.run(['--json', '--root', root, 'total', '--rev', 'main'], root)).exit).toBe(0)
+    git(root, 'commit', '-q', '--allow-empty', '-m', 'second')
+    expect((await evidenceCallersVerb.run(['--json', '--root', root, 'total', '--rev', 'before'], root)).exit).toBe(1)
+    const relative = await evidenceCallersVerb.run(['--json', '--root', root, 'total', '--rev', 'HEAD~1'], root)
+    expect(relative.exit).toBe(1)
+    expect((relative.result as CallersResult).unverified[0]?.reason).toContain(`not for ${short(head)}`)
+    const shell = await evidenceCallersVerb.run(['--json', '--root', root, 'total', '--rev', 'main; rm -rf /'], root)
+    expect(shell.exit).toBe(2)
+    expect(shell.diagnostics.join('\n')).toContain('not a revision')
+  })
+
   it('a source that cannot be reached does not answer, the other one does, and the text says so', async () => {
     const { root } = project()
     write(
