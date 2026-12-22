@@ -516,10 +516,59 @@ const krudo_examples: Tool = {
   }
 }
 
-/** The thirteen MCP tools, in the order of the spec. */
+/** Extracts requirements from existing code and opens a brief. */
+const krudo_brief_from_code: Tool = {
+  name: 'krudo_brief_from_code',
+  title: 'Extract requirements from existing code',
+  description:
+    'Read existing source files, run the Archaeologist to extract what they already do as requirements, and open a brief in the requirements state ready for agreement and generation.',
+  inputSchema: z.object({
+    files: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'File paths or substrings to match against the code map. When omitted, the whole source tree is used.'
+      ),
+    feature: z
+      .string()
+      .optional()
+      .describe('A hint naming the feature the extracted requirements belong to.'),
+    hint: z.string().optional().describe('Additional context to pass to the Archaeologist.'),
+    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The brief id (e.g. b_a1b2c3d4e5f6).'),
+    state: z.string().optional().describe('The brief lifecycle state.'),
+    requirements: z
+      .array(z.object({ n: z.number(), name: z.string() }))
+      .optional()
+      .describe('Requirements extracted from the code.'),
+    overlapping: z
+      .array(z.string())
+      .optional()
+      .describe('Claim ids the Archaeologist found already cover this area.')
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  readsOnly: false,
+  toArgs: (args) => {
+    const a: string[] = []
+    const files = Array.isArray(args['files']) ? (args['files'] as string[]) : []
+    for (const f of files) {
+      a.push('--files', f)
+    }
+    if (typeof args['feature'] === 'string' && args['feature']) a.push('--feature', args['feature'])
+    if (typeof args['hint'] === 'string' && args['hint']) a.push('--hint', args['hint'])
+    if (typeof args['package'] === 'string' && args['package']) a.push(args['package'])
+    return a
+  }
+}
+
+/** The fourteen MCP tools, in the order of the spec. */
 export const tools: ReadonlyArray<Tool> = [
   krudo_claims,
   krudo_brief,
+  krudo_brief_from_code,
   krudo_briefs,
   krudo_answer,
   krudo_agree,

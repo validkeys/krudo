@@ -1,6 +1,6 @@
 import type { Cart, Product } from './domain.js'
 
-type CartWithTotal = Cart & { readonly total: number }
+type CartWithTotal = Cart & { readonly subtotal: number; readonly tax: number; readonly total: number }
 
 const layout = (title: string, body: string) => `<!doctype html>
 <html lang="en">
@@ -66,7 +66,25 @@ export const cartPage = (cart: CartWithTotal): string =>
       )
       .join('')}</ul>
 <p id="cart-total">${money(cart.total)}</p>
+<section id="cart-summary" aria-label="Order summary">
+  <dl>
+    <dt>Subtotal</dt><dd id="cart-subtotal">${money(cart.subtotal)}</dd>
+    <dt>Tax (20%)</dt><dd id="cart-tax">${money(cart.tax)}</dd>
+    <dt><strong>Total</strong></dt><dd id="cart-total-summary"><strong>${money(cart.total)}</strong></dd>
+  </dl>
+</section>
 <script>
+  const fmt = (cents) => '\u00a3' + (cents / 100).toFixed(2)
+  const refreshSummary = (cart) => {
+    const total = document.getElementById('cart-total')
+    if (total) total.textContent = fmt(cart.total)
+    const subtotal = document.getElementById('cart-subtotal')
+    if (subtotal) subtotal.textContent = fmt(cart.subtotal)
+    const tax = document.getElementById('cart-tax')
+    if (tax) tax.textContent = fmt(cart.tax)
+    const totalSummary = document.getElementById('cart-total-summary')
+    if (totalSummary) totalSummary.innerHTML = '<strong>' + fmt(cart.total) + '</strong>'
+  }
   document.getElementById('cart-items').addEventListener('click', async (event) => {
     const btn = event.target.closest('button[data-testid^="remove-"]')
     if (!btn) return
@@ -79,8 +97,7 @@ export const cartPage = (cart: CartWithTotal): string =>
       const cart = await res.json()
       li.remove()
       refreshCount()
-      const total = document.getElementById('cart-total')
-      if (total) total.textContent = '\u00a3' + (cart.total / 100).toFixed(2)
+      refreshSummary(cart)
     }
   })
   document.getElementById('cart-items').addEventListener('submit', async (event) => {
@@ -106,8 +123,7 @@ export const cartPage = (cart: CartWithTotal): string =>
         form.querySelector('input[name="quantity"]').value = updatedItem.quantity
       }
       refreshCount()
-      const total = document.getElementById('cart-total')
-      if (total) total.textContent = '\u00a3' + (cart.total / 100).toFixed(2)
+      refreshSummary(cart)
     }
   })
 </script>`

@@ -10,6 +10,12 @@ export { buildContext } from './context.js'
 export type { AnalystInput, AnalystRequirement, AnalystQuestion, AnalystOutput } from './roles/analyst.js'
 export { analyst } from './roles/analyst.js'
 export type {
+  ArchaeologistInput,
+  ArchaeologistRequirement,
+  ArchaeologistOutput
+} from './roles/archaeologist.js'
+export { archaeologist, renderArchaeologistInput } from './roles/archaeologist.js'
+export type {
   CriticRequirement,
   CriticProposal,
   CriticInput,

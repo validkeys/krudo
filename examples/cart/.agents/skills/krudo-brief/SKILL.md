@@ -1,6 +1,6 @@
 ---
 name: krudo-brief
-description: Use when the user brings work to do — a new feature, a bug fix or a change. Opens a brief and runs the Analyst, then relays questions and answers until the user agrees the requirements.
+description: Use when the user brings work to do — a new feature, a bug fix or a change. Opens a brief and runs the Analyst, then relays questions and answers until the user agrees the requirements. Also use when the user asks to extract requirements from existing code.
 ---
 
 Before acting, read `krudo/AGENTS.md` in this repository.
@@ -34,3 +34,57 @@ The user typed a brief — a new feature, a bug fix or a change. Hand it to krud
    ```
    krudo brief agree <brief> requirements
    ```
+
+## When asked to extract requirements from existing code
+
+Use `krudo brief from-code` instead of `krudo brief "<text>"`. This runs the
+Archaeologist — a role that reads source files and extracts what they already
+do as requirements, without a conversation.
+
+### How to pick the right files
+
+**Always use `--entry` when you can identify an entrypoint.**
+
+An entrypoint is the file that ties a feature together: a route handler, a
+server file, a controller, a command handler. `--entry` traces the import
+graph from that file (BFS) so the Archaeologist sees the entrypoint and
+everything it depends on — the same files you would open if asked to explain
+the feature yourself.
+
+To find the entrypoint:
+1. Read the code map or the directory listing.
+2. Look for files that declare HTTP routes, CLI commands, or service
+   interfaces — these are where features begin.
+3. Pass that file as `--entry`.
+
+```bash
+# Trace from the HTTP layer — reads http.ts, pages.ts, domain.ts, db.ts
+krudo brief from-code --entry src/http.ts
+
+# Narrow to a specific feature with a hint
+krudo brief from-code --entry src/http.ts --feature "Cart summary"
+
+# Multiple entrypoints
+krudo brief from-code --entry src/http.ts --entry src/worker.ts
+```
+
+**Use `--files` only when you know the exact files and need no traversal.**
+
+```bash
+krudo brief from-code --files src/http.ts --files src/pages.ts
+```
+
+**Never run `krudo brief from-code` without `--entry` or `--files`** unless
+the whole codebase is small (fewer than 5 source files). Without them, only
+the first 5 alphabetical files are read, which is rarely the right set.
+
+### Steps
+
+1. Identify the entrypoint file for the area being extracted.
+2. Run `krudo brief from-code --entry <file> [--feature "<name>"]`.
+3. Read the requirements krudo prints.
+4. Tell the user the requirements list and ask them to agree it. Only the user runs:
+   ```
+   krudo brief agree <brief> requirements
+   ```
+5. Once agreed, run `krudo brief generate <brief>` to write the claims and tests.

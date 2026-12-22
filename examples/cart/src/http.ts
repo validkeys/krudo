@@ -62,13 +62,21 @@ interface Deps {
   readonly users: UsersService
 }
 
-/** Attaches a computed `total` (in cents) to a cart for HTTP responses. */
-const withTotal = (cart: Cart, deps: Deps): Effect.Effect<Cart & { readonly total: number }, never, Db> =>
+/** VAT rate applied to every cart: 20 %. */
+const TAX_RATE = 0.2
+
+/** Attaches computed summary figures (in cents) to a cart for HTTP responses. */
+const withTotal = (
+  cart: Cart,
+  deps: Deps
+): Effect.Effect<Cart & { readonly subtotal: number; readonly tax: number; readonly total: number }, never, Db> =>
   Effect.gen(function* () {
     const products = yield* deps.products.list
     const priceMap = new Map(products.map((p) => [p.id, p.price]))
-    const total = cart.items.reduce((sum, item) => sum + (priceMap.get(item.productId) ?? 0) * item.quantity, 0)
-    return { ...cart, total }
+    const subtotal = cart.items.reduce((sum, item) => sum + (priceMap.get(item.productId) ?? 0) * item.quantity, 0)
+    const tax = Math.round(subtotal * TAX_RATE)
+    const total = subtotal + tax
+    return { ...cart, subtotal, tax, total }
   })
 
 const readJson = (req: IncomingMessage): Promise<Record<string, unknown>> =>
@@ -157,7 +165,9 @@ const showCart = (req: IncomingMessage, userId: string, deps: Deps): Effect.Effe
 
 /** Removes a product from the signed-in user's cart. */
 const removeFromCart = (productId: string, userId: string, deps: Deps): Effect.Effect<Reply, CartError, Db> =>
-  Effect.map(deps.carts.removeItem(userId, productId), (cart) => json(200, cart))
+  Effect.flatMap(deps.carts.removeItem(userId, productId), (cart) =>
+    Effect.map(withTotal(cart, deps), (cw) => json(200, cw))
+  )
 
 /** Updates the quantity of a product in the signed-in user's cart. */
 const updateCartItem = (
@@ -199,7 +209,7 @@ const route = (req: IncomingMessage, deps: Deps): Effect.Effect<Reply, CartError
     if (method === 'GET' && url.pathname === '/cart') {
       if (user === null) {
         return wantsHtml(req)
-          ? html(200, cartPage({ userId: '', items: [], total: 0 }))
+          ? html(200, cartPage({ userId: '', items: [], subtotal: 0, tax: 0, total: 0 }))
           : json(200, { userId: '', items: [] })
       }
       return yield* showCart(req, user.id, deps)

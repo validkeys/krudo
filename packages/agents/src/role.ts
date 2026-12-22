@@ -7,6 +7,7 @@ import { Effect, Schema } from 'effect'
 /** The agent names. Each corresponds to a role in the krudo method. */
 export type RoleName =
   | 'analyst'
+  | 'archaeologist'
   | 'critic'
   | 'author'
   | 'healer'

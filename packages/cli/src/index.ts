@@ -11,6 +11,7 @@ import { run } from './run.js'
 import { scaffold } from './scaffold.js'
 import { up } from './up.js'
 import { briefCmd, briefVerb } from './brief.js'
+import { fromCodeCmd, fromCodeVerb } from './fromcode.js'
 import { answerCmd, answerVerb } from './answer.js'
 import { briefsVerb, makeBriefs } from './briefs.js'
 import { generateDeps, generateVerb, makeGenerate } from './generate.js'
@@ -50,6 +51,7 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [guardVerb.name]: guardVerb,
   [briefVerb.name]: briefVerb,
   [briefsVerb.name]: briefsVerb,
+  [fromCodeVerb.name]: fromCodeVerb,
   [answerVerb.name]: answerVerb,
   [agreeVerb.name]: agreeVerb,
   [generateVerb.name]: generateVerb,
@@ -113,6 +115,7 @@ export const commands: ReadonlyArray<Command> = [
   // brief group
   { ...briefCmd, name: 'brief' },
   { ...briefsCmd, name: 'brief list' },
+  { ...fromCodeCmd, name: 'brief from-code' },
   { ...answerCmd, name: 'brief answer' },
   { ...agree, name: 'brief agree' },
   { ...generateCmd, name: 'brief generate' },
@@ -166,6 +169,7 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   // brief group
   map.set('brief', { verb: 'brief', cmd: briefCmd })
   map.set('brief list', { verb: 'briefs', cmd: briefsCmd })
+  map.set('brief from-code', { verb: 'from-code', cmd: fromCodeCmd })
   map.set('brief answer', { verb: 'answer', cmd: answerCmd })
   map.set('brief agree', { verb: 'agree', cmd: agree })
   map.set('brief generate', { verb: 'generate', cmd: generateCmd })
@@ -215,6 +219,7 @@ Usage:
 
 krudo brief — work in progress
   krudo brief "<text>"        open a new brief and run the Analyst
+  krudo brief from-code       extract requirements from existing code
   krudo brief list            list briefs, most recent first, with the next step for each
   krudo brief answer <id>     answer the Analyst's questions and get updated requirements
   krudo brief agree <id>      agree requirements, proposals, or tests for a brief
@@ -265,6 +270,7 @@ const groupHelp: Readonly<Record<string, string>> = {
   brief: `krudo brief — work in progress
 
   krudo brief "<text>"        open a new brief and run the Analyst
+  krudo brief from-code       extract requirements from existing code
   krudo brief list            list briefs, most recent first
   krudo brief answer <id>     answer the Analyst's questions
   krudo brief agree <id>      agree requirements, proposals, or tests

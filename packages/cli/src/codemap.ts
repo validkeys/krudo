@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, type Dirent } from 'node:fs'
-import { basename, join, relative, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { parseSync, type Comment } from 'oxc-parser'
 import type {
   BindingPattern,
@@ -520,4 +520,126 @@ export const codeMap = (root: string, options?: { readonly maxChars?: number | u
   const shown = files.length
   const lines = shown < total ? [...blocks, marker(total - shown, total)] : blocks
   return { files, text: lines.join('\n'), total, shown }
+}
+
+// ---------------------------------------------------------------------------
+// Import tracing
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolves a relative import specifier from a source file to an absolute path,
+ * trying each of the parseable extensions in order. Returns undefined when the
+ * specifier is not a relative import, points outside the root, or resolves to
+ * nothing on disk.
+ */
+const resolveImport = (fromAbsolute: string, specifier: string, root: string): string | undefined => {
+  // Only relative imports are traced; bare specifiers are packages, not local files.
+  if (!specifier.startsWith('.')) return undefined
+
+  const fromDir = dirname(fromAbsolute)
+  // Strip a .js extension the ESM source uses to refer to .ts files.
+  const stripped = specifier.replace(/\.js$/, '')
+  const candidates: Array<string> = [stripped, ...Array.from(PARSED_EXTENSIONS).map((ext) => `${stripped}${ext}`)]
+
+  for (const candidate of candidates) {
+    const absolute = resolve(fromDir, candidate)
+    // Must stay inside the root.
+    if (!absolute.startsWith(root + sep) && absolute !== root) continue
+    try {
+      readFileSync(absolute)
+      return absolute
+    } catch {
+      // Not found — try the next candidate.
+    }
+  }
+  return undefined
+}
+
+/**
+ * Extracts the import specifiers from a source file using the oxc AST.
+ * Returns relative specifiers only (bare module specifiers are packages).
+ */
+const importsOf = (absolute: string): ReadonlyArray<string> => {
+  let source: string
+  try {
+    source = readFileSync(absolute, 'utf8')
+  } catch {
+    return []
+  }
+  if (nestsTooDeep(source)) return []
+  let result: ReturnType<typeof parseSync>
+  try {
+    result = parseSync(absolute, source)
+  } catch {
+    return []
+  }
+  if (result.errors.some((e) => e.severity === 'Error')) return []
+
+  const specifiers: Array<string> = []
+  for (const node of result.program.body) {
+    if (
+      (node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration' || node.type === 'ExportNamedDeclaration') &&
+      node.source !== null &&
+      node.source !== undefined
+    ) {
+      const src = (node as { source: { value?: unknown } }).source
+      if (typeof src.value === 'string' && src.value.startsWith('.')) {
+        specifiers.push(src.value)
+      }
+    }
+  }
+  return specifiers
+}
+
+/**
+ * Traces the import graph starting from one or more entrypoint files, using
+ * breadth-first traversal. Returns the paths — relative to the krudo root,
+ * forward-slash separated — of the entrypoint and every file it transitively
+ * imports that lives inside the root and outside a skipped folder.
+ *
+ * The entrypoints are given as paths relative to the krudo root (the same
+ * format `codeMap` uses). Files are returned in BFS discovery order: the
+ * entrypoint first, its direct imports next, and so on. Duplicates are
+ * suppressed.
+ *
+ * This gives `from-code` a semantically coherent read list when the user
+ * passes `--entry src/http.ts`: instead of the first N alphabetical files,
+ * the Archaeologist sees the entrypoint and everything it depends on.
+ */
+export const traceImports = (root: string, entrypoints: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const realRoot = resolve(root)
+  const visited = new Set<string>()
+  const ordered: Array<string> = []
+  const queue: Array<string> = []
+
+  // Seed the queue with the entrypoints, resolved to absolute paths.
+  for (const entry of entrypoints) {
+    // Accept both relative-to-root paths and absolute paths.
+    const absolute = entry.startsWith('/') ? entry : resolve(realRoot, entry)
+    if (!absolute.startsWith(realRoot + sep) && absolute !== realRoot) continue
+    if (visited.has(absolute)) continue
+    visited.add(absolute)
+    queue.push(absolute)
+    ordered.push(relative(realRoot, absolute).split(sep).join('/'))
+  }
+
+  // BFS: for each file in the queue, resolve its imports and enqueue new ones.
+  let head = 0
+  while (head < queue.length) {
+    const current = queue[head++]!
+    for (const specifier of importsOf(current)) {
+      const resolved = resolveImport(current, specifier, realRoot)
+      if (resolved === undefined || visited.has(resolved)) continue
+      // Skip files in skipped folders.
+      const rel = relative(realRoot, resolved).split(sep).join('/')
+      const parts = rel.split('/')
+      if (parts.some((part) => SKIPPED_FOLDERS.has(part) || part.startsWith('.'))) continue
+      if (isTestOrDeclaration(basename(resolved))) continue
+      visited.add(resolved)
+      queue.push(resolved)
+      ordered.push(rel)
+    }
+  }
+
+  return ordered
 }
