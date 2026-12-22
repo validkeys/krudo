@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import {
   type CallToolResult,
   Client,
@@ -6,7 +7,9 @@ import {
   StreamableHTTPClientTransport
 } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { fileURLToPath } from 'node:url'
 import { type EvidenceSource, type EvidenceSourceName, type KrudoConfig } from '@krudo/core'
+import { type Language } from './syntax.js'
 
 // ---------------------------------------------------------------------------
 // The one MCP-client integration for type-aware evidence (F10)
@@ -171,13 +174,15 @@ const whyNot = (error: unknown, timeoutMs: number): string => {
   return error instanceof Error && error.message !== '' ? error.message : String(error)
 }
 
-/** The last lines a source said on stderr, for the message when it cannot be reached. */
-const stderrOf = (transport: StdioClientTransport): string => {
-  const stream = transport.stderr
-  if (stream === null) return ''
-  let tail = ''
-  stream.on('data', (chunk: Buffer) => {
-    tail = `${tail}${chunk.toString('utf8')}`.split('\n').slice(-4).join('\n').trimEnd()
+/**
+ * Keeps the last lines a source says on stderr, for the message when it
+ * cannot be reached. The stream is read as it comes, so a source that talks
+ * a lot never blocks on a full pipe.
+ */
+const tailOf = (transport: StdioClientTransport): { tail: string } => {
+  const tail = { tail: '' }
+  transport.stderr?.on('data', (chunk: Buffer) => {
+    tail.tail = `${tail.tail}${chunk.toString('utf8')}`.split('\n').slice(-4).join('\n').trimEnd()
   })
   return tail
 }
@@ -234,13 +239,116 @@ export const openSource = async (
     env,
     stderr: 'pipe'
   })
-  let stderr = ''
+  const stderr = tailOf(transport)
   try {
-    stderr = stderrOf(transport)
     await client.connect(transport)
   } catch (error) {
-    const said = stderr === '' ? '' : `; it said: ${stderr}`
+    const said = stderr.tail === '' ? '' : `; it said: ${stderr.tail}`
     throw new SourceFailure(name, `could not start ${source.command!} in ${root}: ${whyNot(error, timeoutMs)}${said}`)
   }
   return { name, call, close }
+}
+
+// ---------------------------------------------------------------------------
+// The root a source is pointed at (decision 32)
+// ---------------------------------------------------------------------------
+
+/** A record, or undefined. */
+const recordOf = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+
+/** A folder as the system names it, so `/var/…` and `/private/var/…` compare equal; a folder that is not there is kept as given. */
+const canonical = (path: string): string => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/** A `file://` URI or a path, as a path. */
+const pathOfUri = (value: string): string => (value.startsWith('file://') ? fileURLToPath(value) : value)
+
+/**
+ * Points an open source at the krudo root. agent-lsp that krudo started is
+ * told the root with `start_lsp`; one krudo expects running may serve other
+ * clients, so its workspace folders are listed and the root is only added
+ * when it is not among them (`start_lsp` would shut its language server
+ * down). codebase-memory is given the root to index, and the call waits for
+ * the index.
+ */
+export const pointAt = async (configured: ConfiguredSource, link: SourceLink, root: string): Promise<void> => {
+  if (configured.kind === 'codebaseMemory') {
+    await link.call('index_repository', { repo_path: root })
+    return
+  }
+  if (configured.source.command !== undefined) {
+    await link.call('start_lsp', { root_dir: root })
+    return
+  }
+  const listed = recordOf(await link.call('list_workspace_folders', {}))
+  const folders = Array.isArray(listed?.['workspace_folders']) ? (listed['workspace_folders'] as unknown[]) : []
+  const there = folders.some((folder) => {
+    const uri = recordOf(folder)?.['uri']
+    return typeof uri === 'string' && canonical(pathOfUri(uri)) === canonical(root)
+  })
+  if (!there) await link.call('add_workspace_folder', { path: root })
+}
+
+// ---------------------------------------------------------------------------
+// The languages a source serves (decision 36)
+// ---------------------------------------------------------------------------
+
+/** How a source names a language krudo reads, by the ids agent-lsp and codebase-memory use. */
+const languageOfId: Readonly<Record<string, Language>> = {
+  go: 'go',
+  golang: 'go',
+  typescript: 'ts',
+  ts: 'ts',
+  javascript: 'js',
+  js: 'js',
+  jsx: 'js',
+  python: 'python',
+  py: 'python',
+  java: 'java',
+  kotlin: 'kotlin',
+  kt: 'kotlin'
+}
+
+const languageNamed = (name: unknown): Language | undefined =>
+  typeof name === 'string' ? languageOfId[name.toLowerCase()] : undefined
+
+/**
+ * The languages a source serves for the krudo root, when it says: agent-lsp
+ * by the language servers it finds for the tree (`detect_lsp_servers`),
+ * codebase-memory by the languages it indexed. Undefined when it could not
+ * say; the caller then takes it to serve every language of the tree, since
+ * the repository configured it for its own code.
+ */
+export const languagesServed = async (
+  configured: ConfiguredSource,
+  link: SourceLink,
+  root: string
+): Promise<ReadonlyArray<Language> | undefined> => {
+  try {
+    if (configured.kind === 'agentLsp') {
+      const detected = recordOf(await link.call('detect_lsp_servers', { workspace_dir: root }))
+      const servers = Array.isArray(detected?.['installed_servers']) ? (detected['installed_servers'] as unknown[]) : []
+      return [
+        ...new Set(
+          servers.map((server) => languageNamed(recordOf(server)?.['language'])).filter((l) => l !== undefined)
+        )
+      ]
+    }
+    const architecture = recordOf(await link.call('get_architecture', { project: root, aspects: ['languages'] }))
+    const languages = recordOf(architecture?.['languages'])
+    const rows = Array.isArray(languages?.['rows']) ? (languages['rows'] as unknown[]) : []
+    return [
+      ...new Set(
+        rows.map((row) => languageNamed(Array.isArray(row) ? row[0] : undefined)).filter((l) => l !== undefined)
+      )
+    ]
+  } catch {
+    return undefined
+  }
 }
