@@ -47,6 +47,7 @@ describe('extractImports (F4): imports with the line they are on', () => {
     expect(result).toEqual({
       kind: 'imports',
       parseError: false,
+      importsComplete: true,
       imports: [
         { specifier: 'fmt', line: 3 },
         { specifier: 'os', line: 5 },
@@ -154,6 +155,7 @@ describe('extractImports (F4): every v1 language gives the same shape', () => {
     expect(extractImports(source, 'pkg/a.py')).toEqual({
       kind: 'imports',
       parseError: false,
+      importsComplete: true,
       imports: [
         { specifier: 'os', line: 1 },
         { specifier: 'a.b.c', line: 2 },
@@ -204,6 +206,68 @@ describe('extractImports (F4): every v1 language gives the same shape', () => {
       ['com.example.app.util.slug', 4],
       ['com.example.app.service.Order.Inner', 5]
     ])
+  })
+})
+
+describe('a whole import list: a parse error matters only where it touches the imports', () => {
+  const shape = (source: string, path: string) => {
+    const result = extractImports(source, path)!
+    if (result.kind !== 'imports') throw new Error('unverified')
+    const { parseError, importsComplete } = result
+    return { parseError, importsComplete }
+  }
+
+  it('an error after the imports that holds no import leaves the list whole, and the file is still flagged', () => {
+    const lateNoImport = "import a from './a.js'\nimport b from 'pkg-b'\n\nconst x = = 1\n"
+    expect(shape(lateNoImport, 'src/a.ts')).toEqual({ parseError: true, importsComplete: true })
+    expect(shape('import "fmt"\n\nfunc F() { _ = fmt.Sprint(\n', 'x.go')).toEqual({
+      parseError: true,
+      importsComplete: true
+    })
+    expect(shape('import os\n\ndef f(:\n', 'x.py')).toEqual({ parseError: true, importsComplete: true })
+  })
+
+  it('an error that holds an import leaves the list not whole, wherever it sits', () => {
+    // An unclosed call swallows the import after it.
+    expect(shape("const a = require('./x'\nimport d from './esm.js'\n", 'a.ts')).toEqual({
+      parseError: true,
+      importsComplete: false
+    })
+    // An import type that carries type arguments, which tree-sitter-typescript 0.23.2 cannot read: a module krudo did not place, after the imports.
+    expect(shape("import a from './a.js'\n\nf<typeof import('./m')>()\n", 'a.ts')).toEqual({
+      parseError: true,
+      importsComplete: false
+    })
+    // The same with a member that takes type arguments, at the top of the file: the error covers everything.
+    expect(
+      shape(
+        "import a from './a.js'\nconst run = async (): Promise<import('./verb.js').X<Y>> => {\n  return {} as never\n}\n",
+        'a.ts'
+      )
+    ).toEqual({ parseError: true, importsComplete: false })
+    expect(shape('import "fmt"\nimport\n', 'x.go')).toEqual({ parseError: true, importsComplete: false })
+    expect(shape('import os\nimport a.\n', 'x.py')).toEqual({ parseError: true, importsComplete: false })
+  })
+
+  it('an import statement that names no module leaves the list not whole', () => {
+    // A module that is not a string literal, a dynamic import of a variable, a require of one.
+    expect(shape("import a from './ok.js'\nimport b from ./broken\n", 'a.ts')!.importsComplete).toBe(false)
+    expect(shape("import a from './ok.js'\nconst m = await import(name)\n", 'a.ts')).toEqual({
+      parseError: false,
+      importsComplete: false
+    })
+    expect(shape("const a = require('./ok')\nconst b = require(name)\n", 'a.js')).toEqual({
+      parseError: false,
+      importsComplete: false
+    })
+    expect(shape('import a.b.C;\nimport ;\n', 'A.java')).toEqual({ parseError: true, importsComplete: false })
+  })
+
+  it('a comment or a string holding the word is not an import, in a file that parses or one that does not', () => {
+    expect(shape("import a from './a.js'\n// import b from './b.js'\nconst s = 'import c'\n", 'a.ts')).toEqual({
+      parseError: false,
+      importsComplete: true
+    })
   })
 })
 

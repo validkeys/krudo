@@ -29,6 +29,13 @@ export interface Extraction {
   readonly imports: ReadonlyArray<ImportSpec>
   /** True when the file did not parse cleanly. */
   readonly parseError: boolean
+  /**
+   * True when the list is known to be whole: every import statement named
+   * its module, and no error reads as an import. tree-sitter reads a file
+   * from left to right, so an error after the last import cannot change the
+   * imports before it; a file whose list is not whole is unverified.
+   */
+  readonly importsComplete: boolean
 }
 
 /** A grammar package, and the grammar to take from it when it holds several. */
@@ -37,14 +44,23 @@ interface GrammarSpec {
   readonly pick?: string | undefined
 }
 
-/** How to extract imports from one set of file extensions: a grammar, a query, and a reader of its matches. */
+/** One import and the statement it came from. */
+interface Read {
+  readonly spec: ImportSpec
+  readonly node: SyntaxNode
+}
+
+/** How to extract imports from one set of file extensions: a grammar, two queries, and a reader of their matches. */
 interface Extractor {
   readonly language: Language
   readonly extensions: ReadonlyArray<string>
   readonly grammar: GrammarSpec
+  /** The import statements with the module each names: `@spec` is the module, `@stmt` the statement. */
   readonly query: string
-  /** Reads the imports off the query's matches, in the order the file has them. */
-  readonly read: (matches: ReadonlyArray<QueryMatch>) => ReadonlyArray<ImportSpec>
+  /** Every import statement, as `@stmt`. One the query above does not reach names no module. */
+  readonly all: string
+  /** Reads the imports off the query's matches, each with its statement. */
+  readonly read: (matches: ReadonlyArray<QueryMatch>) => ReadonlyArray<Read>
 }
 
 // tree-sitter ships a CommonJS module whose named exports Node's ESM loader
@@ -86,10 +102,30 @@ const queryFor = (grammar: unknown, source: string): Query => {
   return query
 }
 
+/** A file parsed with the grammar its extension names. */
+interface Parsed {
+  readonly grammar: unknown
+  readonly root: SyntaxNode
+  readonly parseError: boolean
+}
+
+/** Parses a file. Undefined when krudo does not read that kind of file. One parser serves every grammar: it is set afresh for each file. */
+const parseFile = (source: string, path: string): Parsed | undefined => {
+  const spec = specOf(path)
+  if (spec === undefined) return undefined
+  const grammar = grammarOf(spec.grammar)
+  parser ??= new TreeSitter()
+  parser.setLanguage(grammar as never)
+  const tree = parser.parse(source)
+  return { grammar, root: tree.rootNode, parseError: tree.rootNode.hasError }
+}
+
+const runQuery = (parsed: Parsed, query: string): ReadonlyArray<QueryMatch> =>
+  queryFor(parsed.grammar, query).matches(parsed.root)
+
 /**
- * Parses a file with the grammar its extension names and runs a query over
- * the tree. Undefined when krudo does not read that kind of file. One parser
- * serves every grammar: it is set afresh for each file.
+ * Parses a file and runs a query over its tree. Undefined when krudo does not
+ * read that kind of file.
  *
  * A text predicate in a query must sit inside its pattern's parentheses: this
  * binding ignores one written after the closing parenthesis.
@@ -101,25 +137,52 @@ export const queryTree = (
 ):
   | { readonly matches: ReadonlyArray<QueryMatch>; readonly root: SyntaxNode; readonly parseError: boolean }
   | undefined => {
-  const spec = specOf(path)
-  if (spec === undefined) return undefined
-  const grammar = grammarOf(spec.grammar)
-  parser ??= new TreeSitter()
-  parser.setLanguage(grammar as never)
-  const tree = parser.parse(source)
-  return {
-    matches: queryFor(grammar, query).matches(tree.rootNode),
-    root: tree.rootNode,
-    parseError: tree.rootNode.hasError
-  }
+  const parsed = parseFile(source, path)
+  return parsed === undefined
+    ? undefined
+    : { matches: runQuery(parsed, query), root: parsed.root, parseError: parsed.parseError }
 }
 
 const lineOf = (node: SyntaxNode): number => node.startPosition.row + 1
 
 const capture = (match: QueryMatch, name: string): SyntaxNode => match.captures.find((c) => c.name === name)!.node
 
-const byLine = (imports: ReadonlyArray<ImportSpec>): ReadonlyArray<ImportSpec> =>
-  [...imports].sort((a, b) => a.line - b.line)
+/** Every import a reader reached, in the order of the file. */
+const specsOf = (read: ReadonlyArray<Read>): ReadonlyArray<ImportSpec> =>
+  read.map((r) => r.spec).sort((a, b) => a.line - b.line)
+
+/** The text of every error node: an error holds everything inside it, so its children are not walked. */
+const errorTexts = (root: SyntaxNode): ReadonlyArray<string> => {
+  const out: Array<string> = []
+  const stack: Array<SyntaxNode> = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    if (node.type === 'ERROR') {
+      out.push(node.text)
+      continue
+    }
+    if (node.isMissing) out.push('')
+    for (let i = 0; i < node.childCount; i++) {
+      const child = node.child(i)
+      if (child !== null) stack.push(child)
+    }
+  }
+  return out
+}
+
+/** What makes an error read as an import: every import of the six languages holds one of these. */
+const READS_AS_IMPORT = /\bimport\b|\brequire\s*\(/
+
+/**
+ * Whether an import list is whole: every import statement named its module,
+ * and no error reads as an import. A file that parsed cleanly and has no
+ * import is whole.
+ */
+const importsCompleteOf = (parsed: Parsed, read: ReadonlyArray<Read>, all: string): boolean => {
+  const reached = new Set(read.map((r) => r.node.id))
+  const every = runQuery(parsed, all).every((match) => reached.has(match.captures[0]!.node.id))
+  return every && !(parsed.parseError && errorTexts(parsed.root).some((text) => READS_AS_IMPORT.test(text)))
+}
 
 // ---------------------------------------------------------------------------
 // The extractors
@@ -141,13 +204,17 @@ const tsJs: Extractor = {
 (call_expression function: (import) arguments: (arguments (string (string_fragment) @spec))) @stmt
 (call_expression function: (identifier) @req arguments: (arguments (string (string_fragment) @spec)) (#eq? @req "require")) @stmt
 `,
+  // A re-export or an `export =` with no module is not an import: only the forms that can name one are counted.
+  all: `
+(import_statement) @stmt
+(call_expression function: (import)) @stmt
+(call_expression function: (identifier) @req (arguments) (#eq? @req "require")) @stmt
+`,
   read: (matches) =>
-    byLine(
-      matches.map((match) => ({
-        specifier: capture(match, 'spec').text,
-        line: lineOf(capture(match, 'stmt'))
-      }))
-    )
+    matches.map((match) => {
+      const stmt = capture(match, 'stmt')
+      return { spec: { specifier: capture(match, 'spec').text, line: lineOf(stmt) }, node: stmt }
+    })
 }
 
 const tsx: Extractor = {
@@ -172,21 +239,24 @@ const js: Extractor = {
   query: jsQuery
 }
 
-/** Go: `import_spec` nodes; the path is the interpreted string literal. */
+/** Go: `import_spec` nodes; the path is a string literal, interpreted or raw. */
 const go: Extractor = {
   language: 'go',
   extensions: ['.go'],
   grammar: { pkg: 'tree-sitter-go' },
-  query: '(import_spec path: (interpreted_string_literal) @path) @spec',
+  query: '(import_spec path: (_) @path) @stmt',
+  all: '(import_spec) @stmt',
   read: (matches) =>
-    byLine(
-      matches.map((match) => {
-        const spec = capture(match, 'spec')
-        const hit = /"([^"]*)"/.exec(spec.text)
-        return { specifier: hit?.[1] ?? capture(match, 'path').text.replace(/^"|"$/g, ''), line: lineOf(spec) }
-      })
-    )
+    matches.map((match) => {
+      const stmt = capture(match, 'stmt')
+      return {
+        spec: { specifier: capture(match, 'path').text.replace(/^["`]|["`]$/g, ''), line: lineOf(stmt) },
+        node: stmt
+      }
+    })
 }
+
+const pythonStatements = '(import_statement) @stmt (import_from_statement) @stmt (future_import_statement) @stmt'
 
 /** The module a Python child names: a dotted name, or the name an alias renames. */
 const pythonModuleOf = (node: SyntaxNode): string =>
@@ -201,47 +271,47 @@ const python: Extractor = {
   language: 'python',
   extensions: ['.py'],
   grammar: { pkg: 'tree-sitter-python' },
-  query: '(import_statement) @stmt (import_from_statement) @stmt (future_import_statement) @stmt',
+  query: pythonStatements,
+  all: pythonStatements,
   read: (matches) =>
-    byLine(
-      matches.flatMap((match) => {
-        const stmt = capture(match, 'stmt')
-        const line = lineOf(stmt)
-        const bound = stmt.namedChildren.filter((child) =>
-          ['dotted_name', 'aliased_import', 'wildcard_import'].includes(child.type)
-        )
-        if (stmt.type === 'import_statement') {
-          return bound.map((child) => ({ specifier: pythonModuleOf(child), line }))
-        }
-        // A `from __future__` statement names no module node: `__future__` is an anonymous word.
-        if (stmt.type === 'future_import_statement')
-          return [{ specifier: '__future__', line, names: bound.map(pythonModuleOf) }]
-        const module = stmt.childForFieldName('module_name')!
-        const names = bound.filter((child) => child.type !== 'wildcard_import' && child !== module).map(pythonModuleOf)
-        return [{ specifier: module.text, line, names }]
-      })
-    )
+    matches.flatMap((match) => {
+      const stmt = capture(match, 'stmt')
+      const line = lineOf(stmt)
+      const bound = stmt.namedChildren.filter((child) =>
+        ['dotted_name', 'aliased_import', 'wildcard_import'].includes(child.type)
+      )
+      const read = (spec: ImportSpec): Read => ({ spec, node: stmt })
+      if (stmt.type === 'import_statement')
+        return bound.map((child) => read({ specifier: pythonModuleOf(child), line }))
+      // A `from __future__` statement names no module node: `__future__` is an anonymous word.
+      if (stmt.type === 'future_import_statement') {
+        return [read({ specifier: '__future__', line, names: bound.map(pythonModuleOf) })]
+      }
+      const module = stmt.childForFieldName('module_name')!
+      const names = bound.filter((child) => child.type !== 'wildcard_import' && child !== module).map(pythonModuleOf)
+      return [read({ specifier: module.text, line, names })]
+    })
 }
 
 /** Java and Kotlin write an import as `import [static] a.b.C[.*][ as d];`: the text is the specifier. */
 const JVM_IMPORT = /^import\s+(?:static\s+)?([\w.]+?)(\.\*)?(?:\s+as\s+[\w.]+)?;?$/
 
+/** A statement the text does not read as an import gives nothing, which leaves the list not whole. */
 const jvmRead =
   (specifierOf: (hit: RegExpExecArray) => string): Extractor['read'] =>
   (matches) =>
-    byLine(
-      matches.flatMap((match) => {
-        const stmt = capture(match, 'stmt')
-        const hit = JVM_IMPORT.exec(stmt.text.replace(/\s+/g, ' ').trim())
-        return hit === null ? [] : [{ specifier: specifierOf(hit), line: lineOf(stmt) }]
-      })
-    )
+    matches.flatMap((match) => {
+      const stmt = capture(match, 'stmt')
+      const hit = JVM_IMPORT.exec(stmt.text.replace(/\s+/g, ' ').trim())
+      return hit === null ? [] : [{ spec: { specifier: specifierOf(hit), line: lineOf(stmt) }, node: stmt }]
+    })
 
 const java: Extractor = {
   language: 'java',
   extensions: ['.java'],
   grammar: { pkg: 'tree-sitter-java' },
   query: '(import_declaration) @stmt',
+  all: '(import_declaration) @stmt',
   read: jvmRead((hit) => `${hit[1]}${hit[2] ?? ''}`)
 }
 
@@ -250,6 +320,7 @@ const kotlin: Extractor = {
   extensions: ['.kt', '.kts'],
   grammar: { pkg: '@tree-sitter-grammars/tree-sitter-kotlin' },
   query: '(import) @stmt',
+  all: '(import) @stmt',
   read: java.read
 }
 
@@ -277,18 +348,18 @@ export const sourceFiles = (files: ReadonlyArray<string>): ReadonlyArray<string>
 /**
  * Extracts the imports of one file. Undefined when krudo does not read that
  * kind of file. A file that did not parse cleanly still gives the imports
- * that were read, with `parseError` set.
+ * that were read, with `parseError` set and `importsComplete` saying whether
+ * the list can be trusted.
  */
 export const extractImports = (source: string, path: string): Extraction | undefined => {
-  const spec = specOf(path)
-  if (spec === undefined) return undefined
-  const grammar = grammarOf(spec.grammar)
-  parser ??= new TreeSitter()
-  parser.setLanguage(grammar as never)
-  const tree = parser.parse(source)
+  const parsed = parseFile(source, path)
+  if (parsed === undefined) return undefined
+  const spec = specOf(path)!
+  const read = spec.read(runQuery(parsed, spec.query))
   return {
     kind: 'imports',
-    imports: spec.read(queryFor(grammar, spec.query).matches(tree.rootNode)),
-    parseError: tree.rootNode.hasError
+    imports: specsOf(read),
+    parseError: parsed.parseError,
+    importsComplete: importsCompleteOf(parsed, read, spec.all)
   }
 }
