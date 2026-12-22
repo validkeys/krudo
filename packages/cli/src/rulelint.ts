@@ -140,6 +140,12 @@ const testFileOf: Readonly<Record<Language, (path: string) => boolean>> = {
   kotlin: jvmTest
 }
 
+/** Whether a file is one a framework collects as a test, in its own language; false for a file of a language krudo does not read. */
+export const isTestFile = (path: string): boolean => {
+  const language = languageOf(path)
+  return language !== undefined && testFileOf[language](path)
+}
+
 /** The Go package path of a file: the module path and its directory. */
 const goPackageOf = (path: string, module: string | undefined): string | undefined => {
   if (module === undefined) return undefined
