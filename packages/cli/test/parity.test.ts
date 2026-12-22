@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { call, serve } from '../src/daemon.js'
 import { main } from '../src/index.js'
 import { ruleLintVerb } from '../src/rulelint.js'
+import { skillLintVerb, skillListVerb, skillShowVerb } from '../src/skill.js'
 
 // ---------------------------------------------------------------------------
 // A fixture repository with one uncommitted violation
@@ -227,6 +228,121 @@ describe('one verb, three doors (P1): krudo rule lint', () => {
       expect(parsed['error']).toBe(true)
       expect(parsed['blocked']).toBeUndefined()
       expect(content[0]!.text).toContain('krudo/architecture/rules.yaml')
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 60_000)
+})
+
+// ---------------------------------------------------------------------------
+// A project with skills in every root, one bad file and two bindings
+// ---------------------------------------------------------------------------
+
+const skillFile = (name: string, description: string, body: string): string =>
+  ['---', `name: ${name}`, `description: ${description}`, '---', '', body, ''].join('\n')
+
+const skillsProject = (): string => {
+  const root = scratch()
+  write(root, 'package.json', '{"name":"@test/pkg","type":"module"}\n')
+  write(
+    root,
+    'krudo/skills/ship-it/SKILL.md',
+    skillFile('ship-it', 'Use before a release.', 'Ship only what is green.')
+  )
+  write(root, '.agents/skills/krudo-done/SKILL.md', skillFile('krudo-done', 'From .agents.', 'Done from .agents.'))
+  write(root, '.claude/skills/broken/SKILL.md', 'no frontmatter here')
+  write(root, 'krudo.config.ts', `export default { runners: [], skills: { review: 'ship-it', planner: 'nope' } }\n`)
+  const userHome = scratch()
+  write(userHome, 'mine/SKILL.md', skillFile('mine', 'Mine alone.', '# Mine\n\nOnly mine.'))
+  vi.stubEnv('KRUDO_SKILLS_HOME', userHome)
+  return root
+}
+
+// Each skill verb with the first line its tool's description derives from the verb (P8).
+const reads = 'Reads. Never calls a model.'
+const skillCalls = [
+  { tool: 'krudo_skill_list', verb: 'skill_list', args: [], firstLine: reads, run: skillListVerb.run },
+  { tool: 'krudo_skill_show', verb: 'skill_show', args: ['ship-it'], firstLine: reads, run: skillShowVerb.run },
+  {
+    tool: 'krudo_skill_lint',
+    verb: 'skill_lint',
+    args: [],
+    firstLine: 'Deterministic checks, re-runnable at head. Never calls a model.',
+    run: skillLintVerb.run
+  }
+]
+
+describe('one verb, three doors (P1): krudo skill list, skill show and skill lint', () => {
+  it('the CLI --json, the verb, the daemon and MCP answer the same result', async () => {
+    const root = skillsProject()
+
+    // The daemon, and the real binary routed through it.
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      for (const { verb, args, run } of skillCalls) {
+        const own = [...args, '--root', root]
+        // The verb itself is the reference.
+        const reference = await run([...own, '--json'], root)
+        expect(reference.diagnostics, verb).toEqual([])
+
+        // The CLI, in process.
+        vi.stubEnv('KRUDO_DAEMON', 'off')
+        vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+        const cli = await throughCli(['skill', verb.slice('skill_'.length), '--json', ...own], root)
+        expect(cli.exit, verb).toBe(reference.exit)
+        expect(JSON.parse(cli.stdout), verb).toEqual(reference.result)
+
+        // The daemon.
+        const called = await call({ id: 1, verb, args: [...own, '--json'], cwd: root }, { socket })
+        expect(called.exit, verb).toBe(reference.exit)
+        expect(called.result, verb).toEqual(reference.result)
+
+        // The real binary through the daemon door: --json is honoured, and the text when it is not given.
+        const [noun, name] = ['skill', verb.slice('skill_'.length)]
+        const json = await throughDaemon(socket, [noun, name, '--json', ...own], root)
+        expect(json.status, `${verb}: ${json.stderr}`).toBe(reference.exit)
+        expect(JSON.parse(json.stdout), verb).toEqual(reference.result)
+        const text = await throughDaemon(socket, [noun, name, ...own], root)
+        expect(text.status, verb).toBe(reference.exit)
+        expect(text.stdout, verb).toBe(reference.text.includes('\n') ? `\n${reference.text}\n` : `${reference.text}\n`)
+      }
+      expect(daemon.sessions().map((s) => s.root)).toEqual([realpathSync(root)])
+    } finally {
+      await daemon.close()
+    }
+  }, 90_000)
+
+  it('MCP answers the same result for each tool, and a name that resolves to nothing is an error answer', async () => {
+    const root = skillsProject()
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+      cwd: root,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    try {
+      for (const { tool, args, firstLine, run } of skillCalls) {
+        const reference = await run([...args, '--root', root], root)
+        const answer = await client.callTool({
+          name: tool,
+          arguments: { root, ...(args.length > 0 ? { name: args[0] } : {}) }
+        })
+        expect(answer.isError, tool).toBeFalsy()
+        expect(answer.structuredContent, tool).toEqual(reference.result)
+        // The first line of the description is the one the verb derives.
+        const listed = (await client.listTools()).tools.find((t) => t.name === tool)!
+        expect(listed.description?.split('\n')[0], tool).toBe(firstLine)
+        expect(listed.annotations?.readOnlyHint, tool).toBe(true)
+      }
+      const missing = await client.callTool({ name: 'krudo_skill_show', arguments: { name: 'no-such-skill' } })
+      expect(missing.isError).toBe(true)
+      const content = missing.content as Array<{ text?: string }>
+      expect(JSON.parse(content[0]!.text!)).toMatchObject({ error: true })
+      expect(content[0]!.text).toContain('krudo skill list')
     } finally {
       await client.close().catch(() => {})
     }

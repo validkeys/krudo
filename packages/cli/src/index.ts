@@ -412,8 +412,9 @@ const runInProcess = async (name: string, args: ReadonlyArray<string>, cwd: stri
 /**
  * Prints a daemon answer the way the in-process CLI prints its own result
  * (P1): diagnostics on stderr; with `--json` the result as JSON; otherwise
- * the text when there is one; and nothing on stdout for a usage error that
- * has no text.
+ * the text when there is one, with the blank line `emit` gives a text of
+ * more than one line; and nothing on stdout for a usage error that has no
+ * text.
  */
 const emitResponse = (
   response: {
@@ -428,7 +429,7 @@ const emitResponse = (
   if (json) {
     out(JSON.stringify(response.result, null, 2))
   } else if (response.text !== '') {
-    out(response.text)
+    out(response.text.includes('\n') ? `\n${response.text}` : response.text)
   } else if (response.exit !== 2) {
     out(JSON.stringify(response.result, null, 2))
   }
