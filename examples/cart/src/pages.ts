@@ -24,15 +24,19 @@ export const indexPage = (products: ReadonlyArray<Product>): string =>
   layout(
     'Shop',
     `<h1>Products</h1><ul>${products
-      .map((p) => `<li><a href="/products/${p.slug}">${p.name}</a> ${money(p.price)}</li>`)
+      .map(
+        (p) =>
+          `<li><a href="/products/${p.slug}" data-testid="product-name-${p.slug}">${p.name}</a>` +
+          ` <span data-testid="product-price-${p.slug}">${money(p.price)}</span></li>`
+      )
       .join('')}</ul>`
   )
 
 export const productPage = (product: Product): string =>
   layout(
     product.name,
-    `<h1>${product.name}</h1>
-<p>${money(product.price)}</p>
+    `<h1 data-testid="product-name">${product.name}</h1>
+<p data-testid="product-price">${money(product.price)}</p>
 <button id="add" type="button">Add to cart</button>
 <p id="status" role="status"></p>
 <script>
@@ -58,8 +62,8 @@ export const cartPage = (cart: CartWithTotal): string =>
       .map(
         (item) =>
           `<li data-product-id="${item.productId}">${item.productId} × ${item.quantity}` +
-          ` <form class="update-form" data-product-id="${item.productId}" style="display:inline">` +
-          `<input name="quantity" type="number" value="${item.quantity}" min="1">` +
+          ` <form class="update-form" data-testid="update-form-${item.productId}" data-product-id="${item.productId}" style="display:inline">` +
+          `<input data-testid="quantity-input-${item.productId}" name="quantity" type="number" value="${item.quantity}" min="1">` +
           `<button type="submit">Update</button>` +
           `</form>` +
           ` <button data-testid="remove-${item.productId}" type="button">Remove</button></li>`
@@ -68,7 +72,7 @@ export const cartPage = (cart: CartWithTotal): string =>
 <p id="cart-total">${money(cart.total)}</p>
 <section id="cart-summary" aria-label="Order summary">
   <dl>
-    <dt>Subtotal</dt><dd id="cart-subtotal" data-testid="cart-subtotal">${money(cart.subtotal)}</dd>
+    <dt>Subtotal</dt><dd id="cart-subtotal" data-testid="cart-subtotal"><span data-testid="subtotal">${money(cart.subtotal)}</span></dd>
     <dt>Tax (20%)</dt><dd id="cart-tax" data-testid="cart-tax">${money(cart.tax)}</dd>
     <dt><strong>Total</strong></dt><dd id="cart-total-summary" data-testid="cart-total"><strong>${money(cart.total)}</strong></dd>
   </dl>
@@ -129,15 +133,15 @@ export const cartPage = (cart: CartWithTotal): string =>
 </script>`
   )
 
-export const notFoundPage = (): string => layout('Not found', '<h1>Not found</h1>')
+export const notFoundPage = (): string => layout('Not found', '<h1 data-testid="not-found">Not found</h1>')
 
 export const loginPage = (): string =>
   layout(
     'Sign in',
     `<h1>Sign in</h1>
 <form id="login">
-  <label>Name <input name="name" autocomplete="off"></label>
-  <button type="submit">Sign in</button>
+  <label>Name <input name="name" data-testid="login-name" autocomplete="off"></label>
+  <button type="submit" data-testid="login-submit">Sign in</button>
 </form>
 <p id="status" role="status"></p>
 <script>
@@ -146,7 +150,11 @@ export const loginPage = (): string =>
     const name = new FormData(event.target).get('name')
     const res = await fetch('/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) })
     if (res.ok) location.href = '/'
-    else document.getElementById('status').textContent = 'Unknown user'
+    else {
+      const statusEl = document.getElementById('status')
+      statusEl.textContent = 'Unknown user'
+      statusEl.setAttribute('data-testid', 'login-error')
+    }
   }
 </script>`
   )
