@@ -249,6 +249,16 @@ describe('krudo evidence imports: the text', () => {
     ])
   })
 
+  it('a long specifier widens the column, so a space always separates it from where it resolves', async () => {
+    const root = repo()
+    write(root, 'go.mod', 'module github.com/x/mod\n')
+    write(root, 'internal/storage/store.go', 'package storage\n')
+    write(root, 'internal/app/app.go', 'package app\n')
+    write(root, 'internal/domain/order.go', 'package domain\n\nimport "github.com/x/mod/internal/app"\n')
+    const { text } = await run(['--root', root, 'internal/domain/order.go'], root)
+    expect(text).toContain('\n    3  github.com/x/mod/internal/app  → internal/app\n')
+  })
+
   it('a file that could not be read whole says so before its imports', async () => {
     const root = repo()
     write(root, 'src/broken.ts', "const a = require('./x'\nimport d from './esm.js'\n")

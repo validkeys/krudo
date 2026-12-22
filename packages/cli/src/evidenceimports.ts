@@ -92,10 +92,12 @@ export const textOf = (result: EvidenceImportsResult): string => {
     ),
     ''
   ]
+  // The specifier column fits the longest one, with room for a space before where it resolves.
+  const column = Math.max(28, ...result.imports.map((imported) => imported.specifier.length + 2))
   for (const imported of result.imports) {
     const target = where(imported.resolution)
     lines.push(
-      `  ${String(imported.line).padStart(3)}  ${imported.specifier.padEnd(28)}${imported.resolution.kind === 'unverified' ? caution(target) : target}`
+      `  ${String(imported.line).padStart(3)}  ${imported.specifier.padEnd(column)}${imported.resolution.kind === 'unverified' ? caution(target) : target}`
     )
   }
   if (result.imports.length > 0) lines.push('')
