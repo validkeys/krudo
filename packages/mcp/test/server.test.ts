@@ -78,7 +78,7 @@ const startServer = async (
 // ---------------------------------------------------------------------------
 
 describe('the MCP server', () => {
-  it('listTools gives the thirteen names in order', async () => {
+  it('listTools gives the thirteen legacy names in order, then the vocabulary tools', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -95,7 +95,8 @@ describe('the MCP server', () => {
         'krudo_done',
         'krudo_ai_check',
         'krudo_ai_setup_rules',
-        'krudo_examples'
+        'krudo_examples',
+        'krudo_rule_lint'
       ])
     } finally {
       await stop()
@@ -192,7 +193,7 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
-  it('the six read-only tools are listed with readOnlyHint true', async () => {
+  it('the seven read-only tools are listed with readOnlyHint true', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -204,7 +205,8 @@ describe('the MCP server', () => {
         'krudo_claims',
         'krudo_done',
         'krudo_examples',
-        'krudo_review'
+        'krudo_review',
+        'krudo_rule_lint'
       ])
     } finally {
       await stop()
@@ -216,5 +218,82 @@ describe('the MCP server', () => {
     await stop()
     await new Promise((resolve) => setTimeout(resolve, 500))
     expect(true).toBe(true)
+  }, 30_000)
+})
+
+// ---------------------------------------------------------------------------
+// A vocabulary tool through the door: its own answer, not the legacy switch
+// ---------------------------------------------------------------------------
+
+describe('a vocabulary tool through the door', () => {
+  it('krudo_rule_lint answers its verb result as it is, with next and report; findings are not an error', async () => {
+    const lintResult = {
+      exit: 1 as const,
+      result: {
+        findings: [
+          {
+            rule: 'code-domain/internal/storage',
+            layer: 'code-domain',
+            severity: 'error',
+            path: 'internal/code/x.go',
+            line: 7,
+            importer: 'internal/code/x.go',
+            imported: 'internal/storage',
+            rationale: 'SQLite stays behind domain ports',
+            remediation: 'Declare a port'
+          }
+        ],
+        unverified: [{ path: 'pkg/a.py', language: 'python', reason: 'no resolver', verifiedBy: 'a python resolver' }],
+        coverage: [
+          { language: 'go', files: 3, imports: 12, resolved: 12, unresolved: 0, unverified: 0, parseErrors: 0 }
+        ],
+        sources: [{ source: 'tree-sitter', query: 'go/imports', revision: 'abc123', baseline: 'def456' }],
+        rules: 'krudo/architecture/rules.yaml',
+        baseline: 'def456',
+        next: 'Fix the findings, then run krudo rule lint again.',
+        report: ''
+      },
+      text: 'internal/code/x.go:7  code-domain/internal/storage',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_rule_lint: lintResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_rule_lint', arguments: {} })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual(lintResult.result)
+      // The schema the tool advertises accepts exactly what came back (P1).
+      const tool = (await client.listTools()).tools.find((t) => t.name === 'krudo_rule_lint')!
+      expect(tool.annotations?.readOnlyHint).toBe(true)
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('a verb result without next or report still carries both', async () => {
+    const { client, stop } = await startServer({
+      krudo_rule_lint: { exit: 0, result: { findings: [] }, text: '', diagnostics: [] }
+    })
+    try {
+      const result = await client.callTool({ name: 'krudo_rule_lint', arguments: {} })
+      const structured = result.structuredContent as Record<string, unknown>
+      expect(structured['next']).toBe('krudo rule lint')
+      expect(structured['report']).toBe('')
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('a usage error through a vocabulary tool is an error answer, not a crash', async () => {
+    const { client, stop } = await startServer({
+      krudo_rule_lint: { exit: 2, result: {}, text: '', diagnostics: ['krudo: no rules file'] }
+    })
+    try {
+      const result = await client.callTool({ name: 'krudo_rule_lint', arguments: {} })
+      expect(result.isError).toBe(true)
+      const content = result.content as Array<{ text?: string }>
+      expect(JSON.parse(content[0]!.text!)).toMatchObject({ error: true, message: 'krudo: no rules file' })
+    } finally {
+      await stop()
+    }
   }, 30_000)
 })

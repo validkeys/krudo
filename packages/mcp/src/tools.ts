@@ -1,4 +1,6 @@
 import { z } from 'zod/v4'
+import { failureOf, type ToolError, type VerbAnswer } from './answers.js'
+import { annotationsFor, contract, describeVerb, parseToolName, verbs, type Verb } from './vocab.js'
 
 /**
  * One MCP tool. Each tool declares the shape of its answer (rule 3 of the
@@ -7,6 +9,12 @@ import { z } from 'zod/v4'
  * `toArgs` turns what the tool was given into the arguments its verb parses,
  * in the order the command line takes them. Nothing here knows what a verb
  * does; it only knows how to spell a command line.
+ *
+ * A vocabulary tool (P6–P9) is built with `vocabTool`: its name, annotations
+ * and the first line of its description derive from its verb, `checkTool`
+ * refuses one that disagrees, and `answer` turns its verb's result into the
+ * tool's output. The thirteen legacy tools set none of these and keep the
+ * door's own switch.
  */
 export interface Tool {
   /** The tool name, snake_case, prefixed with krudo_. */
@@ -30,6 +38,16 @@ export interface Tool {
   readonly readsOnly: boolean
   /** Turn the tool's typed input into the verb's string arguments. */
   readonly toArgs: (args: Record<string, unknown>) => ReadonlyArray<string>
+  /** The noun of a vocabulary tool's name. Unset on a legacy tool. */
+  readonly noun?: string | undefined
+  /** The verb of a vocabulary tool's name, from the closed vocabulary. Unset on a legacy tool. */
+  readonly verb?: Verb | undefined
+  /** For `open`: whether the artifact is a proposal (a model is called). */
+  readonly proposal?: boolean | undefined
+  /** True when only the user may run this tool: the door elicits before running (P3). */
+  readonly userGate?: boolean | undefined
+  /** The pure answer for this tool from its verb's result. Unset on a legacy tool. */
+  readonly answer?: ((answer: VerbAnswer) => unknown) | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -516,8 +534,230 @@ const krudo_examples: Tool = {
   }
 }
 
-/** The thirteen MCP tools, in the order of the spec. */
-export const tools: ReadonlyArray<Tool> = [
+// ---------------------------------------------------------------------------
+// The vocabulary tools (P6–P9)
+// ---------------------------------------------------------------------------
+
+/** What `vocabTool` needs beyond what the verb derives. */
+export interface VocabToolSpec {
+  readonly noun: string
+  readonly verb: Verb
+  readonly title: string
+  /** The rest of the description, after the line the verb derives. */
+  readonly more: string
+  /** For `open`: whether the artifact is a proposal. Default true. */
+  readonly proposal?: boolean | undefined
+  readonly inputSchema: z.ZodObject<z.ZodRawShape>
+  readonly outputSchema: z.ZodObject<z.ZodRawShape>
+  readonly toArgs: (args: Record<string, unknown>) => ReadonlyArray<string>
+}
+
+/** Fields every tool output that used code facts also carries (P2). */
+const factOutput = {
+  coverage: z
+    .array(
+      z.object({
+        language: z.string(),
+        files: z.number(),
+        imports: z.number(),
+        resolved: z.number(),
+        unresolved: z.number(),
+        unverified: z.number(),
+        parseErrors: z.number()
+      })
+    )
+    .optional()
+    .describe('Per language: what could and could not be evaluated.'),
+  sources: z
+    .array(
+      z.object({
+        source: z.string().describe('What answered, e.g. tree-sitter.'),
+        query: z.string().describe('What was asked of it.'),
+        revision: z.string().describe('The revision it answered for.'),
+        baseline: z.string().optional().describe('The revision new findings are measured from.'),
+        digest: z.string().optional().describe('A digest of the facts it answered from.')
+      })
+    )
+    .optional()
+    .describe('Which sources answered, at which revision (F1).')
+}
+
+/** One architecture violation. */
+const findingSchema = z.object({
+  rule: z.string().describe('The rule id: the layer and the target.'),
+  layer: z.string(),
+  severity: z.enum(['error', 'warning']),
+  path: z.string().describe('The file with the import, relative to the krudo root.'),
+  line: z.number().describe('The import line, 1-based.'),
+  importer: z.string().describe('The importing file, relative to the krudo root.'),
+  imported: z.string().describe('What was imported: the resolved path, or the specifier.'),
+  rationale: z.string(),
+  remediation: z.string()
+})
+
+/** A revision: a hex sha, or a branch or tag name. No shell characters. */
+const revision = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)
+  .describe('A git revision: a sha, a branch or a tag.')
+
+/** A path relative to the krudo root, or absolute; no empty string. */
+const relativePath = z
+  .string()
+  .min(1)
+  .describe('A path relative to the current directory (the krudo root, or a folder under it).')
+
+/**
+ * Builds a vocabulary tool. The name, the annotations, `readsOnly`,
+ * `userGate` and the first line of the description all derive from the verb;
+ * `checkTool` refuses a tool where they disagree.
+ */
+export const vocabTool = (spec: VocabToolSpec): Tool => {
+  const proposal = spec.proposal ?? true
+  return {
+    name: `krudo_${spec.noun}_${spec.verb}`,
+    title: spec.title,
+    description: [describeVerb(spec.verb, proposal), spec.more].filter((part) => part !== '').join(' '),
+    inputSchema: spec.inputSchema,
+    outputSchema: spec.outputSchema,
+    annotations: annotationsFor(spec.verb),
+    readsOnly: contract(spec.verb).readOnly,
+    noun: spec.noun,
+    verb: spec.verb,
+    proposal,
+    userGate: contract(spec.verb).userGate,
+    toArgs: spec.toArgs,
+    answer: (answer) => verbAnswer(answer, `krudo ${spec.noun} ${spec.verb}`)
+  }
+}
+
+/** The answer of a vocabulary tool: the verb's result as it is, with `next` and `report` always there. */
+export const verbAnswer = (answer: VerbAnswer, fallbackNext: string): Record<string, unknown> | ToolError => {
+  const failure = failureOf(answer, fallbackNext)
+  if (failure !== undefined) return failure
+  const result: Record<string, unknown> =
+    answer.result !== null && typeof answer.result === 'object' ? { ...(answer.result as Record<string, unknown>) } : {}
+  if (typeof result['next'] !== 'string' || result['next'] === '') result['next'] = fallbackNext
+  if (typeof result['report'] !== 'string') result['report'] = ''
+  return result
+}
+
+/** Evaluates imports against the architecture rules, with a coverage line (A1–A6). */
+const krudo_rule_lint: Tool = vocabTool({
+  noun: 'rule',
+  verb: 'lint',
+  title: 'Are the architecture rules kept?',
+  more:
+    'Evaluates the resolved imports of the krudo root against krudo/architecture/rules.yaml and reports the ' +
+    'violations new since the baseline; the answer carries coverage per language, and a file krudo could not evaluate is unverified, never clean.',
+  inputSchema: z.strictObject({
+    root: z.string().optional().describe('The krudo root, relative to the current directory. Default: found upward.'),
+    path: relativePath
+      .optional()
+      .describe('Only this folder, relative to the current directory. Default: the whole krudo root.'),
+    baseline: revision
+      .optional()
+      .describe('Violations present at this revision are grandfathered. Default: merge-base with the default branch.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    ...factOutput,
+    rules: z.string().optional().describe('The rules file that was evaluated, relative to the krudo root.'),
+    baseline: z.string().optional().describe('The baseline revision, or "none".'),
+    findings: z.array(findingSchema).optional().describe('The new violations.'),
+    grandfathered: z.array(findingSchema).optional().describe('The violations already present at the baseline.'),
+    unverified: z
+      .array(
+        z.object({
+          path: z.string(),
+          language: z.string(),
+          reason: z.string().describe('Why it could not be evaluated.'),
+          verifiedBy: z.string().describe('What would have verified it.')
+        })
+      )
+      .optional()
+      .describe('The files krudo could not evaluate. Never clean (F9).')
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['baseline'] === 'string' && args['baseline']) a.push('--baseline', args['baseline'])
+    if (typeof args['path'] === 'string' && args['path']) a.push(args['path'])
+    return a
+  }
+})
+
+/**
+ * The registry check (P9). Returns every reason a tool is refused; an empty
+ * list accepts it. A name must be `krudo_<noun>_<verb>` with a verb from the
+ * vocabulary, and the annotations, `readsOnly`, `userGate` and the first
+ * line of the description must agree with that verb.
+ */
+export const checkTool = (tool: Tool): ReadonlyArray<string> => {
+  const reasons: string[] = []
+  const parsed = parseToolName(tool.name)
+  if (parsed === undefined) {
+    const name = /^krudo_[a-z][a-z0-9]*_[a-z]+$/.test(tool.name)
+      ? `${tool.name}: the verb is outside the vocabulary (${verbs.join(', ')})`
+      : `${tool.name}: the name is not krudo_<noun>_<verb>`
+    reasons.push(name)
+  }
+  const verb = tool.verb ?? parsed?.verb
+  if (verb === undefined) {
+    reasons.push(`${tool.name}: the tool carries no verb`)
+    return reasons
+  }
+  if (parsed !== undefined && parsed.verb !== verb)
+    reasons.push(`${tool.name}: the verb in the name is not the verb it carries`)
+  if (tool.noun !== undefined && parsed !== undefined && tool.noun !== parsed.noun) {
+    reasons.push(`${tool.name}: the noun in the name is not the noun it carries`)
+  }
+  if (tool.name !== `krudo_${tool.noun ?? parsed?.noun}_${verb}`) {
+    reasons.push(`${tool.name}: the name is not krudo_<noun>_<verb>`)
+  }
+  const c = contract(verb)
+  if (tool.annotations.readOnlyHint !== c.readOnly) {
+    reasons.push(`${tool.name}: readOnlyHint ${tool.annotations.readOnlyHint} disagrees with the verb "${verb}"`)
+  }
+  if (tool.readsOnly !== c.readOnly) reasons.push(`${tool.name}: readsOnly disagrees with the verb "${verb}"`)
+  if ((tool.userGate === true) !== c.userGate) reasons.push(`${tool.name}: userGate disagrees with the verb "${verb}"`)
+  if (!tool.description.startsWith(describeVerb(verb, tool.proposal ?? true))) {
+    reasons.push(
+      `${tool.name}: the first line of the description is not "${describeVerb(verb, tool.proposal ?? true)}"`
+    )
+  }
+  const shape = tool.outputSchema.shape
+  for (const field of ['next', 'report'] as const) {
+    if (!(field in shape)) reasons.push(`${tool.name}: the output does not declare ${field}`)
+  }
+  return reasons
+}
+
+/**
+ * The registry as a whole (P5): every tool passes `checkTool`, and no two
+ * tools share a verb. Returns every reason; an empty list accepts the registry.
+ */
+export const checkRegistry = (registry: ReadonlyArray<Tool>): ReadonlyArray<string> => {
+  const reasons: string[] = []
+  const byVerb = new Map<Verb, string>()
+  for (const tool of registry) {
+    reasons.push(...checkTool(tool))
+    const verb = tool.verb
+    if (verb === undefined) continue
+    const first = byVerb.get(verb)
+    if (first !== undefined) reasons.push(`${tool.name}: two tools with the verb "${verb}" (${first} and ${tool.name})`)
+    else byVerb.set(verb, tool.name)
+  }
+  return reasons
+}
+
+/** The vocabulary tools, one per verb. Grows by slice; 26 in total at the end. */
+export const vocabTools: ReadonlyArray<Tool> = [krudo_rule_lint]
+
+/** The thirteen tools that predate the vocabulary. They keep their names for now. */
+export const legacyTools: ReadonlyArray<Tool> = [
   krudo_claims,
   krudo_brief,
   krudo_briefs,
@@ -532,3 +772,6 @@ export const tools: ReadonlyArray<Tool> = [
   krudo_ai_setup_rules,
   krudo_examples
 ]
+
+/** Every MCP tool: the legacy thirteen first, then the vocabulary tools. */
+export const tools: ReadonlyArray<Tool> = [...legacyTools, ...vocabTools]

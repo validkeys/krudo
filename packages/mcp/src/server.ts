@@ -34,7 +34,7 @@ export interface CallContext {
 export interface ServeOptions {
   /** The instructions shown to the client after connect: what the server is for, and how to start. */
   readonly instructions: string
-  /** The nine tools, in the order of the spec. */
+  /** Every tool: the legacy thirteen, then the vocabulary tools. */
   readonly tools: ReadonlyArray<Tool>
   /**
    * Runs the verb behind a tool. The server does not run verbs itself —
@@ -48,8 +48,15 @@ export interface ServeOptions {
   readonly call: (name: string, args: ReadonlyArray<string>, cwd: string, context: CallContext) => Promise<VerbAnswer>
 }
 
-/** Maps a tool name to its answer function. */
-const answerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
+/**
+ * The answer for one tool. A vocabulary tool carries its own `answer`;
+ * a legacy tool is answered by the switch below, which knows its name.
+ */
+const answerFor = (tool: Tool, verbAnswer: VerbAnswer): unknown =>
+  tool.answer !== undefined ? tool.answer(verbAnswer) : legacyAnswerFor(tool.name, verbAnswer)
+
+/** Maps a legacy tool name to its answer function. */
+const legacyAnswerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
   switch (name) {
     case 'krudo_claims':
       return claimsAnswer(verbAnswer)
@@ -150,7 +157,7 @@ export const serveMcp = (options: ServeOptions): Promise<void> => {
                 // User confirmed through elicitation.
                 const context: CallContext = { channel: 'agent', agreedBy: 'elicitation' }
                 const verbAnswer = await call(tool.name, verbArgs, cwd, context)
-                const structured = answerFor(tool.name, verbAnswer)
+                const structured = answerFor(tool, verbAnswer)
                 const json = JSON.stringify(structured)
                 if (typeof structured === 'object' && structured !== null && 'error' in structured) {
                   return {
@@ -176,7 +183,7 @@ export const serveMcp = (options: ServeOptions): Promise<void> => {
             try {
               const verbArgs = tool.toArgs(args)
               const verbAnswer = await call(tool.name, verbArgs, cwd, agentContext)
-              const structured = answerFor(tool.name, verbAnswer)
+              const structured = answerFor(tool, verbAnswer)
               // If the answer is a ToolError, return it as an isError response.
               // Don't use structuredContent for errors as it fails outputSchema validation.
               if (typeof structured === 'object' && structured !== null && 'error' in structured) {
