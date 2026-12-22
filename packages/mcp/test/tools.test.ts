@@ -162,14 +162,19 @@ describe('the thirteen legacy tools', () => {
 // ---------------------------------------------------------------------------
 
 describe('the vocabulary tools (P6–P9)', () => {
-  it('the new tools so far, one per verb of a noun: rule lint, skill list, skill show, skill lint, evidence imports', () => {
+  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; evidence imports, callers, implementations and search; recall search', () => {
     expect(vocabTools.map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_list',
       'krudo_skill_show',
       'krudo_skill_lint',
-      'krudo_evidence_imports'
+      'krudo_evidence_imports',
+      'krudo_evidence_callers',
+      'krudo_evidence_implementations',
+      'krudo_evidence_search',
+      'krudo_recall_search'
     ])
+    expect(vocabTools).toHaveLength(9)
   })
 
   it('every new tool passes the registry check', () => {
@@ -497,5 +502,216 @@ describe('the evidence tools (F12, F13)', () => {
     ).toBe(false)
     // Only the two fields every output carries are required.
     expect(imports.outputSchema.safeParse({ next: 'x', report: '' }).success).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The source tools (F1–F3, F10, F12, F13) and the recall tool (F8)
+// ---------------------------------------------------------------------------
+
+describe('the source tools and the recall tool', () => {
+  const callers = vocabTools.find((t) => t.name === 'krudo_evidence_callers')!
+  const implementations = vocabTools.find((t) => t.name === 'krudo_evidence_implementations')!
+  const search = vocabTools.find((t) => t.name === 'krudo_evidence_search')!
+  const recall = vocabTools.find((t) => t.name === 'krudo_recall_search')!
+  const question = 'A question about code or memory. Never calls a model.'
+
+  it('each reads only, never calls a model, and says so in its first line', () => {
+    expect([callers.verb, implementations.verb, search.verb, recall.verb]).toEqual([
+      'callers',
+      'implementations',
+      'search',
+      'search'
+    ])
+    for (const tool of [callers, implementations, search, recall]) {
+      expect(tool.annotations.readOnlyHint, tool.name).toBe(true)
+      expect(tool.readsOnly, tool.name).toBe(true)
+      expect(tool.userGate, tool.name).toBe(false)
+      expect(tool.description.split('\n')[0], tool.name).toBe(question)
+    }
+    expect([callers.title, implementations.title, search.title, recall.title]).toEqual([
+      'Who calls this symbol?',
+      'What implements this interface?',
+      'Where is this name?',
+      'What was decided before?'
+    ])
+  })
+
+  it('they say what each asks, and that a missing or stale source is unverified', () => {
+    for (const tool of [callers, implementations, search]) {
+      expect(tool.description, tool.name).toContain('designs.sources')
+      expect(tool.description, tool.name).toContain('unverified')
+      expect(tool.description, tool.name).toContain('coverage')
+    }
+    expect(callers.description).toContain('the language server wins')
+    expect(search.description).toContain('files')
+    expect(recall.description).toContain('decisions')
+    expect(recall.description).toContain('lessons')
+    expect(recall.description).toContain('--tag')
+  })
+
+  it('krudo_evidence_callers takes a symbol, a revision and a root, spelled as the command line takes them, and nothing else', () => {
+    expect(callers.toArgs({ symbol: 'Order.total' })).toEqual(['Order.total'])
+    expect(callers.toArgs({ symbol: 'total', rev: 'HEAD~1', root: 'svc' })).toEqual([
+      '--root',
+      'svc',
+      '--rev',
+      'HEAD~1',
+      'total'
+    ])
+    expect(callers.inputSchema.safeParse({ symbol: 'total' }).success).toBe(true)
+    expect(callers.inputSchema.safeParse({}).success).toBe(false)
+    expect(callers.inputSchema.safeParse({ symbol: '' }).success).toBe(false)
+    expect(callers.inputSchema.safeParse({ symbol: 'total', rev: 'main; rm -rf /' }).success).toBe(false)
+    expect(callers.inputSchema.safeParse({ symbol: 'total', query: 'x' }).success).toBe(false)
+  })
+
+  it('krudo_evidence_implementations takes one interface, krudo_evidence_search one query, and neither a revision', () => {
+    expect(implementations.toArgs({ interface: 'Store', root: 'svc' })).toEqual(['--root', 'svc', 'Store'])
+    expect(implementations.inputSchema.safeParse({ interface: 'Store' }).success).toBe(true)
+    expect(implementations.inputSchema.safeParse({ interface: 'Store', rev: 'HEAD' }).success).toBe(false)
+    expect(search.toArgs({ query: 'order' })).toEqual(['order'])
+    expect(search.toArgs({ query: 'a b', root: 'svc' })).toEqual(['--root', 'svc', 'a b'])
+    expect(search.inputSchema.safeParse({ query: 'order' }).success).toBe(true)
+    expect(search.inputSchema.safeParse({ query: 'order', rev: 'HEAD' }).success).toBe(false)
+  })
+
+  it('krudo_recall_search takes a query, a feature for --tag, and a root', () => {
+    expect(recall.toArgs({ query: 'stock limit' })).toEqual(['stock limit'])
+    expect(recall.toArgs({ query: 'agreed', tag: 'Shopping cart', root: 'svc' })).toEqual([
+      '--root',
+      'svc',
+      '--tag',
+      'Shopping cart',
+      'agreed'
+    ])
+    expect(recall.inputSchema.safeParse({ query: 'x', tag: '' }).success).toBe(false)
+    expect(recall.inputSchema.safeParse({ query: 'x', rev: 'HEAD' }).success).toBe(false)
+  })
+
+  it('the outputs accept what the verbs answer, and refuse what the verbs never say', () => {
+    const basis = {
+      failed: [{ source: 'agent-lsp', reason: 'did not answer within 60 seconds (timed out)' }],
+      unverified: [{ reason: 'no source is configured', verifiedBy: 'a source in designs.sources' }],
+      coverage: [{ language: 'ts', files: 6, sources: ['codebase-memory'] }],
+      sources: [{ source: 'codebase-memory', query: 'callers total', revision: 'abc', digest: 'deadbeef' }]
+    }
+    const answer = {
+      next: 'krudo evidence callers <symbol>',
+      report: '',
+      found: true,
+      target: { path: 'src/app/cart.ts', line: 3, column: 14 },
+      callers: [
+        {
+          path: 'src/app/checkout.ts',
+          line: 7,
+          column: 11,
+          name: 'checkout',
+          kind: 'call',
+          source: 'agent-lsp',
+          test: false
+        },
+        { path: 'src/app/cart.test.ts', line: 4, name: '', kind: 'reference', source: 'agent-lsp', test: true }
+      ],
+      disagreements: [{ here: 'agent-lsp', other: 'codebase-memory', onlyHere: ['src/x.ts:f'], onlyThere: [] }],
+      ...basis
+    }
+    expect(callers.outputSchema.safeParse(answer).success).toBe(true)
+    expect(
+      callers.outputSchema.safeParse({
+        ...answer,
+        callers: [{ path: 'x', line: 1, name: 'f', kind: 'import', source: 'agent-lsp', test: false }]
+      }).success
+    ).toBe(false)
+    // Only the two fields every output carries are required.
+    expect(callers.outputSchema.safeParse({ next: 'x', report: '' }).success).toBe(true)
+
+    const implementationsAnswer = {
+      next: 'x',
+      report: '',
+      found: true,
+      target: { path: 'src/app/store.ts', line: 1 },
+      implementations: [
+        { path: 'src/app/memory-store.ts', line: 7, column: 14, name: 'MemoryStore', source: 'codebase-memory' }
+      ],
+      disagreements: [],
+      ...basis
+    }
+    expect(implementations.outputSchema.safeParse(implementationsAnswer).success).toBe(true)
+    expect(
+      implementations.outputSchema.safeParse({
+        ...implementationsAnswer,
+        implementations: [{ path: 'x', line: 1, name: 'M' }]
+      }).success
+    ).toBe(false)
+
+    const searchAnswer = {
+      next: 'x',
+      report: '',
+      query: 'order',
+      found: true,
+      symbols: [
+        { name: 'Order', kind: 'interface', path: 'src/app/order.ts', line: 1, source: 'agent-lsp' },
+        { name: 'total', kind: 'function', path: 'src/app/cart.ts', line: 3, column: 14, source: 'codebase-memory' }
+      ],
+      files: [{ path: 'src/app/order.ts', score: 3.5 }],
+      failed: [],
+      unverified: [],
+      coverage: [{ language: 'ts', files: 6, sources: ['agent-lsp', 'codebase-memory'] }],
+      sources: [
+        { source: 'agent-lsp', query: 'search order', revision: 'abc', digest: 'beef' },
+        { source: 'codebase-memory', query: 'search order', revision: 'abc', digest: 'cafe' }
+      ]
+    }
+    expect(search.outputSchema.safeParse(searchAnswer).success).toBe(true)
+    expect(search.outputSchema.safeParse({ ...searchAnswer, files: [{ path: 'x' }] }).success).toBe(false)
+
+    const recallAnswer = {
+      next: 'x',
+      report: '',
+      query: 'stock',
+      tag: 'Shopping cart',
+      hits: [
+        {
+          kind: 'decision',
+          title: 'brief b_abc: gap 1 passed over',
+          text: '"A shopper cannot add more than the stock allows" was passed over: Not worth a claim',
+          path: 'krudo/briefs/b_abc.json',
+          tags: ['Shopping cart'],
+          score: 2.8
+        },
+        {
+          kind: 'lesson',
+          title: 'Healer changed act',
+          text: 'the observe was vacuous',
+          path: '/home/me/.config/krudo/memory/x/memory.jsonl',
+          at: '2026-12-22T10:00:00.000Z',
+          tags: [],
+          score: 1.2
+        }
+      ],
+      coverage: [
+        { kind: 'decision', documents: 3 },
+        { kind: 'lesson', documents: 1 }
+      ],
+      unverified: [],
+      sources: [{ source: 'artifacts', query: 'stock', revision: 'none', digest: 'deadbeef' }]
+    }
+    expect(recall.outputSchema.safeParse(recallAnswer).success).toBe(true)
+    expect(
+      recall.outputSchema.safeParse({
+        ...recallAnswer,
+        hits: [{ kind: 'proposal', title: 't', text: 'x', path: 'p', tags: [], score: 1 }]
+      }).success
+    ).toBe(false)
+    expect(
+      recall.outputSchema.safeParse({
+        ...recallAnswer,
+        hits: [
+          { kind: 'lesson', title: 't', text: 'x', path: 'p', tags: [], score: 1 },
+          { kind: 'fact', title: 't', text: 'x', path: 'p', tags: [], score: 1 }
+        ]
+      }).success
+    ).toBe(false)
   })
 })

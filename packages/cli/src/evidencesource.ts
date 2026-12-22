@@ -61,6 +61,7 @@ export interface FileHit {
 }
 
 /** The result of `krudo evidence search "<query>"`, identical on every door (P1). */
+/** The result of `krudo evidence search "<query>"`, identical on every door (P1). A search keeps every source's symbols, so it never disagrees. */
 export interface SearchResult extends Basis {
   readonly query: string
   readonly symbols: ReadonlyArray<WithSource<SymbolHit>>
@@ -606,6 +607,7 @@ export const evidenceSearchVerb: Verb<SearchResult> = {
       target: undefined,
       symbols,
       files,
+      // A search keeps every source's symbols: there is nothing to disagree about.
       disagreements: [],
       failed: evidence.failed,
       unverified: evidence.unverified,

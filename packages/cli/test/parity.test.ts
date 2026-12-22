@@ -9,6 +9,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { call, serve } from '../src/daemon.js'
 import { main } from '../src/index.js'
 import { evidenceImportsVerb } from '../src/evidenceimports.js'
+import { evidenceCallersVerb, evidenceImplementationsVerb, evidenceSearchVerb } from '../src/evidencesource.js'
+import { recallSearchVerb } from '../src/recall.js'
+import { agentLspAnswers, answersFile, stdioCommand } from './sourcestub.js'
 import { type RuleLintResult, ruleLintVerb } from '../src/rulelint.js'
 import { skillLintVerb, skillListVerb, skillShowVerb } from '../src/skill.js'
 
@@ -491,7 +494,7 @@ const polyglot = (): string => {
 }
 
 describe('one verb, three doors (P1): krudo rule lint over five languages', () => {
-  it('every door gives the same findings, in the five languages, and eighteen tools are served', async () => {
+  it('every door gives the same findings, in the five languages, and twenty-two tools are served', async () => {
     const root = polyglot()
     const reference = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(reference.exit).toBe(1)
@@ -528,13 +531,17 @@ describe('one verb, three doors (P1): krudo rule lint over five languages', () =
     await client.connect(transport)
     try {
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(18)
+      expect(tools).toHaveLength(22)
       expect(tools.slice(13).map((t) => t.name)).toEqual([
         'krudo_rule_lint',
         'krudo_skill_list',
         'krudo_skill_show',
         'krudo_skill_lint',
-        'krudo_evidence_imports'
+        'krudo_evidence_imports',
+        'krudo_evidence_callers',
+        'krudo_evidence_implementations',
+        'krudo_evidence_search',
+        'krudo_recall_search'
       ])
       const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: { root } })
       expect(answer.isError).toBeFalsy()
@@ -543,4 +550,167 @@ describe('one verb, three doors (P1): krudo rule lint over five languages', () =
       await client.close().catch(() => {})
     }
   }, 90_000)
+})
+
+// ---------------------------------------------------------------------------
+// A project with one stub source, and a brief with a passed-over gap
+// ---------------------------------------------------------------------------
+
+/** A git repository with a TypeScript file, agent-lsp as a stub source named in krudo.config.ts, and a brief. */
+const sourcedProject = (): { root: string; home: string } => {
+  const root = scratch()
+  git(root, 'init', '-q', '-b', 'main')
+  write(root, 'package.json', '{"name":"@x/mod","type":"module"}\n')
+  write(
+    root,
+    'src/app/cart.ts',
+    '// The sum of a cart.\n\nexport const total = (items: number[]) => items.reduce((a, b) => a + b, 0)\n'
+  )
+  const answers = answersFile(agentLspAnswers())
+  write(
+    root,
+    'krudo.config.ts',
+    `export default { runners: [], designs: { sources: { agentLsp: ${JSON.stringify(stdioCommand('agent-lsp', answers))} } } }\n`
+  )
+  mkdirSync(join(root, 'krudo', 'briefs'), { recursive: true })
+  write(
+    root,
+    'krudo/briefs/b_a1b2c3d4e5f6.json',
+    JSON.stringify({
+      id: 'b_a1b2c3d4e5f6',
+      package: '@x/mod',
+      openedAt: '2026-12-20T08:00:00.000Z',
+      state: 'frozen',
+      text: 'Let a shopper add items',
+      rounds: [],
+      questions: [],
+      requirements: [],
+      overlapping: [],
+      proposals: [
+        {
+          n: 1,
+          sentence: 'A shopper cannot add more than the stock allows',
+          kind: 'limit-reached',
+          feature: 'Shopping cart',
+          why: '',
+          status: 'passed-over',
+          passedOverReason: 'Not worth a claim'
+        }
+      ],
+      changeRequests: [],
+      applied: [],
+      ruleOverrides: []
+    })
+  )
+  const home = scratch()
+  vi.stubEnv('KRUDO_MEMORY_HOME', home)
+  return { root, home }
+}
+
+/** Each new verb: its tool, its command, what its tool is given, and what its verb is given for it. */
+const sourceCalls = [
+  {
+    tool: 'krudo_evidence_callers',
+    verb: 'evidence_callers',
+    command: ['evidence', 'callers'],
+    input: { symbol: 'total' },
+    args: ['total'],
+    run: evidenceCallersVerb.run
+  },
+  {
+    tool: 'krudo_evidence_implementations',
+    verb: 'evidence_implementations',
+    command: ['evidence', 'implementations'],
+    input: { interface: 'Store' },
+    args: ['Store'],
+    run: evidenceImplementationsVerb.run
+  },
+  {
+    tool: 'krudo_evidence_search',
+    verb: 'evidence_search',
+    command: ['evidence', 'search'],
+    input: { query: 'ord' },
+    args: ['ord'],
+    run: evidenceSearchVerb.run
+  },
+  {
+    tool: 'krudo_recall_search',
+    verb: 'recall_search',
+    command: ['recall', 'search'],
+    input: { query: 'stock' },
+    args: ['stock'],
+    run: recallSearchVerb.run
+  }
+]
+
+describe('one verb, three doors (P1): krudo evidence callers, implementations, search and krudo recall search', () => {
+  it('the CLI --json, the verb, the daemon, the real binary through it, and MCP answer the same result', async () => {
+    const { root } = sourcedProject()
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      for (const { verb, command, args, run } of sourceCalls) {
+        const own = ['--root', root, ...args]
+        // The verb itself is the reference.
+        const reference = await run([...own, '--json'], root)
+        expect(reference.diagnostics, verb).toEqual([])
+
+        // The CLI, in process.
+        vi.stubEnv('KRUDO_DAEMON', 'off')
+        vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+        const cli = await throughCli([...command, '--json', ...own], root)
+        expect(cli.exit, verb).toBe(reference.exit)
+        expect(JSON.parse(cli.stdout), verb).toEqual(reference.result)
+
+        // The daemon, and the real binary routed through it: --json is honoured, and the text is byte for byte.
+        const called = await call({ id: 1, verb, args: [...own, '--json'], cwd: root }, { socket })
+        expect(called.exit, verb).toBe(reference.exit)
+        expect(called.result, verb).toEqual(reference.result)
+        const json = await throughDaemon(socket, [...command, '--json', ...own], root)
+        expect(json.status, `${verb}: ${json.stderr}`).toBe(reference.exit)
+        expect(JSON.parse(json.stdout), verb).toEqual(reference.result)
+        const text = await throughDaemon(socket, [...command, ...own], root)
+        expect(text.status, verb).toBe(reference.exit)
+        expect(text.stdout, verb).toBe(`\n${reference.text}\n`)
+      }
+      expect(daemon.sessions().map((s) => s.root)).toEqual([realpathSync(root)])
+    } finally {
+      await daemon.close()
+    }
+
+    // MCP, through the real binary.
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+      cwd: root,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    try {
+      for (const { tool, verb, input, args, run } of sourceCalls) {
+        const reference = await run(['--root', root, ...args], root)
+        const answer = await client.callTool({ name: tool, arguments: { root, ...input } })
+        expect(answer.isError, tool).toBeFalsy()
+        expect(answer.structuredContent, tool).toEqual(reference.result)
+        // The first line of the description is the one the verb derives (P8).
+        const listed = (await client.listTools()).tools.find((t) => t.name === tool)!
+        expect(listed.description?.split('\n')[0], tool).toBe('A question about code or memory. Never calls a model.')
+        expect(listed.annotations?.readOnlyHint, tool).toBe(true)
+        expect(verb, tool).toBe(tool.replace(/^krudo_/, ''))
+      }
+      // A call the schema refuses never reaches the verb; the server keeps serving.
+      const refused = await client.callTool({ name: 'krudo_evidence_callers', arguments: { root } })
+      expect(refused.isError).toBe(true)
+      const again = await client.callTool({
+        name: 'krudo_recall_search',
+        arguments: { root, query: 'stock', tag: 'Shopping cart' }
+      })
+      expect(again.isError).toBeFalsy()
+      expect((again.structuredContent as { hits: ReadonlyArray<unknown> }).hits).toHaveLength(1)
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 120_000)
 })

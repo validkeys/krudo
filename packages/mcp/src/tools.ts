@@ -909,6 +909,290 @@ const krudo_evidence_imports: Tool = vocabTool({
   }
 })
 
+// ---------------------------------------------------------------------------
+// The source tools (F1–F3, F10, F12, F13)
+// ---------------------------------------------------------------------------
+
+/** `--root`, as every tool that reads the code takes it. */
+const codeRootOption = z
+  .string()
+  .optional()
+  .describe('The krudo root, relative to the current directory. Default: found upward.')
+
+/** What could be asked, per language of the tree: its files, and the sources that serve it. */
+const sourceCoverage = z
+  .array(
+    z.object({
+      language: z.string(),
+      files: z.number(),
+      sources: z
+        .array(z.string())
+        .describe('The configured sources that serve this language: agent-lsp, codebase-memory.')
+    })
+  )
+  .optional()
+  .describe('Per language of the tree: its files, and the sources that serve it. No source: nothing could be asked.')
+
+/** The record of who answered (F1). */
+const sourceRecord = z
+  .array(
+    z.object({
+      source: z.string().describe('What answered: agent-lsp, codebase-memory.'),
+      query: z.string().describe('What was asked of it.'),
+      revision: z.string().describe('The revision it answered for.'),
+      digest: z.string().optional().describe('A digest of the rows it answered.')
+    })
+  )
+  .optional()
+  .describe('Every source that answered, at which revision (F1).')
+
+/** A check that could not run, with what would have verified it (F12). */
+const unverifiedEvidence = z
+  .array(z.object({ reason: z.string(), verifiedBy: z.string().describe('What would have verified it.') }))
+  .optional()
+  .describe('Why nothing could be verified: no source configured, a stale source, a source that did not answer.')
+
+/** A source that did not decide, and why. */
+const failedSource = z
+  .array(z.object({ source: z.string(), reason: z.string() }))
+  .optional()
+  .describe('A source that could not be reached, was out of date, or found nothing: it did not decide.')
+
+/** A place a source named. */
+const located = z.object({
+  path: z.string().describe('Under the krudo root when the file is there.'),
+  line: z.number(),
+  column: z.number().optional().describe('When the source gives one.')
+})
+
+/** Where two sources answered differently (F3). */
+const disagreement = z
+  .array(
+    z.object({
+      here: z.string().describe('The source whose rows are the answer.'),
+      other: z.string().describe('The source it disagreed with.'),
+      onlyHere: z.array(z.string()).describe('What only this answer has, as path:name.'),
+      onlyThere: z.array(z.string()).describe('What only the other source has, as path:name.')
+    })
+  )
+  .optional()
+  .describe('Where two sources answered differently (F3).')
+
+/** Who calls a symbol, per the sources; the language server wins a disagreement and the disagreement is recorded (F3). */
+const krudo_evidence_callers: Tool = vocabTool({
+  noun: 'evidence',
+  verb: 'callers',
+  title: 'Who calls this symbol?',
+  more:
+    'Asks the sources of designs.sources who calls a symbol: each call site with its file, line and the function that ' +
+    'makes it. The answer carries coverage and the record of who answered; a stale or missing source is unverified, ' +
+    'never clean, and when the sources disagree the language server wins and the disagreement is recorded.',
+  inputSchema: z.strictObject({
+    symbol: z.string().min(1).describe('The symbol: a name, or a dotted path such as Order.total.'),
+    rev: revision
+      .optional()
+      .describe('The revision to ask about. Default: the head. Another revision is stale for every source.'),
+    root: codeRootOption
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    symbol: z.string().optional().describe('The symbol as it was given.'),
+    found: z.boolean().optional().describe('Whether a source knows the symbol.'),
+    target: located.optional().describe('Where the symbol is.'),
+    callers: z
+      .array(
+        z.object({
+          path: z.string(),
+          line: z.number(),
+          column: z.number().optional(),
+          name: z.string().describe('The function that makes the call; empty for a reference.'),
+          kind: z
+            .enum(['call', 'reference'])
+            .describe('A call site, or a reference when the server has no call hierarchy for the item.'),
+          source: z.string(),
+          test: z.boolean().describe('Whether a test file makes the call.')
+        })
+      )
+      .optional()
+      .describe('One row per call site.'),
+    disagreements: disagreement,
+    failed: failedSource,
+    unverified: unverifiedEvidence,
+    coverage: sourceCoverage,
+    sources: sourceRecord
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['rev'] === 'string' && args['rev']) a.push('--rev', args['rev'])
+    if (typeof args['symbol'] === 'string' && args['symbol']) a.push(args['symbol'])
+    return a
+  }
+})
+
+/** What implements an interface, per the sources. */
+const krudo_evidence_implementations: Tool = vocabTool({
+  noun: 'evidence',
+  verb: 'implementations',
+  title: 'What implements this interface?',
+  more:
+    'Asks the sources of designs.sources which types implement an interface, each with its file, line and name. The ' +
+    'answer carries coverage and the record of who answered; without a source it is unverified, never clean.',
+  inputSchema: z.strictObject({
+    interface: z.string().min(1).describe('The interface: a name, or a dotted path such as app.Store.'),
+    root: codeRootOption
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    interface: z.string().optional().describe('The interface as it was given.'),
+    found: z.boolean().optional(),
+    target: located.optional(),
+    implementations: z
+      .array(
+        z.object({
+          path: z.string(),
+          line: z.number(),
+          column: z.number().optional(),
+          name: z.string(),
+          source: z.string()
+        })
+      )
+      .optional()
+      .describe('One row per implementing type.'),
+    disagreements: disagreement,
+    failed: failedSource,
+    unverified: unverifiedEvidence,
+    coverage: sourceCoverage,
+    sources: sourceRecord
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['interface'] === 'string' && args['interface']) a.push(args['interface'])
+    return a
+  }
+})
+
+/** Symbols and files by name: the sources for symbols, the krudo root for files. */
+const krudo_evidence_search: Tool = vocabTool({
+  noun: 'evidence',
+  verb: 'search',
+  title: 'Where is this name?',
+  more:
+    'Asks the sources of designs.sources for the symbols whose name matches a query, and reads the krudo root for the ' +
+    'files whose path matches it, keyword and fuzzy. A symbol needs a source and is unverified without one; a file ' +
+    'is found without one. The answer carries coverage and the record of who answered.',
+  inputSchema: z.strictObject({
+    query: z.string().min(1).describe('Words every symbol name or file path must contain; a part of a word matches.'),
+    root: codeRootOption
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    query: z.string().optional(),
+    found: z.boolean().optional().describe('Whether anything was found.'),
+    symbols: z
+      .array(
+        z.object({
+          name: z.string(),
+          kind: z.string().describe('function, method, class, interface, struct...'),
+          path: z.string(),
+          line: z.number(),
+          column: z.number().optional(),
+          source: z.string()
+        })
+      )
+      .optional()
+      .describe('At most 50 symbols, each with the source that has it.'),
+    files: z
+      .array(z.object({ path: z.string(), score: z.number() }))
+      .optional()
+      .describe('At most 20 files of the krudo root, best first.'),
+    // Always empty: a search keeps every source's symbols, so there is nothing to disagree about.
+    disagreements: disagreement,
+    failed: failedSource,
+    unverified: unverifiedEvidence,
+    coverage: sourceCoverage,
+    sources: sourceRecord
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['query'] === 'string' && args['query']) a.push(args['query'])
+    return a
+  }
+})
+
+// ---------------------------------------------------------------------------
+// The recall tool (F8)
+// ---------------------------------------------------------------------------
+
+/** The kinds a recall searches, in the order its coverage lists them. */
+const recallKinds = z.enum(['decision', 'finding', 'report-card', 'lesson'])
+
+/** What was decided before, and why: a search of the artifacts, with no model (F8). */
+const krudo_recall_search: Tool = vocabTool({
+  noun: 'recall',
+  verb: 'search',
+  title: 'What was decided before?',
+  more:
+    'Searches the memory of record: the decisions and findings of the briefs, their report cards, and the lessons of the ' +
+    'memory file, and calls no model. Each hit names its kind, where it is and when; --tag keeps the search to the ' +
+    'briefs of one feature.',
+  inputSchema: z.strictObject({
+    query: z.string().min(1).describe('Words every hit must contain; a part of a word matches.'),
+    tag: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('Keep the search to the briefs of one feature, as a requirement names it.'),
+    root: z.string().optional().describe('The krudo root, relative to the current directory. Default: found upward.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    query: z.string().optional(),
+    tag: z.string().optional().describe('The feature the search was kept to.'),
+    hits: z
+      .array(
+        z.object({
+          kind: recallKinds,
+          title: z.string().describe('One line saying what it is.'),
+          text: z
+            .string()
+            .describe('What it says: a gap with the reason it was passed over, a rule and why it was narrowed...'),
+          path: z.string().describe('Where it is: under the krudo root, or the memory file.'),
+          at: z.string().optional().describe('When, as the artifact records it.'),
+          tags: z.array(z.string()).describe('The features of the brief it belongs to.'),
+          score: z.number()
+        })
+      )
+      .optional()
+      .describe('Best first.'),
+    coverage: z
+      .array(z.object({ kind: recallKinds, documents: z.number() }))
+      .optional()
+      .describe('How many documents of each kind were searched.'),
+    unverified: unverifiedEvidence,
+    sources: z
+      .array(
+        z.object({
+          source: z.string().describe('artifacts, or memory.'),
+          query: z.string(),
+          revision: z.string(),
+          digest: z.string()
+        })
+      )
+      .optional()
+      .describe('What was searched: the artifacts at the head, and the memory file when there is one (F12).')
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['tag'] === 'string' && args['tag']) a.push('--tag', args['tag'])
+    if (typeof args['query'] === 'string' && args['query']) a.push(args['query'])
+    return a
+  }
+})
+
 /**
  * The registry check (P9). Returns every reason a tool is refused; an empty
  * list accepts it. A name must be `krudo_<noun>_<verb>` with a verb from the
@@ -982,7 +1266,11 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_skill_list,
   krudo_skill_show,
   krudo_skill_lint,
-  krudo_evidence_imports
+  krudo_evidence_imports,
+  krudo_evidence_callers,
+  krudo_evidence_implementations,
+  krudo_evidence_search,
+  krudo_recall_search
 ]
 
 /** The thirteen tools that predate the vocabulary. They keep their names for now. */

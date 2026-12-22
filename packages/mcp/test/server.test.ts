@@ -102,7 +102,11 @@ describe('the MCP server', () => {
         'krudo_skill_list',
         'krudo_skill_show',
         'krudo_skill_lint',
-        'krudo_evidence_imports'
+        'krudo_evidence_imports',
+        'krudo_evidence_callers',
+        'krudo_evidence_implementations',
+        'krudo_evidence_search',
+        'krudo_recall_search'
       ])
     } finally {
       await stop()
@@ -199,7 +203,7 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
-  it('the ten read-only tools are listed with readOnlyHint true', async () => {
+  it('the fourteen read-only tools are listed with readOnlyHint true', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -210,8 +214,12 @@ describe('the MCP server', () => {
         'krudo_briefs',
         'krudo_claims',
         'krudo_done',
+        'krudo_evidence_callers',
+        'krudo_evidence_implementations',
         'krudo_evidence_imports',
+        'krudo_evidence_search',
         'krudo_examples',
+        'krudo_recall_search',
         'krudo_review',
         'krudo_rule_lint',
         'krudo_skill_lint',

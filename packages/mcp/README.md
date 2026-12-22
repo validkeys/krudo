@@ -62,13 +62,26 @@ New tools are named `krudo_<noun>_<verb>` with a verb from a closed list, and
 their annotations and the first line of their description derive from the verb,
 so an agent can tell what a call costs from its name:
 
-| Tool                     | What it does                                                                    | Reads only |
-| ------------------------ | ------------------------------------------------------------------------------- | ---------- |
-| `krudo_rule_lint`        | Are the architecture rules kept? Imports against the rules file                 | ✓          |
-| `krudo_skill_list`       | Which skills can I use? Every copy, and the one that resolves                   | ✓          |
-| `krudo_skill_show`       | Read one skill: its body, with the frontmatter stripped                         | ✓          |
-| `krudo_skill_lint`       | Are the skill files and their bindings sound?                                   | ✓          |
-| `krudo_evidence_imports` | What does this file import? Each import with where it resolves, read in process | ✓          |
+| Tool                             | What it does                                                                     | Reads only |
+| -------------------------------- | -------------------------------------------------------------------------------- | ---------- |
+| `krudo_rule_lint`                | Are the architecture rules kept? Imports against the rules file                  | ✓          |
+| `krudo_skill_list`               | Which skills can I use? Every copy, and the one that resolves                    | ✓          |
+| `krudo_skill_show`               | Read one skill: its body, with the frontmatter stripped                          | ✓          |
+| `krudo_skill_lint`               | Are the skill files and their bindings sound?                                    | ✓          |
+| `krudo_evidence_imports`         | What does this file import? Each import with where it resolves, read in process  | ✓          |
+| `krudo_evidence_callers`         | Who calls this symbol? Each call site, per the sources of `designs.sources`      | ✓          |
+| `krudo_evidence_implementations` | What implements this interface? Each type, per the sources                       | ✓          |
+| `krudo_evidence_search`          | Where is this name? Symbols from the sources, files from the krudo root          | ✓          |
+| `krudo_recall_search`            | What was decided before? Decisions, findings, report cards and lessons; no model | ✓          |
+
+The last four ask a source. A repository names its sources in `krudo.config.ts`
+(`designs.sources`: `agentLsp`, real language servers, and `codebaseMemory`,
+an approximated graph; each a `command` krudo starts or a `url` it expects
+running). Without a source the answer is `unverified`, never clean; a stale
+source is too; when two sources disagree the language server wins and the
+disagreement is on the record. Every answer carries `coverage` and `sources`
+(what answered, at which revision, from which digest). `krudo_recall_search`
+reads the briefs and the memory file and calls no model.
 
 ## One prompt per skill
 
