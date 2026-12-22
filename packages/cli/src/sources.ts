@@ -149,9 +149,14 @@ export interface SourceLink {
   /**
    * One tool call and what the source answered. Rejects with `SourceFailure`
    * when the source did not answer: a timeout, a closed connection, a tool
-   * that reported an error.
+   * that reported an error. `options.timeoutMs` overrides the timeout for a
+   * call that is not a question, such as indexing a tree.
    */
-  readonly call: (tool: string, args: Record<string, unknown>) => Promise<unknown>
+  readonly call: (
+    tool: string,
+    args: Record<string, unknown>,
+    options?: { readonly timeoutMs?: number | undefined }
+  ) => Promise<unknown>
   /** Stops what krudo started; a url source is left running. Safe to call twice. */
   readonly close: () => Promise<void>
 }
@@ -162,8 +167,11 @@ export interface OpenSourceOptions {
   readonly timeoutMs?: number | undefined
 }
 
-/** A call may take a minute: a language server indexes a large tree before it answers the first time. */
+/** A question may take a minute: a language server indexes a large tree before it answers the first time. */
 export const SOURCE_TIMEOUT_MS = 60_000
+
+/** Indexing a tree for the first time may take minutes; it is not a question. */
+export const SOURCE_INDEX_TIMEOUT_MS = 10 * 60_000
 
 /** Why a call did not answer, in a sentence. */
 const whyNot = (error: unknown, timeoutMs: number): string => {
@@ -203,12 +211,17 @@ export const openSource = async (
   const timeoutMs = options.timeoutMs ?? SOURCE_TIMEOUT_MS
   const { source } = configured
   const client = new Client({ name: 'krudo', version: '0.0.0' })
-  const call = async (tool: string, args: Record<string, unknown>): Promise<unknown> => {
+  const call = async (
+    tool: string,
+    args: Record<string, unknown>,
+    options: { readonly timeoutMs?: number | undefined } = {}
+  ): Promise<unknown> => {
+    const limit = options.timeoutMs ?? timeoutMs
     let result: CallToolResult
     try {
-      result = await client.callTool({ name: tool, arguments: args }, { timeout: timeoutMs })
+      result = await client.callTool({ name: tool, arguments: args }, { timeout: limit })
     } catch (error) {
-      throw new SourceFailure(name, `krudo asked ${tool} and the source ${whyNot(error, timeoutMs)}`)
+      throw new SourceFailure(name, `krudo asked ${tool} and the source ${whyNot(error, limit)}`)
     }
     if (result.isError === true) throw new SourceFailure(name, `${tool} answered with an error: ${textOf(result)}`)
     return payloadOf(result)
@@ -279,7 +292,7 @@ const pathOfUri = (value: string): string => (value.startsWith('file://') ? file
  */
 export const pointAt = async (configured: ConfiguredSource, link: SourceLink, root: string): Promise<void> => {
   if (configured.kind === 'codebaseMemory') {
-    await link.call('index_repository', { repo_path: root })
+    await link.call('index_repository', { repo_path: root }, { timeoutMs: SOURCE_INDEX_TIMEOUT_MS })
     return
   }
   if (configured.source.command !== undefined) {

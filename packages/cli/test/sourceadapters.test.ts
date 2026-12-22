@@ -120,6 +120,28 @@ describe('a source is pointed at the krudo root (decision 32)', () => {
     }
   })
 
+  it('indexing a tree may take minutes: that one call is given ten minutes, when a question still has its own timeout', async () => {
+    const root = fixture()
+    const file = answersFile(
+      codebaseMemoryAnswers({
+        index_repository: { sleepMs: 1_200, result: { project: 'stub', status: 'indexed' } },
+        search_graph: { sleepMs: 1_200, result: {} }
+      })
+    )
+    const link = await openSource({ kind: 'codebaseMemory', source: stdioCommand('codebase-memory', file) }, root, {
+      timeoutMs: 400
+    })
+    try {
+      await pointAt({ kind: 'codebaseMemory', source: stdioCommand('codebase-memory', file) }, link, root)
+      expect(callsOf(file).map((call) => call.name)).toEqual(['index_repository'])
+      await expect(link.call('search_graph', { format: 'json' })).rejects.toMatchObject({
+        message: expect.stringContaining('timed out')
+      })
+    } finally {
+      await link.close()
+    }
+  })
+
   it('codebase-memory is given the root to index, and the call waits for the index', async () => {
     const { root, file, link, close } = await openStub('codebaseMemory', codebaseMemoryAnswers())
     try {

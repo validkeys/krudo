@@ -172,7 +172,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
   }
 }
 
-export const recallHelp = `krudo recall search: what was decided before, and why
+const recallHelp = `krudo recall search: what was decided before, and why
 
 Searches the memory of record (F8): every brief's decisions (a gap the user
 passed over, with the reason; a gap agreed; a rule narrowed) and findings, the
