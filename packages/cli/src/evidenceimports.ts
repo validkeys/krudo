@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { type Rules } from './archrules.js'
@@ -52,6 +53,15 @@ const empty: EvidenceImportsResult = {
 
 /** `rule lint` evaluates the rules; here there are none, and the coverage and the unverified files are the same work (F13). */
 const NO_LAYERS: Rules = { version: 'v1alpha1', layers: [] }
+
+/** A folder as the system names it: macOS hands out `/var/…` where it reports `/private/var/…` for one folder. A folder that is not there is kept as given. */
+const canonical = (path: string): string => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
 
 /** A path under the krudo root, in posix form; undefined when it is the root itself or lies outside it. */
 const underRoot = (root: string, absolute: string): string | undefined => {
@@ -202,12 +212,14 @@ export const evidenceImportsVerb: Verb<EvidenceImportsResult> = {
     if (parsed.help) return { exit: 0, result: empty, text: evidenceImportsHelp, diagnostics: [] }
     if (parsed.paths.length !== 1) return usage('evidence imports takes one path')
     const named = parsed.paths[0]!
-    const root = codeRoot(cwd, parsed.root)
+    // Both are read as the system names them: macOS hands out `/var/…` where it reports `/private/var/…` for one folder.
+    const here = canonical(cwd)
+    const root = canonical(codeRoot(here, parsed.root))
     // The allowlist is read first: a config that cannot be read stops the verb before any file is.
     const allowed = await allowedLanguages(root)
     if (!allowed.ok) return usage(allowed.message)
 
-    const path = underRoot(root, resolve(cwd, named))
+    const path = underRoot(root, resolve(here, named))
     if (path === undefined) return usage(`"${named}" is outside the krudo root ${root}`)
     const tree = workingTree(root)
     if (tree.read(path) === undefined) return usage(`no file at ${path} under the krudo root`)

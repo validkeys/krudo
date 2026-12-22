@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -252,6 +261,22 @@ describe('krudo evidence imports: usage', () => {
     await usage(['--root', root, join(root, '..', 'elsewhere.ts')], root, 'is outside the krudo root')
     await usage(['--root', root, 'src/nope.ts'], root, 'no file at src/nope.ts under the krudo root')
   })
+
+  it.skipIf(realpathSync(tmpdir()) === tmpdir())(
+    'the root given one way and a working directory the system reports another way still find the file',
+    async () => {
+      // macOS hands out /var/… where the system reports /private/var/…: both name one folder.
+      const { root } = tsProject()
+      const canonical = realpathSync(root)
+      expect(canonical).not.toBe(root)
+      const oneWay = await run(['--json', '--root', root, 'src/app/order.ts'], canonical)
+      expect(oneWay.exit).toBe(1)
+      expect((oneWay.result as EvidenceImportsResult).path).toBe('src/app/order.ts')
+      const otherWay = await run(['--json', '--root', canonical, 'src/app/order.ts'], root)
+      expect(otherWay.exit).toBe(1)
+      expect((otherWay.result as EvidenceImportsResult).path).toBe('src/app/order.ts')
+    }
+  )
 
   it('a file krudo does not read, and a language outside designs.languages, are usage errors', async () => {
     const { root } = tsProject()
