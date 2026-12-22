@@ -28,11 +28,11 @@ krudo/
 │   ├── agents/      # @krudo/agents — the rules, the roles and their gates; no krudo dep
 │   ├── vitest/      # @krudo/vitest — registers requirements as vitest tests
 │   ├── playwright/  # @krudo/playwright — registers requirements as Playwright tests
-│   ├── mcp/         # @krudo/mcp — the tools over stdio; transport, schemas and the verb
-│   │                #              vocabulary; no krudo dep
+│   ├── mcp/         # @krudo/mcp — the tools over stdio, and one prompt per skill; transport,
+│   │                #              schemas and the verb vocabulary; no krudo dep
 │   ├── cli/         # @krudo/cli — the commands: claims, codes, scaffold, config, ai, lint, run,
 │                    #              done, init, guard, up, brief, briefs, answer, agree, generate,
-│                    #              gaps, heal, review, mcp, rule lint
+│                    #              gaps, heal, review, mcp, rule lint, skill list/show/lint
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
 └── scripts/         # Dev tooling
@@ -80,9 +80,9 @@ krudo/
   - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `context.ts`, `plan.ts`, `slug.ts`, `config.ts`; `index.ts` is the public surface.
   - `packages/ai/src` — AI provider configuration and OS keychain credential management.
   - `packages/agents/src` — the rules, the roles and their gates; `index.ts` is the public surface.
-  - `packages/mcp/src` — nine tools with names, asks and answer shapes; `server.ts` serves them over stdio.
+  - `packages/mcp/src` — the tools with names, asks and answer shapes (`legacyTools`, `vocabTools`); `server.ts` serves them, and one prompt per skill, over stdio.
   - `packages/vitest`, `packages/playwright` — one `register` each.
-  - `packages/cli/src` — one file per command; they share `workspace`, `evidence`, `verb` and `command`; results to stdout, diagnostics to stderr.
+  - `packages/cli/src` — one file per command; they share `workspace`, `evidence`, `verb` and `command`; results to stdout, diagnostics to stderr. The skills primitive (four roots, first match, the bindings) lives in `skillfiles.ts`, and the `skill list`, `skill show` and `skill lint` verbs in `skill.ts`.
   - `examples/cart/src` — application code (no krudo dependency).
   - `examples/cart/krudo` — claims (one file per requirement), executors, `env.ts`, and `index.ts`.
   - `examples/cart/krudo.config.ts` — binds executors to runners.
@@ -138,6 +138,9 @@ pnpm krudo claim next                  # find the next uncovered claim and show 
 pnpm krudo brief review <brief>        # answer "am I on course?"
 pnpm krudo daemon mcp                  # start the MCP server over stdio (for a harness)
 pnpm krudo rule lint                   # imports against krudo/architecture/rules.yaml; only new violations fail
+pnpm krudo skill list                  # every skill: the copy that resolves and every other copy
+pnpm krudo skill show <name>           # one skill's body, its frontmatter stripped
+pnpm krudo skill lint                  # every skill file and every skills.<slot> binding
 pnpm krudo setup examples              # list built-in and project-local example claims
 pnpm krudo setup examples <query>      # search examples by id, title, tag, or description
 pnpm krudo setup examples --get <id>   # print one example in full

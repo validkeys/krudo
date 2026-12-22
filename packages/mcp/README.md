@@ -56,6 +56,28 @@ Then come the five rules for builders, from the same source as the skills:
 5. **Done is evidence** — `krudo done` passes, nothing is vacuous, nothing was
    skipped. Then stop.
 
+## The vocabulary tools
+
+New tools are named `krudo_<noun>_<verb>` with a verb from a closed list, and
+their annotations and the first line of their description derive from the verb,
+so an agent can tell what a call costs from its name:
+
+| Tool               | What it does                                                    | Reads only |
+| ------------------ | --------------------------------------------------------------- | ---------- |
+| `krudo_rule_lint`  | Are the architecture rules kept? Imports against the rules file | ✓          |
+| `krudo_skill_list` | Which skills can I use? Every copy, and the one that resolves   | ✓          |
+| `krudo_skill_show` | Read one skill: its body, with the frontmatter stripped         | ✓          |
+| `krudo_skill_lint` | Are the skill files and their bindings sound?                   | ✓          |
+
+## One prompt per skill
+
+Besides its tools the server serves a prompt per skill, so a client that lists
+prompts shows the project's skills with their descriptions:
+
+- `prompts/list` names every skill that resolves where the server started.
+- `prompts/get` with a skill's name returns its body as one `user` message: the
+  same text `krudo skill show <name>` prints.
+
 ## Only the user agrees
 
 `krudo_agree` puts the question to the client through elicitation before

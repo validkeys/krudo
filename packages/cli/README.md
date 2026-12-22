@@ -53,33 +53,36 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 
 ## Commands
 
-| Command          | What it does                                                                                                                                 |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run`            | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                           |
-| `done`           | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open                                             |
-| `brief`          | Opens a brief and runs the Analyst to propose requirements, questions and placements                                                         |
-| `brief list`     | Lists the briefs, most recent first, each with its state and the command that resumes it                                                     |
-| `brief answer`   | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                                 |
-| `brief agree`    | Agrees requirements, proposals, or tests for a brief                                                                                         |
-| `brief generate` | Runs the gap check and writes the claims and their executors for a brief                                                                     |
-| `brief review`   | Answers "am I on course?" with the fouls, the guard rails and the report card                                                                |
-| `claim list`     | Lists every claim: the feature, its givens and its file                                                                                      |
-| `claim lint`     | Checks the claims for completeness: outcomes, context, executors, duplicates                                                                 |
-| `claim guard`    | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                                             |
-| `claim gaps`     | Finds the business situations not claimed yet in a feature, a brief or the whole product                                                     |
-| `claim heal`     | Changes act in one failing test, checked against the original observe                                                                        |
-| `claim brief`    | Shows the goalpost for one claim: failing boundaries, observe blocks, and a model example to follow                                          |
-| `claim next`     | Finds the next uncovered claim (from existing evidence, no test run) and shows its full brief                                                |
-| `claim codes`    | Assigns frozen codes to requirements and features that have none                                                                             |
-| `claim agree`    | Writes the agreed state for all claims in scope; `--not-proven` for a known gap                                                              |
-| `setup init`     | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host                                     |
-| `setup scaffold` | Generates the krudo folder structure at the repository root                                                                                  |
-| `setup config`   | Manages krudo configuration and AI provider credentials (keychain + models)                                                                  |
-| `setup ai`       | Checks the testing-rules page for missing sections, or fills them through a guided interview                                                 |
-| `setup examples` | Lists, searches, and reads built-in and project-local example claims                                                                         |
-| `daemon up`      | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                       |
-| `daemon mcp`     | Starts the MCP server over stdio for a harness; thirteen tools, with instructions that say what krudo is, where to start, and the five rules |
-| `rule lint`      | Evaluates imports against `krudo/architecture/rules.yaml`; only violations new since the baseline fail, with a coverage line per language    |
+| Command          | What it does                                                                                                                                                           |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`            | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                                                     |
+| `done`           | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open                                                                       |
+| `brief`          | Opens a brief and runs the Analyst to propose requirements, questions and placements                                                                                   |
+| `brief list`     | Lists the briefs, most recent first, each with its state and the command that resumes it                                                                               |
+| `brief answer`   | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                                                           |
+| `brief agree`    | Agrees requirements, proposals, or tests for a brief                                                                                                                   |
+| `brief generate` | Runs the gap check and writes the claims and their executors for a brief                                                                                               |
+| `brief review`   | Answers "am I on course?" with the fouls, the guard rails and the report card                                                                                          |
+| `claim list`     | Lists every claim: the feature, its givens and its file                                                                                                                |
+| `claim lint`     | Checks the claims for completeness: outcomes, context, executors, duplicates                                                                                           |
+| `claim guard`    | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                                                                       |
+| `claim gaps`     | Finds the business situations not claimed yet in a feature, a brief or the whole product                                                                               |
+| `claim heal`     | Changes act in one failing test, checked against the original observe                                                                                                  |
+| `claim brief`    | Shows the goalpost for one claim: failing boundaries, observe blocks, and a model example to follow                                                                    |
+| `claim next`     | Finds the next uncovered claim (from existing evidence, no test run) and shows its full brief                                                                          |
+| `claim codes`    | Assigns frozen codes to requirements and features that have none                                                                                                       |
+| `claim agree`    | Writes the agreed state for all claims in scope; `--not-proven` for a known gap                                                                                        |
+| `setup init`     | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host                                                               |
+| `setup scaffold` | Generates the krudo folder structure at the repository root                                                                                                            |
+| `setup config`   | Manages krudo configuration and AI provider credentials (keychain + models)                                                                                            |
+| `setup ai`       | Checks the testing-rules page for missing sections, or fills them through a guided interview                                                                           |
+| `setup examples` | Lists, searches, and reads built-in and project-local example claims                                                                                                   |
+| `daemon up`      | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                                                 |
+| `daemon mcp`     | Starts the MCP server over stdio for a harness; seventeen tools and one prompt per skill, with instructions that say what krudo is, where to start, and the five rules |
+| `rule lint`      | Evaluates imports against `krudo/architecture/rules.yaml`; only violations new since the baseline fail, with a coverage line per language                              |
+| `skill list`     | Lists every skill with the copy that resolves and every other copy, across the four skill roots                                                                        |
+| `skill show`     | Reads one skill: its body, with the frontmatter stripped                                                                                                               |
+| `skill lint`     | Checks every skill file against the Agent Skills format and every `skills.<slot>` binding; a bad file never hides another skill                                        |
 
 ```text
 $ pnpm krudo done
@@ -328,6 +331,62 @@ unverified files · 2 usage error, including no rules file.
 Through MCP the same verb is `krudo_rule_lint`, read-only. It is the first
 tool named by the vocabulary: `krudo_<noun>_<verb>`, where the verb alone says
 what a call costs.
+
+## krudo skill
+
+A skill is a folder with a `SKILL.md`: frontmatter with a `name` and a `description`, then the text an agent reads (the Agent Skills format; `scripts/` and `references/` may sit beside it). krudo finds skills, tells an agent which ones exist, reads one on request, and appends one to a role's instructions. Adding a skill changes no code.
+
+**Four roots, first match wins.** A name in several roots resolves to the first, and `krudo skill list` names every copy:
+
+| Precedence | Root                                 | Owner                                                                                   |
+| ---------- | ------------------------------------ | --------------------------------------------------------------------------------------- |
+| 1          | `krudo/skills/<name>/SKILL.md`       | The repository, for krudo. Overrides a shipped skill by name                            |
+| 2          | `.agents/skills/`, `.claude/skills/` | The host repository. Read only                                                          |
+| 3          | Built-ins in the binary (`built-in`) | krudo: `krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint` |
+| 4          | `~/.config/krudo/skills/`            | You. `KRUDO_SKILLS_HOME` names another folder                                           |
+
+krudo writes only `krudo-*` skills under `.agents/skills/`, which is what `krudo setup init` does. It never writes `.claude/skills/` or a skill of another name.
+
+**Three verbs, read only:**
+
+```sh
+pnpm krudo skill list # every skill: the copy that resolves, its description, the copies it shadows
+pnpm krudo skill show <name> # the body, frontmatter stripped: pipe it into a prompt
+pnpm krudo skill lint # every skill file and every binding; exit 1 on a finding
+```
+
+```text
+$ pnpm krudo skill list
+3 skills:
+
+  code-review           agents      .agents/skills/code-review/SKILL.md
+    Review the changes since a fixed point along two axes.
+  krudo-done            built-in
+    Use before stopping any piece of work. Run `krudo done` and stop only when it passes.
+  ship-it               repo        krudo/skills/ship-it/SKILL.md
+    Use before a release.
+
+1 file is not a skill krudo can read; krudo skill lint says why.
+
+next: krudo skill show <name> reads one in full.
+```
+
+**A file that is not a skill** is reported with its path and its reason, and never hides another skill: it resolves to nothing, so the next copy of its name is the one that resolves. `krudo skill lint` checks the format (the file opens with a frontmatter block, the block is valid YAML, the `name` is lower-case letters, digits and hyphens and equals its folder, and there is a `description`) and the bindings.
+
+**Bind a skill to a role slot** in `krudo.config.ts`:
+
+```ts
+export default defineConfig({
+  runners: [/* ... */],
+  skills: { review: 'ship-it' }
+})
+```
+
+The skill's body is appended to the instructions of the role that answers the slot: `### Skill: ship-it`, then the text. The slots are `review`, `design`, `planner`, `summarize` and `explain`. Today one role answers a slot: the Referee, on `krudo brief review`, answers `review`. The other slots take effect as their roles land; a binding to them is accepted and checked. A role routed through a headless agent (see [Where an agent's answer comes from](#where-an-agents-answer-comes-from)) receives the skill in its prompt file like any other.
+
+**Through MCP:** `krudo_skill_list`, `krudo_skill_show` and `krudo_skill_lint` are the same verbs, read-only, and the server serves one prompt per skill: `prompts/list` names each with its description, and `prompts/get` returns its body. A session lists the skills that resolved where it started, so start a new one after adding a skill.
+
+**Exit codes:** `skill list` 0. `skill show` 0, or 2 when no skill has that name. `skill lint` 0 when every file reads and every binding resolves, 1 on findings, 2 for a usage error.
 
 ## Memory
 
@@ -615,6 +674,9 @@ mcp` finds the project's own krudo without a global install.
   vocabulary (`krudo_<noun>_<verb>`): `lint` reads only and never calls a model,
   and its annotations and description are derived from the verb, so an agent can
   tell what a call costs from its name.
+- **The skills**: `krudo_skill_list`, `krudo_skill_show` and `krudo_skill_lint`
+  are the [skill](#krudo-skill) verbs on this door, and the server serves one
+  prompt per skill: `prompts/get` with a skill's name returns its body.
 
 The server's instructions open with two lines on what krudo is and where to
 start (begin with a brief, and wait for the user to agree), then the five rules

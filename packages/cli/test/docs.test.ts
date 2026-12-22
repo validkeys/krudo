@@ -7,6 +7,8 @@ import { claims } from '../src/claims.js'
 import { codes } from '../src/codes.js'
 import { lint } from '../src/lint.js'
 import { run } from '../src/run.js'
+import { skillLint, skillList, skillShow } from '../src/skill.js'
+import { skillSlots } from '../src/skillfiles.js'
 
 const repo = join(import.meta.dirname, '../../..')
 const cart = join(repo, 'examples/cart')
@@ -114,5 +116,43 @@ describe('the help texts say what krudo does (Doc1 to Doc4, O2, O4)', () => {
       if (!takesPath) continue
       expect(cmd.help, cmd.name).toMatch(/relative to the current/i)
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The skills primitive (S1–S10): documented where it ships
+// ---------------------------------------------------------------------------
+
+describe('the skills are documented where they ship', () => {
+  it('the CLI README has a krudo skill section that names the roots in precedence order, the slots, and the doors', () => {
+    const section = read('packages/cli/README.md').split('## krudo skill')[1]!
+    let at = -1
+    for (const root of ['krudo/skills', '.agents/skills', '.claude/skills', 'built-in', '~/.config/krudo/skills']) {
+      const found = section.indexOf(root)
+      expect(found, `${root} after the root before it`).toBeGreaterThan(at)
+      at = found
+    }
+    for (const slot of skillSlots) expect(section, slot).toContain(slot)
+    for (const words of ['KRUDO_SKILLS_HOME', 'prompts/get', 'krudo_skill_show', 'krudo setup init', 'frontmatter']) {
+      expect(section, words).toContain(words)
+    }
+  })
+
+  it('the MCP README names the skill tools and the prompt per skill', () => {
+    const readme = read('packages/mcp/README.md')
+    for (const name of ['krudo_skill_list', 'krudo_skill_show', 'krudo_skill_lint', 'krudo_rule_lint']) {
+      expect(readme, name).toContain(name)
+    }
+    expect(readme).toContain('prompts/get')
+  })
+
+  it('the help of every skill verb says where the four roots are and how to move the user root', () => {
+    for (const cmd of [skillList, skillShow, skillLint]) {
+      for (const root of ['krudo/skills', '.agents/skills', '.claude/skills', '~/.config/krudo/skills']) {
+        expect(cmd.help, `${cmd.name}: ${root}`).toContain(root)
+      }
+      expect(cmd.help, cmd.name).toContain('KRUDO_SKILLS_HOME')
+    }
+    expect(skillList.help).toContain('krudo skill show <name>')
   })
 })
