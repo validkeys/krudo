@@ -68,9 +68,9 @@ export const cartPage = (cart: CartWithTotal): string =>
 <p id="cart-total">${money(cart.total)}</p>
 <section id="cart-summary" aria-label="Order summary">
   <dl>
-    <dt>Subtotal</dt><dd id="cart-subtotal">${money(cart.subtotal)}</dd>
-    <dt>Tax (20%)</dt><dd id="cart-tax">${money(cart.tax)}</dd>
-    <dt><strong>Total</strong></dt><dd id="cart-total-summary"><strong>${money(cart.total)}</strong></dd>
+    <dt>Subtotal</dt><dd id="cart-subtotal" data-testid="cart-subtotal">${money(cart.subtotal)}</dd>
+    <dt>Tax (20%)</dt><dd id="cart-tax" data-testid="cart-tax">${money(cart.tax)}</dd>
+    <dt><strong>Total</strong></dt><dd id="cart-total-summary" data-testid="cart-total"><strong>${money(cart.total)}</strong></dd>
   </dl>
 </section>
 <script>

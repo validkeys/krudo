@@ -39,7 +39,7 @@ export const cartSummaryTotal = requirement(
       Effect.gen(function* () {
         const { assert } = yield* Web
         // total = 1250 + 250 = 1500p → £15.00, rendered by money() as '£15.00'.
-        yield* assert.text(page.locator('#cart-total'), '£15.00')
+        yield* assert.text(page.locator('[data-testid="cart-total"]'), '£15.00')
       })
   })
 )

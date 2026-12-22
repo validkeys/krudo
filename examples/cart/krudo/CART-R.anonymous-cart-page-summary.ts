@@ -17,7 +17,7 @@ import { CartSummary, shopper, cart } from './CART-F.cart-summary.feature.js'
  * Behaviour: existing. The cart page already renders the summary section
  * with zero figures for anonymous users.
  *
- * The IDs (#cart-subtotal, #cart-tax, #cart-total) are taken from the
+ * The data-testid attributes (#cart-subtotal, #cart-tax, #cart-total) are taken from the
  * template rendered by cartPage in src/pages.ts. We confirm the exact
  * rendered text so the observe cannot pass vacuously.
  *
@@ -45,10 +45,10 @@ export const anonymousCartPageSummary = requirement(
       Effect.gen(function* () {
         const { assert } = yield* Web
         // Anonymous cart: subtotal=0, tax=0, total=0 → all rendered as '£0.00'.
-        // These IDs must match what src/pages.ts emits for the summary section.
-        yield* assert.text(page.locator('#cart-subtotal'), '£0.00')
-        yield* assert.text(page.locator('#cart-tax'), '£0.00')
-        yield* assert.text(page.locator('#cart-total'), '£0.00')
+        // These data-testid values must match what src/pages.ts emits for the summary section.
+        yield* assert.text(page.locator('[data-testid="cart-subtotal"]'), '£0.00')
+        yield* assert.text(page.locator('[data-testid="cart-tax"]'), '£0.00')
+        yield* assert.text(page.locator('[data-testid="cart-total"]'), '£0.00')
       })
   })
 )

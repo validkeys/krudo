@@ -44,7 +44,7 @@ export const cartSummarySubtotal = requirement(
       Effect.gen(function* () {
         const { assert } = yield* Web
         // Coffee at 1250p, qty 1 → subtotal = £12.50, rendered by money() as '£12.50'.
-        yield* assert.text(page.locator('#cart-subtotal'), '£12.50')
+        yield* assert.text(page.locator('[data-testid="cart-subtotal"]'), '£12.50')
       })
   })
 )

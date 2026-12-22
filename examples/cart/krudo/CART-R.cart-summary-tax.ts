@@ -40,7 +40,7 @@ export const cartSummaryTax = requirement(
       Effect.gen(function* () {
         const { assert } = yield* Web
         // tax = Math.round(1250 × 0.20) = 250p → £2.50, rendered by money() as '£2.50'.
-        yield* assert.text(page.locator('#cart-tax'), '£2.50')
+        yield* assert.text(page.locator('[data-testid="cart-tax"]'), '£2.50')
       })
   })
 )

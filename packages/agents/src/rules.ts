@@ -1,7 +1,7 @@
 /**
- * A rule id for the builders' rules (b1–b5).
+ * A rule id for the builders' rules (b1–b6).
  */
-export type BuilderRuleId = 'b1' | 'b2' | 'b3' | 'b4' | 'b5'
+export type BuilderRuleId = 'b1' | 'b2' | 'b3' | 'b4' | 'b5' | 'b6'
 
 /**
  * A rule id for the test-writing rules (t1–t4).
@@ -54,6 +54,11 @@ export const builderRules: ReadonlyArray<Rule> = [
     id: 'b5',
     title: 'Done is evidence',
     text: '`krudo done` passes, nothing is vacuous, nothing was skipped. Then stop.'
+  },
+  {
+    id: 'b6',
+    title: 'Browser claims use data-testid selectors',
+    text: 'Find them by reading the application template source. Use `[data-testid="..."]` in observe blocks, not bare id or CSS class selectors.'
   }
 ]
 
@@ -86,7 +91,7 @@ export const testRules: ReadonlyArray<Rule> = [
 ]
 
 /**
- * All nine rules indexed by id, for fast lookup by name.
+ * All ten rules indexed by id, for fast lookup by name.
  */
 export const ruleById: Readonly<Record<RuleId, Rule>> = Object.fromEntries(
   [...builderRules, ...testRules].map((r) => [r.id, r])
