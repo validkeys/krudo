@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { init } from '../src/init.js'
+import { skills } from '../src/skills.js'
 import { POINTER_BEGIN } from '../src/projectrules.js'
 
 let stdout: string
@@ -539,5 +540,16 @@ describe('krudo init -- agent hosts', () => {
     expect(exit).toBe(0)
     expect(existsSync(join(root, '.pi', 'mcp.json'))).toBe(false)
     expect(stdout).toContain('.pi/mcp.json')
+  })
+})
+
+describe('the help of setup init agrees with what it writes', () => {
+  it('names every skill it installs, and its example lists each one', () => {
+    for (const skill of skills) {
+      expect(init.help, skill.name).toContain(skill.name)
+      expect(init.help, skill.name).toContain(`.agents/skills/${skill.name}/SKILL.md`)
+    }
+    const words = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight']
+    expect(init.help).toContain(`${words[skills.length]} skills`)
   })
 })

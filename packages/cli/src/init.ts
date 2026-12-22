@@ -48,7 +48,8 @@ export const init: Command = {
 Writes five kinds of file, each path relative to the krudo root:
 
   Skills          .agents/skills/<name>/SKILL.md
-                  Four skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build.
+                  Five skills: krudo-done, krudo-brief, krudo-goalposts,
+                  krudo-build, krudo-rule-lint.
                   Every agent host that looks in .agents/skills reads them.
                   Owned by krudo — updated when the text changes.
 
@@ -108,6 +109,7 @@ Example:
   created  .agents/skills/krudo-brief/SKILL.md
   created  .agents/skills/krudo-goalposts/SKILL.md
   created  .agents/skills/krudo-build/SKILL.md
+  created  .agents/skills/krudo-rule-lint/SKILL.md
   created  krudo/AGENTS.md
   created  AGENTS.md
   created  .mcp.json
@@ -117,6 +119,7 @@ Example:
   skipped  .agents/skills/krudo-brief/SKILL.md
   skipped  .agents/skills/krudo-goalposts/SKILL.md
   skipped  .agents/skills/krudo-build/SKILL.md
+  skipped  .agents/skills/krudo-rule-lint/SKILL.md
   skipped  krudo/AGENTS.md
   skipped  AGENTS.md
   skipped  .mcp.json
