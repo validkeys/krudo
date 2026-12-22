@@ -592,9 +592,10 @@ v1alpha1 schema that loads unchanged, and evaluates the imports of every file
 krudo reads under the krudo root: Go, TypeScript, JavaScript, Python, Java and
 Kotlin. Each language has one extractor and one resolver. A file krudo could
 not evaluate is unverified, with the reason and what would verify it, and
-never counts as clean; a parse error leaves it so only where the error
-touches the imports. A violation present at the baseline is grandfathered:
-only violations new since then fail.
+never counts as clean: a parse error that holds or breaks an import, or an
+import that names no module (import(name)), leaves the file so. A violation
+present at the baseline is grandfathered: only violations new since then
+fail.
 
 A target names what the resolver places: a Go import is a package directory,
 a TypeScript or Python import a file. Name both forms, or a parent.

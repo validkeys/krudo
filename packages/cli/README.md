@@ -334,11 +334,12 @@ Go package and not `internal/storage/store.ts`. Name both forms
 (`internal/storage` and `internal/storage/**`), or a parent (`internal/**`),
 to cover every language with one rule.
 
-**A parse error** leaves a file `unverified (parse error)` only where it
-touches the imports: an import inside an error, an import that names no
-module, or an error that reads as an import. An error after a whole import
-list leaves the file evaluated, and the coverage line counts it (`1 file with
-a parse error after its imports`).
+**A short import list** leaves a file `unverified` as a whole, and the reason
+says which: an error that holds or breaks an import is `unverified (parse
+error)`, and an import that names no module, as `import(name)` or
+`require(name)` does, is `unverified (an import names no module)`. A parse
+error after a whole import list leaves the file evaluated, and the coverage
+line counts it (`1 file with a parse error after its imports`).
 
 **`designs.languages`** in `krudo.config.ts` narrows the lint to the languages
 a repository counts (`designs: { languages: ['go', 'ts'] }`): a file of another
