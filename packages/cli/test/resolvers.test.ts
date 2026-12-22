@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { goDirs, goModule, resolveContext, resolveGo, resolveImport, type ResolveContext } from '../src/resolvers.js'
+import {
+  goDirs,
+  goModule,
+  resolveContext,
+  resolveGo,
+  resolveImport,
+  type ResolveContext,
+  resolveImports,
+  resolvePython
+} from '../src/resolvers.js'
 
 const ctx = { module: 'github.com/x/mod', dirs: new Set(['internal/code', 'cmd/tool']) }
-const noPaths: Pick<ResolveContext, 'paths' | 'aliasesOf'> = { paths: new Set(), aliasesOf: () => undefined }
 
 describe('goModule: the module path of a go.mod', () => {
   it('reads the module line, quoted or not, past comments', () => {
@@ -56,10 +64,12 @@ describe('resolveGo: a module path to a path under the krudo root (F11)', () => 
 })
 
 describe('resolveImport: one entry for every language, a table (F5, F11)', () => {
-  const context = resolveContext(['x.go'], () => undefined)
+  const context = resolveContext(['x.go', 'cmd/tool/main.go'], (path) =>
+    path === 'go.mod' ? 'module github.com/x/mod\n' : undefined
+  )
 
   it('routes Go to its resolver', () => {
-    expect(resolveImport('go', 'github.com/x/mod/cmd/tool', 'x.go', { go: ctx, ...noPaths })).toEqual({
+    expect(resolveImport('go', 'github.com/x/mod/cmd/tool', 'x.go', context)).toEqual({
       kind: 'path',
       path: 'cmd/tool'
     })
@@ -196,5 +206,104 @@ describe('a bare specifier is a package, unless it is a tsconfig path alias', ()
       kind: 'path',
       path: 'packages/web/src/order.tsx'
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Python (decision 26)
+// ---------------------------------------------------------------------------
+
+const pyFiles = [
+  'app/__init__.py',
+  'app/db.py',
+  'app/models/__init__.py',
+  'app/models/order.py',
+  'app/service/__init__.py',
+  'app/service/api.py',
+  'src/lib/__init__.py',
+  'src/lib/util.py',
+  'tests/app/db.py',
+  'setup.py'
+]
+
+const py = (...files: ReadonlyArray<string>): ResolveContext =>
+  resolveContext(files.length > 0 ? files : pyFiles, () => undefined)
+
+const inPython = (specifier: string, file = 'app/service/api.py', context = py()): unknown =>
+  resolvePython(specifier, file, context)
+
+describe('resolvePython: dotted and relative modules', () => {
+  it('the longest dotted prefix that is a module or a package, wherever its source root is: its file, or its directory', () => {
+    expect(inPython('app.db')).toEqual({ kind: 'path', path: 'app/db.py' })
+    expect(inPython('app.models')).toEqual({ kind: 'path', path: 'app/models' })
+    expect(inPython('app.models.order')).toEqual({ kind: 'path', path: 'app/models/order.py' })
+    expect(inPython('app.models.order.Line')).toEqual({ kind: 'path', path: 'app/models/order.py' })
+    expect(inPython('src.lib.util')).toEqual({ kind: 'path', path: 'src/lib/util.py' })
+    expect(inPython('lib.util')).toEqual({ kind: 'path', path: 'src/lib/util.py' })
+    expect(inPython('setup')).toEqual({ kind: 'path', path: 'setup.py' })
+  })
+
+  it('the standard library and a third-party package are external, kept as written', () => {
+    expect(inPython('os')).toEqual({ kind: 'external', specifier: 'os' })
+    expect(inPython('os.path')).toEqual({ kind: 'external', specifier: 'os.path' })
+    expect(inPython('numpy.linalg')).toEqual({ kind: 'external', specifier: 'numpy.linalg' })
+    expect(inPython('__future__')).toEqual({ kind: 'external', specifier: '__future__' })
+  })
+
+  it('a relative import resolves against the file: its own package, one level up per dot beyond the first', () => {
+    expect(inPython('.')).toEqual({ kind: 'path', path: 'app/service' })
+    expect(inPython('..')).toEqual({ kind: 'path', path: 'app' })
+    expect(inPython('...')).toEqual({ kind: 'path', path: '.' })
+    expect(inPython('..models')).toEqual({ kind: 'path', path: 'app/models' })
+    expect(inPython('..db')).toEqual({ kind: 'path', path: 'app/db.py' })
+    expect(inPython('..models.order')).toEqual({ kind: 'path', path: 'app/models/order.py' })
+    expect(inPython('.helpers')).toEqual({
+      kind: 'unverified',
+      reason: 'module not found',
+      verifiedBy: 'a module at app/service/helpers under the krudo root'
+    })
+  })
+
+  it('several modules of one name: the one outside a test directory, then the shallowest, then the first in sort order', () => {
+    expect(inPython('app.db')).toEqual({ kind: 'path', path: 'app/db.py' })
+    expect(inPython('db')).toEqual({ kind: 'path', path: 'app/db.py' })
+    expect(inPython('a.x', 'x.py', py('lib/a/x.py', 'src/a/x.py'))).toEqual({ kind: 'path', path: 'lib/a/x.py' })
+    expect(inPython('a.x', 'x.py', py('b/a/x.py', 'a/a/x.py'))).toEqual({ kind: 'path', path: 'a/a/x.py' })
+  })
+})
+
+describe('the edges one Python import stands for', () => {
+  const shape = (specifier: string, line: number, names: ReadonlyArray<string>, file: string, context = py()) =>
+    resolveImports('python', { specifier, line, names }, file, context).map((edge) => [
+      edge.specifier,
+      edge.line,
+      edge.resolution.kind === 'path' ? edge.resolution.path : edge.resolution.kind
+    ])
+
+  it('`from M import a, b` gives M and each name that is a module of it; a name that is not one adds nothing', () => {
+    expect(shape('app', 3, ['db', 'models', 'nothing'], 'x.py')).toEqual([
+      ['app', 3, 'app'],
+      ['app.db', 3, 'app/db.py'],
+      ['app.models', 3, 'app/models']
+    ])
+  })
+
+  it('relative: a sibling or a parent package module', () => {
+    expect(shape('.', 5, ['api', 'nothing'], 'app/service/__init__.py')).toEqual([
+      ['.', 5, 'app/service'],
+      ['.api', 5, 'app/service/api.py']
+    ])
+    expect(shape('..models', 2, ['order'], 'app/service/api.py')).toEqual([
+      ['..models', 2, 'app/models'],
+      ['..models.order', 2, 'app/models/order.py']
+    ])
+  })
+
+  it('the names of a module krudo did not place add nothing, and another language has one edge per import', () => {
+    expect(shape('os', 1, ['path'], 'x.py')).toEqual([['os', 1, 'external']])
+    expect(shape('.nowhere', 1, ['x'], 'x.py')).toEqual([['.nowhere', 1, 'unverified']])
+    expect(
+      resolveImports('ts', { specifier: './a.js', line: 2 }, 'src/b.ts', tree()).map((edge) => edge.specifier)
+    ).toEqual(['./a.js'])
   })
 })

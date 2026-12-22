@@ -1,4 +1,4 @@
-import type { Language } from './syntax.js'
+import { type ImportSpec, type Language } from './syntax.js'
 
 // ---------------------------------------------------------------------------
 // Resolvers (F5, F11): a resolver maps an import specifier to a path under
@@ -40,6 +40,8 @@ export interface ResolveContext {
   readonly paths: ReadonlySet<string>
   /** The path aliases that apply to files under a directory: those of the nearest tsconfig.json above it. Undefined when there is none. */
   readonly aliasesOf: (dir: string) => ReadonlyArray<PathAlias> | undefined
+  /** Every Python module and package, by every dotted name it can be imported under. */
+  readonly python: ReadonlyMap<string, ReadonlyArray<PythonPlace>>
 }
 
 /** A resolver: one specifier, read from one file, to one resolution. */
@@ -66,6 +68,101 @@ const joinPosix = (dir: string, relative: string): string => {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A directory segment that marks what sits under it as tests. */
+const TEST_SEGMENT = /^(test|tests|__tests__|androidTest)$/
+
+const inTests = (path: string): boolean => path.split('/').some((segment) => TEST_SEGMENT.test(segment))
+
+/**
+ * Among several places of one name, the one a plain import most likely
+ * reaches: outside a test directory, then the shallowest, then the first in
+ * sort order. A resolver uses it wherever the tree cannot say which one.
+ */
+const pick = <P extends { readonly path: string }>(places: ReadonlyArray<P>): P | undefined =>
+  [...places].sort(
+    (a, b) =>
+      Number(inTests(a.path)) - Number(inTests(b.path)) ||
+      a.path.split('/').length - b.path.split('/').length ||
+      a.path.localeCompare(b.path)
+  )[0]
+
+// ---------------------------------------------------------------------------
+// Python (decision 26)
+// ---------------------------------------------------------------------------
+
+/** Where a Python module is: a module is a file, a package a directory. */
+export interface PythonPlace {
+  readonly kind: 'module' | 'package'
+  readonly path: string
+}
+
+/** Every Python module and package by each dotted name it can be imported under: `a/b/c.py` is `c`, `b.c` and `a.b.c`. */
+const pythonIndex = (files: ReadonlyArray<string>): Map<string, Array<PythonPlace>> => {
+  const index = new Map<string, Array<PythonPlace>>()
+  for (const file of files) {
+    if (!file.endsWith('.py')) continue
+    const parts = file.slice(0, -'.py'.length).split('/')
+    const isPackage = parts[parts.length - 1] === '__init__'
+    const names = isPackage ? parts.slice(0, -1) : parts
+    if (names.length === 0) continue
+    const place: PythonPlace = isPackage ? { kind: 'package', path: names.join('/') } : { kind: 'module', path: file }
+    for (let take = 1; take <= names.length; take++) {
+      const key = names.slice(-take).join('.')
+      index.set(key, [...(index.get(key) ?? []), place])
+    }
+  }
+  return index
+}
+
+/** A Python specifier in its two parts: the leading dots, and the dotted name after them. A name with no leading dot is all name. */
+const splitRelative = (specifier: string): [dots: string, rest: string] => {
+  if (!specifier.startsWith('.')) return ['', specifier]
+  const match = /^(\.+)(.*)$/.exec(specifier)
+  return [match?.[1] ?? '', match?.[2] ?? '']
+}
+
+/** A directory, `levels` directories up; `.` at the krudo root. */
+const up = (dir: string, levels: number): string => {
+  let at = dir
+  for (let i = 0; i < levels && at !== '.'; i++) at = dirOf(at)
+  return at
+}
+
+/**
+ * Python: a dotted name is the longest prefix that is a module (its file) or
+ * a package (its directory) anywhere in the tree; none is the standard library
+ * or a third-party package. A relative name is read against the importing
+ * file: its own package for one dot, one level up for each dot after it.
+ */
+export const resolvePython = (specifier: string, file: string, context: ResolveContext): Resolution => {
+  const [dots, rest] = splitRelative(specifier)
+  if (dots === '') {
+    const parts = specifier.split('.')
+    for (let take = parts.length; take >= 1; take--) {
+      const place = pick(context.python.get(parts.slice(0, take).join('.')) ?? [])
+      if (place !== undefined) return { kind: 'path', path: place.path }
+    }
+    return { kind: 'external', specifier }
+  }
+  const base = up(dirOf(file), dots.length - 1)
+  if (rest === '') return { kind: 'path', path: base }
+  const at = `${base === '.' ? '' : `${base}/`}${rest.replace(/\./g, '/')}`
+  if (context.paths.has(`${at}.py`)) return { kind: 'path', path: `${at}.py` }
+  if (context.paths.has(`${at}/__init__.py`)) return { kind: 'path', path: at }
+  return { kind: 'unverified', reason: 'module not found', verifiedBy: `a module at ${at} under the krudo root` }
+}
+
+// ---------------------------------------------------------------------------
+// The table
+// ---------------------------------------------------------------------------
+
+/** One dependency edge: a specifier, the line it is on, and where it resolves. */
+export interface Edge {
+  readonly specifier: string
+  readonly line: number
+  readonly resolution: Resolution
+}
 
 // ---------------------------------------------------------------------------
 // TypeScript and JavaScript (decision 26)
@@ -241,7 +338,8 @@ export const resolveContext = (
   return {
     go: { module: goModule(read('go.mod')), dirs: goDirs(files.filter((path) => path.endsWith('.go'))) },
     paths,
-    aliasesOf
+    aliasesOf,
+    python: pythonIndex(files)
   }
 }
 
@@ -249,7 +347,8 @@ export const resolveContext = (
 const resolvers: Partial<Record<Language, Resolver>> = {
   go: (specifier, _file, context) => resolveGo(specifier, context.go),
   ts: resolveJs,
-  js: resolveJs
+  js: resolveJs,
+  python: resolvePython
 }
 
 /** Resolves one import of one language, read from one file, with that language's resolver. */
@@ -306,4 +405,29 @@ export const resolveGo = (specifier: string, context: GoContext): Resolution => 
     }
   }
   return { kind: 'path', path }
+}
+
+/**
+ * The dependency edges one extracted import stands for. Most are one. Python's
+ * `from M import a, b` also loads `M.a` and `M.b` when those are modules, and
+ * a name that is not a module adds nothing: it is a name of `M`, already
+ * counted. The names of a module krudo did not place are not read.
+ */
+export const resolveImports = (
+  language: Language,
+  imported: ImportSpec,
+  file: string,
+  context: ResolveContext
+): ReadonlyArray<Edge> => {
+  const resolution = resolveImport(language, imported.specifier, file, context)
+  const edges: Array<Edge> = [{ specifier: imported.specifier, line: imported.line, resolution }]
+  if (language !== 'python' || imported.names === undefined || resolution.kind !== 'path') return edges
+  const [dots, rest] = splitRelative(imported.specifier)
+  for (const name of imported.names) {
+    const specifier = `${dots}${rest === '' ? '' : `${rest}.`}${name}`
+    const found = resolvePython(specifier, file, context)
+    if (found.kind === 'path' && found.path !== resolution.path)
+      edges.push({ specifier, line: imported.line, resolution: found })
+  }
+  return edges
 }

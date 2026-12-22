@@ -24,7 +24,7 @@ import {
   revParse,
   worktreeSourceFiles
 } from './gitrev.js'
-import { type GoContext, type Resolution, type ResolveContext, resolveContext, resolveImport } from './resolvers.js'
+import { type GoContext, type Resolution, type ResolveContext, resolveContext, resolveImports } from './resolvers.js'
 import { extractImports, languageOf, languages, type Language } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
@@ -285,10 +285,7 @@ const factsOf = (tree: Tree, scope: string): TreeFacts => {
       language,
       digest,
       extraction: { kind: 'imports', parseError: extraction.parseError },
-      imports: extraction.imports.map((imported) => ({
-        ...imported,
-        resolution: resolveImport(language, imported.specifier, path, context)
-      }))
+      imports: extraction.imports.flatMap((imported) => resolveImports(language, imported, path, context))
     })
   }
   return { facts, digest: sha256(digests.sort().join('\n')), context }
