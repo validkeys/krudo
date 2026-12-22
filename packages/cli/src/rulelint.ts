@@ -24,7 +24,7 @@ import {
   revParse,
   worktreeSourceFiles
 } from './gitrev.js'
-import { goModule, type GoContext, type Resolution, resolveImport } from './resolvers.js'
+import { type GoContext, type Resolution, type ResolveContext, resolveContext, resolveImport } from './resolvers.js'
 import { extractImports, languageOf, languages, type Language } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
@@ -264,16 +264,12 @@ interface TreeFacts {
   readonly facts: ReadonlyArray<FileFacts>
   /** A digest of every file read, so the same facts are the same digest (F1). */
   readonly digest: string
-  readonly go: GoContext
+  readonly context: ResolveContext
 }
 
 /** Reads a tree's files into facts within `scope`: extract, then resolve. Files that cannot be read are left out. */
 const factsOf = (tree: Tree, scope: string): TreeFacts => {
-  const goFiles = tree.files.filter((path) => path.endsWith('.go'))
-  const go: GoContext = {
-    module: goModule(tree.read('go.mod')),
-    dirs: new Set(goFiles.map((file) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '.')))
-  }
+  const context = resolveContext(tree.files, tree.read)
   const scoped = tree.files.filter((path) => scope === '' || path === scope || path.startsWith(`${scope}/`))
   const facts: Array<FileFacts> = []
   const digests: Array<string> = []
@@ -291,11 +287,11 @@ const factsOf = (tree: Tree, scope: string): TreeFacts => {
       extraction: { kind: 'imports', parseError: extraction.parseError },
       imports: extraction.imports.map((imported) => ({
         ...imported,
-        resolution: resolveImport(language, imported.specifier, { go })
+        resolution: resolveImport(language, imported.specifier, path, context)
       }))
     })
   }
-  return { facts, digest: sha256(digests.sort().join('\n')), go }
+  return { facts, digest: sha256(digests.sort().join('\n')), context }
 }
 
 const keyOf = (finding: Pick<Finding, 'rule' | 'path' | 'imported'>): string =>
@@ -338,7 +334,7 @@ export const lint = (options: LintOptions): LintAnswer => {
     { files: worktreeSourceFiles(root), read: (path) => readWorktree(root, path), revision: headRevision },
     scope
   )
-  const headEval = evaluate(parsed.rules, headFacts.facts, { go: headFacts.go, revision: headRevision })
+  const headEval = evaluate(parsed.rules, headFacts.facts, { go: headFacts.context.go, revision: headRevision })
 
   let baseline: Baseline = empty.baseline
   if (options.baseline !== undefined) {
@@ -361,7 +357,7 @@ export const lint = (options: LintOptions): LintAnswer => {
       { files: filesAt(root, revision), read: (path) => readBlob(root, revision, path), revision },
       scope
     )
-    baselineFindings = evaluate(parsed.rules, baseFacts.facts, { go: baseFacts.go, revision }).findings
+    baselineFindings = evaluate(parsed.rules, baseFacts.facts, { go: baseFacts.context.go, revision }).findings
     sources.push({ source: 'tree-sitter', query: 'imports', revision, digest: baseFacts.digest })
   }
 
