@@ -42,7 +42,13 @@ const facts = (path: string, imports: ReadonlyArray<Import>, parseError = false)
     digest: `digest-of-${path}`,
     extraction:
       language === 'go'
-        ? { kind: 'imports', parseError, importsComplete: !parseError }
+        ? {
+            kind: 'imports',
+            parseError,
+            listShort: parseError
+              ? { reason: 'parse error', verifiedBy: 'a go grammar that parses this file' }
+              : undefined
+          }
         : { kind: 'unverified', reason: 'no extractor yet', verifiedBy: `a ${language} import extractor` },
     imports: imports.map(([specifier, line, kind, value]) => ({
       specifier,
@@ -445,7 +451,7 @@ const factsIn = (path: string, imported: ReadonlyArray<Import>): FileFacts => ({
   path,
   language: languageOfPath(path),
   digest: `digest-of-${path}`,
-  extraction: { kind: 'imports', parseError: false, importsComplete: true },
+  extraction: { kind: 'imports', parseError: false, listShort: undefined },
   imports: imported.map(([specifier, line, kind, value]) => ({
     specifier,
     line,
@@ -800,6 +806,26 @@ describe('a parse error matters where it touches the imports, through the verb',
     const { text } = await ruleLintVerb.run(['--root', root], root)
     expect(text).toContain(
       'coverage: go 1 import resolved · ts 1 import resolved, 1 file unverified (parse error), 1 file with a parse error after their imports'
+    )
+  })
+
+  it('an import that names no module leaves the file unverified with that reason, and no parse error is counted', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    write(root, 'internal/domain/loader.ts', 'const load = (file: string) => import(file)\n')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(1)
+    const result = answer.result as RuleLintResult
+    expect(result.unverified).toEqual([
+      {
+        path: 'internal/domain/loader.ts',
+        language: 'ts',
+        reason: 'an import names no module',
+        verifiedBy: 'a module written where the import is'
+      }
+    ])
+    expect(result.coverage.find((c) => c.language === 'ts')).toMatchObject({ unverified: 1, parseErrors: 0 })
+    expect((await ruleLintVerb.run(['--root', root], root)).text).toContain(
+      'ts 1 file unverified (an import names no module)'
     )
   })
 

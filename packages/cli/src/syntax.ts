@@ -24,6 +24,12 @@ export interface ImportSpec {
   readonly names?: ReadonlyArray<string> | undefined
 }
 
+/** Why an import list may be short, and what would make it whole. */
+export interface ShortList {
+  readonly reason: 'an import names no module' | 'parse error'
+  readonly verifiedBy: string
+}
+
 /** What the extractor gives for one file. */
 export interface Extraction {
   readonly kind: 'imports'
@@ -31,12 +37,12 @@ export interface Extraction {
   /** True when the file did not parse cleanly. */
   readonly parseError: boolean
   /**
-   * True when the list is known to be whole: every import statement named
-   * its module, and no error reads as an import. tree-sitter reads a file
-   * from left to right, so an error after the last import cannot change the
-   * imports before it; a file whose list is not whole is unverified.
+   * Why the list may be short; undefined when it is whole. tree-sitter reads
+   * a file from left to right, so an error after the last import that holds
+   * no import cannot change the imports before it. A file whose list may be
+   * short is unverified (decision 24).
    */
-  readonly importsComplete: boolean
+  readonly listShort: ShortList | undefined
 }
 
 /** A grammar package, and the grammar to take from it when it holds several. */
@@ -160,14 +166,36 @@ const errorTexts = (root: SyntaxNode): ReadonlyArray<string> => {
 const READS_AS_IMPORT = /\bimport\b|\brequire\s*\(/
 
 /**
- * Whether an import list is whole: every import statement named its module,
- * and no error reads as an import. A file that parsed cleanly and has no
- * import is whole.
+ * Why an import list may be short, or undefined when it is whole. An error
+ * that reads as an import comes first: it may hold one. Then an import
+ * statement that named no module, as `import(name)` does. A file that parsed
+ * cleanly and has no import is whole.
  */
-const importsCompleteOf = (parsed: ParsedTree, read: ReadonlyArray<Read>, all: string): boolean => {
+/** Whether a node or anything in it is an error: an ERROR node, or a token the parser had to invent. */
+const holdsError = (node: SyntaxNode): boolean =>
+  node.type === 'ERROR' ||
+  node.isMissing ||
+  Array.from({ length: node.childCount }, (_, i) => node.child(i)).some((child) => child !== null && holdsError(child))
+
+const shortListOf = (
+  parsed: ParsedTree,
+  read: ReadonlyArray<Read>,
+  all: string,
+  language: Language
+): ShortList | undefined => {
   const reached = new Set(read.map((r) => r.node.id))
-  const every = queryTree(parsed, all).every((match) => reached.has(match.captures[0]!.node.id))
-  return every && !(parsed.parseError && errorTexts(parsed.root).some((text) => READS_AS_IMPORT.test(text)))
+  const notReached = queryTree(parsed, all).filter((match) => !reached.has(match.captures[0]!.node.id))
+  // An error may hold an import whole, or break one where it stands; then it is the grammar that would verify the file.
+  if (
+    parsed.parseError &&
+    (errorTexts(parsed.root).some((text) => READS_AS_IMPORT.test(text)) ||
+      notReached.some((match) => holdsError(match.captures[0]!.node)))
+  ) {
+    return { reason: 'parse error', verifiedBy: `a ${language} grammar that parses this file` }
+  }
+  return notReached.length === 0
+    ? undefined
+    : { reason: 'an import names no module', verifiedBy: 'a module written where the import is' }
 }
 
 // ---------------------------------------------------------------------------
@@ -334,8 +362,8 @@ export const sourceFiles = (files: ReadonlyArray<string>): ReadonlyArray<string>
 /**
  * Extracts the imports of one file. Undefined when krudo does not read that
  * kind of file. A file that did not parse cleanly still gives the imports
- * that were read, with `parseError` set and `importsComplete` saying whether
- * the list can be trusted.
+ * that were read, with `parseError` set; `listShort` says whether the list
+ * can be trusted, and if not, why.
  */
 export const extractImports = (source: string, path: string): Extraction | undefined => {
   const parsed = parseTree(source, path)
@@ -346,6 +374,6 @@ export const extractImports = (source: string, path: string): Extraction | undef
     kind: 'imports',
     imports: specsOf(read),
     parseError: parsed.parseError,
-    importsComplete: importsCompleteOf(parsed, read, spec.all)
+    listShort: shortListOf(parsed, read, spec.all, spec.language)
   }
 }

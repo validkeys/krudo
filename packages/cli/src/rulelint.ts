@@ -26,7 +26,7 @@ import {
   worktreeFiles
 } from './gitrev.js'
 import { type GoContext, type Resolution, type ResolveContext, resolveContext, resolveImports } from './resolvers.js'
-import { extractImports, languageOf, languages, type Language, sourceFiles } from './syntax.js'
+import { extractImports, languageOf, languages, type Language, type ShortList, sourceFiles } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
@@ -92,8 +92,8 @@ export interface FileFacts {
     | {
         readonly kind: 'imports'
         readonly parseError: boolean
-        /** False when the list may be short: an import is inside an error, or an error reads as one (decision 24). */
-        readonly importsComplete: boolean
+        /** Why the list may be short; undefined when it is whole (decision 24). */
+        readonly listShort: ShortList | undefined
       }
     | { readonly kind: 'unverified'; readonly reason: string; readonly verifiedBy: string }
   readonly imports: ReadonlyArray<{
@@ -196,14 +196,20 @@ export const evaluate = (rules: Rules, files: ReadonlyArray<FileFacts>, context:
     }
     // tree-sitter reads left to right: an error after a whole import list cannot change the imports (decision 24).
     if (file.extraction.parseError) tally(file.language, { parseErrors: 1 })
-    if (!file.extraction.importsComplete) {
+    const short = file.extraction.listShort
+    if (short !== undefined) {
       unverified.push({
         path: file.path,
         language: file.language,
-        reason: 'parse error',
-        verifiedBy: `a ${file.language} grammar that parses this file`
+        reason: short.reason,
+        verifiedBy: short.verifiedBy
       })
-      tally(file.language, { unverified: 1 })
+      // The file is unverified as a whole; what was read is still counted.
+      tally(file.language, {
+        imports: file.imports.length,
+        resolved: file.imports.filter((imported) => imported.resolution.kind !== 'unverified').length,
+        unverified: 1
+      })
       continue
     }
     let resolved = 0
@@ -351,7 +357,7 @@ export const fileFacts = (tree: Tree, path: string, context: ResolveContext): Fi
     extraction: {
       kind: 'imports',
       parseError: extraction.parseError,
-      importsComplete: extraction.importsComplete
+      listShort: extraction.listShort
     },
     imports: extraction.imports.flatMap((imported) => resolveImports(language, imported, path, context))
   }

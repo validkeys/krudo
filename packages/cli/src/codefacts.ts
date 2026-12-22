@@ -42,6 +42,9 @@ export interface UnverifiedFile {
   readonly verifiedBy: string
 }
 
+/** The two reasons an import list may be short: a file with either is unverified as a whole (decision 24). */
+export const shortListReasons: ReadonlyArray<string> = ['an import names no module', 'parse error']
+
 /** `1 file` or `3 files`; `1 import` or `3 imports`. */
 export const count = (n: number, noun: 'file' | 'import' | 'violation'): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 
@@ -62,7 +65,7 @@ export const coverageLine = (
     if (c.unresolved > 0) parts.push(`${count(c.unresolved, 'import')} unresolved`)
     if (c.unverified > 0) parts.push(`${count(c.unverified, 'file')} unverified${why}`)
     // A file whose parse error sits after a whole import list is evaluated; this says its grammar could not read all of it.
-    const notWhole = unverified.filter((u) => u.language === c.language && u.reason === 'parse error').length
+    const notWhole = unverified.filter((u) => u.language === c.language && shortListReasons.includes(u.reason)).length
     if (c.parseErrors > notWhole)
       parts.push(`${count(c.parseErrors - notWhole, 'file')} with a parse error after their imports`)
     if (parts.length === 0) parts.push(`${c.language} ${count(c.files, 'file')} read`)

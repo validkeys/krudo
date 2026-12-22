@@ -190,6 +190,29 @@ describe('krudo evidence imports: the answer', () => {
     ])
   })
 
+  it('an import that names no module is unverified with that reason, and the text says the list may be short', async () => {
+    const root = repo()
+    write(root, 'src/a.ts', 'export const a = 1\n')
+    write(root, 'src/loader.ts', "import { a } from './a.js'\nconst load = (file: string) => import(file)\n")
+    const answer = await run(['--json', '--root', root, 'src/loader.ts'], root)
+    expect(answer.exit).toBe(1)
+    const result = answer.result as EvidenceImportsResult
+    expect(result.unverified).toEqual([
+      {
+        path: 'src/loader.ts',
+        language: 'ts',
+        reason: 'an import names no module',
+        verifiedBy: 'a module written where the import is'
+      }
+    ])
+    expect(result.coverage).toEqual([
+      { language: 'ts', files: 1, imports: 1, resolved: 1, unresolved: 0, unverified: 1, parseErrors: 0 }
+    ])
+    expect(answer.text).toContain(
+      'The import list may be short: an import names no module — verified by a module written where the import is'
+    )
+  })
+
   it('a parse error after a whole import list is counted and leaves the imports placed', async () => {
     const root = repo()
     write(root, 'src/a.ts', 'export const a = 1\n')

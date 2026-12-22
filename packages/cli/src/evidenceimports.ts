@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { type Rules } from './archrules.js'
-import { count, coverageLine, type Coverage, type Source, type UnverifiedFile } from './codefacts.js'
+import { count, coverageLine, type Coverage, type Source, shortListReasons, type UnverifiedFile } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
 import { codeRoot } from './gitrev.js'
 import { type Edge, type Resolution, resolveContext } from './resolvers.js'
@@ -100,7 +100,7 @@ export const textOf = (result: EvidenceImportsResult): string => {
   }
   if (result.imports.length > 0) lines.push('')
   // A file whose parse error holds an import may have more of them than are listed.
-  const notWhole = result.unverified.find((file) => file.reason === 'parse error')
+  const notWhole = result.unverified.find((file) => shortListReasons.includes(file.reason))
   if (notWhole !== undefined) {
     lines.push(caution(`  The import list may be short: ${notWhole.reason} — verified by ${notWhole.verifiedBy}`), '')
   }
