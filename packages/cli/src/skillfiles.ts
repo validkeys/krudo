@@ -20,7 +20,7 @@ export type SkillSource = 'repo' | 'agents' | 'claude' | 'built-in' | 'user'
 export const skillSources: ReadonlyArray<SkillSource> = ['repo', 'agents', 'claude', 'built-in', 'user']
 
 /** The folders of the sources under the krudo root. A built-in is in the binary and the user root is under the home directory. */
-const folders: Readonly<Partial<Record<SkillSource, string>>> = {
+const folders: Readonly<Record<'repo' | 'agents' | 'claude', string>> = {
   repo: 'krudo/skills',
   agents: '.agents/skills',
   claude: '.claude/skills'
@@ -211,7 +211,7 @@ export const resolveSkills = (options: SkillRoots): SkillIndex => {
   }
 
   for (const source of ['repo', 'agents', 'claude'] as const) {
-    const base = folders[source]!
+    const base = folders[source]
     readRoot(join(root, base), source, (folder) => `${base}/${folder}/SKILL.md`)
   }
   for (const shipped of skills) {
