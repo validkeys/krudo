@@ -583,10 +583,20 @@ const help = `krudo rule lint: evaluate imports against the architecture rules
 
 Reads krudo/architecture/rules.yaml, a layers file in the plainer-code
 v1alpha1 schema that loads unchanged, and evaluates the imports of every file
-krudo can read under the krudo root. A violation present at the baseline is
-grandfathered: only violations new since then fail. Go imports resolve today;
-the other languages krudo recognises are reported unverified until their
-extractor lands, and an unverified file never counts as clean.
+krudo reads under the krudo root: Go, TypeScript, JavaScript, Python, Java and
+Kotlin. Each language has one extractor and one resolver. A file krudo could
+not evaluate is unverified, with the reason and what would verify it, and
+never counts as clean; a parse error leaves it so only where the error
+touches the imports. A violation present at the baseline is grandfathered:
+only violations new since then fail.
+
+A target names what the resolver places: a Go import is a package directory,
+a TypeScript or Python import a file. Name both forms, or a parent.
+
+designs.languages in krudo.config.ts narrows the lint to the languages a
+repository counts; a file of another language is out of scope. Test files
+(_test.go, a.test.ts, test_a.py, ATest.java) and krudo's own wiring
+(krudo.config.ts, krudo/) are never importers.
 
 The krudo root is --root, else the nearest directory upward that uses krudo,
 else the git repository's top; a path is relative to the current directory.
@@ -620,7 +630,7 @@ Example:
       The domain depends only on its own ports.
       → Declare a port and wire it in internal/app
 
-  coverage: go 1,326 imports resolved · python 3 files unverified (no extractor yet)
+  coverage: go 1,326 imports resolved · ts 214 imports resolved, 2 files unverified (a tsconfig path alias)
   baseline: 8f2a91c (merge-base with main)
 
   next: Fix the 1 violation the lint named, then run krudo rule lint again.`

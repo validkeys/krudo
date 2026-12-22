@@ -723,7 +723,10 @@ export const guard: Command = {
   help: `krudo claim guard: check the claims against the agreed state and scan for fouls
 
 Compares each claim against the agreed state in krudo/lock.json and scans the
-testing layer for patterns that hide a failure. No model is called.
+testing layer for patterns that hide a failure. No model is called. The
+skipped-test, stub and tautology fouls are read from the syntax tree, in any
+language krudo reads (Go, TypeScript, JavaScript, Python, Java and Kotlin), so
+they hold however the foul is written; a commented-out call is not one.
 
 Fouls checked:
   observe-changed           An observe was edited after it was agreed
@@ -733,12 +736,13 @@ Fouls checked:
   claim-removed             A claim was deleted (but its lock entry remains)
   unagreed-claim            A claim was added without being agreed
   observe-asserts-nothing   An observe that checks nothing
-  skipped-test              it.skip, test.skip, test.fixme, xtest, xit
-  stub                      vi.mock, vi.fn, vi.spyOn, jest.*, sinon, nock
+  skipped-test              it.skip, test.only, test.fixme, xit, xtest, t.Skip: read from
+                            the syntax tree, however the call is written
+  stub                      vi.mock, vi.fn, vi.spyOn, jest.*, sinon, nock: as calls
   sleep                     Effect.sleep, waitForTimeout, setTimeout
   retry                     Effect.retry, retries:, .retry()
   implementation-check      SQL text or assertion on mock calls
-  tautology                 assert.equal(x, x) or expect(true)
+  tautology                 assert.equal(x, x) or expect(true): as calls
   stale-evidence            A file changed after the evidence was recorded
 
 A stub is declared by adding a comment on the line above or the same line:

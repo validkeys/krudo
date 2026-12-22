@@ -62,12 +62,13 @@ New tools are named `krudo_<noun>_<verb>` with a verb from a closed list, and
 their annotations and the first line of their description derive from the verb,
 so an agent can tell what a call costs from its name:
 
-| Tool               | What it does                                                    | Reads only |
-| ------------------ | --------------------------------------------------------------- | ---------- |
-| `krudo_rule_lint`  | Are the architecture rules kept? Imports against the rules file | ✓          |
-| `krudo_skill_list` | Which skills can I use? Every copy, and the one that resolves   | ✓          |
-| `krudo_skill_show` | Read one skill: its body, with the frontmatter stripped         | ✓          |
-| `krudo_skill_lint` | Are the skill files and their bindings sound?                   | ✓          |
+| Tool                     | What it does                                                                    | Reads only |
+| ------------------------ | ------------------------------------------------------------------------------- | ---------- |
+| `krudo_rule_lint`        | Are the architecture rules kept? Imports against the rules file                 | ✓          |
+| `krudo_skill_list`       | Which skills can I use? Every copy, and the one that resolves                   | ✓          |
+| `krudo_skill_show`       | Read one skill: its body, with the frontmatter stripped                         | ✓          |
+| `krudo_skill_lint`       | Are the skill files and their bindings sound?                                   | ✓          |
+| `krudo_evidence_imports` | What does this file import? Each import with where it resolves, read in process | ✓          |
 
 ## One prompt per skill
 

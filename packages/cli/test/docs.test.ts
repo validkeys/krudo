@@ -7,7 +7,11 @@ import { claims } from '../src/claims.js'
 import { codes } from '../src/codes.js'
 import { lint } from '../src/lint.js'
 import { run } from '../src/run.js'
+import { guard } from '../src/guard.js'
 import { skillLint, skillList, skillShow } from '../src/skill.js'
+import { skills } from '../src/skills.js'
+import { evidenceImports } from '../src/evidenceimports.js'
+import { ruleLint } from '../src/rulelint.js'
 import { skillSlots } from '../src/skillfiles.js'
 
 const repo = join(import.meta.dirname, '../../..')
@@ -154,5 +158,75 @@ describe('the skills are documented where they ship', () => {
       expect(cmd.help, cmd.name).toContain('KRUDO_SKILLS_HOME')
     }
     expect(skillList.help).toContain('krudo skill show <name>')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Every v1 language, the fouls as trees, and krudo evidence imports
+// ---------------------------------------------------------------------------
+
+const EVERY_LANGUAGE = ['Go', 'TypeScript', 'JavaScript', 'Python', 'Java', 'Kotlin']
+
+describe('every v1 language and krudo evidence imports are documented where they ship', () => {
+  it("the CLI README's krudo rule lint section names every language, what its resolver places, the parse-error rule and designs.languages", () => {
+    const section = read('packages/cli/README.md').split('## krudo rule lint')[1]!.split('\n## ')[0]!
+    for (const word of [
+      ...EVERY_LANGUAGE,
+      'designs.languages',
+      'krudo.config.ts',
+      'parse error',
+      'a tsconfig path alias',
+      'test file',
+      'krudo_rule_lint'
+    ]) {
+      expect(section, word).toContain(word)
+    }
+    expect(section).toContain('krudo rule lint')
+  })
+
+  it('the CLI README has a krudo evidence section that says what the verb answers and what it costs', () => {
+    const section = read('packages/cli/README.md').split('## krudo evidence')[1]!.split('\n## ')[0]!
+    for (const word of [
+      'krudo evidence imports',
+      'krudo_evidence_imports',
+      'unverified',
+      'coverage',
+      'sources',
+      'Exit codes',
+      'No model'
+    ]) {
+      expect(section, word).toContain(word)
+    }
+  })
+
+  it('the MCP README and the core README name the new surface', () => {
+    expect(read('packages/mcp/README.md')).toContain('krudo_evidence_imports')
+    expect(read('packages/core/README.md')).toContain('designs.languages')
+  })
+
+  it('the help of krudo rule lint and of krudo evidence imports names every language krudo reads', () => {
+    for (const command of [ruleLint, evidenceImports]) {
+      for (const word of EVERY_LANGUAGE) expect(command.help, `${command.name}: ${word}`).toContain(word)
+    }
+    expect(ruleLint.help).toContain('designs.languages')
+    expect(ruleLint.help).toContain('parse error')
+  })
+
+  it('the help of krudo claim guard says its fouls are read from the syntax tree', () => {
+    expect(guard.help).toContain('syntax tree')
+    expect(guard.help).toContain('t.Skip')
+    expect(guard.help).toContain('test.only')
+  })
+
+  it('the krudo-rule-lint skill says the lint reads every language, and no longer waits for an extractor', () => {
+    const text = skills.find((shipped) => shipped.name === 'krudo-rule-lint')!.text
+    for (const word of EVERY_LANGUAGE) expect(text, word).toContain(word)
+    expect(text).not.toContain('until a resolver or extractor for its language lands')
+  })
+
+  it('CONTRIBUTING names where the fouls and the evidence imports verb live', () => {
+    const contributing = read('CONTRIBUTING.md')
+    expect(contributing).toContain('evidenceimports.ts')
+    expect(contributing).toContain('syntax tree')
   })
 })

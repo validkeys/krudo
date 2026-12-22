@@ -313,9 +313,42 @@ violation is new.
 **Coverage, always:** the last line before `next` says, per language, what
 krudo resolved and what it could not. A file krudo could not evaluate is
 `unverified` — with the reason and what would verify it — and is never clean:
-the exit is 1 even when no violation is new. Go imports resolve today; the
-other languages krudo recognises (TypeScript and JavaScript, Python, Java and
-Kotlin) are reported unverified until their extractors and resolvers land.
+the exit is 1 even when no violation is new.
+
+**Every language krudo reads:** Go, TypeScript (`.ts`, `.tsx`, `.mts`, `.cts`),
+JavaScript (`.js`, `.jsx`, `.mjs`, `.cjs`), Python, Java and Kotlin. Each has one
+extractor and one resolver, and one evaluator reads them all, so a finding has
+the same shape wherever the import was seen. A resolver places an import of
+this repository under the krudo root and keeps everything else as written:
+
+| Language               | An import of this repository resolves to                                                                                                    | Kept as written                                                                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Go                     | the package directory, under the module path of `go.mod`                                                                                    | the standard library and other modules                                                                                                                |
+| TypeScript, JavaScript | the file a relative import names, with TypeScript's extension and index lookup (a `.js` may name a `.ts`)                                   | a bare module name: a package — unless the nearest `tsconfig.json` declares a `paths` alias it matches, which is `unverified (a tsconfig path alias)` |
+| Python                 | the module's file or the package's directory, found by the longest dotted name in the tree; a relative `from` is read against the file      | the standard library and a third-party package                                                                                                        |
+| Java, Kotlin           | the class file a type names (a nested type or a static member names its class); `a.b.*` is the package directory, the one the files declare | a library                                                                                                                                             |
+
+**A target names what the resolver places.** A Go import resolves to a
+directory and a TypeScript import to a file, so `internal/storage` matches the
+Go package and not `internal/storage/store.ts`. Name both forms
+(`internal/storage` and `internal/storage/**`), or a parent (`internal/**`),
+to cover every language with one rule.
+
+**A parse error** leaves a file `unverified (parse error)` only where it
+touches the imports: an import inside an error, an import that names no
+module, or an error that reads as an import. An error after a whole import
+list leaves the file evaluated, and the coverage line counts it (`1 file with
+a parse error after its imports`).
+
+**`designs.languages`** in `krudo.config.ts` narrows the lint to the languages
+a repository counts (`designs: { languages: ['go', 'ts'] }`): a file of another
+language is out of scope, neither read nor unverified. An unknown name, an
+empty list, or a config that cannot be loaded is a usage error.
+
+**Never importers:** the test files a framework collects (`_test.go`,
+`a.test.ts`, `a.spec.tsx`, `test_a.py`, `ATest.java`, `ANamesIT.kt`), and
+krudo's own wiring (`krudo.config.ts` and everything under `krudo/`). Both
+are still read and counted in the coverage.
 
 **A finding** names the rule (`layer/target`), the file and line of the
 import, the evidence (`importer → imported`), the severity, the rationale, the
@@ -332,7 +365,47 @@ unverified files · 2 usage error, including no rules file.
 
 Through MCP the same verb is `krudo_rule_lint`, read-only. It is the first
 tool named by the vocabulary: `krudo_<noun>_<verb>`, where the verb alone says
-what a call costs.
+what a call costs. To ask what one file imports, `krudo evidence imports` reads
+the same facts (next section).
+
+## krudo evidence
+
+`krudo evidence imports <path>` gives every import of one file with the line it
+is on and where it resolves, read in process by the same extractor and resolver
+`krudo rule lint` uses. No model is called. The path is relative to the current
+directory.
+
+```sh
+pnpm krudo evidence imports src/app/order.ts
+pnpm krudo evidence imports --json src/app/order.ts
+```
+
+```text
+src/app/order.ts (ts): 3 imports, 2 placed, 1 unverified
+
+    1  react                       package
+    2  ./storage.js                → src/app/storage.ts
+    3  @/config                    unverified: a tsconfig path alias — verified by a tsconfig paths resolver
+
+coverage: ts 2 imports resolved, 1 import unresolved, 1 file unverified (a tsconfig path alias)
+source: tree-sitter at 1a2b3c4
+
+next: Some imports could not be placed; krudo rule lint names every file of the krudo root that could not be evaluated.
+```
+
+The result carries `imports` (each with its `specifier`, its `line` and its
+`resolution`), `unverified` (the file itself when it could not be read whole),
+`coverage` for its language, and `sources`: what answered, at which revision,
+from which digest. An import krudo could not place is `unverified` with what
+would place it. `--json` equals the daemon's result and MCP's
+`structuredContent`.
+
+**Exit codes:** 0 every import placed · 1 an import unplaced, or the file not
+read whole · 2 usage error: no path, a path outside the krudo root, a file
+krudo does not read, or a language outside `designs.languages`.
+
+Through MCP the same verb is `krudo_evidence_imports`, read-only. The other
+`evidence` verbs land with the sources that answer them.
 
 ## krudo skill
 

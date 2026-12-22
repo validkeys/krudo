@@ -82,7 +82,7 @@ krudo/
   - `packages/agents/src` — the rules, the roles and their gates; `index.ts` is the public surface.
   - `packages/mcp/src` — the tools with names, asks and answer shapes (`legacyTools`, `vocabTools`); `server.ts` serves them, and one prompt per skill, over stdio.
   - `packages/vitest`, `packages/playwright` — one `register` each.
-  - `packages/cli/src` — one file per command; they share `workspace`, `evidence`, `verb` and `command`; results to stdout, diagnostics to stderr. The skills primitive (four roots, first match, the bindings) lives in `skillfiles.ts`, and the `skill list`, `skill show` and `skill lint` verbs in `skill.ts`.
+  - `packages/cli/src` — one file per command; they share `workspace`, `evidence`, `verb` and `command`; results to stdout, diagnostics to stderr. The skills primitive (four roots, first match, the bindings) lives in `skillfiles.ts`, and the `skill list`, `skill show` and `skill lint` verbs in `skill.ts`. The imports of a language are extracted in `syntax.ts` and resolved by the tables in `resolvers.ts`; `krudo rule lint` (`rulelint.ts`) and `krudo evidence imports` (`evidenceimports.ts`) read them the same way.
   - `examples/cart/src` — application code (no krudo dependency).
   - `examples/cart/krudo` — claims (one file per requirement), executors, `env.ts`, and `index.ts`.
   - `examples/cart/krudo.config.ts` — binds executors to runners.
