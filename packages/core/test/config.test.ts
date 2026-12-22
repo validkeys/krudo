@@ -1,6 +1,14 @@
 import { Effect } from 'effect'
 import { expect, it } from '@effect/vitest'
-import { type AgentName, type AgentTriggers, type RuleOverride, type Trigger, defineConfig } from '../src/index.js'
+import {
+  type AgentName,
+  type AgentTriggers,
+  type RuleOverride,
+  type SkillBindings,
+  type SkillSlot,
+  type Trigger,
+  defineConfig
+} from '../src/index.js'
 
 // ---------------------------------------------------------------------------
 // 1. defineConfig accepts agents and ruleOverrides beside runners
@@ -67,7 +75,40 @@ it.effect('defineConfig JSDoc example compiles', () =>
 )
 
 // ---------------------------------------------------------------------------
-// 5. Type checks — these would cause TS errors if the types were wrong.
+// 5. Skills bound to role slots
+// ---------------------------------------------------------------------------
+
+it.effect('defineConfig accepts a skill bound to each of the five slots, and leaves them unset otherwise', () =>
+  Effect.sync(() => {
+    const cfg = defineConfig({
+      runners: [],
+      skills: {
+        review: 'ship-it',
+        design: 'krudo-design',
+        planner: 'plan-the-phases',
+        summarize: 'what-it-does',
+        explain: 'why-it-changed'
+      }
+    })
+    expect(cfg.skills).toEqual({
+      review: 'ship-it',
+      design: 'krudo-design',
+      planner: 'plan-the-phases',
+      summarize: 'what-it-does',
+      explain: 'why-it-changed'
+    })
+    expect(defineConfig({ runners: [] }).skills).toBeUndefined()
+    // A slot is one of the five, and its value is a skill name.
+    defineConfig({
+      runners: [],
+      // @ts-expect-error a slot outside the five is refused
+      skills: { build: 'x' }
+    })
+  })
+)
+
+// ---------------------------------------------------------------------------
+// 6. Type checks — these would cause TS errors if the types were wrong.
 //    Verified by pnpm typecheck, not at runtime.
 // ---------------------------------------------------------------------------
 
@@ -75,8 +116,12 @@ const _agentName: AgentName = 'critic'
 const _trigger: Trigger = 'save'
 const _agentTriggers: AgentTriggers = { on: ['save', 'commit'] }
 const _ruleOverride: RuleOverride = { rule: 't2', reason: 'justified' }
+const _slot: SkillSlot = 'review'
+const _skills: SkillBindings = { summarize: 'what-it-does' }
 // Suppress unused-variable warnings.
 void _agentName
 void _trigger
 void _agentTriggers
 void _ruleOverride
+void _slot
+void _skills

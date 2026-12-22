@@ -112,6 +112,24 @@ export interface RuleOverride {
   readonly reason: string
 }
 
+// ---------------------------------------------------------------------------
+// Skills
+// ---------------------------------------------------------------------------
+
+/**
+ * The slots a skill can be bound to: each is a kind of question a role
+ * answers. A project names a skill for a slot in `skills`, and the skill's
+ * body is appended to the instructions of the role that answers that slot.
+ */
+export type SkillSlot = 'review' | 'design' | 'planner' | 'summarize' | 'explain'
+
+/** A skill bound to a slot, by name. An unset slot adds nothing to a role's instructions. */
+export type SkillBindings = Partial<Record<SkillSlot, string>>
+
+// ---------------------------------------------------------------------------
+// KrudoConfig
+// ---------------------------------------------------------------------------
+
 /**
  * The shape of a `krudo.config.ts` default export.
  * Pass to `defineConfig` for type-checking.
@@ -153,6 +171,13 @@ export interface KrudoConfig {
    * characters. `false` turns it off; an object sizes it with `maxChars`.
    */
   readonly codeMap?: false | { readonly maxChars?: number }
+  /**
+   * Skills bound to role slots, by name. The body of a bound skill is
+   * appended to the instructions of the role that answers the slot. A skill
+   * resolves from `krudo/skills/`, `.agents/skills/`, `.claude/skills/`, the
+   * built-ins, then `~/.config/krudo/skills/`; `krudo skill lint` checks it.
+   */
+  readonly skills?: SkillBindings
 }
 
 /**
