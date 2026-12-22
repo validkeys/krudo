@@ -748,6 +748,12 @@ describe('freeze semantics (A2)', () => {
     expect((fromFirst.result as RuleLintResult).findings.map((f) => f.path)).toEqual(['internal/domain/newer.go'])
     const fromHead = await ruleLintVerb.run(['--json', '--root', root, '--baseline', 'HEAD'], root)
     expect((fromHead.result as RuleLintResult).findings).toEqual([])
+    // The result keeps the revision as it was given; the text reads a sha as seven characters, as its baseline line does.
+    const text = await ruleLintVerb.run(['--root', root, '--baseline', first], root)
+    expect((text.result as RuleLintResult).baseline.from).toBe(first)
+    expect(text.text).toContain(`1 violation new since ${first.slice(0, 7)}:`)
+    expect(text.text).toContain(`1 violation already at ${first.slice(0, 7)}, kept on the record:`)
+    expect(text.text).not.toContain(first)
   })
 
   it('without a baseline every violation is new', async () => {

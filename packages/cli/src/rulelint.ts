@@ -506,16 +506,19 @@ const findingLines = (f: Finding): ReadonlyArray<string> => [
   ''
 ]
 
+/** How a named revision reads in a sentence: a full sha as seven characters, anything else as it was given. */
+const sinceLabel = (from: string): string => (/^[0-9a-f]{40}$/.test(from) ? from.slice(0, 7) : from)
+
 const baselineNote = (baseline: Baseline): string =>
   baseline.revision === 'none'
     ? 'none — every violation is new'
-    : `${baseline.revision.slice(0, 7)} (merge-base with ${baseline.from})`
+    : `${baseline.revision.slice(0, 7)} (merge-base with ${sinceLabel(baseline.from)})`
 
 /** The text the command prints without `--json`: findings, grandfathered, the coverage line, then next. */
 export const textOf = (result: RuleLintResult): string => {
   const lines: Array<string> = []
   if (result.findings.length > 0) {
-    lines.push(head(`${count(result.findings.length, 'violation')} new since ${result.baseline.from}:`), '')
+    lines.push(head(`${count(result.findings.length, 'violation')} new since ${sinceLabel(result.baseline.from)}:`), '')
     lines.push(...result.findings.flatMap(findingLines))
   } else if (result.unverified.length === 0) {
     lines.push(good(`The architecture rules are kept (${result.rules}).`), '')
@@ -548,7 +551,7 @@ export const textOf = (result: RuleLintResult): string => {
   if (result.grandfathered.length > 0) {
     lines.push(
       quiet(
-        `${count(result.grandfathered.length, 'violation')} already at ${result.baseline.from}, kept on the record:`
+        `${count(result.grandfathered.length, 'violation')} already at ${sinceLabel(result.baseline.from)}, kept on the record:`
       )
     )
     for (const f of result.grandfathered) lines.push(quiet(`  ${f.path}:${f.line}  ${f.rule}`))
