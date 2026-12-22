@@ -8,6 +8,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { call, serve } from '../src/daemon.js'
 import { main } from '../src/index.js'
+import { evidenceImportsVerb } from '../src/evidenceimports.js'
 import { ruleLintVerb } from '../src/rulelint.js'
 import { skillLintVerb, skillListVerb, skillShowVerb } from '../src/skill.js'
 
@@ -347,4 +348,199 @@ describe('one verb, three doors (P1): krudo skill list, skill show and skill lin
       await client.close().catch(() => {})
     }
   }, 60_000)
+})
+
+// ---------------------------------------------------------------------------
+// A TypeScript project: one import placed, one a package, one a tsconfig path alias
+// ---------------------------------------------------------------------------
+
+const tsProject = (): string => {
+  const root = scratch()
+  git(root, 'init', '-q', '-b', 'main')
+  write(root, 'tsconfig.json', '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }\n')
+  write(root, 'src/app/storage.ts', 'export const store = 1\n')
+  write(
+    root,
+    'src/app/order.ts',
+    "import react from 'react'\nimport { store } from './storage.js'\nimport { config } from '@/config'\n"
+  )
+  return root
+}
+
+const evidenceArgs = (root: string): ReadonlyArray<string> => ['--root', root, 'src/app/order.ts']
+
+describe('one verb, three doors (P1): krudo evidence imports', () => {
+  it('the CLI --json, the verb, the daemon, the real binary through it, and MCP answer the same result', async () => {
+    const root = tsProject()
+
+    // The verb itself is the reference.
+    const own = evidenceArgs(root)
+    const reference = await evidenceImportsVerb.run([...own, '--json'], root)
+    expect(reference.exit).toBe(1)
+    expect(reference.diagnostics).toEqual([])
+    expect((reference.result as { imports: unknown[] }).imports).toHaveLength(3)
+
+    // The CLI, in process.
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['evidence', 'imports', '--json', ...own], root)
+    expect(cli.exit).toBe(1)
+    expect(JSON.parse(cli.stdout)).toEqual(reference.result)
+
+    // The daemon, and the real binary routed through it: --json is honoured, and the text is byte for byte.
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      const called = await call({ id: 1, verb: 'evidence_imports', args: [...own, '--json'], cwd: root }, { socket })
+      expect(called.exit).toBe(1)
+      expect(called.result).toEqual(reference.result)
+      const json = await throughDaemon(socket, ['evidence', 'imports', '--json', ...own], root)
+      expect(json.status, json.stderr).toBe(1)
+      expect(JSON.parse(json.stdout)).toEqual(reference.result)
+      const text = await throughDaemon(socket, ['evidence', 'imports', ...own], root)
+      expect(text.status, text.stderr).toBe(1)
+      expect(text.stdout).toBe(`\n${reference.text}\n`)
+      const usage = await throughDaemon(socket, ['evidence', 'imports', '--root', root], root)
+      expect(usage.status).toBe(2)
+      expect(usage.stdout).toBe('')
+      expect(usage.stderr).toContain('evidence imports takes one path')
+    } finally {
+      await daemon.close()
+    }
+
+    // MCP, through the real binary.
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+      cwd: root,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    try {
+      const listed = (await client.listTools()).tools.find((t) => t.name === 'krudo_evidence_imports')!
+      expect(listed.annotations?.readOnlyHint).toBe(true)
+      expect(listed.description?.split('\n')[0]).toBe('A question about code or memory. Never calls a model.')
+      const answer = await client.callTool({
+        name: 'krudo_evidence_imports',
+        arguments: { root, path: 'src/app/order.ts' }
+      })
+      expect(answer.isError).toBeFalsy()
+      expect(answer.structuredContent).toEqual(reference.result)
+      // A path the schema refuses never reaches the verb; one the verb refuses comes back as an error answer, and the server keeps serving.
+      const refused = await client.callTool({ name: 'krudo_evidence_imports', arguments: { root } })
+      expect(refused.isError).toBe(true)
+      const outside = await client.callTool({
+        name: 'krudo_evidence_imports',
+        arguments: { root, path: '../elsewhere.ts' }
+      })
+      expect(outside.isError).toBe(true)
+      const content = outside.content as Array<{ text?: string }>
+      expect(content[0]!.text).toContain('is outside the krudo root')
+      const again = await client.callTool({
+        name: 'krudo_evidence_imports',
+        arguments: { root, path: 'src/app/storage.ts' }
+      })
+      expect(again.isError).toBeFalsy()
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 90_000)
+})
+
+// ---------------------------------------------------------------------------
+// A polyglot tree: Go, TypeScript, Python, Java and Kotlin break the same rule
+// ---------------------------------------------------------------------------
+
+const POLYGLOT: Record<string, string> = {
+  'go.mod': 'module github.com/x/mod\n',
+  'krudo/architecture/rules.yaml': `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**", "**/internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/**"]
+        rationale: The domain depends only on its own ports.
+        remediation: Declare a port and wire it in internal/app
+`,
+  'internal/storage/store.go': 'package storage\n',
+  'internal/storage/store.ts': 'export const x = 1\n',
+  'internal/storage/__init__.py': '',
+  'internal/storage/repo.py': 'X = 1\n',
+  'src/main/java/com/x/mod/internal/storage/Store.java': 'package com.x.mod.internal.storage;\npublic class Store {}\n',
+  'src/main/kotlin/com/x/mod/internal/storage/Repo.kt': 'package com.x.mod.internal.storage\n',
+  'internal/domain/order.go': 'package domain\n\nimport "github.com/x/mod/internal/storage"\n\nvar _ = storage.X\n',
+  'internal/domain/order.ts': "import { x } from '../storage/store.js'\n",
+  'internal/domain/order.py': 'from ..storage.repo import X\n',
+  'src/main/java/com/x/mod/internal/domain/Order.java':
+    'package com.x.mod.internal.domain;\nimport com.x.mod.internal.storage.Store;\npublic class Order {}\n',
+  'src/main/kotlin/com/x/mod/internal/domain/Order.kt':
+    'package com.x.mod.internal.domain\nimport com.x.mod.internal.storage.*\n'
+}
+
+const polyglot = (): string => {
+  const root = scratch()
+  git(root, 'init', '-q', '-b', 'main')
+  for (const [path, text] of Object.entries(POLYGLOT)) write(root, path, text)
+  git(root, 'add', '-A')
+  git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init')
+  git(root, 'branch', '-q', '-m', 'trunk')
+  return root
+}
+
+describe('one verb, three doors (P1): krudo rule lint over five languages', () => {
+  it('every door gives the same findings, in the five languages, and eighteen tools are served', async () => {
+    const root = polyglot()
+    const reference = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(reference.exit).toBe(1)
+    const result = reference.result as { findings: { path: string }[]; coverage: { language: string }[] }
+    expect(result.coverage.map((c) => c.language)).toEqual(['go', 'ts', 'python', 'java', 'kotlin'])
+    expect(result.findings).toHaveLength(5)
+
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['rule', 'lint', '--json', '--root', root], root)
+    expect(cli.exit).toBe(1)
+    expect(JSON.parse(cli.stdout)).toEqual(reference.result)
+
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      const called = await call({ id: 1, verb: 'rule_lint', args: ['--json', '--root', root], cwd: root }, { socket })
+      expect(called.result).toEqual(reference.result)
+      const text = await throughDaemon(socket, ['rule', 'lint', '--root', root], root)
+      expect(text.status).toBe(1)
+      expect(text.stdout).toBe(`\n${reference.text}\n`)
+    } finally {
+      await daemon.close()
+    }
+
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+      cwd: root,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    try {
+      const tools = (await client.listTools()).tools
+      expect(tools).toHaveLength(18)
+      expect(tools.slice(13).map((t) => t.name)).toEqual([
+        'krudo_rule_lint',
+        'krudo_skill_list',
+        'krudo_skill_show',
+        'krudo_skill_lint',
+        'krudo_evidence_imports'
+      ])
+      const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: { root } })
+      expect(answer.isError).toBeFalsy()
+      expect(answer.structuredContent).toEqual(reference.result)
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 90_000)
 })
