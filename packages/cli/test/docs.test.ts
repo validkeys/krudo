@@ -11,6 +11,8 @@ import { guard } from '../src/guard.js'
 import { skillLint, skillList, skillShow } from '../src/skill.js'
 import { skills } from '../src/skills.js'
 import { evidenceImports } from '../src/evidenceimports.js'
+import { evidenceCallers, evidenceImplementations, evidenceSearch } from '../src/evidencesource.js'
+import { recallSearch } from '../src/recall.js'
 import { ruleLint } from '../src/rulelint.js'
 import { skillSlots } from '../src/skillfiles.js'
 
@@ -228,5 +230,106 @@ describe('every v1 language and krudo evidence imports are documented where they
     const contributing = read('CONTRIBUTING.md')
     expect(contributing).toContain('evidenceimports.ts')
     expect(contributing).toContain('syntax tree')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Facts and memory: the sources, the three evidence verbs and recall search
+// ---------------------------------------------------------------------------
+
+describe('the sources, the evidence verbs and recall search are documented where they ship', () => {
+  it("the CLI README's krudo evidence section names the sources, how each is given, precedence, freshness and the doors", () => {
+    const section = read('packages/cli/README.md').split('## krudo evidence')[1]!.split('\n## ')[0]!
+    for (const word of [
+      'krudo evidence callers',
+      'krudo evidence implementations',
+      'krudo evidence search',
+      'krudo_evidence_callers',
+      'krudo_evidence_implementations',
+      'krudo_evidence_search',
+      'designs.sources',
+      'agentLsp',
+      'codebaseMemory',
+      'command',
+      'url',
+      'language server',
+      'disagreements',
+      'stale',
+      '--rev',
+      'coverage',
+      'sources',
+      'No model',
+      'Exit codes'
+    ]) {
+      expect(section, word).toContain(word)
+    }
+  })
+
+  it("the CLI README's krudo recall section names the four kinds, the memory file read as a file, the tag and the door", () => {
+    const section = read('packages/cli/README.md').split('## krudo recall')[1]!.split('\n## ')[0]!
+    for (const word of [
+      'krudo recall search',
+      'krudo_recall_search',
+      'decision',
+      'finding',
+      'report-card',
+      'lesson',
+      'krudo/briefs',
+      'memory.jsonl',
+      '--tag',
+      'coverage',
+      'sources',
+      'no model',
+      'Exit codes'
+    ]) {
+      expect(section, word).toContain(word)
+    }
+    expect(section).toContain('reads **as a file**')
+  })
+
+  it('the MCP README and the core README name the new surface', () => {
+    const mcp = read('packages/mcp/README.md')
+    for (const name of [
+      'krudo_evidence_callers',
+      'krudo_evidence_implementations',
+      'krudo_evidence_search',
+      'krudo_recall_search',
+      'designs.sources'
+    ]) {
+      expect(mcp, name).toContain(name)
+    }
+    expect(read('packages/core/README.md')).toContain('designs.sources')
+  })
+
+  it('the help of every new verb names the sources or the memory, and says no model is called', () => {
+    for (const command of [evidenceCallers, evidenceImplementations, evidenceSearch]) {
+      for (const word of ['designs.sources', 'agentLsp', 'codebaseMemory', 'No model', 'Exit codes']) {
+        expect(command.help, `${command.name}: ${word}`).toContain(word)
+      }
+    }
+    expect(evidenceCallers.help).toContain('--rev')
+    expect(evidenceCallers.help).toContain('stale')
+    for (const word of ['krudo/briefs', 'memory.jsonl', '--tag', 'No model', 'Exit codes']) {
+      expect(recallSearch.help, word).toContain(word)
+    }
+    expect(recallSearch.help).not.toContain('--rev')
+  })
+
+  it('the command table counts the tools the daemon mcp row says it serves', () => {
+    expect(read('packages/cli/README.md')).toContain('twenty-two tools')
+  })
+
+  it('CONTRIBUTING names where the sources, the evidence verbs and the recall live', () => {
+    const contributing = read('CONTRIBUTING.md')
+    for (const file of [
+      'sources.ts',
+      'sourceadapters.ts',
+      'evidencefacts.ts',
+      'evidencesource.ts',
+      'recallindex.ts',
+      'recall.ts'
+    ]) {
+      expect(contributing, file).toContain(file)
+    }
   })
 })
