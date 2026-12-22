@@ -40,6 +40,9 @@ export interface FailedSource {
 
 /** Two sources answering differently: what each said beyond the other (F3). */
 export interface Disagreement {
+  /** The source whose rows are the answer. */
+  readonly here: SourceName
+  /** The source it disagreed with. */
   readonly other: SourceName
   readonly onlyHere: ReadonlyArray<string>
   readonly onlyThere: ReadonlyArray<string>
@@ -322,9 +325,11 @@ export const ask = async <T extends Row>(options: AskOptions): Promise<Evidence<
     for (const other of others) {
       const here = new Set(winner.rows.map(keyOf))
       const there = new Set(other.rows.map(keyOf))
-      const onlyHere = winner.rows.filter((row) => !there.has(keyOf(row))).map(keyOf)
-      const onlyThere = other.rows.filter((row) => !here.has(keyOf(row))).map(keyOf)
-      if (onlyHere.length > 0 || onlyThere.length > 0) disagreements.push({ other: other.name, onlyHere, onlyThere })
+      // Each fact once: a caller with several call sites is one thing the other source lacks.
+      const onlyHere = [...new Set(winner.rows.filter((row) => !there.has(keyOf(row))).map(keyOf))]
+      const onlyThere = [...new Set(other.rows.filter((row) => !here.has(keyOf(row))).map(keyOf))]
+      if (onlyHere.length > 0 || onlyThere.length > 0)
+        disagreements.push({ here: winner.name, other: other.name, onlyHere, onlyThere })
     }
   }
 

@@ -256,7 +256,12 @@ describe('precedence (F3)', () => {
       'src/app/extra.ts:pipeline'
     ])
     expect(answer.disagreements).toEqual([
-      { other: 'codebase-memory', onlyHere: ['src/app/extra.ts:pipeline'], onlyThere: ['src/app/render.tsx:render'] }
+      {
+        here: 'agent-lsp',
+        other: 'codebase-memory',
+        onlyHere: ['src/app/extra.ts:pipeline'],
+        onlyThere: ['src/app/render.tsx:render']
+      }
     ])
     expect(answer.sources.map((s) => s.source)).toEqual(['agent-lsp', 'codebase-memory'])
   })

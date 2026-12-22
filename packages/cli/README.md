@@ -53,37 +53,40 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 
 ## Commands
 
-| Command            | What it does                                                                                                                                                          |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run`              | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                                                    |
-| `done`             | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open                                                                      |
-| `brief`            | Opens a brief and runs the Analyst to propose requirements, questions and placements                                                                                  |
-| `brief list`       | Lists the briefs, most recent first, each with its state and the command that resumes it                                                                              |
-| `brief answer`     | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                                                          |
-| `brief agree`      | Agrees requirements, proposals, or tests for a brief                                                                                                                  |
-| `brief generate`   | Runs the gap check and writes the claims and their executors for a brief                                                                                              |
-| `brief review`     | Answers "am I on course?" with the fouls, the guard rails and the report card                                                                                         |
-| `claim list`       | Lists every claim: the feature, its givens and its file                                                                                                               |
-| `claim lint`       | Checks the claims for completeness: outcomes, context, executors, duplicates                                                                                          |
-| `claim guard`      | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                                                                      |
-| `claim gaps`       | Finds the business situations not claimed yet in a feature, a brief or the whole product                                                                              |
-| `claim heal`       | Changes act in one failing test, checked against the original observe                                                                                                 |
-| `claim brief`      | Shows the goalpost for one claim: failing boundaries, observe blocks, and a model example to follow                                                                   |
-| `claim next`       | Finds the next uncovered claim (from existing evidence, no test run) and shows its full brief                                                                         |
-| `claim codes`      | Assigns frozen codes to requirements and features that have none                                                                                                      |
-| `claim agree`      | Writes the agreed state for all claims in scope; `--not-proven` for a known gap                                                                                       |
-| `setup init`       | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host                                                              |
-| `setup scaffold`   | Generates the krudo folder structure at the repository root                                                                                                           |
-| `setup config`     | Manages krudo configuration and AI provider credentials (keychain + models)                                                                                           |
-| `setup ai`         | Checks the testing-rules page for missing sections, or fills them through a guided interview                                                                          |
-| `setup examples`   | Lists, searches, and reads built-in and project-local example claims                                                                                                  |
-| `daemon up`        | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                                                |
-| `daemon mcp`       | Starts the MCP server over stdio for a harness; eighteen tools and one prompt per skill, with instructions that say what krudo is, where to start, and the five rules |
-| `rule lint`        | Evaluates imports against `krudo/architecture/rules.yaml`; only violations new since the baseline fail, with a coverage line per language                             |
-| `skill list`       | Lists every skill with the copy that resolves and every other copy, across the four skill roots                                                                       |
-| `skill show`       | Reads one skill: its body, with the frontmatter stripped                                                                                                              |
-| `skill lint`       | Checks every skill file against the Agent Skills format and every `skills.<slot>` binding; a bad file never hides another skill                                       |
-| `evidence imports` | Gives the imports of one file and where each resolves, read in process; an import krudo could not place is unverified with what would place it                        |
+| Command                    | What it does                                                                                                                                                          |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`                      | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                                                    |
+| `done`                     | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open                                                                      |
+| `brief`                    | Opens a brief and runs the Analyst to propose requirements, questions and placements                                                                                  |
+| `brief list`               | Lists the briefs, most recent first, each with its state and the command that resumes it                                                                              |
+| `brief answer`             | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                                                          |
+| `brief agree`              | Agrees requirements, proposals, or tests for a brief                                                                                                                  |
+| `brief generate`           | Runs the gap check and writes the claims and their executors for a brief                                                                                              |
+| `brief review`             | Answers "am I on course?" with the fouls, the guard rails and the report card                                                                                         |
+| `claim list`               | Lists every claim: the feature, its givens and its file                                                                                                               |
+| `claim lint`               | Checks the claims for completeness: outcomes, context, executors, duplicates                                                                                          |
+| `claim guard`              | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                                                                      |
+| `claim gaps`               | Finds the business situations not claimed yet in a feature, a brief or the whole product                                                                              |
+| `claim heal`               | Changes act in one failing test, checked against the original observe                                                                                                 |
+| `claim brief`              | Shows the goalpost for one claim: failing boundaries, observe blocks, and a model example to follow                                                                   |
+| `claim next`               | Finds the next uncovered claim (from existing evidence, no test run) and shows its full brief                                                                         |
+| `claim codes`              | Assigns frozen codes to requirements and features that have none                                                                                                      |
+| `claim agree`              | Writes the agreed state for all claims in scope; `--not-proven` for a known gap                                                                                       |
+| `setup init`               | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host                                                              |
+| `setup scaffold`           | Generates the krudo folder structure at the repository root                                                                                                           |
+| `setup config`             | Manages krudo configuration and AI provider credentials (keychain + models)                                                                                           |
+| `setup ai`                 | Checks the testing-rules page for missing sections, or fills them through a guided interview                                                                          |
+| `setup examples`           | Lists, searches, and reads built-in and project-local example claims                                                                                                  |
+| `daemon up`                | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                                                |
+| `daemon mcp`               | Starts the MCP server over stdio for a harness; eighteen tools and one prompt per skill, with instructions that say what krudo is, where to start, and the five rules |
+| `rule lint`                | Evaluates imports against `krudo/architecture/rules.yaml`; only violations new since the baseline fail, with a coverage line per language                             |
+| `skill list`               | Lists every skill with the copy that resolves and every other copy, across the four skill roots                                                                       |
+| `skill show`               | Reads one skill: its body, with the frontmatter stripped                                                                                                              |
+| `skill lint`               | Checks every skill file against the Agent Skills format and every `skills.<slot>` binding; a bad file never hides another skill                                       |
+| `evidence imports`         | Gives the imports of one file and where each resolves, read in process; an import krudo could not place is unverified with what would place it                        |
+| `evidence callers`         | Who calls a symbol, per the sources `designs.sources` names; unverified, never clean, without one                                                                     |
+| `evidence implementations` | What implements an interface, per the sources; unverified without one                                                                                                 |
+| `evidence search`          | Symbols by name from the sources, and the files of the krudo root by path, keyword and fuzzy                                                                          |
 
 ```text
 $ pnpm krudo done
@@ -405,8 +408,84 @@ would place it. `--json` equals the daemon's result and MCP's
 read whole · 2 usage error: no path, a path outside the krudo root, a file
 krudo does not read, or a language outside `designs.languages`.
 
-Through MCP the same verb is `krudo_evidence_imports`, read-only. The other
-`evidence` verbs land with the sources that answer them.
+Through MCP the same verb is `krudo_evidence_imports`, read-only.
+
+### Callers, implementations and search: the sources
+
+Who calls a symbol and what implements an interface need a type checker, so
+krudo asks a source for them (F10). A source is an MCP server named in
+`krudo.config.ts`:
+
+```ts
+export default defineConfig({
+  runners: [/* ... */],
+  designs: {
+    sources: {
+      agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] },
+      codebaseMemory: { command: 'codebase-memory-mcp' }
+    }
+  }
+})
+```
+
+- **agent-lsp** wraps real language servers; **codebase-memory** is an
+  approximated graph. Each is a `command` krudo starts in the krudo root and
+  stops when it is done, or a `url` of a server krudo expects to be running
+  (krudo adds the krudo root to its workspace and never stops it). A source
+  that names both, or neither, is refused.
+- **Precedence (F3).** With both, every source is asked. When they name the
+  same callers the list is one and `sources` names both. When they disagree,
+  the language server's rows are the answer and `disagreements` records what
+  each said beyond the other. A source that could not be reached, found
+  nothing, or answered for another revision does not decide; `failed` names it.
+- **Freshness (F2).** A source answers for the working tree at the head. A
+  `--rev` naming another commit is stale for every source: the answer is
+  `unverified`. codebase-memory is also asked whether each file of its answer
+  is still as it indexed it; one that is not makes the answer `stale`.
+- **Never clean (F12).** With no source configured, with none serving the
+  language of the symbol, or with none answering, the answer is `unverified`
+  and says what would verify it. Every answer carries `coverage` (per
+  language: its files and the sources that serve it) and `sources` (what
+  answered, asked what, at which revision, from which digest).
+
+```sh
+pnpm krudo evidence callers total [--rev <sha>]
+pnpm krudo evidence implementations Store
+pnpm krudo evidence search "order"
+```
+
+```text
+$ pnpm krudo evidence callers total
+callers of total: 3 call sites per agent-lsp
+
+  target                    src/app/cart.ts:3:14
+
+  src/app/checkout.ts:7:11  checkout
+  src/app/render.tsx:12:5   render
+  src/app/render.tsx:21:5   render
+
+sources: agent-lsp at 1a2b3c4 (callers total)
+coverage: ts 6 files (agent-lsp)
+
+next: The callers are the blast radius of total: change what it promises with them in mind.
+```
+
+`callers` gives one row per call site: its `path`, `line` and `column`, the
+`name` of the function that makes it, whether a test makes it (`test`), and
+its `source`. A server with no call hierarchy for the item answers from
+references instead, and those rows say `kind: 'reference'`. A symbol is a
+name, or a dotted path as agent-lsp takes it (`Order.total`). `search` asks
+the sources for symbols and reads the krudo root in process for the files
+whose path matches, by keyword and fuzzily: a symbol needs a source, a file
+does not. No model is called; the verbs write nothing.
+
+**Exit codes:** 0 a source answered · 1 unverified or stale, or no source
+knows the symbol · 2 usage: no symbol, an unknown `--rev`, or a
+`designs.sources` that does not read.
+
+The verbs ask through one function (`ask` in `evidencefacts.ts`), which is
+the one a gate asks through when it needs who calls a symbol (F13): an
+agent's answer and a gate's come from the same code path.
 
 ## krudo skill
 

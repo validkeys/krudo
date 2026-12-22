@@ -24,6 +24,14 @@ import { makeMcp } from './mcp.js'
 import { examplesCmd, examplesVerb } from './examples.js'
 import { ruleLint, ruleLintVerb } from './rulelint.js'
 import { evidenceImports, evidenceImportsVerb } from './evidenceimports.js'
+import {
+  evidenceCallers,
+  evidenceCallersVerb,
+  evidenceImplementations,
+  evidenceImplementationsVerb,
+  evidenceSearch,
+  evidenceSearchVerb
+} from './evidencesource.js'
 import { skillList, skillLint, skillListVerb, skillShow, skillShowVerb, skillLintVerb } from './skill.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
@@ -68,7 +76,10 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [skillListVerb.name]: skillListVerb,
   [skillShowVerb.name]: skillShowVerb,
   [skillLintVerb.name]: skillLintVerb,
-  [evidenceImportsVerb.name]: evidenceImportsVerb
+  [evidenceImportsVerb.name]: evidenceImportsVerb,
+  [evidenceCallersVerb.name]: evidenceCallersVerb,
+  [evidenceImplementationsVerb.name]: evidenceImplementationsVerb,
+  [evidenceSearchVerb.name]: evidenceSearchVerb
 }
 
 /**
@@ -151,7 +162,10 @@ export const commands: ReadonlyArray<Command> = [
   { ...skillShow, name: 'skill show' },
   { ...skillLint, name: 'skill lint' },
   // evidence group
-  { ...evidenceImports, name: 'evidence imports' }
+  { ...evidenceImports, name: 'evidence imports' },
+  { ...evidenceCallers, name: 'evidence callers' },
+  { ...evidenceImplementations, name: 'evidence implementations' },
+  { ...evidenceSearch, name: 'evidence search' }
 ]
 
 // ---------------------------------------------------------------------------
@@ -219,6 +233,9 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
 
   // evidence group
   map.set('evidence imports', { verb: 'evidence_imports', cmd: evidenceImports })
+  map.set('evidence callers', { verb: 'evidence_callers', cmd: evidenceCallers })
+  map.set('evidence implementations', { verb: 'evidence_implementations', cmd: evidenceImplementations })
+  map.set('evidence search', { verb: 'evidence_search', cmd: evidenceSearch })
 
   return map
 }
@@ -281,8 +298,12 @@ krudo skill — what an agent can be told
   krudo skill show <name>     read one skill: its body, with the frontmatter stripped
   krudo skill lint            check every skill file and every skills.<slot> binding
 
-krudo evidence — facts about the code, read in process
-  krudo evidence imports <path>  the imports of one file, and where each resolves
+krudo evidence — facts about the code
+  krudo evidence imports <path>         the imports of one file, and where each resolves
+  krudo evidence callers <symbol>       who calls a symbol, per the sources; unverified without one
+  krudo evidence implementations <interface>
+                                        what implements an interface, per the sources
+  krudo evidence search "<query>"       symbols and files by name
 
 Flat shortcuts:
   krudo run                   run the tests with evidence on
@@ -346,9 +367,12 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo skill show <name>     read one skill: its body, with the frontmatter stripped
   krudo skill lint            check every skill file and every skills.<slot> binding`,
 
-  evidence: `krudo evidence — facts about the code, read in process
+  evidence: `krudo evidence — facts about the code
 
-  krudo evidence imports <path>  the imports of one file, and where each resolves; no model`
+  krudo evidence imports <path>            the imports of one file, and where each resolves; no model
+  krudo evidence callers <symbol>          who calls a symbol, per the sources; unverified without one
+  krudo evidence implementations <interface>   what implements an interface, per the sources
+  krudo evidence search "<query>"          symbols and files by name`
 }
 
 // ---------------------------------------------------------------------------
