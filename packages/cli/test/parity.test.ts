@@ -1,5 +1,6 @@
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFile, execFileSync } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdirSync, realpathSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
@@ -79,6 +80,73 @@ const throughCli = async (args: ReadonlyArray<string>, cwd: string): Promise<{ e
   vi.restoreAllMocks()
   return { exit, stdout }
 }
+
+const execFileAsync = promisify(execFile)
+
+interface ChildRun {
+  readonly status: number
+  readonly stdout: string
+  readonly stderr: string
+}
+
+/**
+ * Runs the real binary as a user would: no VITEST, CI or KRUDO_DAEMON in its
+ * environment, so it routes through the daemon on `socket` when one answers.
+ * Asynchronous on purpose: the daemon of the test runs in this process's
+ * event loop, which a synchronous spawn would freeze.
+ */
+const throughDaemon = async (socket: string, args: ReadonlyArray<string>, cwd: string): Promise<ChildRun> => {
+  const env = { ...(process.env as Record<string, string | undefined>) }
+  for (const key of ['VITEST', 'CI', 'KRUDO_DAEMON', 'KRUDO_SESSION']) delete env[key]
+  return execFileAsync('node', [krudoBin, ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...env, KRUDO_SOCKET: socket }
+  }).then(
+    ({ stdout, stderr }) => ({ status: 0, stdout, stderr }),
+    (error: Error & { code?: number | string; stdout?: string; stderr?: string }): ChildRun => ({
+      status: typeof error.code === 'number' ? error.code : 1,
+      stdout: error.stdout ?? '',
+      stderr: error.stderr ?? ''
+    })
+  )
+}
+
+describe('the CLI through the daemon prints what the in-process CLI prints (P1)', () => {
+  it('--json prints JSON, no flag prints the text, and a usage error prints only diagnostics', async () => {
+    const root = fixture()
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      // In-process reference.
+      vi.stubEnv('KRUDO_DAEMON', 'off')
+      const inProcess = await ruleLintVerb.run(['--json', '--root', root], root)
+      vi.unstubAllEnvs()
+
+      // Through the daemon: --json.
+      const json = await throughDaemon(socket, ['rule', 'lint', '--json', '--root', root], root)
+      expect(json.status, json.stderr).toBe(1)
+      expect(JSON.parse(json.stdout)).toEqual(inProcess.result)
+
+      // Through the daemon: the text.
+      const text = await throughDaemon(socket, ['rule', 'lint', '--root', root], root)
+      expect(text.status, text.stderr).toBe(1)
+      expect(text.stdout).toContain('internal/domain/order.go:3  domain/internal/storage')
+      expect(text.stdout).toContain('coverage: go 1 import resolved')
+
+      // Through the daemon: a usage error prints nothing on stdout, the diagnostic on stderr.
+      const usage = await throughDaemon(socket, ['rule', 'lint', 'a', 'b', '--root', root], root)
+      expect(usage.status).toBe(2)
+      expect(usage.stdout).toBe('')
+      expect(usage.stderr).toContain('at most one path')
+      // The daemon really answered: it opened a session for the fixture.
+      // macOS hands out /var/... where the daemon resolves /private/var/...
+      expect(daemon.sessions().map((s) => s.root)).toEqual([realpathSync(root)])
+    } finally {
+      await daemon.close()
+    }
+  }, 90_000)
+})
 
 describe('one verb, three doors (P1): krudo rule lint', () => {
   it('the CLI --json, the verb, the daemon and MCP answer the same result', async () => {

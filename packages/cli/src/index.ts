@@ -342,7 +342,7 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
         { id: Date.now(), verb: name, args: [...args], cwd },
         { socket, connectTimeoutMs: 300 }
       )
-      return emitResponse(response)
+      return emitResponse(response, args.includes('--json'))
     } catch {
       return runInProcess(name, args, cwd)
     }
@@ -357,7 +357,7 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
     if (ready) {
       try {
         const response = await call({ id: Date.now(), verb: name, args: [...args], cwd }, { socket })
-        return emitResponse(response)
+        return emitResponse(response, args.includes('--json'))
       } catch (error) {
         err(`krudo: daemon call failed: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -385,16 +385,27 @@ const runInProcess = async (name: string, args: ReadonlyArray<string>, cwd: stri
   }
 }
 
-const emitResponse = (response: {
-  exit: 0 | 1 | 2
-  result: unknown
-  text: string
-  diagnostics: ReadonlyArray<string>
-}): number => {
+/**
+ * Prints a daemon answer the way the in-process CLI prints its own result
+ * (P1): diagnostics on stderr; with `--json` the result as JSON; otherwise
+ * the text when there is one; and nothing on stdout for a usage error that
+ * has no text.
+ */
+const emitResponse = (
+  response: {
+    exit: 0 | 1 | 2
+    result: unknown
+    text: string
+    diagnostics: ReadonlyArray<string>
+  },
+  json: boolean
+): number => {
   for (const line of response.diagnostics) err(line)
-  if (response.text !== '') {
+  if (json) {
+    out(JSON.stringify(response.result, null, 2))
+  } else if (response.text !== '') {
     out(response.text)
-  } else {
+  } else if (response.exit !== 2) {
     out(JSON.stringify(response.result, null, 2))
   }
   return response.exit
