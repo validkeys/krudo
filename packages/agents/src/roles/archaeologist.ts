@@ -68,11 +68,13 @@ export const ArchaeologistRequirement = Schema.Struct({
   /** Where in the hierarchy this requirement belongs. */
   placement: ArchaeologistPlacement,
   /**
-   * Always `'existing'` — the Archaeologist only works on code that is already
-   * in production. Every requirement it proposes is a claim that the product
-   * already makes; the gate will reject any `'new'` behaviour.
+   * Whether the behaviour already exists end-to-end (`'existing'`) or the code
+   * declares a seam that is not yet wired to a working endpoint or UI
+   * (`'new'`). Use `'new'` when the source file contains a stub, an
+   * unimplemented route, or a missing UI control — code that is present but
+   * not reachable by a real user today.
    */
-  behaviour: Schema.Literal('existing'),
+  behaviour: Schema.Union([Schema.Literal('existing'), Schema.Literal('new')]),
   /** The claim ids that already cover part of this requirement. */
   covers: Schema.Array(Schema.String)
 })
@@ -120,10 +122,11 @@ export const renderArchaeologistInput = (input: ArchaeologistInput): string => {
 /**
  * The Archaeologist role.
  *
- * Given source files that are already in production, the Archaeologist
- * extracts requirements that describe what the code does in business terms.
- * Every requirement it proposes has `behaviour: 'existing'` — these are
- * claims the product already makes and needs to have tests written for them.
+ * Given source files, the Archaeologist extracts requirements that describe
+ * what the code does in business terms. It sets `behaviour: 'existing'` for
+ * features that are fully wired end-to-end, and `behaviour: 'new'` for seams
+ * that are declared in code but not yet reachable by a real user (stubs,
+ * missing routes, absent UI controls).
  * It never writes to a file; it only proposes.
  */
 export const archaeologist: Role<ArchaeologistInput, ArchaeologistOutput> = {
@@ -166,8 +169,12 @@ Work through the files in this order:
 - Describe the visible outcome, not the implementation.
 - One claim per distinct business outcome. Do not merge two different outcomes.
 - Every unhappy path is its own requirement.
-- Every requirement must have behaviour "existing". You are describing code
-  that already runs. The gate will reject any "new" behaviour.
+- Set behaviour to "existing" when the feature is fully wired end-to-end:
+  the route exists, the handler runs, and a real user can reach it today.
+- Set behaviour to "new" when the code declares a seam that is not yet
+  reachable: a stub method that throws, a route that answers 404, a UI
+  control that is absent from every page. Code that is present but not
+  usable counts as "new".
 - Do not propose a requirement for behaviour already in the dictionary.
   Put those claim ids in "overlapping" instead.
 - "placement.feature" is a feature the dictionary lists, copied exactly.
@@ -194,7 +201,7 @@ Respond with valid JSON:
         "system": "<system name or omit>",
         "domain": "<domain name or omit>"
       },
-      "behaviour": "existing",
+      "behaviour": "existing|new",
       "covers": ["<claim id or code>"]
     }
   ],
@@ -229,10 +236,10 @@ Respond with valid JSON:
       }
       names.add(req.name)
 
-      // All behaviour must be 'existing'. The Archaeologist only reads live code.
-      if (req.behaviour !== 'existing') {
+      // All behaviour must be 'existing' or 'new'.
+      if (req.behaviour !== 'existing' && req.behaviour !== 'new') {
         reasons.push(
-          `Requirement "${req.name}" has behaviour "${req.behaviour}". The Archaeologist only extracts existing behaviour: set behaviour to "existing".`
+          `Requirement "${req.name}" has behaviour "${req.behaviour}". Use "existing" for fully-wired features and "new" for declared-but-unbuilt seams.`
         )
       }
 

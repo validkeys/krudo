@@ -267,7 +267,7 @@ export const fromCodeVerb: Verb<FromCodeResult> = {
     const output = proposal.output!
 
     // Map ArchaeologistOutput → Requirement[] using the same shape as toRequirements.
-    // ArchaeologistRequirement matches AnalystRequirement exactly (behaviour is 'existing').
+    // ArchaeologistRequirement matches AnalystRequirement exactly (behaviour is 'existing' or 'new').
     const requirements = toRequirements(output as Parameters<typeof toRequirements>[0])
     const filesRead = focusedFiles.map((f) => f.path)
 
