@@ -280,24 +280,10 @@ const factsOf = (tree: Tree, scope: string): TreeFacts => {
   for (const path of scoped) {
     const text = tree.read(path)
     const language = languageOf(path)
-    if (text === undefined || language === undefined) continue
+    const extraction = text === undefined || language === undefined ? undefined : extractImports(text, path)
+    if (text === undefined || language === undefined || extraction === undefined) continue
     const digest = sha256(text)
     digests.push(`${path}:${digest}`)
-    const extraction = extractImports(text, path)
-    if (extraction === undefined || extraction.kind === 'unverified') {
-      facts.push({
-        path,
-        language,
-        digest,
-        extraction: {
-          kind: 'unverified',
-          reason: extraction?.kind === 'unverified' ? extraction.reason : 'no extractor yet',
-          verifiedBy: extraction?.kind === 'unverified' ? extraction.verifiedBy : `a ${language} import extractor`
-        },
-        imports: []
-      })
-      continue
-    }
     facts.push({
       path,
       language,

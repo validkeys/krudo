@@ -135,6 +135,9 @@ var _ = app.X
 
 const GO_APP = 'package app\n\nvar X = 1\n'
 
+/** A TypeScript file whose first line never closes: the import after it is inside the error. */
+const TS_BROKEN = "const a = require('./x'\nimport d from './esm.js'\n"
+
 // ---------------------------------------------------------------------------
 // evaluate — pure: the same rules over the same facts give the same findings (F5)
 // ---------------------------------------------------------------------------
@@ -344,20 +347,21 @@ describe('krudo rule lint', () => {
 
   it('a file krudo could not evaluate is unverified, is named in the coverage line, and fails the lint', async () => {
     const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
-    write(root, 'scripts/tool.py', 'import os\n')
+    // The unclosed call on the first line swallows the import after it: krudo cannot show the list whole.
+    write(root, 'scripts/broken.ts', TS_BROKEN)
     const answer = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(answer.exit).toBe(1)
     const result = answer.result as RuleLintResult
     expect(result.unverified).toEqual([
       {
-        path: 'scripts/tool.py',
-        language: 'python',
-        reason: 'no extractor yet',
-        verifiedBy: 'a python import extractor'
+        path: 'scripts/broken.ts',
+        language: 'ts',
+        reason: 'parse error',
+        verifiedBy: 'a ts grammar that parses this file'
       }
     ])
     const text = await ruleLintVerb.run(['--root', root], root)
-    expect(text.text).toContain('python 1 file unverified (no extractor yet)')
+    expect(text.text).toContain('ts 1 file unverified (parse error)')
     expect(text.text).not.toMatch(/clean|no violations/i)
   })
 
@@ -493,13 +497,13 @@ describe('freeze semantics (A2)', () => {
   })
 
   it('an unverified file at the baseline is not grandfathered: unverified is never a pass', async () => {
-    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'scripts/tool.py': 'import os\n' })
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'scripts/broken.ts': TS_BROKEN })
     git(root, 'checkout', '-q', '-b', 'feat')
     write(root, 'docs/readme.md', 'nothing\n')
     commit(root, 'docs')
     const answer = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(answer.exit).toBe(1)
-    expect((answer.result as RuleLintResult).unverified.map((u) => u.path)).toEqual(['scripts/tool.py'])
+    expect((answer.result as RuleLintResult).unverified.map((u) => u.path)).toEqual(['scripts/broken.ts'])
   })
 })
 
