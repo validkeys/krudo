@@ -137,6 +137,34 @@ export type ArchitectureLanguage = 'go' | 'ts' | 'js' | 'python' | 'java' | 'kot
 export const architectureLanguages: ReadonlyArray<ArchitectureLanguage> = ['go', 'ts', 'js', 'python', 'java', 'kotlin']
 
 // ---------------------------------------------------------------------------
+// The sources of type-aware evidence
+// ---------------------------------------------------------------------------
+
+/**
+ * An external MCP server krudo asks for what needs a type checker: who calls
+ * a symbol, what implements an interface (F10). Exactly one of `command` and
+ * `url`: a command is started and stopped by krudo, as it starts the memory
+ * server; a url is a server krudo expects to be running.
+ */
+export interface EvidenceSource {
+  /** The command krudo starts, and stops when it is done. */
+  readonly command?: string | undefined
+  /** The arguments of the command. */
+  readonly args?: ReadonlyArray<string> | undefined
+  /** The Streamable HTTP endpoint of a server that is already running. */
+  readonly url?: string | undefined
+}
+
+/** The sources a repository can configure: agent-lsp (real language servers) and codebase-memory (an approximated graph). */
+export type EvidenceSourceName = 'agentLsp' | 'codebaseMemory'
+
+/** The sources of a repository, by name. Both optional: neither is needed to open a design or a change. */
+export type EvidenceSources = Partial<Record<EvidenceSourceName, EvidenceSource>>
+
+/** Every source krudo knows, in the order of precedence: the language server before the graph (F3). */
+export const evidenceSourceNames: ReadonlyArray<EvidenceSourceName> = ['agentLsp', 'codebaseMemory']
+
+// ---------------------------------------------------------------------------
 // KrudoConfig
 // ---------------------------------------------------------------------------
 
@@ -194,7 +222,16 @@ export interface KrudoConfig {
    * scope for `krudo rule lint`, not unverified. Unset: every language krudo
    * reads, found by file extension.
    */
-  readonly designs?: { readonly languages?: ReadonlyArray<ArchitectureLanguage> }
+  readonly designs?: {
+    readonly languages?: ReadonlyArray<ArchitectureLanguage>
+    /**
+     * Where type-aware evidence comes from: `agentLsp` (real language servers,
+     * preferred) and `codebaseMemory` (an approximated graph). Each is a
+     * `command` krudo starts or a `url` krudo expects running. Unset: a
+     * question that needs a source is `unverified`, never clean.
+     */
+    readonly sources?: EvidenceSources
+  }
 }
 
 /**

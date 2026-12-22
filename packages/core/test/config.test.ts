@@ -131,6 +131,34 @@ it.effect(
 )
 
 // ---------------------------------------------------------------------------
+// 5c. The sources of type-aware evidence (§11 `designs.sources`, F10)
+// ---------------------------------------------------------------------------
+
+it.effect('defineConfig accepts designs.sources: agent-lsp and codebase-memory, each a command or a url', () =>
+  Effect.sync(() => {
+    const cfg = defineConfig({
+      runners: [],
+      designs: {
+        sources: {
+          agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] },
+          codebaseMemory: { url: 'http://127.0.0.1:8080/mcp' }
+        }
+      }
+    })
+    expect(cfg.designs?.sources).toEqual({
+      agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] },
+      codebaseMemory: { url: 'http://127.0.0.1:8080/mcp' }
+    })
+    expect(defineConfig({ runners: [], designs: { languages: ['go'] } }).designs?.sources).toBeUndefined()
+    defineConfig({
+      runners: [],
+      // @ts-expect-error a source krudo does not know is refused
+      designs: { sources: { sourcetrail: { command: 'sourcetrail' } } }
+    })
+  })
+)
+
+// ---------------------------------------------------------------------------
 // 6. Type checks — these would cause TS errors if the types were wrong.
 //    Verified by pnpm typecheck, not at runtime.
 // ---------------------------------------------------------------------------
