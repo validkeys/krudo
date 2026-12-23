@@ -149,11 +149,12 @@ const basisLines = (result: Basis): ReadonlyArray<string> => {
   const lines: Array<string> = []
   for (const failure of result.failed) lines.push(caution(`  ${failure.source} did not answer: ${failure.reason}`))
   for (const d of result.disagreements) {
-    lines.push(
-      caution(
-        `  disagreement with ${d.other}: only ${d.here} has ${d.onlyHere.join(', ')}; only ${d.other} has ${d.onlyThere.join(', ')}`
-      )
-    )
+    // A side that said nothing beyond the other is not named.
+    const sides = [
+      ...(d.onlyHere.length > 0 ? [`only ${d.here} has ${d.onlyHere.join(', ')}`] : []),
+      ...(d.onlyThere.length > 0 ? [`only ${d.other} has ${d.onlyThere.join(', ')}`] : [])
+    ]
+    lines.push(caution(`  disagreement with ${d.other}: ${sides.join('; ')}`))
   }
   for (const u of result.unverified) lines.push(caution(`unverified: ${u.reason} — verified by ${u.verifiedBy}`))
   const sources = result.sources.map((s) => `${s.source} at ${short(s.revision)} (${s.query})`)
@@ -177,13 +178,17 @@ const nextOf = (result: Pick<Basis, 'unverified' | 'found'>, verb: string, name:
   return `Start the source, or set designs.sources in krudo.config.ts, then run krudo ${verb} ${name} again.`
 }
 
-/** How a row list reads in a headline: call sites, references, or sites. */
-const rowCount = (rows: ReadonlyArray<{ readonly kind: 'call' | 'reference' }>): string => {
-  const noun = rows.every((row) => row.kind === 'call')
-    ? 'call site'
-    : rows.every((row) => row.kind === 'reference')
+/** How a row list reads in a headline: a language server names call sites, the graph names callers, a server without a call hierarchy names references. */
+const rowCount = (
+  rows: ReadonlyArray<{ readonly kind: 'call' | 'reference'; readonly source?: SourceName }>
+): string => {
+  const noun = !rows.every((row) => row.kind === 'call')
+    ? rows.every((row) => row.kind === 'reference')
       ? 'reference'
       : 'site'
+    : rows.every((row) => row.source === 'codebase-memory')
+      ? 'caller'
+      : 'call site'
   return `${rows.length} ${noun}${rows.length === 1 ? '' : 's'}`
 }
 

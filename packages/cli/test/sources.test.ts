@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { KrudoConfig } from '@krudo/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { designConfig, languagesOf } from '../src/rulelint.js'
@@ -153,6 +154,22 @@ describe('a source krudo starts (decision 11, 32)', () => {
     })
     expect(Date.now() - started).toBeLessThan(2_500)
     await link.close()
+  })
+
+  it('a source that cannot start keeps the first lines of what it said, where the reason is, and its last', async () => {
+    const { root } = project()
+    const failure = await failureOf(
+      openSource(
+        {
+          kind: 'agentLsp',
+          source: { command: process.execPath, args: [join(import.meta.dirname, 'fixtures/sources/noisy.mjs')] }
+        },
+        root
+      )
+    )
+    expect(failure.message).toContain('it said: Error: the real reason is on this first line')
+    expect(failure.message).toContain('Node.js v26.13.0')
+    expect(failure.message).not.toContain('at elsewhere')
   })
 
   it('a command that is not there is a failure naming the command and the source', async () => {

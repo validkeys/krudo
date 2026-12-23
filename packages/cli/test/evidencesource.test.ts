@@ -13,6 +13,8 @@ import {
   type ImplementationsResult,
   evidenceSearch,
   evidenceSearchVerb,
+  type CallerRow,
+  callersText,
   type SearchResult
 } from '../src/evidencesource.js'
 import { agentLspAnswers, answersFile, codebaseMemoryAnswers, rmdirs, scratch, write } from './sourcestub.js'
@@ -304,6 +306,58 @@ describe('krudo evidence callers: the answer', () => {
     expect((answer.result as CallersResult).failed.map((f) => f.source)).toEqual(['agent-lsp', 'codebase-memory'])
     expect(answer.text).toContain('agent-lsp did not answer: could not start no-such-source-binary')
     expect(answer.text).toContain('unverified: no source answered')
+  })
+
+  it('the graph names callers and a language server names call sites, and the text says which', async () => {
+    const { root, configure } = project()
+    configure({ answers: 'missing' })
+    const answer = await evidenceCallersVerb.run(['--root', root, 'total'], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.text.split('\n')[0]).toBe('callers of total: 2 callers per codebase-memory')
+    expect(answer.text).toContain('agent-lsp did not answer: found no symbol named total')
+  })
+
+  it('a disagreement names only the side that said something beyond the other', () => {
+    const row = (name: string, line: number): CallerRow => ({
+      path: 'src/app/order.ts',
+      line,
+      column: 2,
+      name,
+      kind: 'call',
+      source: 'agent-lsp',
+      test: false
+    })
+    const basis: CallersResult = {
+      symbol: 'total',
+      callers: [],
+      found: true,
+      disagreements: [],
+      target: { path: 'src/app/cart.ts', line: 3, column: 14 },
+      failed: [],
+      unverified: [],
+      coverage: [],
+      sources: [],
+      next: '',
+      report: ''
+    }
+    const oneSided = callersText({
+      ...basis,
+      callers: [row('checkout', 7), row('render', 12)],
+      disagreements: [
+        { here: 'agent-lsp', other: 'codebase-memory', onlyHere: [], onlyThere: ['src/app/audit.ts:audit'] }
+      ]
+    })
+    expect(oneSided).toContain('disagreement with codebase-memory: only codebase-memory has src/app/audit.ts:audit')
+    expect(oneSided).not.toContain('only agent-lsp has')
+    const otherSided = callersText({
+      ...basis,
+      callers: [row('checkout', 7)],
+      disagreements: [
+        { here: 'agent-lsp', other: 'codebase-memory', onlyHere: ['src/app/render.tsx:renderTotal'], onlyThere: [] }
+      ]
+    })
+    expect(otherSided).toContain('disagreement with codebase-memory: only agent-lsp has src/app/render.tsx:renderTotal')
+    expect(otherSided).not.toContain('only codebase-memory has')
   })
 
   it('when the two sources disagree the language server answers and the disagreement is in the result and the text', async () => {

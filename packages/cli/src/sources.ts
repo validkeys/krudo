@@ -183,16 +183,22 @@ const whyNot = (error: unknown, timeoutMs: number): string => {
 }
 
 /**
- * Keeps the last lines a source says on stderr, for the message when it
- * cannot be reached. The stream is read as it comes, so a source that talks
- * a lot never blocks on a full pipe.
+ * Reads a source's stderr as it comes, so a source that talks a lot never
+ * blocks on a full pipe, and keeps every line of it for the message when the
+ * source cannot be reached.
  */
-const tailOf = (transport: StdioClientTransport): { tail: string } => {
-  const tail = { tail: '' }
+const tailOf = (transport: StdioClientTransport): { said: string } => {
+  const said = { said: '' }
   transport.stderr?.on('data', (chunk: Buffer) => {
-    tail.tail = `${tail.tail}${chunk.toString('utf8')}`.split('\n').slice(-4).join('\n').trimEnd()
+    said.said += chunk.toString('utf8')
   })
-  return tail
+  return said
+}
+
+/** What a source said on stderr, short enough for a diagnostic: its first lines, where the reason is, and its last. */
+const saidInShort = (said: string): string => {
+  const lines = said.split('\n')
+  return (lines.length > 6 ? [...lines.slice(0, 2), '  …', ...lines.slice(-4)] : lines).join('\n').trimEnd()
 }
 
 /**
@@ -256,7 +262,7 @@ export const openSource = async (
   try {
     await client.connect(transport)
   } catch (error) {
-    const said = stderr.tail === '' ? '' : `; it said: ${stderr.tail}`
+    const said = stderr.said.trim() === '' ? '' : `; it said: ${saidInShort(stderr.said)}`
     throw new SourceFailure(name, `could not start ${source.command!} in ${root}: ${whyNot(error, timeoutMs)}${said}`)
   }
   return { name, call, close }
