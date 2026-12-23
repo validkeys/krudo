@@ -334,7 +334,8 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
         { id: Date.now(), verb: name, args: [...args], cwd },
         { socket, connectTimeoutMs: 300 }
       )
-      return emitResponse(response)
+      const isJson = args.includes('--json')
+      return emitResponse(response, isJson)
     } catch {
       return runInProcess(name, args, cwd)
     }
@@ -349,7 +350,8 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
     if (ready) {
       try {
         const response = await call({ id: Date.now(), verb: name, args: [...args], cwd }, { socket })
-        return emitResponse(response)
+        const isJson = args.includes('--json')
+        return emitResponse(response, isJson)
       } catch (error) {
         err(`krudo: daemon call failed: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -377,19 +379,38 @@ const runInProcess = async (name: string, args: ReadonlyArray<string>, cwd: stri
   }
 }
 
-const emitResponse = (response: {
-  exit: 0 | 1 | 2
-  result: unknown
-  text: string
-  diagnostics: ReadonlyArray<string>
-}): number => {
-  for (const line of response.diagnostics) err(line)
-  if (response.text !== '') {
-    out(response.text)
-  } else {
-    out(JSON.stringify(response.result, null, 2))
+/**
+ * Prints a daemon response the way the command line would have printed the
+ * verb's own result. Both doors must share one formatter, so this delegates
+ * to `emit`; `isJson` is derived from the verb's args at the call site.
+ *
+ * The error path is fixed behaviour: when `--json` is given and the verb
+ * failed (exit !== 0) with no result to serialise — undefined, null, or an
+ * object with no keys — the wrapped `{ error: ... }` shape is printed
+ * instead of a bare `null` or `{}`. A machine reading the wire must be able
+ * to tell a failure from an empty success.
+ */
+const emitResponse = (
+  response: {
+    exit: 0 | 1 | 2
+    result: unknown
+    text: string
+    diagnostics: ReadonlyArray<string>
+  },
+  isJson: boolean
+): number => {
+  const empty =
+    response.result === undefined ||
+    response.result === null ||
+    (typeof response.result === 'object' &&
+      !Array.isArray(response.result) &&
+      Object.keys(response.result).length === 0)
+  if (isJson && response.exit !== 0 && empty) {
+    const message = response.text !== '' ? response.text : response.diagnostics.join('\n')
+    out(JSON.stringify({ error: message }, null, 2))
+    return response.exit
   }
-  return response.exit
+  return emit(response, isJson)
 }
 
 // ---------------------------------------------------------------------------

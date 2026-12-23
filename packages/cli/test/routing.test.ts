@@ -73,7 +73,7 @@ describe('routing', () => {
     expect(out.length).toBeGreaterThan(0)
   }, 15_000)
 
-  it('with the daemon listening, route claims produces the same JSON as in-process', async () => {
+  it('with the daemon listening, route claims produces byte-for-byte the same json stdout, text stdout and stderr as in-process', async () => {
     const socketPath = join(scratch(), 'daemon.sock')
     vi.stubEnv('KRUDO_SOCKET', socketPath)
     vi.stubEnv('KRUDO_DAEMON', '')
@@ -85,31 +85,65 @@ describe('routing', () => {
       idleMs: 60_000
     })
 
-    try {
-      // In-process reference.
-      let refOut = ''
+    // Capture stdout and stderr the same way for every door, so the next
+    // capture starts clean after vi.restoreAllMocks().
+    const capture = (): { out: string; errOut: string } => {
+      const captured = { out: '', errOut: '' }
       vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
-        refOut += String(t)
+        captured.out += String(t)
         return true
       })
-      vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+      vi.spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+        captured.errOut += String(t)
+        return true
+      })
+      return captured
+    }
+
+    try {
       const { main } = await import('../src/index.js')
+
+      // Vitest sets VITEST, and daemonOff() honours it, so route() would run
+      // in process and the daemon door would never be exercised. Drop it for
+      // the daemon calls only, the way sufficiency.test.ts does.
+      const vitest = process.env.VITEST
+      const throughDaemon = async (args: string[]): Promise<void> => {
+        delete process.env.VITEST
+        try {
+          await route('claims', args, workspace)
+        } finally {
+          if (vitest === undefined) delete process.env.VITEST
+          else process.env.VITEST = vitest
+        }
+      }
+
+      // In-process reference, --json door.
+      const refJson = capture()
       await main(['claim', 'list', '--json', '--root', workspace], workspace)
       vi.restoreAllMocks()
-      const refResult = JSON.parse(refOut.trim()) as unknown
 
-      // Via daemon.
-      let daemonOut = ''
-      vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
-        daemonOut += String(t)
-        return true
-      })
-      vi.spyOn(process.stderr, 'write').mockReturnValue(true)
-      await route('claims', ['--json', '--root', workspace], workspace)
+      // Via daemon, --json door.
+      const daemonJson = capture()
+      await throughDaemon(['--json', '--root', workspace])
       vi.restoreAllMocks()
-      const daemonResult = JSON.parse(daemonOut.trim()) as unknown
 
-      expect(daemonResult).toEqual(refResult)
+      // Byte-for-byte: no parse, no deep-equal — the daemon door must print
+      // exactly the bytes in-process prints.
+      expect(daemonJson.out).toBe(refJson.out)
+      expect(daemonJson.errOut).toBe(refJson.errOut)
+
+      // In-process reference, plain-text door.
+      const refText = capture()
+      await main(['claim', 'list', '--root', workspace], workspace)
+      vi.restoreAllMocks()
+
+      // Via daemon, plain-text door.
+      const daemonText = capture()
+      await throughDaemon(['--root', workspace])
+      vi.restoreAllMocks()
+
+      expect(daemonText.out).toBe(refText.out)
+      expect(daemonText.errOut).toBe(refText.errOut)
     } finally {
       await close()
     }
