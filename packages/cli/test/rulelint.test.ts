@@ -446,6 +446,53 @@ describe('krudo rule lint', () => {
     expect((one.result as RuleLintResult).findings.map((f) => f.path)).toEqual(['internal/domain/order.go'])
   })
 
+  it('a path is relative to the current directory, and the krudo root itself is the whole root (decision 43)', async () => {
+    const root = repo({
+      'internal/domain/order.go': GO_CLEAN,
+      'internal/app/app.go': GO_APP,
+      'pkg/other.go': 'package other\n\nvar _ = 1\n'
+    })
+    write(root, 'internal/domain/order.go', GO_STORAGE)
+    write(root, 'pkg/other.go', 'package other\n\nimport "github.com/x/mod/internal/storage"\n\nvar _ = storage.X\n')
+    const inside = join(root, 'internal')
+    const paths = (answer: { result: unknown }): string[] =>
+      (answer.result as RuleLintResult).findings.map((f) => f.path)
+
+    // From a folder of the krudo root, a folder name is relative to where the command ran.
+    // Before the fix this matched nothing under the krudo root, and the lint was clean.
+    const scoped = await ruleLintVerb.run(['--json', 'domain'], inside)
+    expect(scoped.exit).toBe(1)
+    expect(paths(scoped)).toEqual(['internal/domain/order.go'])
+    expect((scoped.result as RuleLintResult).coverage).toEqual([
+      { language: 'go', files: 1, imports: 1, resolved: 1, unresolved: 0, unverified: 0, parseErrors: 0 }
+    ])
+    // `.` is the folder the command ran in; an absolute path works too.
+    expect(paths(await ruleLintVerb.run(['--json', '.'], inside))).toEqual(['internal/domain/order.go'])
+    expect(paths(await ruleLintVerb.run(['--json', join(root, 'pkg')], root))).toEqual(['pkg/other.go'])
+    // The krudo root itself is the whole root.
+    const whole = await ruleLintVerb.run(['--json', '.'], root)
+    expect(whole.exit).toBe(1)
+    expect(paths(whole)).toEqual(['internal/domain/order.go', 'pkg/other.go'])
+  })
+
+  it('a path outside the krudo root, or one that is not there, is a usage error: a scope that names nothing is never a clean lint', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    const outside = await ruleLintVerb.run(['--json', '..'], root)
+    expect(outside.exit).toBe(2)
+    expect(outside.diagnostics.join('\n')).toContain('".." is outside the krudo root')
+    expect(outside.text).toBe('')
+    const beside = await ruleLintVerb.run(['--json', join(scratch(), 'elsewhere')], root)
+    expect(beside.exit).toBe(2)
+    expect(beside.diagnostics.join('\n')).toContain('is outside the krudo root')
+    const missing = await ruleLintVerb.run(['--json', 'nope'], root)
+    expect(missing.exit).toBe(2)
+    expect(missing.diagnostics).toEqual(['krudo: nothing at nope under the krudo root'])
+    // The message names the path as it is under the krudo root, not as it was given.
+    const upward = await ruleLintVerb.run(['--json', '../nope'], join(root, 'internal'))
+    expect(upward.exit).toBe(2)
+    expect(upward.diagnostics).toEqual(['krudo: nothing at nope under the krudo root'])
+  })
+
   it('prints nothing itself; the CLI prints and the MCP door returns (P4)', async () => {
     const root = repo({ 'internal/domain/order.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
     const out = vi.spyOn(process.stdout, 'write').mockReturnValue(true)

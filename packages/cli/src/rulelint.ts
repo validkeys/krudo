@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { KrudoConfig } from '@krudo/core'
 import {
@@ -15,6 +15,7 @@ import {
 import { count, coverageLine, type Coverage, type Source, type UnverifiedFile } from './codefacts.js'
 import { type Command, err, UsageError } from './command.js'
 import {
+  canonical,
   codeRoot,
   defaultBranch,
   filesAt,
@@ -23,6 +24,7 @@ import {
   readBlob,
   readWorktree,
   revParse,
+  underRoot,
   worktreeFiles
 } from './gitrev.js'
 import { type GoContext, type Resolution, type ResolveContext, resolveContext, resolveImports } from './resolvers.js'
@@ -645,15 +647,17 @@ repository counts; a file of another language is out of scope. Test files
 (krudo.config.ts, krudo/) are never importers.
 
 The krudo root is --root, else the nearest directory upward that uses krudo,
-else the git repository's top; a path is relative to the current directory.
+else the git repository's top. A path is relative to the current directory
+(an absolute path works too) and must be under the krudo root: one outside
+it, or one that is not there, is a usage error, never a clean lint.
 
 Usage:
   krudo rule lint [path] [--baseline <rev>] [--json]
   krudo rule lint --help
 
 Arguments:
-  path   A folder to lint, relative to the current directory.
-         Default: the whole krudo root.
+  path   A folder to lint, relative to the current directory, under the
+         krudo root. Default: the whole krudo root.
 
 Options:
   --root <dir>       The krudo root. Default: found as described above
@@ -688,6 +692,24 @@ const usage = (message: string): VerbResult<RuleLintResult> => ({
   diagnostics: [`krudo: ${message}`]
 })
 
+/**
+ * The folder to lint, relative to the krudo root: the path as it was given,
+ * read from where the command ran and kept only under the krudo root. The
+ * krudo root itself is the whole root. A path that is not there is a usage
+ * error: a scope that names nothing must never read as a clean lint (decision 43).
+ */
+const scopeOf = (
+  root: string,
+  here: string,
+  named: string
+): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly message: string } => {
+  const absolute = resolve(here, isAbsolute(named) ? canonical(named) : named)
+  const path = absolute === root ? '' : underRoot(root, absolute)
+  if (path === undefined) return { ok: false, message: `"${named}" is outside the krudo root ${root}` }
+  if (!existsSync(join(root, path))) return { ok: false, message: `nothing at ${path} under the krudo root` }
+  return { ok: true, path }
+}
+
 /** The `rule lint` verb: the daemon and the MCP door call it directly; it prints nothing (P4). */
 export const ruleLintVerb: Verb<RuleLintResult> = {
   name: 'rule_lint',
@@ -702,10 +724,19 @@ export const ruleLintVerb: Verb<RuleLintResult> = {
     if (parsed.baseline !== undefined && !REVISION.test(parsed.baseline)) {
       return usage(`not a revision: "${parsed.baseline}"`)
     }
-    const root = codeRoot(cwd, parsed.root)
+    // Both are read as the system names them: macOS hands out `/var/…` where it reports `/private/var/…` for one folder.
+    const here = canonical(cwd)
+    const root = canonical(codeRoot(here, parsed.root))
     const allowed = await allowedLanguages(root)
     if (!allowed.ok) return usage(allowed.message)
-    const answer = lint({ root, path: parsed.path, baseline: parsed.baseline, languages: allowed.languages })
+    const scope = parsed.path === undefined ? undefined : scopeOf(root, here, parsed.path)
+    if (scope !== undefined && !scope.ok) return usage(scope.message)
+    const answer = lint({
+      root,
+      path: scope === undefined ? undefined : scope.path,
+      baseline: parsed.baseline,
+      languages: allowed.languages
+    })
     if (!answer.ok) return usage(answer.message)
     const exit = answer.result.findings.length > 0 || answer.result.unverified.length > 0 ? 1 : 0
     return { exit, result: answer.result, text: textOf(answer.result), diagnostics: [] }

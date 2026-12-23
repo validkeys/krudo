@@ -212,6 +212,80 @@ describe('one verb, three doors (P1): krudo rule lint', () => {
     expect(cli.stdout).toContain('coverage: go 1 import resolved')
   })
 
+  it('a path is relative to the current directory on every door; one outside the krudo root, or not there, is a usage error', async () => {
+    const root = fixture()
+    const inside = join(root, 'internal')
+    const go = { imports: 1, resolved: 1, unresolved: 0, unverified: 0, parseErrors: 0 }
+
+    // The verb itself, run from a folder of the krudo root: the path is relative to where the command ran.
+    const verb = await ruleLintVerb.run(['--json', 'domain'], inside)
+    expect(verb.exit).toBe(1)
+    const result = verb.result as RuleLintResult
+    expect(result.findings.map((f) => f.path)).toEqual(['internal/domain/order.go'])
+    expect(result.coverage).toEqual([{ language: 'go', files: 1, ...go }])
+    // `.` is that folder.
+    const dot = await ruleLintVerb.run(['--json', '.'], inside)
+    expect(dot.exit).toBe(1)
+    expect((dot.result as RuleLintResult).coverage).toEqual([{ language: 'go', files: 2, ...go }])
+
+    // The CLI, in process, from the same folder.
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['rule', 'lint', 'domain', '--json'], inside)
+    expect(cli.exit).toBe(1)
+    expect(JSON.parse(cli.stdout)).toEqual(verb.result)
+
+    // The daemon, and the real binary through it from the folder: --json is honoured, and the text is byte for byte.
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      const called = await call({ id: 1, verb: 'rule_lint', args: ['--json', 'domain'], cwd: inside }, { socket })
+      expect(called.exit).toBe(1)
+      expect(called.result).toEqual(verb.result)
+      const json = await throughDaemon(socket, ['rule', 'lint', 'domain', '--json'], inside)
+      expect(json.status, json.stderr).toBe(1)
+      expect(JSON.parse(json.stdout)).toEqual(verb.result)
+      const text = await throughDaemon(socket, ['rule', 'lint', 'domain'], inside)
+      expect(text.status, text.stderr).toBe(1)
+      expect(text.stdout).toBe(`\n${verb.text}\n`)
+      // A path outside the krudo root, or one that is not there, is a usage error on this door too: nothing on stdout.
+      const elsewhere = scratch()
+      const outside = await throughDaemon(socket, ['rule', 'lint', elsewhere], inside)
+      expect(outside.status).toBe(2)
+      expect(outside.stdout).toBe('')
+      expect(outside.stderr).toContain('is outside the krudo root')
+      // Read from the folder the command ran in, as on the other doors.
+      const missing = await throughDaemon(socket, ['rule', 'lint', 'nope'], inside)
+      expect(missing.status).toBe(2)
+      expect(missing.stdout).toBe('')
+      expect(missing.stderr).toContain('nothing at internal/nope under the krudo root')
+
+      // MCP, the server started in the folder: the path is relative to where the server runs.
+      const transport = new StdioClientTransport({
+        command: 'node',
+        args: [krudoBin, 'daemon', 'mcp'],
+        env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+        cwd: inside,
+        stderr: 'pipe'
+      })
+      const client = new Client({ name: 'test', version: '0.0.0' })
+      await client.connect(transport)
+      try {
+        const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: { path: 'domain' } })
+        expect(answer.isError).toBeFalsy()
+        expect(answer.structuredContent).toEqual(verb.result)
+        const refused = await client.callTool({ name: 'krudo_rule_lint', arguments: { path: elsewhere } })
+        expect(refused.isError).toBe(true)
+        const content = refused.content as Array<{ text?: string }>
+        expect(content[0]!.text).toContain('is outside the krudo root')
+      } finally {
+        await client.close().catch(() => {})
+      }
+    } finally {
+      await daemon.close()
+    }
+  }, 120_000)
+
   it('a usage error through MCP is an error answer, not a crash', async () => {
     const root = scratch()
     write(root, 'go.mod', 'module github.com/x/mod\n\ngo 1.25\n')

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 // ---------------------------------------------------------------------------
 // Git: paths, revisions and the working tree (§4b) — read only
@@ -136,4 +136,19 @@ export const codeRoot = (start: string, root?: string | undefined): string => {
   }
   const top = git(start, ['rev-parse', '--show-toplevel'])?.trim()
   return top !== undefined && top !== '' ? top : realpathSync(start)
+}
+
+/** A folder as the system names it: macOS hands out `/var/…` where it reports `/private/var/…` for one folder. A folder that is not there is kept as given. */
+export const canonical = (path: string): string => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/** A path under the krudo root, in posix form; undefined when it is the root itself or lies outside it. */
+export const underRoot = (root: string, absolute: string): string | undefined => {
+  const rel = relative(root, absolute).split(sep).join('/')
+  return rel === '' || rel.startsWith('../') || rel === '..' || isAbsolute(rel) ? undefined : rel
 }

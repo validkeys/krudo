@@ -1,10 +1,9 @@
-import { realpathSync } from 'node:fs'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { type Rules } from './archrules.js'
 import { count, coverageLine, type Coverage, type Source, shortListReasons, type UnverifiedFile } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
-import { codeRoot } from './gitrev.js'
+import { canonical, codeRoot, underRoot } from './gitrev.js'
 import { type Edge, type Resolution, resolveContext } from './resolvers.js'
 import { allowedLanguages, evaluate, fileFacts, krudoConfigFile, workingTree } from './rulelint.js'
 import { type Language, languageOf } from './syntax.js'
@@ -53,21 +52,6 @@ const empty: EvidenceImportsResult = {
 
 /** `rule lint` evaluates the rules; here there are none, and the coverage and the unverified files are the same work (F13). */
 const NO_LAYERS: Rules = { version: 'v1alpha1', layers: [] }
-
-/** A folder as the system names it: macOS hands out `/var/…` where it reports `/private/var/…` for one folder. A folder that is not there is kept as given. */
-const canonical = (path: string): string => {
-  try {
-    return realpathSync(path)
-  } catch {
-    return path
-  }
-}
-
-/** A path under the krudo root, in posix form; undefined when it is the root itself or lies outside it. */
-const underRoot = (root: string, absolute: string): string | undefined => {
-  const rel = relative(root, absolute).split(sep).join('/')
-  return rel === '' || rel.startsWith('../') || rel === '..' || isAbsolute(rel) ? undefined : rel
-}
 
 /** The revision as a person reads it: seven characters, or `none`. */
 const shortRevision = (revision: string): string => (revision === 'none' ? 'none' : revision.slice(0, 7))

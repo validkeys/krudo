@@ -359,10 +359,16 @@ are still read and counted in the coverage.
 import, the evidence (`importer → imported`), the severity, the rationale, the
 remediation, and the source, revision and digest it rests on.
 
+**One folder:** `krudo rule lint <path>` lints one folder. The path is
+relative to the current directory (an absolute path works too) and
+must be under the krudo root; `.` is the folder the command ran in. A path
+outside the krudo root, or one that is not there, is a usage error (exit 2),
+never a clean lint.
+
 ```sh
 pnpm krudo rule lint            # the text: findings, then the coverage line
 pnpm krudo rule lint --json     # the same result the daemon and MCP return
-pnpm krudo rule lint internal   # one folder
+pnpm krudo rule lint internal   # one folder, relative to the current directory
 ```
 
 **Exit codes:** 0 nothing new and every file evaluated · 1 new violations or

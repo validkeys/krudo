@@ -333,3 +333,18 @@ describe('the sources, the evidence verbs and recall search are documented where
     }
   })
 })
+
+// ---------------------------------------------------------------------------
+// The two slice 1 defects: the folder scope and the baseline wording
+// ---------------------------------------------------------------------------
+
+describe('the folder scope and the baseline wording of krudo rule lint are documented where they ship', () => {
+  const section = read('packages/cli/README.md').split('## krudo rule lint')[1]!.split('\n## ')[0]!
+
+  it('the help and the README say a path is relative to the current directory and must be under the krudo root', () => {
+    for (const text of [ruleLint.help, section]) {
+      expect(text).toContain('relative to the current directory')
+      expect(text).toContain('must be under the krudo root')
+    }
+  })
+})
