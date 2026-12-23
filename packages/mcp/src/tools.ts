@@ -619,6 +619,14 @@ const revision = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)
   .describe('A git revision: a sha, a branch or a tag.')
 
+/** A range `<a>..<b>`: exactly two revisions, with two dots and no more between them. */
+const revisionRange = revision
+  .refine((value) => {
+    const parts = value.split('..')
+    return parts.length === 2 && parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(part ?? ''))
+  })
+  .describe('A git range, <a>..<b>: two revisions (a sha, a branch or a tag) with two dots between.')
+
 /** A path relative to the krudo root, or absolute; no empty string. */
 const relativePath = z
   .string()
@@ -668,7 +676,8 @@ const krudo_rule_lint: Tool = vocabTool({
   title: 'Are the architecture rules kept?',
   more:
     'Evaluates the resolved imports of the krudo root against krudo/architecture/rules.yaml and reports the ' +
-    'violations new since the baseline; the answer carries coverage per language, and a file krudo could not evaluate is unverified, never clean.',
+    'violations new since the baseline; the answer carries coverage per language, and a file krudo could not evaluate is unverified, never clean. ' +
+    'With diff, only the files that differ between two revisions are read, at the head, measured from the base.',
   inputSchema: z.strictObject({
     root: z.string().optional().describe('The krudo root, relative to the current directory. Default: found upward.'),
     path: relativePath
@@ -678,7 +687,12 @@ const krudo_rule_lint: Tool = vocabTool({
       ),
     baseline: revision
       .optional()
-      .describe('Violations present at this revision are grandfathered. Default: merge-base with the default branch.')
+      .describe('Violations present at this revision are grandfathered. Default: merge-base with the default branch.'),
+    diff: revisionRange
+      .optional()
+      .describe(
+        'Only the files that differ between two revisions, read at the head; the base is the baseline. With neither a path nor a baseline.'
+      )
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -687,15 +701,28 @@ const krudo_rule_lint: Tool = vocabTool({
     baseline: z
       .object({
         revision: z.string().describe('The commit, or "none".'),
-        from: z.string().describe('The default branch krudo found, the revision as --baseline gave it, or "none".'),
-        how: z
-          .enum(['merge-base', 'given', 'none'])
+        from: z
+          .string()
           .describe(
-            'How it was chosen: the merge-base with the default branch, a revision given with --baseline, or none.'
+            'The default branch krudo found, the revision as --baseline gave it, the range as --diff gave it, or "none".'
+          ),
+        how: z
+          .enum(['merge-base', 'given', 'diff', 'none'])
+          .describe(
+            'How it was chosen: the merge-base with the default branch, a revision given with --baseline, the base of a range given with --diff, or none.'
           )
       })
       .optional()
       .describe('What new findings are measured from, and how it was chosen.'),
+    diff: z
+      .object({
+        from: z.string().describe('The range as it was given.'),
+        base: z.string().describe('The commit the range starts at.'),
+        head: z.string().describe('The commit the range ends at, the one that was read.'),
+        files: z.array(z.string()).describe('Every file that differs, deleted ones included.')
+      })
+      .optional()
+      .describe('The range --diff named and what it holds. Absent for a lint of the working tree.'),
     findings: z.array(findingSchema).optional().describe('The new violations.'),
     grandfathered: z.array(findingSchema).optional().describe('The violations already present at the baseline.'),
     unverified: z
@@ -714,6 +741,7 @@ const krudo_rule_lint: Tool = vocabTool({
     const a: string[] = []
     if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
     if (typeof args['baseline'] === 'string' && args['baseline']) a.push('--baseline', args['baseline'])
+    if (typeof args['diff'] === 'string' && args['diff']) a.push('--diff', args['diff'])
     if (typeof args['path'] === 'string' && args['path']) a.push(args['path'])
     return a
   }

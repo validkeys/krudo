@@ -337,8 +337,8 @@ describe('the vocabulary tools (P6–P9)', () => {
       coverage: [{ language: 'go', files: 3, imports: 12, resolved: 12, unresolved: 0, unverified: 0, parseErrors: 0 }],
       sources: [{ source: 'tree-sitter', query: 'imports', revision: 'abc123', digest: 'f'.repeat(64) }]
     }
-    // The three ways the verb answers (decision 44); the door refuses a property the schema does not declare.
-    for (const how of ['merge-base', 'given', 'none']) {
+    // The four ways the verb answers (decision 44; `diff` with --diff, decision 66); the door refuses a property the schema does not declare.
+    for (const how of ['merge-base', 'given', 'diff', 'none']) {
       expect(lint.outputSchema.safeParse({ ...answer, baseline: { ...answer.baseline, how } }).success, how).toBe(true)
     }
     expect(lint.outputSchema.safeParse({ ...answer, baseline: { revision: 'def456', from: 'main' } }).success).toBe(
@@ -347,6 +347,32 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(
       lint.outputSchema.safeParse({ ...answer, baseline: { revision: 'def456', from: 'main', how: 'guessed' } }).success
     ).toBe(false)
+  })
+
+  it('krudo_rule_lint takes a range with diff, spelled as the command line takes it, and says what it read', () => {
+    const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
+    expect(lint.toArgs({ root: 'svc', diff: 'main..feat' })).toEqual(['--root', 'svc', '--diff', 'main..feat'])
+    // A range is two revisions and nothing else; a path beside it is refused as the command refuses it.
+    expect(lint.inputSchema.safeParse({ diff: 'main..feat' }).success).toBe(true)
+    expect(lint.inputSchema.safeParse({ diff: 'abc123..def456' }).success).toBe(true)
+    expect(lint.inputSchema.safeParse({ diff: 'main...feat' }).success).toBe(false)
+    expect(lint.inputSchema.safeParse({ diff: 'main; rm -rf /..feat' }).success).toBe(false)
+    expect(lint.inputSchema.safeParse({ diff: '..feat' }).success).toBe(false)
+    const answer = {
+      next: 'x',
+      report: '',
+      rules: 'krudo/architecture/rules.yaml',
+      baseline: { revision: 'abc123', from: 'main..feat', how: 'diff' },
+      diff: { from: 'main..feat', base: 'abc123', head: 'def456', files: ['internal/domain/order.go'] },
+      findings: [],
+      grandfathered: [],
+      unverified: [],
+      coverage: [],
+      sources: []
+    }
+    expect(lint.outputSchema.safeParse(answer).success).toBe(true)
+    // The door refuses a diff that does not name its two revisions and its files.
+    expect(lint.outputSchema.safeParse({ ...answer, diff: { from: 'main..feat', files: [] } }).success).toBe(false)
   })
 })
 

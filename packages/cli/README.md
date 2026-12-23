@@ -323,8 +323,19 @@ baseline is the merge-base with the default branch (`origin/HEAD`, else `main`
 or `master`); `--baseline <rev>` names another, used as given. On a tree with
 no git every violation is new. The result says how the baseline was chosen:
 the `baseline:` line reads `1ed08b0 (merge-base with main)`,
-`1ed08b0 (given with --baseline)` or `none — every violation is new`, and
-`baseline` in the JSON carries `how`: `merge-base`, `given` or `none`.
+`1ed08b0 (given with --baseline)`, `1ed08b0..9f3c2d1 (given with --diff)` or
+`none — every violation is new`, and `baseline` in the JSON carries `how`:
+`merge-base`, `given`, `diff` or `none`.
+
+**A range:** `krudo rule lint --diff <a>..<b>` reads only the files that
+differ between two revisions, each as the head committed it, and the base of
+the range is the baseline. The working tree is not read: the same range gives
+the same answer wherever the tree stands, so a branch, a merged pull request or
+a past change can be linted without a checkout. The result's `diff` names the
+range, its two commits and its files. A range goes with neither a path nor
+`--baseline`, and one whose revisions are the same, or that changes nothing, is
+a usage error. This is the read `krudo change open` makes for its `rules`
+gate ([krudo change](#krudo-change)). Through MCP `krudo_rule_lint` takes `diff`.
 
 **Coverage, always:** the last line before `next` says, per language, what
 krudo resolved and what it could not. A file krudo could not evaluate is
@@ -381,6 +392,7 @@ never a clean lint.
 pnpm krudo rule lint            # the text: findings, then the coverage line
 pnpm krudo rule lint --json     # the same result the daemon and MCP return
 pnpm krudo rule lint internal   # one folder, relative to the current directory
+pnpm krudo rule lint --diff main..feat   # only what the branch changed, read at its head
 ```
 
 **Exit codes:** 0 nothing new and every file evaluated · 1 new violations or

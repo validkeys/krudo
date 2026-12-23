@@ -918,6 +918,128 @@ describe('freeze semantics (A2)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// A range: --diff <a..b>, the files that changed, read at the head (A1, decision 66)
+// ---------------------------------------------------------------------------
+
+describe('krudo rule lint --diff <a..b>: the changed files at the head, measured from the base', () => {
+  /** `main` holds an old violation; `feat` adds one, moves the old one down a line, adds a document and deletes a file. */
+  const branched = (): { root: string; base: string; head: string } => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    const base = git(root, 'rev-parse', 'HEAD')
+    git(root, 'checkout', '-q', '-b', 'feat')
+    write(root, 'internal/domain/new.go', GO_STORAGE)
+    write(
+      root,
+      'internal/domain/old.go',
+      'package domain\n\n// a comment moves the import down\n\nimport "github.com/x/mod/internal/storage"\n\nvar _ = storage.X\n'
+    )
+    write(root, 'docs/readme.md', 'nothing\n')
+    rmSync(join(root, 'internal/app/app.go'))
+    commit(root, 'feat')
+    return { root, base, head: git(root, 'rev-parse', 'HEAD') }
+  }
+
+  it('a violation new in the range fails; the same one at the base is grandfathered; the result names the range and its files', async () => {
+    const { root, base, head } = branched()
+    const answer = await ruleLintVerb.run(['--json', '--root', root, '--diff', `${base}..${head}`], root)
+    expect(answer.exit).toBe(1)
+    const result = answer.result as RuleLintResult
+    expect(result.findings.map((f) => [f.path, f.line, f.rule])).toEqual([
+      ['internal/domain/new.go', 3, 'domain/internal/storage']
+    ])
+    expect(result.grandfathered.map((f) => [f.path, f.line])).toEqual([['internal/domain/old.go', 5]])
+    // Only the changed files are read: the domain's two, and nothing else.
+    expect(result.coverage).toEqual([
+      { language: 'go', files: 2, imports: 2, resolved: 2, unresolved: 0, unverified: 0, parseErrors: 0 }
+    ])
+    expect(result.unverified).toEqual([])
+    expect(result.baseline).toEqual({ revision: base, from: `${base}..${head}`, how: 'diff' })
+    expect(result.diff).toEqual({
+      from: `${base}..${head}`,
+      base,
+      head,
+      files: ['docs/readme.md', 'internal/app/app.go', 'internal/domain/new.go', 'internal/domain/old.go']
+    })
+    expect(result.sources).toEqual([
+      { source: 'tree-sitter', query: 'imports', revision: head, digest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      { source: 'tree-sitter', query: 'imports', revision: base, digest: expect.stringMatching(/^[0-9a-f]{64}$/) }
+    ])
+    const text = await ruleLintVerb.run(['--root', root, '--diff', `${base}..${head}`], root)
+    expect(text.text).toContain(`baseline: ${base.slice(0, 7)}..${head.slice(0, 7)} (given with --diff)`)
+    expect(text.text).toContain('coverage: go 2 imports resolved')
+    // A lint of the working tree carries no diff at all, so the JSON of the two doors is the same.
+    const plain = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(plain.result).not.toHaveProperty('diff')
+    expect(JSON.parse(JSON.stringify(plain.result))).not.toHaveProperty('diff')
+  })
+
+  it('reads the tree at the head, not the working tree: an uncommitted violation outside the range is not seen', async () => {
+    const { root, base, head } = branched()
+    write(root, 'internal/domain/dirty.go', GO_STORAGE)
+    const plain = await ruleLintVerb.run(['--json', '--root', root, '--diff', `${base}..${head}`], root)
+    expect((plain.result as RuleLintResult).findings.map((f) => f.path)).toEqual(['internal/domain/new.go'])
+    // An edit inside the range that is not committed is not seen either.
+    write(root, 'internal/domain/new.go', 'package domain\n\nvar _ = 1\n')
+    const committed = await ruleLintVerb.run(['--json', '--root', root, '--diff', `${base}..${head}`], root)
+    expect((committed.result as RuleLintResult).findings.map((f) => f.path)).toEqual(['internal/domain/new.go'])
+  })
+
+  it('a range by branch names resolves them; one whose files krudo could not place is unverified, never clean', async () => {
+    const { root } = branched()
+    const byName = await ruleLintVerb.run(['--json', '--root', root, '--diff', 'main..feat'], root)
+    const result = byName.result as RuleLintResult
+    expect(result.baseline).toEqual({ revision: git(root, 'rev-parse', 'main'), from: 'main..feat', how: 'diff' })
+    expect(result.findings.map((f) => f.path)).toEqual(['internal/domain/new.go'])
+    write(root, 'scripts/broken.ts', TS_BROKEN)
+    const before = git(root, 'rev-parse', 'HEAD')
+    commit(root, 'broken')
+    const broken = await ruleLintVerb.run(['--json', '--root', root, '--diff', `${before}..HEAD`], root)
+    expect(broken.exit).toBe(1)
+    expect((broken.result as RuleLintResult).unverified.map((u) => u.path)).toEqual(['scripts/broken.ts'])
+  })
+
+  it('a range with no source file in it is clean, with nothing to evaluate', async () => {
+    const { root } = branched()
+    write(root, 'docs/more.md', 'more\n')
+    const before = git(root, 'rev-parse', 'HEAD')
+    commit(root, 'docs')
+    const answer = await ruleLintVerb.run(['--json', '--root', root, '--diff', `${before}..HEAD`], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result).toMatchObject({
+      findings: [],
+      unverified: [],
+      coverage: [],
+      diff: { files: ['docs/more.md'] }
+    })
+  })
+
+  it('usage, each exit 2: --diff beside --baseline, beside a path, a range that is not one, an unknown revision, no git', async () => {
+    const { root } = branched()
+    const both = await ruleLintVerb.run(['--json', '--root', root, '--diff', 'main..feat', '--baseline', 'main'], root)
+    expect(both.exit).toBe(2)
+    expect(both.diagnostics.join('\n')).toContain('--diff and --baseline')
+    const path = await ruleLintVerb.run(['--json', '--root', root, '--diff', 'main..feat', 'internal'], root)
+    expect(path.exit).toBe(2)
+    expect(path.diagnostics.join('\n')).toContain('not both')
+    for (const bad of ['main...feat', 'feat', 'a..b..c', '..feat', 'main..']) {
+      const answer = await ruleLintVerb.run(['--json', '--root', root, '--diff', bad], root)
+      expect(answer.exit, bad).toBe(2)
+      expect(answer.diagnostics.join('\n'), bad).toContain('--diff <a..b>')
+    }
+    const unknown = await ruleLintVerb.run(['--json', '--root', root, '--diff', 'main..nope'], root)
+    expect(unknown.exit).toBe(2)
+    expect(unknown.diagnostics.join('\n')).toContain('unknown revision "nope"')
+    const bare = scratch()
+    write(bare, 'go.mod', 'module github.com/x/mod\n\ngo 1.25\n')
+    const noGit = await ruleLintVerb.run(['--json', '--root', bare, '--diff', 'a..b'], bare)
+    expect(noGit.exit).toBe(2)
+    expect(noGit.diagnostics.join('\n')).toContain('--diff needs a git repository')
+    expect(noGit.result).toMatchObject({ findings: [] })
+    expect(noGit.result).not.toHaveProperty('diff')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // A parse error and the import list, through the verb (decision 24)
 // ---------------------------------------------------------------------------
 

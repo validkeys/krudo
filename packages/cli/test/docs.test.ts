@@ -349,13 +349,17 @@ describe('the folder scope and the baseline wording of krudo rule lint are docum
     }
   })
 
-  it('the help and the README say how a baseline is chosen, each of the three ways', () => {
+  it('the help and the README say how a baseline is chosen, each of the four ways, and what a range reads', () => {
     for (const text of [ruleLint.help, section]) {
       expect(text).toContain('(merge-base with main)')
       expect(text).toContain('(given with --baseline)')
+      expect(text).toContain('(given with --diff)')
       expect(text).toContain('none — every violation is new')
+      expect(text).toContain('--diff <a>..<b>')
+      expect(text).toContain('working tree')
     }
     expect(section).toContain('`how`')
+    expect(section).toContain('`krudo_rule_lint` takes `diff`')
   })
 })
 

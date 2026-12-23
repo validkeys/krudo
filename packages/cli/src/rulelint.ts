@@ -18,6 +18,7 @@ import {
   canonical,
   codeRoot,
   defaultBranch,
+  diffNames,
   filesAt,
   headSha,
   mergeBase,
@@ -64,10 +65,19 @@ export interface Finding {
 /** What a lint was measured from: the revision, the branch or revision that named it, and how it was chosen. */
 export interface Baseline {
   readonly revision: string
-  /** The default branch krudo found, the revision as `--baseline` gave it, or `none`. */
+  /** The default branch krudo found, the revision as `--baseline` gave it, the range as `--diff` gave it, or `none`. */
   readonly from: string
-  /** `merge-base`: the merge-base with the default branch. `given`: the revision `--baseline` named, used as given. `none`: every violation is new. */
-  readonly how: 'merge-base' | 'given' | 'none'
+  /** `merge-base`: the merge-base with the default branch. `given`: the revision `--baseline` named, used as given. `diff`: the base of the range `--diff` named. `none`: every violation is new. */
+  readonly how: 'merge-base' | 'given' | 'diff' | 'none'
+}
+
+/** What `--diff <a..b>` read (decision 66): the range as it was given, its two revisions, and the files that differ between them. */
+export interface DiffRange {
+  readonly from: string
+  readonly base: string
+  readonly head: string
+  /** Every file that differs, deleted ones included, by path under the krudo root. */
+  readonly files: ReadonlyArray<string>
 }
 
 /** The result of `krudo rule lint`, identical on every door (P1). */
@@ -75,6 +85,8 @@ export interface RuleLintResult {
   /** The rules file, relative to the krudo root. */
   readonly rules: string
   readonly baseline: Baseline
+  /** The range `--diff` named and what it holds; absent for a lint of the working tree. */
+  readonly diff?: DiffRange | undefined
   /** The violations new since the baseline. These fail the lint. */
   readonly findings: ReadonlyArray<Finding>
   /** The violations already present at the baseline: kept on the record, never failing (A2). */
@@ -293,6 +305,8 @@ export interface LintOptions {
   readonly path?: string | undefined
   /** The revision to measure from; default: the merge-base with the default branch. */
   readonly baseline?: string | undefined
+  /** `--diff <a..b>`: only the files that differ between the two revisions, read at the head; the base is the baseline (decision 66). */
+  readonly diff?: { readonly from: string; readonly base: string; readonly head: string } | undefined
   /** The languages in scope (`designs.languages`); undefined: every language krudo reads. */
   readonly languages?: ReadonlyArray<Language> | undefined
 }
@@ -383,6 +397,13 @@ export const workingTree = (root: string): Tree => ({
   revision: headSha(root) ?? 'none'
 })
 
+/** The tree of a krudo root as a revision committed it, whatever the working tree holds. */
+export const treeAt = (root: string, revision: string): Tree => ({
+  files: filesAt(root, revision),
+  read: (path) => readBlob(root, revision, path),
+  revision
+})
+
 /**
  * The facts of one file: extract, then resolve (F5, F13). Undefined when the
  * file cannot be read or has no language krudo reads. The gate and `evidence
@@ -417,14 +438,22 @@ export interface TreeFacts {
 /**
  * Reads a tree's files into facts within `scope`: extract, then resolve.
  * Files that cannot be read are left out, and so is a language outside
- * `allowed`: it is out of scope, neither read nor unverified. The resolvers
- * still see every file of the tree, since an import can end in any of them.
+ * `allowed`: it is out of scope, neither read nor unverified. With `only`,
+ * none but those paths is read. The resolvers still see every file of the
+ * tree, since an import can end in any of them.
  */
-export const factsOf = (tree: Tree, scope: string, allowed: ReadonlyArray<Language> | undefined): TreeFacts => {
+export const factsOf = (
+  tree: Tree,
+  scope: string,
+  allowed: ReadonlyArray<Language> | undefined,
+  only?: ReadonlyArray<string> | undefined
+): TreeFacts => {
   const context = resolveContext(tree.files, tree.read)
+  const wanted = only === undefined ? undefined : new Set(only)
   const scoped = sourceFiles(tree.files).filter(
     (path) =>
       (allowed === undefined || allowed.includes(languageOf(path)!)) &&
+      (wanted === undefined || wanted.has(path)) &&
       (scope === '' || path === scope || path.startsWith(`${scope}/`))
   )
   const facts: Array<FileFacts> = []
@@ -457,6 +486,11 @@ const empty: RuleLintResult = {
  * Runs the lint: the working tree against the rules, measured from the
  * baseline (A1, A2). A violation also present at the baseline is grandfathered;
  * an unverified file is reported at head and never grandfathered (A5, F9).
+ *
+ * With `diff` (decision 66) only the files that differ between the range's two
+ * revisions are read, each as its head committed it, and the base of the range
+ * is the baseline: the same range gives the same answer whatever the working
+ * tree holds.
  */
 export const lint = (options: LintOptions): LintAnswer => {
   const { root, languages: allowed } = options
@@ -472,43 +506,57 @@ export const lint = (options: LintOptions): LintAnswer => {
   if (!parsed.ok)
     return { ok: false, message: `the rules file at ${rulesRel} does not load:\n  ${parsed.reasons.join('\n  ')}` }
 
-  const scope = (options.path ?? '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
-  const headRevision = headSha(root) ?? 'none'
-  const headFacts = factsOf({ ...workingTree(root), revision: headRevision }, scope, allowed)
+  // What is read at the head, and what it is measured from.
+  let headTree: Tree
+  let scope = ''
+  let only: ReadonlyArray<string> | undefined
+  let baseline: Baseline = empty.baseline
+  let diff: DiffRange | undefined
+  if (options.diff !== undefined) {
+    const { from, base, head } = options.diff
+    const changed = diffNames(root, base, head)
+    // A range that names nothing is never a clean lint (decision 43's rule, for a range).
+    if (changed.length === 0)
+      return { ok: false, message: `nothing differs between ${from.split('..')[0]} and ${from.split('..')[1]}` }
+    // A deleted file is nothing to read at the head; it is still a file of the range.
+    only = changed.filter((file) => file.status !== 'D').map((file) => file.path)
+    headTree = treeAt(root, head)
+    baseline = { revision: base, from, how: 'diff' }
+    diff = { from, base, head, files: changed.map((file) => file.path) }
+  } else {
+    scope = (options.path ?? '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+    headTree = workingTree(root)
+    if (options.baseline !== undefined) {
+      const sha = revParse(root, options.baseline)
+      if (sha === undefined) return { ok: false, message: `unknown revision "${options.baseline}"` }
+      baseline = { revision: sha, from: options.baseline, how: 'given' }
+    } else {
+      const branch = defaultBranch(root)
+      const sha = branch === undefined ? undefined : mergeBase(root, branch.ref)
+      if (branch !== undefined && sha !== undefined) baseline = { revision: sha, from: branch.name, how: 'merge-base' }
+    }
+  }
+
+  const headRevision = headTree.revision
+  const headFacts = factsOf(headTree, scope, allowed, only)
   const headEval = evaluate(parsed.rules, headFacts.facts, {
     go: headFacts.context.go,
     revision: headRevision,
     packageOf: headFacts.context.packageOf
   })
 
-  let baseline: Baseline = empty.baseline
-  if (options.baseline !== undefined) {
-    const sha = revParse(root, options.baseline)
-    if (sha === undefined) return { ok: false, message: `unknown revision "${options.baseline}"` }
-    baseline = { revision: sha, from: options.baseline, how: 'given' }
-  } else {
-    const branch = defaultBranch(root)
-    const sha = branch === undefined ? undefined : mergeBase(root, branch.ref)
-    if (branch !== undefined && sha !== undefined) baseline = { revision: sha, from: branch.name, how: 'merge-base' }
-  }
-
   let baselineFindings: ReadonlyArray<Finding> = []
   const sources: Array<Source> = [
     { source: 'tree-sitter', query: 'imports', revision: headRevision, digest: headFacts.digest }
   ]
   if (baseline.revision !== 'none') {
-    const revision = baseline.revision
-    const baseFacts = factsOf(
-      { files: filesAt(root, revision), read: (path) => readBlob(root, revision, path), revision },
-      scope,
-      allowed
-    )
+    const baseFacts = factsOf(treeAt(root, baseline.revision), scope, allowed, only)
     baselineFindings = evaluate(parsed.rules, baseFacts.facts, {
       go: baseFacts.context.go,
-      revision,
+      revision: baseline.revision,
       packageOf: baseFacts.context.packageOf
     }).findings
-    sources.push({ source: 'tree-sitter', query: 'imports', revision, digest: baseFacts.digest })
+    sources.push({ source: 'tree-sitter', query: 'imports', revision: baseline.revision, digest: baseFacts.digest })
   }
 
   const baselineKeys = new Set(baselineFindings.map(keyOf))
@@ -526,6 +574,7 @@ export const lint = (options: LintOptions): LintAnswer => {
     result: {
       ...empty,
       baseline,
+      ...(diff === undefined ? {} : { diff }),
       findings,
       grandfathered,
       unverified: headEval.unverified,
@@ -548,13 +597,22 @@ const findingLines = (f: Finding): ReadonlyArray<string> => [
   ''
 ]
 
-/** How a named revision reads in a sentence: a full sha as seven characters, anything else as it was given. */
-const sinceLabel = (from: string): string => (/^[0-9a-f]{40}$/.test(from) ? from.slice(0, 7) : from)
+/** How a named revision reads in a sentence: a full sha as seven characters, a range as its two, anything else as it was given. */
+const sinceLabel = (from: string): string =>
+  from
+    .split('..')
+    .map((part) => (/^[0-9a-f]{40}$/.test(part) ? part.slice(0, 7) : part))
+    .join('..')
 
 /** The `baseline:` line: the revision and how it was chosen (decision 44). */
 const baselineNote = (baseline: Baseline): string => {
   if (baseline.how === 'none') return 'none — every violation is new'
   const revision = baseline.revision.slice(0, 7)
+  if (baseline.how === 'diff') {
+    // A full sha reads as seven characters, as the base does; a branch name as it was given.
+    const head = baseline.from.split('..')[1] ?? ''
+    return `${revision}..${/^([0-9a-f]{7})[0-9a-f]{33}$/.test(head) ? head.slice(0, 7) : head} (given with --diff)`
+  }
   return baseline.how === 'given'
     ? `${revision} (given with --baseline)`
     : `${revision} (merge-base with ${baseline.from})`
@@ -615,11 +673,20 @@ export const textOf = (result: RuleLintResult): string => {
 
 const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 
+/** Reads a range as `--diff` takes it: `<a>..<b>`, two revisions and nothing else (decision 66). */
+const rangeOf = (given: string): { readonly base: string; readonly head: string } | undefined => {
+  const parts = given.split('..')
+  if (parts.length !== 2) return undefined
+  const [base, head] = parts as [string, string]
+  return REVISION.test(base) && REVISION.test(head) ? { base, head } : undefined
+}
+
 /** What the arguments of `krudo rule lint` say. */
 interface Parsed {
   readonly root: string | undefined
   readonly path: string | undefined
   readonly baseline: string | undefined
+  readonly diff: string | undefined
   readonly help: boolean
 }
 
@@ -632,12 +699,19 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       options: {
         root: { type: 'string' },
         baseline: { type: 'string' },
+        diff: { type: 'string' },
         json: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }
       }
     })
     if (positionals.length > 1) throw new UsageError({ message: 'rule lint takes at most one path' })
-    return { root: values.root, path: positionals[0], baseline: values.baseline, help: values.help ?? false }
+    return {
+      root: values.root,
+      path: positionals[0],
+      baseline: values.baseline,
+      diff: values.diff,
+      help: values.help ?? false
+    }
   } catch (e) {
     throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
   }
@@ -653,9 +727,16 @@ not evaluate is unverified, with the reason and what would verify it, and
 never counts as clean: a parse error that holds or breaks an import, or an
 import that names no module (import(name)), leaves the file so. A violation
 present at the baseline is grandfathered: only violations new since then
-fail. The baseline line says how it was chosen: (merge-base with <branch>),
-(given with --baseline), or none — every violation is new; in the JSON,
-baseline.how is merge-base, given or none.
+fail. The baseline line says how it was chosen, and the JSON's baseline.how
+says the same: (merge-base with <branch>), (given with --baseline),
+(given with --diff), or none — every violation is new.
+
+With --diff <a>..<b> only the files that differ between the two revisions
+are read, each as the head committed it, and the base of the range is the
+baseline. The working tree is not read: the same range gives the same answer
+wherever the tree stands. The result's diff names the range and its files.
+A range goes with neither a path nor --baseline, and one whose revisions are
+the same, or that changes nothing, is a usage error.
 
 A target names what the resolver places: a Go import is a package directory,
 a TypeScript or Python import a file. Name both forms, or a parent.
@@ -671,7 +752,7 @@ else the git repository's top. A path is relative to the current directory
 it, or one that is not there, is a usage error, never a clean lint.
 
 Usage:
-  krudo rule lint [path] [--baseline <rev>] [--json]
+  krudo rule lint [path] [--baseline <rev>] [--diff <a>..<b>] [--json]
   krudo rule lint --help
 
 Arguments:
@@ -683,6 +764,8 @@ Options:
   --baseline <rev>   Violations present at this revision are grandfathered,
                      used as given. Default: the merge-base with the default
                      branch
+  --diff <a>..<b>    Only the files that differ between two revisions, read
+                     at the head; the base is the baseline
   --json             Print JSON instead of text
   -h, --help         Show what this command does
 
@@ -744,17 +827,35 @@ export const ruleLintVerb: Verb<RuleLintResult> = {
     if (parsed.baseline !== undefined && !REVISION.test(parsed.baseline)) {
       return usage(`not a revision: "${parsed.baseline}"`)
     }
+    // A range is one way of saying what to lint and what to measure it from: it goes with neither a baseline nor a path.
+    const range = parsed.diff === undefined ? undefined : rangeOf(parsed.diff)
+    if (parsed.diff !== undefined) {
+      if (parsed.baseline !== undefined) return usage('--diff and --baseline both say what to measure from: give one')
+      if (parsed.path !== undefined) return usage('give a path or --diff <a..b>, not both')
+      if (range === undefined)
+        return usage(`not a revision range: "${parsed.diff}": --diff <a..b> takes two revisions with two dots between`)
+    }
     // Both are read as the system names them: macOS hands out `/var/…` where it reports `/private/var/…` for one folder.
     const here = canonical(cwd)
     const root = canonical(codeRoot(here, parsed.root))
     const allowed = await allowedLanguages(root)
     if (!allowed.ok) return usage(allowed.message)
+    let diff: NonNullable<LintOptions['diff']> | undefined
+    if (range !== undefined) {
+      if (headSha(root) === undefined) return usage(`--diff needs a git repository with commits: ${root} is not in one`)
+      const base = revParse(root, range.base)
+      if (base === undefined) return usage(`unknown revision "${range.base}"`)
+      const head = revParse(root, range.head)
+      if (head === undefined) return usage(`unknown revision "${range.head}"`)
+      diff = { from: parsed.diff!, base, head }
+    }
     const scope = parsed.path === undefined ? undefined : scopeOf(root, here, parsed.path)
     if (scope !== undefined && !scope.ok) return usage(scope.message)
     const answer = lint({
       root,
       path: scope === undefined ? undefined : scope.path,
       baseline: parsed.baseline,
+      diff,
       languages: allowed.languages
     })
     if (!answer.ok) return usage(answer.message)

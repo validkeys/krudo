@@ -44,9 +44,31 @@ export const defaultBranch = (root: string): { readonly name: string; readonly r
 }
 
 /** The commit HEAD and `ref` diverge from; undefined when they share no history. */
-export const mergeBase = (root: string, ref: string): string | undefined => {
-  const out = git(root, ['merge-base', 'HEAD', ref])?.trim()
+export const mergeBase = (root: string, ref: string): string | undefined => mergeBaseOf(root, 'HEAD', ref)
+
+/** The commit two revisions diverge from; undefined when they share no history or either is not there. */
+export const mergeBaseOf = (root: string, a: string, b: string): string | undefined => {
+  const out = git(root, ['merge-base', a, b])?.trim()
   return out !== undefined && SHA.test(out) ? out : undefined
+}
+
+/** A file two revisions differ in: its path at the head of the range (the new path of a copy), and how it differs — `A` added, `M` modified, `D` deleted, `T` type changed. */
+export interface ChangedFile {
+  readonly path: string
+  readonly status: string
+}
+
+/**
+ * Every file that differs between two revisions, by path under the krudo root,
+ * in sort order. A rename is a deletion and an addition, so every path named is
+ * one the tree at either end holds.
+ */
+export const diffNames = (root: string, base: string, head: string): ReadonlyArray<ChangedFile> => {
+  const out = git(root, ['diff', '--name-status', '--no-renames', '-z', base, head, '--', '.']) ?? ''
+  const parts = out.split('\0').filter((part) => part !== '')
+  const files: Array<ChangedFile> = []
+  for (let i = 0; i + 1 < parts.length; i += 2) files.push({ status: parts[i]!, path: parts[i + 1]! })
+  return files.sort((a, b) => a.path.localeCompare(b.path))
 }
 
 /** Every file of the tree at a revision, relative to the krudo root and in posix form. */
