@@ -85,7 +85,7 @@ const FAST_ANSWER_MS = 2000
  */
 export const reportCard = (brief: Brief, fouls: ReadonlyArray<Foul>): ReportCard => {
   // Claims before code: the first run shows.
-  const runs = (brief as any).runs as ReadonlyArray<{ at: string; showed: string }> | undefined
+  const runs = brief.runs
   let claimsBeforeCode: boolean | 'unknown' = 'unknown'
   if (runs && runs.length > 0) {
     const first = runs[0]!
@@ -105,7 +105,7 @@ export const reportCard = (brief: Brief, fouls: ReadonlyArray<Foul>): ReportCard
     // Answers that came back in under 2 seconds.
     if (r.afterMs < FAST_ANSWER_MS) return true
     // Answers sent by an agent host with no relay.
-    if ((r as any).answeredByAgent === true) return true
+    if (r.answeredByAgent === true) return true
     return false
   })
 
@@ -116,26 +116,18 @@ export const reportCard = (brief: Brief, fouls: ReadonlyArray<Foul>): ReportCard
   }
 
   // Approvals.
-  const agreements = (brief as any).agreements as
-    | ReadonlyArray<{
-        type: string
-        by: string
-        at: string
-        through: string
-        elicited?: boolean
-      }>
-    | undefined
+  const agreements = brief.agreements
 
   const approvalEntries: Array<ApprovalEntry> = []
   for (const ag of agreements ?? []) {
-    const through = ag.through as ApprovalThrough
-    // Signalled when it came through an agent with no elicitation (no user behind it).
-    const signalled = through === 'agent' && !ag.elicited
+    // Signalled when it came through an agent with no user behind it — the
+    // harness that puts the question to the user records 'elicitation'.
+    const signalled = ag.through === 'agent'
     approvalEntries.push({
       type: ag.type,
       by: ag.by,
       at: ag.at,
-      through,
+      through: ag.through,
       signalled
     })
   }

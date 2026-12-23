@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import type { BriefAgreement } from './briefstore.js'
 import type { LockFile } from './lock.js'
 import { diffFingerprint, fingerprint, readLock } from './lock.js'
 import type { ClaimSource } from './source.js'
@@ -75,13 +76,7 @@ export interface FoulsInput {
           readonly relayedBy?: string | undefined
           readonly answeredByAgent?: boolean | undefined
         }>
-        readonly agreements?: ReadonlyArray<{
-          readonly type: string
-          readonly by: string
-          readonly at: string
-          readonly through: string
-          readonly elicited?: boolean | undefined
-        }>
+        readonly agreements?: ReadonlyArray<BriefAgreement> | undefined
       }
     | undefined
 }
@@ -379,9 +374,11 @@ export const fouls = (input: FoulsInput): FoulsResult => {
       }
     }
 
-    // agreed-by-builder: an agreement through an agent where the harness did not put the question to the user.
+    // agreed-by-builder: an agreement through the agent door. The harness that
+    // puts the question to the user records 'elicitation', so 'agent' alone
+    // means an agreement with no user behind it.
     for (const agreement of brief.agreements ?? []) {
-      if (agreement.through === 'agent' && !agreement.elicited) {
+      if (agreement.through === 'agent') {
         found.push({
           rule: 'agreed-by-builder',
           id: brief.id,

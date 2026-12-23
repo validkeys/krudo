@@ -1563,10 +1563,7 @@ export const agreeVerb: Verb<AgreeResult> = {
 // ---------------------------------------------------------------------------
 
 /** Handles `krudo agree --not-proven <claim> <boundary> --reason <text> --owner <name>`. */
-const runNotProven = async (
-  args: ReadonlyArray<string>,
-  cwd: string
-): Promise<VerbResult<AgreeResult>> => {
+const runNotProven = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<AgreeResult>> => {
   let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
   try {
     parsed = parseArgs({
