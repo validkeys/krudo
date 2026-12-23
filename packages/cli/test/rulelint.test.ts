@@ -967,6 +967,9 @@ describe('krudo rule lint --diff <a..b>: the changed files at the head, measured
     const text = await ruleLintVerb.run(['--root', root, '--diff', `${base}..${head}`], root)
     expect(text.text).toContain(`baseline: ${base.slice(0, 7)}..${head.slice(0, 7)} (given with --diff)`)
     expect(text.text).toContain('coverage: go 2 imports resolved')
+    // A range given by names reads as it was given; one given by shas reads as seven characters each (decision 44's rule, for both ends).
+    const byName = await ruleLintVerb.run(['--root', root, '--diff', 'main..feat'], root)
+    expect(byName.text).toContain('baseline: main..feat (given with --diff)')
     // A lint of the working tree carries no diff at all, so the JSON of the two doors is the same.
     const plain = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(plain.result).not.toHaveProperty('diff')

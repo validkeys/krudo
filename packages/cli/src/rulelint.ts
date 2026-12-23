@@ -608,11 +608,8 @@ const sinceLabel = (from: string): string =>
 const baselineNote = (baseline: Baseline): string => {
   if (baseline.how === 'none') return 'none — every violation is new'
   const revision = baseline.revision.slice(0, 7)
-  if (baseline.how === 'diff') {
-    // A full sha reads as seven characters, as the base does; a branch name as it was given.
-    const head = baseline.from.split('..')[1] ?? ''
-    return `${revision}..${/^([0-9a-f]{7})[0-9a-f]{33}$/.test(head) ? head.slice(0, 7) : head} (given with --diff)`
-  }
+  // A range reads as it was given, each end a branch name or seven characters of a sha (decision 44's rule, for both ends).
+  if (baseline.how === 'diff') return `${sinceLabel(baseline.from)} (given with --diff)`
   return baseline.how === 'given'
     ? `${revision} (given with --baseline)`
     : `${revision} (merge-base with ${baseline.from})`
