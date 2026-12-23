@@ -429,11 +429,11 @@ export const runGates = async (facts: GateFacts): Promise<GateRunResult> => {
 // Numbering and pass-overs (decision 54)
 // ---------------------------------------------------------------------------
 
-/** Numbers a run's items: the findings first, then the unverified checks, each in the order of the gates; a passed item carries its pass. */
-export const numberItems = (
-  items: ReadonlyArray<RawItem>,
+/** Numbers a run's items: the findings first, then the unverified checks, each in the order of the gates; a passed item carries its pass. A design's gates and a change's number the same way. */
+export const numberItems = <G extends string>(
+  items: ReadonlyArray<RawItem<G>>,
   passes: ReadonlyArray<PassOver>
-): ReadonlyArray<GateItem> => {
+): ReadonlyArray<GateItem<G>> => {
   const passed = new Map(passes.map((pass) => [pass.key, pass]))
   const ordered = [
     ...items.filter((item) => item.kind === 'finding'),
@@ -450,5 +450,5 @@ export const numberItems = (
 }
 
 /** The items that still block: those no pass covers. */
-export const openItems = (items: ReadonlyArray<GateItem>): ReadonlyArray<GateItem> =>
+export const openItems = <G extends string>(items: ReadonlyArray<GateItem<G>>): ReadonlyArray<GateItem<G>> =>
   items.filter((item) => item.passed === undefined)

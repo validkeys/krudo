@@ -46,12 +46,13 @@ export type GateStatus = 'clean' | 'finding' | 'unverified'
 /**
  * One item of a gate run: a finding, or a check that could not run. `n` is
  * the number `--pass <n>` names. `key` is stable across runs, so a pass-over
- * is recognised the next time (decision 54).
+ * is recognised the next time (decision 54). `G` is the name of a gate: a
+ * design's four (D2–D5), or a change's (C1–C5, C9).
  */
-export interface GateItem {
+export interface GateItem<G extends string = GateName> {
   readonly n: number
   readonly kind: 'finding' | 'unverified'
-  readonly gate: GateName
+  readonly gate: G
   readonly key: string
   readonly path?: string | undefined
   readonly line?: number | undefined
@@ -65,9 +66,9 @@ export interface GateItem {
 }
 
 /** An item before it is numbered: what a gate found, and how it is recognised again. */
-export interface RawItem {
+export interface RawItem<G extends string = GateName> {
   readonly kind: 'finding' | 'unverified'
-  readonly gate: GateName
+  readonly gate: G
   readonly key: string
   readonly path?: string | undefined
   readonly line?: number | undefined

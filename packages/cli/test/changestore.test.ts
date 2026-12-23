@@ -1,0 +1,214 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  CHANGE_FILES,
+  CHANGE_ID,
+  changeDir,
+  changeFile,
+  changesDir,
+  decisionsOf,
+  listChanges,
+  newChangeId,
+  nextOf,
+  readChange,
+  readRun,
+  record,
+  renderSummaryMd,
+  saveRun,
+  saveTarget,
+  type ChangeRecord,
+  type ChangeRun,
+  type Target
+} from '../src/changestore.js'
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const scratch = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'krudo-change-'))
+  dirs.push(dir)
+  return dir
+}
+
+const target = (given = 'branch:feat'): Target => ({
+  given,
+  kind: 'branch',
+  base: 'a'.repeat(40),
+  head: 'b'.repeat(40),
+  baseLabel: 'main',
+  headLabel: 'feat',
+  files: [
+    { path: 'internal/domain/order.go', status: 'M' },
+    { path: 'internal/storage/old.go', status: 'D' }
+  ]
+})
+
+const change = (overrides: Partial<ChangeRecord> = {}): ChangeRecord => ({
+  id: 'c_0123456789ab',
+  openedAt: '2026-12-23T10:00:00.000Z',
+  state: 'opened',
+  target: target(),
+  ...overrides
+})
+
+const run = (overrides: Partial<ChangeRun> = {}): ChangeRun => ({
+  at: '2026-12-23T10:00:00.000Z',
+  revision: 'b'.repeat(40),
+  gates: [{ gate: 'rules', status: 'clean' }],
+  items: [],
+  contract: [],
+  coverage: [],
+  sources: [],
+  passedOver: [],
+  ...overrides
+})
+
+const reviewed = (overrides: Partial<NonNullable<ChangeRun['review']>> = {}): ChangeRun =>
+  run({
+    review: {
+      at: '2026-12-23T10:05:00.000Z',
+      revision: 'b'.repeat(40),
+      summary: 'The domain saves through a port.',
+      digest: [{ path: 'internal/domain/order.go', digest: 'Declares Save.' }],
+      findings: [{ path: 'internal/domain/order.go', line: 11, severity: 'warning', text: 'Nil for now.' }],
+      ...overrides
+    }
+  })
+
+// ---------------------------------------------------------------------------
+// The store
+// ---------------------------------------------------------------------------
+
+describe('krudo change store', () => {
+  it('an id is c_ and twelve hex, and the four files are named as C12 names them', () => {
+    for (let i = 0; i < 20; i++) expect(newChangeId()).toMatch(/^c_[0-9a-f]{12}$/)
+    expect(CHANGE_ID.test('c_0123456789ab')).toBe(true)
+    expect(CHANGE_ID.test('d_0123456789ab')).toBe(false)
+    expect(CHANGE_ID.test('c_0123456789ABC')).toBe(false)
+    expect([...CHANGE_FILES].sort()).toEqual(['decisions.jsonl', 'findings.json', 'summary.md', 'target.json'])
+    expect(changeFile('c_0123456789ab', 'summary.md')).toBe('krudo/changes/c_0123456789ab/summary.md')
+  })
+
+  it('a change is written to target.json and reads back the same, with the folder created', () => {
+    const root = scratch()
+    saveTarget(root, change({ design: 'd_0123456789ab', brief: 'b_0123456789ab' }))
+    expect(existsSync(join(root, 'krudo/changes/c_0123456789ab/target.json'))).toBe(true)
+    expect(readChange(root, 'c_0123456789ab')).toEqual({
+      ok: true,
+      change: change({ design: 'd_0123456789ab', brief: 'b_0123456789ab' })
+    })
+    // A state change is the same record, written again.
+    saveTarget(root, change({ state: 'agreed' }))
+    expect(readChange(root, 'c_0123456789ab')).toEqual({ ok: true, change: change({ state: 'agreed' }) })
+  })
+
+  it('an unknown id, a folder that is not there and a record that does not read are refused, naming the file', () => {
+    const root = scratch()
+    expect(readChange(root, 'nope')).toEqual({
+      ok: false,
+      message: '"nope" is not a change id (c_ and twelve hex characters)'
+    })
+    expect(readChange(root, 'c_000000000000')).toEqual({
+      ok: false,
+      message: 'no change c_000000000000 under the krudo root'
+    })
+    mkdirSync(changeDir(root, 'c_000000000000'), { recursive: true })
+    writeFileSync(join(changeDir(root, 'c_000000000000'), 'target.json'), '{not json')
+    expect(readChange(root, 'c_000000000000')).toEqual({
+      ok: false,
+      message: 'krudo/changes/c_000000000000/target.json has no readable record'
+    })
+  })
+
+  it('the gate run is written to findings.json and reads back; a run that does not read is none', () => {
+    const root = scratch()
+    saveTarget(root, change())
+    saveRun(root, 'c_0123456789ab', reviewed())
+    expect(readRun(root, 'c_0123456789ab')).toEqual(reviewed())
+    expect(readRun(root, 'c_ffffffffffff')).toBeUndefined()
+    writeFileSync(join(changeDir(root, 'c_0123456789ab'), 'findings.json'), '[]')
+    expect(readRun(root, 'c_0123456789ab')).toBeUndefined()
+  })
+
+  it('decisions.jsonl only appends: a second process reopening the folder finds the first line before the second', () => {
+    const root = scratch()
+    const first = {
+      at: '2026-12-23T10:00:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal' as const,
+      decision: 'opened' as const,
+      targets: ['branch:feat']
+    }
+    record(root, 'c_0123456789ab', first)
+    const before = readFileSync(join(changesDir(root), 'c_0123456789ab', 'decisions.jsonl'), 'utf8')
+    const second = { ...first, at: '2026-12-23T10:01:00.000Z', decision: 'reviewed' as const }
+    record(root, 'c_0123456789ab', second)
+    const after = readFileSync(join(changesDir(root), 'c_0123456789ab', 'decisions.jsonl'), 'utf8')
+    expect(after.startsWith(before)).toBe(true)
+    expect(decisionsOf(root, 'c_0123456789ab').map((d) => d.decision)).toEqual(['opened', 'reviewed'])
+    expect(decisionsOf(root, 'c_ffffffffffff')).toEqual([])
+    // A line that is not JSON counts as none.
+    writeFileSync(join(changesDir(root), 'c_0123456789ab', 'decisions.jsonl'), `${after}not json\n`)
+    expect(decisionsOf(root, 'c_0123456789ab')).toHaveLength(2)
+  })
+
+  it('list names every change newest first with its state and next step, and a folder that cannot be read with its reason', () => {
+    const root = scratch()
+    saveTarget(root, change({ id: 'c_000000000001', openedAt: '2026-12-23T09:00:00.000Z' }))
+    saveTarget(root, change({ id: 'c_000000000002', openedAt: '2026-12-23T11:00:00.000Z', state: 'agreed' }))
+    saveTarget(root, change({ id: 'c_000000000003', openedAt: '2026-12-23T10:00:00.000Z' }))
+    saveRun(root, 'c_000000000003', reviewed())
+    saveTarget(root, change({ id: 'c_000000000004', openedAt: '2026-12-23T08:00:00.000Z', state: 'rejected' }))
+    mkdirSync(join(changesDir(root), 'junk'), { recursive: true })
+    mkdirSync(join(changesDir(root), 'c_000000000005'), { recursive: true })
+    const listed = listChanges(root)
+    expect(listed.changes.map((c) => [c.id, c.state, c.head, c.next])).toEqual([
+      ['c_000000000002', 'agreed', 'b'.repeat(40), 'The change is agreed; nothing further.'],
+      ['c_000000000003', 'opened', 'b'.repeat(40), 'krudo change agree c_000000000003'],
+      ['c_000000000001', 'opened', 'b'.repeat(40), 'krudo change review c_000000000001'],
+      [
+        'c_000000000004',
+        'rejected',
+        'b'.repeat(40),
+        'Address what the rejection named, then run krudo change review c_000000000004.'
+      ]
+    ])
+    expect(listed.invalid).toEqual([
+      { path: 'krudo/changes/c_000000000005', reason: 'krudo/changes/c_000000000005/target.json is not there' },
+      { path: 'krudo/changes/junk', reason: '"junk" is not a change id (c_ and twelve hex characters)' }
+    ])
+    expect(listChanges(scratch())).toEqual({ changes: [], invalid: [] })
+  })
+
+  it('a review at another head does not count: the change waits to be reviewed again', () => {
+    expect(nextOf(change(), reviewed({ revision: 'c'.repeat(40) }).review)).toBe('krudo change review c_0123456789ab')
+    expect(nextOf(change(), reviewed({ revision: 'b'.repeat(40) }).review)).toBe('krudo change agree c_0123456789ab')
+    expect(nextOf(change(), undefined)).toBe('krudo change review c_0123456789ab')
+  })
+
+  it('summary.md carries the target, the summary and one digest per file, at the head it was written', () => {
+    const text = renderSummaryMd(change(), reviewed().review!)
+    for (const word of [
+      '# Change c_0123456789ab: branch:feat',
+      'bbbbbbb',
+      'The domain saves through a port.',
+      'internal/domain/order.go',
+      'Declares Save.',
+      'internal/storage/old.go'
+    ]) {
+      expect(text, word).toContain(word)
+    }
+    // Rendering writes nothing: the verb that renders saves it itself.
+    const fresh = scratch()
+    renderSummaryMd(change({ id: newChangeId() }), reviewed().review!)
+    expect(existsSync(join(fresh, 'krudo'))).toBe(false)
+  })
+})

@@ -205,6 +205,18 @@ export const lockFile = (pkgPath: string): string => join(pkgPath, 'krudo', 'loc
 // I/O
 // ---------------------------------------------------------------------------
 
+/** The lock a text holds, when it is one: JSON, of the version krudo writes. */
+export const parseLock = (text: string): LockFile | undefined => {
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (typeof parsed !== 'object' || parsed === null) return undefined
+    if ((parsed as LockFile).version !== LOCK_VERSION) return undefined
+    return parsed as LockFile
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Reads the lock file from `pkgPath`, or returns `undefined` when absent or unreadable.
  */
@@ -212,10 +224,7 @@ export const readLock = (pkgPath: string): LockFile | undefined => {
   const path = lockFile(pkgPath)
   if (!existsSync(path)) return undefined
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown
-    if (typeof parsed !== 'object' || parsed === null) return undefined
-    if ((parsed as LockFile).version !== LOCK_VERSION) return undefined
-    return parsed as LockFile
+    return parseLock(readFileSync(path, 'utf8'))
   } catch {
     return undefined
   }

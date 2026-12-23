@@ -71,6 +71,67 @@ export const diffNames = (root: string, base: string, head: string): ReadonlyArr
   return files.sort((a, b) => a.path.localeCompare(b.path))
 }
 
+/** A range's diff as git prints it, with three lines of context around each change; '' when it cannot be read. */
+export const diffText = (root: string, base: string, head: string): string =>
+  git(root, ['-c', 'core.quotePath=false', 'diff', '--unified=3', '--no-renames', base, head, '--', '.']) ?? ''
+
+/** The path a `diff --git a/<path> b/<path>` head names. */
+const pathOfHead = (line: string): string => line.slice(line.lastIndexOf(' b/') + 3)
+
+/**
+ * A range's diff by file: each file's text from its `diff --git` head on,
+ * with its hunks. A file git names in the range and then says nothing more
+ * about (a mode change) is still a section.
+ */
+export const diffByFile = (root: string, base: string, head: string): Map<string, string> => {
+  const sections = new Map<string, string>()
+  let path: string | undefined
+  let body: Array<string> = []
+  const flush = (): void => {
+    if (path !== undefined) sections.set(path, `${body.join('\n').trimEnd()}\n`)
+  }
+  for (const line of diffText(root, base, head).split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      flush()
+      path = pathOfHead(line)
+      body = [line]
+    } else if (path !== undefined) {
+      body.push(line)
+    }
+  }
+  flush()
+  return sections
+}
+
+/** The lines a range changed in one file at its head: inclusive ranges, in the order of the diff. */
+export type ChangedRange = readonly [number, number]
+
+/**
+ * The lines the diff changed in each file at the head of a range, read from
+ * the hunk heads of `git diff --unified=0`. A deleted file has no lines. A
+ * file whose hunks cannot be parsed is absent.
+ */
+export const changedLines = (root: string, base: string, head: string): Map<string, Array<ChangedRange>> => {
+  const byPath = new Map<string, Array<ChangedRange>>()
+  const out =
+    git(root, ['-c', 'core.quotePath=false', 'diff', '--unified=0', '--no-renames', base, head, '--', '.']) ?? ''
+  let path: string | undefined
+  for (const line of out.split('\n')) {
+    if (line.startsWith('+++ ')) {
+      const named = line.slice(4).trim()
+      path = named === '/dev/null' ? undefined : named.replace(/^b\//, '')
+      if (path !== undefined && !byPath.has(path)) byPath.set(path, [])
+      continue
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line)
+    if (hunk === null || path === undefined) continue
+    const from = Number(hunk[1])
+    const count = hunk[2] === undefined ? 1 : Number(hunk[2])
+    if (count > 0) byPath.get(path)!.push([from, from + count - 1])
+  }
+  return byPath
+}
+
 /** Every file of the tree at a revision, relative to the krudo root and in posix form. */
 export const filesAt = (root: string, revision: string): ReadonlyArray<string> =>
   (git(root, ['ls-tree', '-r', '--name-only', '-z', revision, '--', '.']) ?? '')
