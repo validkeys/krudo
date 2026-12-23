@@ -2,7 +2,11 @@
 // compiled binary. This suite pins the first two to byte-for-byte equality, so
 // a change behind one door cannot quietly change what the other prints. The
 // third door — spawning bin/krudo.mjs against a live socket with real stdio —
-// is tracked in validkeys/krudo#33 and deliberately out of scope here.
+// is tracked in validkeys/krudo#33 and deliberately out of scope here. One
+// refusal test (validkeys/krudo#18) borrows the binary door anyway: proving
+// that the loader refuses an unparseable config needs the door where the
+// loader really runs, and nowhere else.
+import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -358,5 +362,34 @@ describe('parity', () => {
       expect(Object.keys(response.result ?? {})).toHaveLength(0)
       expect(response.diagnostics.join(' ')).toContain('no-such-verb')
     }, 60_000)
+
+    describe('the real binary door: a broken config is refused where the loader runs', () => {
+      it('krudo run refuses a krudo.config.ts that does not parse, with exit 1 and the file named', () => {
+        const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-parity-broken-')))
+        try {
+          writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'broken-config', type: 'module' }))
+          // The loader that really runs is the binary's import() at krudoconfig.ts:45, so the refusal
+          // is proven out of process. Observed once under vitest, deliberately not pinned: the same
+          // fixture rejects there too with the same "could not load krudo.config.ts" message, so this
+          // test pins the binary's answer, not what vitest's transform does.
+          writeFileSync(join(dir, 'krudo.config.ts'), 'export default { runners: [')
+          // Drop VITEST from the child env so the binary behaves like a user's shell, exactly as runDoor
+          // drops it for the daemon door.
+          const env = { ...process.env }
+          delete env.VITEST
+          const result = spawnSync('node', [krudoBin, 'run', '--root', dir], {
+            cwd: dir,
+            env,
+            encoding: 'utf8',
+            timeout: 60_000
+          })
+          expect(result.status).toBe(1)
+          expect(result.stderr).toContain('could not load')
+          expect(result.stderr).toContain('krudo.config.ts')
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      }, 90_000)
+    })
   })
 })
