@@ -425,7 +425,18 @@ const krudo_done: Tool = {
     notDone: z
       .array(z.string())
       .optional()
-      .describe('One line per claim that is not done, with why. Empty when done is true.')
+      .describe('One line per claim that is not done, with why. Empty when done is true.'),
+    fouls: z
+      .array(z.string())
+      .optional()
+      .describe('Active fouls blocking done. Each is a message from krudo guard.'),
+    preExistingFouls: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'Pre-existing fouls not from the current brief. ' +
+          'Tell the user to run `krudo claim agree` to re-freeze the agreed state and clear them.'
+      )
   }),
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
   readsOnly: true,
@@ -585,6 +596,15 @@ const krudo_claim_next: Tool = {
   outputSchema: z.object({
     ...baseOutput,
     found: z.boolean().describe('Whether there is a next claim to work on.'),
+    staleEvidence: z
+      .boolean()
+      .optional()
+      .describe(
+        'When true, most unproven claims have never been run — evidence is from a partial or old run. ' +
+          'Run `krudo run` to refresh, then call this tool again.'
+      ),
+    neverRunCount: z.number().optional().describe('Number of never-run unproven claims when staleEvidence is true.'),
+    totalCandidates: z.number().optional().describe('Total unproven candidates when staleEvidence is true.'),
     code: z.string().optional().describe('The claim code, e.g. CART-R.update-quantity-updates-total.'),
     name: z.string().optional().describe('The requirement plain-text name.'),
     feature: z.string().optional().describe('The parent feature name.'),

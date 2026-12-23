@@ -206,6 +206,14 @@ export interface DoneAnswer {
   done: boolean
   evidenceAt?: string
   notDone: ReadonlyArray<string>
+  /** Active fouls blocking done (from the current brief, or all fouls when no brief is open). */
+  fouls?: ReadonlyArray<string>
+  /**
+   * Pre-existing fouls not from the current brief. These do not block done but
+   * need attention. The user must run `krudo claim agree` to clear them when
+   * the goalposts were intentionally corrected.
+   */
+  preExistingFouls?: ReadonlyArray<string>
 }
 
 export interface ReviewAnswer {
@@ -467,16 +475,33 @@ export const doneAnswer = (answer: VerbAnswer): DoneAnswer | ToolError => {
       : false
   const reasons = arrayFrom(answer.result, 'reasons') as ReadonlyArray<string>
   const evidenceAt = stringFrom(answer.result, 'evidenceAt')
-  const result: DoneAnswer = {
-    // When not done, point to `krudo_claim_next`: it picks the highest-priority
-    // failing claim and returns its full brief with goalposts so the agent
-    // knows exactly what to implement. Do not interpret the list yourself.
-    next: done
+  const fouls = arrayFrom(answer.result, 'fouls')
+    .map((f) => stringField(f, 'message'))
+    .filter(Boolean)
+  const preExistingFouls = arrayFrom(answer.result, 'preExistingFouls')
+    .map((f) => stringField(f, 'message'))
+    .filter(Boolean)
+
+  // Determine the next instruction. Pre-existing fouls always need the user to
+  // run `krudo claim agree`; surface that alongside the normal next step.
+  let next: string
+  if (preExistingFouls.length > 0) {
+    next = done
+      ? `Pre-existing fouls found. Tell the user to run \`krudo claim agree\` to re-freeze the agreed state.`
+      : `Call krudo_claim_next to find what to implement next. Also tell the user to run \`krudo claim agree\` to clear ${preExistingFouls.length} pre-existing foul(s).`
+  } else {
+    next = done
       ? 'Run "krudo review" to judge whether the work is on course (needs an open brief).'
-      : 'Call krudo_claim_next to find what to implement next.',
+      : 'Call krudo_claim_next to find what to implement next.'
+  }
+
+  const result: DoneAnswer = {
+    next,
     report: reportFrom(answer.result),
     done,
-    notDone: reasons
+    notDone: reasons,
+    ...(fouls.length > 0 ? { fouls } : {}),
+    ...(preExistingFouls.length > 0 ? { preExistingFouls } : {})
   }
   if (evidenceAt) result.evidenceAt = evidenceAt
   return result
@@ -490,6 +515,9 @@ export interface ClaimNextAnswer {
   next: string
   report: string
   found: boolean
+  staleEvidence?: boolean
+  neverRunCount?: number
+  totalCandidates?: number
   code?: string
   name?: string
   feature?: string
@@ -508,6 +536,8 @@ export interface ClaimNextAnswer {
  * `claimNextAnswer`: the highest-priority uncovered claim with its full brief.
  *
  * When found is false (exit 1), all claims are proven — nothing left to do.
+ * When staleEvidence is true, the evidence is from a partial run. Run `krudo run`
+ * first to get a full picture, then call this tool again.
  * When found is true, `executors` carries each boundary's observe (the frozen
  * goalpost) and act (what to rewrite). The `next` field says what to do after
  * implementing: run `krudo run` to check, then call `krudo_done` to verify.
@@ -519,6 +549,20 @@ export const claimNextAnswer = (answer: VerbAnswer): ClaimNextAnswer | ToolError
     return {
       found: false,
       next: 'All claims are proven. Run krudo_done to get the final evidence summary.',
+      report: reportFrom(answer.result)
+    }
+  }
+  // Stale evidence — most claims never run, need a full suite run first.
+  const staleEvidence = fieldOf(answer.result, 'staleEvidence') === true
+  if (staleEvidence) {
+    const neverRunCount = numberField(answer.result, 'neverRunCount')
+    const totalCandidates = numberField(answer.result, 'totalCandidates')
+    return {
+      found: true,
+      staleEvidence: true,
+      neverRunCount,
+      totalCandidates,
+      next: 'Run `krudo run` to refresh evidence, then call krudo_claim_next again.',
       report: reportFrom(answer.result)
     }
   }
