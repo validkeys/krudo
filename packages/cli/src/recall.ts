@@ -8,6 +8,7 @@ import {
   type RecallDocument,
   type RecallKind,
   artifactDocuments,
+  designDocuments,
   memoryDocuments,
   recallKinds,
   searchDocuments,
@@ -175,9 +176,10 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
 const recallHelp = `krudo recall search: what was decided before, and why
 
 Searches the memory of record (F8): every brief's decisions (a gap the user
-passed over, with the reason; a gap agreed; a rule narrowed) and findings, the
-report cards beside them, and the lessons, findings and report cards the
-memory server wrote to this repository's memory.jsonl. Every word of the query must be in a
+passed over, with the reason; a gap agreed; a rule narrowed) and findings,
+every design's decisions and open gate findings under krudo/designs/, the
+report cards beside the briefs, and the lessons, findings and report cards
+the memory server wrote to this repository's memory.jsonl. Every word of the query must be in a
 document, as a whole word, the start of one, or a near miss; --tag keeps the
 search to one feature's briefs. Each hit names its kind, where it is and when.
 No model is called, and nothing is written: the memory file is read as a file,
@@ -255,7 +257,7 @@ export const recallSearchVerb: Verb<RecallResult> = {
     const ofRoot = (path: string): string => relativeTo(root, path)
     // Every package's briefs, and the root's own when it is not a package.
     const packages = [...new Set([...workspace.packages.map((pkg) => pkg.path), root])]
-    const artifacts = packages.flatMap((pkg) => artifactDocuments(pkg, ofRoot))
+    const artifacts = [...packages.flatMap((pkg) => artifactDocuments(pkg, ofRoot)), ...designDocuments(root, ofRoot)]
 
     // The memory file is read as a file: no server is started (decision 38).
     const memoryFile = await runEffect(memoryFilePath(root))

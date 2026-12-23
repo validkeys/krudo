@@ -27,14 +27,35 @@ describe('skill()', () => {
 })
 
 describe('skills', () => {
-  it('holds exactly five skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build and krudo-rule-lint', () => {
+  it('holds exactly six skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build, krudo-rule-lint and krudo-design', () => {
     expect(skills.map((s) => s.name)).toEqual([
       'krudo-done',
       'krudo-brief',
       'krudo-goalposts',
       'krudo-build',
-      'krudo-rule-lint'
+      'krudo-rule-lint',
+      'krudo-design'
     ])
+  })
+
+  it('the krudo-design skill names every design verb, the four gates, and tells the agent never to agree for the user (S8)', () => {
+    const text = skills.find((shipped) => shipped.name === 'krudo-design')!.text
+    for (const word of [
+      'krudo design open',
+      'krudo design list',
+      'krudo design lint',
+      'krudo design agree',
+      'krudo design review',
+      'krudo design import',
+      'touched-paths',
+      'layers',
+      'blast-radius',
+      'interfaces',
+      'unverified'
+    ]) {
+      expect(text, word).toContain(word)
+    }
+    expect(text).toMatch(/Never call `krudo design agree`[^.]*\./)
   })
 
   it('every skill name is lower case with hyphens', () => {

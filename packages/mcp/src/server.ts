@@ -99,7 +99,7 @@ const legacyAnswerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
   }
 }
 
-/** JSON Schema for the agree confirmation, for the elicitInput call. */
+/** JSON Schema for the confirmation of a user-gated tool, for the elicitInput call. */
 const confirmJsonSchema = {
   type: 'object' as const,
   properties: {
@@ -108,12 +108,16 @@ const confirmJsonSchema = {
   required: ['confirmed']
 }
 
-/** Builds the agree elicitation question from the args. A batch names the closed and passed-over numbers, so one question covers the whole decision. */
-const agreeQuestion = (args: Record<string, unknown>): string => {
-  const brief = typeof args['brief'] === 'string' ? args['brief'] : 'this brief'
-  const what = typeof args['what'] === 'string' ? args['what'] : 'the requirements'
-  const pass = typeof args['pass'] === 'string' && args['pass'] !== '' ? ` and pass ${args['pass']} over` : ''
-  return `Do you, the user, agree ${what}${pass} of brief ${brief}? Only the user agrees.`
+/** The command a gated tool stands for: what the user is told to type in a terminal when the door cannot ask them (P3). */
+const commandOf = (tool: Tool, args: ReadonlyArray<string>): string =>
+  tool.noun === undefined || tool.verb === undefined
+    ? `krudo agree ${args.join(' ')}`
+    : `krudo ${tool.noun} ${tool.verb} ${args.join(' ')}`.trimEnd()
+
+/** The answer of a tool that needs the user: an error the agent surfaces, never works around. */
+const needsTheUserResponse = (command: string) => {
+  const structured = needsTheUser(command)
+  return { isError: true as const, content: [{ type: 'text' as const, text: JSON.stringify(structured) }] }
 }
 
 /**
@@ -158,51 +162,36 @@ export const serveMcp = (options: ServeOptions): Promise<void> => {
             annotations: tool.annotations
           },
           async (args: Record<string, unknown>, ctx) => {
-            // krudo_agree requires the user to confirm before the verb runs.
-            // We use elicitation (ctx.mcpReq.elicitInput) on the 2025 era.
-            // If that is not available, we fall back to needsTheUser.
-            if (tool.name === 'krudo_agree') {
-              const verbArgs = tool.toArgs(args)
-              const command = `krudo agree ${verbArgs.join(' ')}`
+            // Any tool marked userGate puts its question to the user before the verb
+            // runs (P3). With elicitation, the user's word travels with the call;
+            // declined, cancelled or unsupported, the answer is needsTheUser and
+            // the verb never runs.
+            const verbArgs = tool.toArgs(args)
+            if (tool.userGate === true && tool.userQuestion !== undefined) {
+              const command = commandOf(tool, verbArgs)
               try {
                 const result = await ctx.mcpReq.elicitInput({
-                  message: agreeQuestion(args),
+                  message: tool.userQuestion(args),
                   requestedSchema: confirmJsonSchema
                 })
-                // `result.action` is 'accept' | 'decline' | 'cancel'
                 const accepted =
-                  result.action === 'accept' && (result.content as { confirmed?: boolean })?.confirmed === true
-                if (!accepted) {
-                  // User declined or cancelled — return needsTheUser as an error response.
-                  const structured = needsTheUser(command)
-                  return {
-                    isError: true,
-                    content: [{ type: 'text' as const, text: JSON.stringify(structured) }]
-                  }
-                }
-                // User confirmed through elicitation.
+                  result.action === 'accept' &&
+                  (result.content as { confirmed?: boolean } | undefined)?.confirmed === true
+                if (!accepted) return needsTheUserResponse(command)
                 const context: CallContext = { channel: 'agent', agreedBy: 'elicitation' }
-                const verbAnswer = await call(tool.name, verbArgs, cwd, context)
-                const structured = answerFor(tool, verbAnswer)
-                const json = JSON.stringify(structured)
+                const structured = answerFor(tool, await call(tool.name, verbArgs, cwd, context))
                 if (typeof structured === 'object' && structured !== null && 'error' in structured) {
                   return {
-                    isError: true,
-                    content: [{ type: 'text' as const, text: json }]
+                    isError: true as const,
+                    content: [{ type: 'text' as const, text: JSON.stringify(structured) }]
                   }
                 }
                 return {
                   structuredContent: structured,
-                  content: [{ type: 'text' as const, text: json }]
+                  content: [{ type: 'text' as const, text: JSON.stringify(structured) }]
                 }
               } catch {
-                // Elicitation is not supported or threw — fall back to needsTheUser.
-                const structured = needsTheUser(command)
-                const json = JSON.stringify(structured)
-                return {
-                  isError: true,
-                  content: [{ type: 'text' as const, text: json }]
-                }
+                return needsTheUserResponse(command)
               }
             }
 

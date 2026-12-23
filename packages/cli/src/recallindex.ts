@@ -1,9 +1,10 @@
 import MiniSearch, { type SearchResult } from 'minisearch'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { briefsDir, list, type Brief } from './briefstore.js'
 import { decodeEntity, savedAtFromName } from './memory.js'
 import { formatReportCard, type ReportCard } from './reportcard.js'
+import { DESIGN_ID } from './designstore.js'
 
 // ---------------------------------------------------------------------------
 // The memory of record (F8): artifacts, read as files and searched
@@ -269,4 +270,65 @@ export const searchDocuments = (
         a.document.title.localeCompare(b.document.title) ||
         a.document.path.localeCompare(b.document.path)
     )
+}
+
+/** A design's decisions and its open gate findings: every `krudo/designs/<id>/` under a krudo root (L1, F8). */
+export const designDocuments = (root: string, ofRoot: (path: string) => string): ReadonlyArray<RecallDocument> => {
+  const dir = join(root, 'krudo', 'designs')
+  if (!existsSync(dir)) return []
+  const documents: Array<RecallDocument> = []
+  for (const name of readdirSync(dir).sort()) {
+    if (!DESIGN_ID.test(name)) continue
+    const ledger = join(dir, name, 'decisions.jsonl')
+    if (existsSync(ledger)) {
+      for (const line of readFileSync(ledger, 'utf8').split('\n')) {
+        if (line.trim() === '') continue
+        try {
+          const decision = JSON.parse(line) as {
+            decision?: unknown
+            reason?: unknown
+            actor?: unknown
+            channel?: unknown
+            at?: unknown
+          }
+          if (typeof decision.decision !== 'string') continue
+          const why = typeof decision.reason === 'string' ? `: ${decision.reason}` : ''
+          const who =
+            typeof decision.actor === 'string' ? ` (${decision.actor}, ${String(decision.channel ?? 'terminal')})` : ''
+          documents.push({
+            kind: 'decision',
+            title: `design ${name}: ${decision.decision}`,
+            text: `${decision.decision}${why}${who}`,
+            path: ofRoot(ledger),
+            at: typeof decision.at === 'string' ? decision.at : undefined,
+            tags: []
+          })
+        } catch {
+          // A line that is not JSON is none.
+        }
+      }
+    }
+    const findings = join(dir, name, 'findings.json')
+    if (!existsSync(findings)) continue
+    try {
+      const run = JSON.parse(readFileSync(findings, 'utf8')) as { at?: unknown; items?: unknown }
+      if (!Array.isArray(run.items)) continue
+      for (const item of run.items as Array<Record<string, unknown>>) {
+        // An item the user passed over is settled; the open ones are what a later search should find.
+        if (item['passed'] !== undefined || typeof item['text'] !== 'string' || typeof item['gate'] !== 'string')
+          continue
+        documents.push({
+          kind: 'finding',
+          title: `design ${name}: ${item['gate']} ${String(item['kind'] ?? 'finding')}`,
+          text: item['text'],
+          path: ofRoot(findings),
+          at: typeof run.at === 'string' ? run.at : undefined,
+          tags: []
+        })
+      }
+    } catch {
+      // A run that is not JSON is none.
+    }
+  }
+  return documents
 }

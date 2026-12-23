@@ -162,7 +162,7 @@ describe('the thirteen legacy tools', () => {
 // ---------------------------------------------------------------------------
 
 describe('the vocabulary tools (P6–P9)', () => {
-  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; evidence imports, callers, implementations and search; recall search', () => {
+  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; evidence imports, callers, implementations and search; recall search; design open, list, lint, agree, review and import', () => {
     expect(vocabTools.map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_list',
@@ -172,9 +172,22 @@ describe('the vocabulary tools (P6–P9)', () => {
       'krudo_evidence_callers',
       'krudo_evidence_implementations',
       'krudo_evidence_search',
-      'krudo_recall_search'
+      'krudo_recall_search',
+      'krudo_design_open',
+      'krudo_design_list',
+      'krudo_design_lint',
+      'krudo_design_agree',
+      'krudo_design_review',
+      'krudo_design_import'
     ])
-    expect(vocabTools).toHaveLength(9)
+    expect(vocabTools).toHaveLength(15)
+  })
+
+  it('the registry refuses a user-gated tool that gives no question, as the door could not elicit for it', () => {
+    const agree = vocabTools.find((t) => t.name === 'krudo_design_agree')!
+    const reasons = checkTool({ ...agree, userQuestion: undefined })
+    expect(reasons.join('\n')).toContain('gives no question to put to the user')
+    expect(checkTool(agree)).toEqual([])
   })
 
   it('every new tool passes the registry check', () => {
@@ -234,7 +247,8 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(checkRegistry(vocabTools)).toEqual([])
     expect(vocabTools.filter((t) => t.verb === 'lint').map((t) => t.name)).toEqual([
       'krudo_rule_lint',
-      'krudo_skill_lint'
+      'krudo_skill_lint',
+      'krudo_design_lint'
     ])
   })
 
@@ -748,6 +762,194 @@ describe('the source tools and the recall tool', () => {
           { kind: 'fact', title: 't', text: 'x', path: 'p', tags: [], score: 1 }
         ]
       }).success
+    ).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The design tools (D1–D8, P2, P3)
+// ---------------------------------------------------------------------------
+
+describe('the design tools', () => {
+  const open = vocabTools.find((t) => t.name === 'krudo_design_open')!
+  const list = vocabTools.find((t) => t.name === 'krudo_design_list')!
+  const lint = vocabTools.find((t) => t.name === 'krudo_design_lint')!
+  const agree = vocabTools.find((t) => t.name === 'krudo_design_agree')!
+  const review = vocabTools.find((t) => t.name === 'krudo_design_review')!
+  const bring = vocabTools.find((t) => t.name === 'krudo_design_import')!
+  const item = {
+    n: 1,
+    kind: 'unverified' as const,
+    gate: 'blast-radius' as const,
+    key: 'blast-radius:Save:unverified',
+    path: 'internal/domain/order.go',
+    severity: 'error' as const,
+    text: 'who calls interface "Save" could not be asked: no source is configured',
+    verifiedBy: 'a source in designs.sources',
+    passed: { reason: 'No source here', at: '2026-12-22T11:00:00.000Z', by: 'Kay' }
+  }
+  const basis = {
+    gates: [
+      { gate: 'touched-paths', status: 'clean' },
+      { gate: 'layers', status: 'finding' },
+      { gate: 'blast-radius', status: 'unverified' },
+      { gate: 'interfaces', status: 'clean' }
+    ],
+    items: [item],
+    callers: [
+      {
+        interface: 'Save',
+        path: 'internal/domain/order.go',
+        source: 'agent-lsp',
+        rows: [{ path: 'internal/app/app.go', line: 7, name: 'wire' }]
+      }
+    ],
+    coverage: [{ language: 'go', files: 3, imports: 2, resolved: 2, unresolved: 0, unverified: 0, parseErrors: 0 }],
+    sources: [{ source: 'agent-lsp', query: 'callers Save', revision: 'abc123', digest: 'f'.repeat(64) }]
+  }
+
+  it("each reads only, calls a model or is the user's decision as its verb says, and its first line is the derived one", () => {
+    expect([open.verb, list.verb, lint.verb, agree.verb, review.verb, bring.verb]).toEqual([
+      'open',
+      'list',
+      'lint',
+      'agree',
+      'review',
+      'import'
+    ])
+    expect(list.annotations.readOnlyHint).toBe(true)
+    expect(lint.annotations.readOnlyHint).toBe(true)
+    expect(list.description.split('\n')[0]).toBe('Reads. Never calls a model.')
+    expect(lint.description.split('\n')[0]).toBe('Deterministic checks, re-runnable at head. Never calls a model.')
+    expect(open.annotations.readOnlyHint).toBe(false)
+    expect(open.description.split('\n')[0]).toBe('Calls the model to propose the artifact.')
+    expect(review.description.split('\n')[0]).toBe(
+      'Calls the model: advisory roles say what it does and where the risks are.'
+    )
+    expect(bring.description.split('\n')[0]).toBe('Brings an external artifact in. Never calls a model.')
+    expect(agree.userGate).toBe(true)
+    expect(agree.annotations.readOnlyHint).toBe(false)
+    expect(agree.description.split('\n')[0]).toBe("The user's decision. Only the user can run it. Never calls a model.")
+    for (const tool of [open, list, lint, review, bring]) expect(tool.userGate, tool.name).toBe(false)
+  })
+
+  it('they say what they answer: the gates, unverified never clean, and that only the user agrees', () => {
+    for (const word of ['krudo/architecture/rules.yaml', 'unverified', 'krudo design agree'])
+      expect(open.description, word).toContain(word)
+    for (const tool of [lint, agree]) expect(tool.description, tool.name).toContain('krudo design agree')
+    expect(agree.description).toContain('--pass')
+    expect(review.description).toContain('designs.sources')
+    expect(bring.description).toContain('OpenSpec')
+    expect(list.description).toContain('krudo/designs/')
+  })
+
+  it('their arguments are spelled as the command line takes them', () => {
+    expect(open.toArgs({ goal: 'Remove an item' })).toEqual(['Remove an item'])
+    expect(open.toArgs({ goal: 'Remove an item', for: 'b_1', root: 'svc' })).toEqual([
+      '--root',
+      'svc',
+      '--for',
+      'b_1',
+      'Remove an item'
+    ])
+    expect(open.inputSchema.safeParse({ goal: 'g', nope: 1 }).success).toBe(false)
+    expect(list.toArgs({})).toEqual([])
+    expect(lint.toArgs({ design: 'd_0123456789ab', root: 'svc' })).toEqual(['--root', 'svc', 'd_0123456789ab'])
+    expect(agree.toArgs({ design: 'd_0123456789ab', part: 'shape' })).toEqual(['d_0123456789ab', 'shape'])
+    expect(agree.toArgs({ design: 'd_0123456789ab', part: 'tasks', pass: 2, reason: 'Known' })).toEqual([
+      'd_0123456789ab',
+      'tasks',
+      '--pass',
+      '2',
+      '--reason',
+      'Known'
+    ])
+    expect(agree.inputSchema.safeParse({ design: 'd_0123456789ab', part: 'all' }).success).toBe(false)
+    expect(agree.inputSchema.safeParse({ design: 'd_0123456789ab', part: 'shape', pass: 1 }).success).toBe(false)
+    expect(review.toArgs({ design: 'd_0123456789ab' })).toEqual(['d_0123456789ab'])
+    expect(bring.toArgs({ folder: 'openspec/changes/add-auth' })).toEqual(['openspec/changes/add-auth'])
+    expect(bring.inputSchema.safeParse({}).success).toBe(false)
+  })
+
+  it('krudo_design_agree puts the decision to the user in one question naming the design and the part', () => {
+    expect(agree.userQuestion!({ design: 'd_0123456789ab', part: 'shape' })).toBe(
+      'Do you, the user, agree the shape of design d_0123456789ab? Only the user agrees.'
+    )
+    expect(agree.userQuestion!({ design: 'd_0123456789ab', part: 'tasks', pass: 1, reason: 'r' })).toBe(
+      'Do you, the user, agree the tasks of design d_0123456789ab, passing item 1 over? Only the user agrees.'
+    )
+  })
+
+  it('the outputs accept what the verbs answer, with a pass and the basis of the gates, and refuse what they never say', () => {
+    const run = {
+      design: 'd_0123456789ab',
+      state: 'proposed',
+      goal: 'Keep the domain clean',
+      revision: 'abc123',
+      next: 'krudo design agree d_0123456789ab shape',
+      report: 'krudo/designs/d_0123456789ab/',
+      ...basis
+    }
+    for (const tool of [open, lint, bring]) {
+      expect(tool.outputSchema.safeParse(run).success, tool.name).toBe(true)
+      expect(tool.outputSchema.safeParse({ ...run, items: [{ ...item, gate: 'nowhere' }] }).success, tool.name).toBe(
+        false
+      )
+      expect(
+        tool.outputSchema.safeParse({ ...run, gates: [{ gate: 'layers', status: 'maybe' }] }).success,
+        tool.name
+      ).toBe(false)
+    }
+    expect(
+      list.outputSchema.safeParse({
+        next: 'x',
+        report: '',
+        designs: [
+          {
+            id: 'd_0123456789ab',
+            goal: 'g',
+            state: 'shape-agreed',
+            brief: 'b_1',
+            openedAt: '2026-12-22T10:00:00.000Z',
+            next: 'krudo design agree d_0123456789ab tasks'
+          }
+        ],
+        invalid: [{ path: 'krudo/designs/x', reason: 'no frontmatter' }]
+      }).success
+    ).toBe(true)
+    expect(
+      list.outputSchema.safeParse({ next: 'x', report: '', designs: [{ id: 'd_1', state: 'decided' }] }).success
+    ).toBe(false)
+    const agreed = {
+      design: 'd_0123456789ab',
+      part: 'tasks',
+      agreed: true,
+      state: 'agreed',
+      next: 'krudo design review d_0123456789ab',
+      report: 'krudo/designs/d_0123456789ab/decisions.jsonl',
+      passed: { n: 1, reason: 'No source here' },
+      ...basis
+    }
+    expect(agree.outputSchema.safeParse(agreed).success).toBe(true)
+    expect(agree.outputSchema.safeParse({ ...agreed, part: 'all' }).success).toBe(false)
+    const reviewed = {
+      design: 'd_0123456789ab',
+      state: 'agreed',
+      goal: 'Keep the domain clean',
+      revision: 'abc123',
+      onCourse: false,
+      summary: 'The port is declared.',
+      findings: [{ path: 'internal/domain/order.go', line: 3, severity: 'warning', text: 'Not used yet.' }],
+      implementations: [{ interface: 'Save', status: 'unverified', where: '', detail: 'no source is configured' }],
+      unverified: [{ reason: 'could not be asked', verifiedBy: 'a source in designs.sources' }],
+      next: 'Fix it',
+      report: 'krudo/designs/d_0123456789ab/findings.json',
+      ...basis
+    }
+    expect(review.outputSchema.safeParse(reviewed).success).toBe(true)
+    expect(review.outputSchema.safeParse({ ...reviewed, findings: [{ path: 'x', text: 't' }] }).success).toBe(false)
+    expect(
+      review.outputSchema.safeParse({ ...reviewed, implementations: [{ interface: 'S', status: 'maybe' }] }).success
     ).toBe(false)
   })
 })

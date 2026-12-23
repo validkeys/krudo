@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commands, main, verbs } from '../src/index.js'
+import { record, saveDesign, saveGateRun } from '../src/designstore.js'
 import { recallSearch, recallSearchVerb, type RecallHit, type RecallResult } from '../src/recall.js'
 
 // ---------------------------------------------------------------------------
@@ -263,6 +264,95 @@ describe('krudo recall search: the answer', () => {
     expect(one.hits).toEqual([])
     const part = (await run(['--json', '--root', root, 'sign'], root)).result as RecallResult
     expect(part.hits.map((hit) => hit.title)).toContain('brief b_a1b2c3d4e5f6: gap 2 agreed')
+  })
+
+  it("a design's decisions and its open gate findings are memory too: found with their time, at their files", async () => {
+    const { root } = root_({ brief: false, card: false, memory: false })
+    saveDesign(root, {
+      id: 'd_0123456789ab',
+      goal: 'Keep the domain clean',
+      openedAt: '2026-12-22T10:00:00.000Z',
+      baseCommit: 'none',
+      source: 'planner',
+      state: 'proposed',
+      summary: 'Tidy.',
+      decisions: [],
+      interfaces: [],
+      phases: []
+    })
+    record(root, 'd_0123456789ab', {
+      at: '2026-12-22T11:00:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'agree refused',
+      reason: 'who calls interface "Save" could not be asked: no source is configured',
+      targets: ['shape']
+    })
+    record(root, 'd_0123456789ab', {
+      at: '2026-12-22T11:05:00.000Z',
+      actor: 'Kay',
+      channel: 'elicitation',
+      decision: 'shape agreed',
+      targets: ['shape']
+    })
+    saveGateRun(root, 'd_0123456789ab', {
+      at: '2026-12-22T11:06:00.000Z',
+      revision: 'none',
+      gates: [{ gate: 'layers', status: 'finding' }],
+      items: [
+        {
+          n: 1,
+          kind: 'finding',
+          gate: 'layers',
+          key: 'layers:domain/internal/storage:internal/domain/order.go:internal/storage',
+          path: 'internal/domain/order.go',
+          line: 3,
+          rule: 'domain/internal/storage',
+          severity: 'error',
+          text: 'internal/domain/order.go:3 imports internal/storage, which the layer domain forbids'
+        },
+        {
+          n: 2,
+          kind: 'unverified',
+          gate: 'blast-radius',
+          key: 'blast-radius:Save:unverified',
+          severity: 'error',
+          text: 'who calls interface "Save" could not be asked: no source is configured',
+          passed: { reason: 'No source here', at: '2026-12-22T11:05:00.000Z', by: 'Kay' }
+        }
+      ],
+      callers: [],
+      coverage: [],
+      sources: [],
+      passedOver: []
+    })
+    const refused = (await run(['--json', '--root', root, 'refused'], root)).result as RecallResult
+    expect(refused.hits.map((h) => [h.kind, h.title, h.at, h.path])).toEqual([
+      [
+        'decision',
+        'design d_0123456789ab: agree refused',
+        '2026-12-22T11:00:00.000Z',
+        'krudo/designs/d_0123456789ab/decisions.jsonl'
+      ]
+    ])
+    const agreed = (await run(['--json', '--root', root, 'agreed'], root)).result as RecallResult
+    // "agreed" also reaches the refusal beside it ("agree"), as every search here is a near match; the exact one scores first.
+    expect(agreed.hits.map((h) => [h.kind, h.title, h.at])).toEqual([
+      ['decision', 'design d_0123456789ab: shape agreed', '2026-12-22T11:05:00.000Z'],
+      ['decision', 'design d_0123456789ab: agree refused', '2026-12-22T11:00:00.000Z']
+    ])
+    const open = (await run(['--json', '--root', root, 'imports internal/storage'], root)).result as RecallResult
+    expect(open.hits.map((h) => [h.kind, h.title, h.path, h.at])).toEqual([
+      [
+        'finding',
+        'design d_0123456789ab: layers finding',
+        'krudo/designs/d_0123456789ab/findings.json',
+        '2026-12-22T11:06:00.000Z'
+      ]
+    ])
+    // An item the user passed over is not an open finding.
+    expect(open.hits.map((h) => h.title)).not.toContain('design d_0123456789ab: blast-radius unverified')
+    expect(refused.coverage.map((c) => c.kind)).toEqual(['decision', 'finding'])
   })
 
   it('without a memory file the briefs are the memory; without briefs there is nothing to find', async () => {

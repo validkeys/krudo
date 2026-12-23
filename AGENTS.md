@@ -33,7 +33,8 @@ krudo/
 │   ├── cli/         # @krudo/cli — the commands: claims, codes, scaffold, config, ai, lint, run,
 │                    #              done, init, guard, up, brief, briefs, answer, agree, generate,
 │                    #              gaps, heal, review, mcp, rule lint, skill list/show/lint, evidence
-                    #              imports/callers/implementations/search, recall search
+                    #              imports/callers/implementations/search, recall search,
+                    #              design open/list/lint/agree/review/import
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
 └── scripts/         # Dev tooling
@@ -83,7 +84,7 @@ krudo/
   - `packages/agents/src` — the rules, the roles and their gates; `index.ts` is the public surface.
   - `packages/mcp/src` — the tools with names, asks and answer shapes (`legacyTools`, `vocabTools`); `server.ts` serves them, and one prompt per skill, over stdio.
   - `packages/vitest`, `packages/playwright` — one `register` each.
-  - `packages/cli/src` — one file per command; they share `workspace`, `evidence`, `verb` and `command`; results to stdout, diagnostics to stderr. The skills primitive (four roots, first match, the bindings) lives in `skillfiles.ts`, and the `skill list`, `skill show` and `skill lint` verbs in `skill.ts`. The imports of a language are extracted in `syntax.ts` and resolved by the tables in `resolvers.ts`; `krudo rule lint` (`rulelint.ts`) and `krudo evidence imports` (`evidenceimports.ts`) read them the same way. krudo is an MCP client to the sources of type-aware evidence (`sources.ts`, the adapters in `sourceadapters.ts`), and one question (`evidencefacts.ts`) answers `krudo evidence callers`, `implementations` and `search` (`evidencesource.ts`). The memory of record is searched by `recall search` (`recall.ts` over the documents of `recallindex.ts`).
+  - `packages/cli/src` — one file per command; they share `workspace`, `evidence`, `verb` and `command`; results to stdout, diagnostics to stderr. The skills primitive (four roots, first match, the bindings) lives in `skillfiles.ts`, and the `skill list`, `skill show` and `skill lint` verbs in `skill.ts`. The imports of a language are extracted in `syntax.ts` and resolved by the tables in `resolvers.ts`; `krudo rule lint` (`rulelint.ts`) and `krudo evidence imports` (`evidenceimports.ts`) read them the same way. krudo is an MCP client to the sources of type-aware evidence (`sources.ts`, the adapters in `sourceadapters.ts`), and one question (`evidencefacts.ts`) answers `krudo evidence callers`, `implementations` and `search` (`evidencesource.ts`). The memory of record is searched by `recall search` (`recall.ts` over the documents of `recallindex.ts`). A design is five files under `krudo/designs/<id>/` (`designstore.ts`); four code gates read the tree, the rules and the sources over it (`designgates.ts`: touched paths, layers, blast radius, interfaces); the six `design` verbs, the Planner's prompt and the OpenSpec import are in `design.ts`.
   - `examples/cart/src` — application code (no krudo dependency).
   - `examples/cart/krudo` — claims (one file per requirement), executors, `env.ts`, and `index.ts`.
   - `examples/cart/krudo.config.ts` — binds executors to runners.
@@ -146,6 +147,12 @@ pnpm krudo evidence imports <path>     # the imports of one file, and where each
 pnpm krudo evidence callers <symbol>    # who calls a symbol, per the sources in designs.sources
 pnpm krudo evidence implementations <interface>  # what implements an interface
 pnpm krudo recall search "<query>"     # what was decided before, and why; no model
+pnpm krudo design open "<goal>"    # the Planner proposes the shape; the code gates check it; only the user agrees
+pnpm krudo design list                 # every design, with its state and its next step
+pnpm krudo design agree <id> shape     # the user agrees the shape, or the tasks (user only)
+pnpm krudo design lint <id>          # the four code gates again at the head; no model
+pnpm krudo design review <id>       # the tasks against the agreed shape at the head
+pnpm krudo design import <folder>    # bring an OpenSpec change in as a design; no model
 pnpm krudo evidence search "<query>"     # symbols by name from the sources; files by path in process
 pnpm krudo setup examples              # list built-in and project-local example claims
 pnpm krudo setup examples <query>      # search examples by id, title, tag, or description

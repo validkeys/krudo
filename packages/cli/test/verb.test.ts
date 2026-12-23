@@ -151,7 +151,13 @@ describe('verbs registry', () => {
       'evidence_callers',
       'evidence_implementations',
       'evidence_search',
-      'recall_search'
+      'recall_search',
+      'design_open',
+      'design_list',
+      'design_lint',
+      'design_agree',
+      'design_review',
+      'design_import'
     ])
   })
 

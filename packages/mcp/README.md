@@ -12,7 +12,9 @@ A harness whose agent works better with tools than with a shell gets the same
 verbs through this package. `krudo mcp` hands the verbs in; nothing here
 depends on any other krudo package. Transport and schemas only.
 
-## The nine tools
+Krudo serves twenty-eight tools over stdio: the thirteen older tools and the fifteen named by the vocabulary.
+
+## The thirteen older tools
 
 | Tool             | What it does                                    | Reads only |
 | ---------------- | ----------------------------------------------- | ---------- |
@@ -62,17 +64,23 @@ New tools are named `krudo_<noun>_<verb>` with a verb from a closed list, and
 their annotations and the first line of their description derive from the verb,
 so an agent can tell what a call costs from its name:
 
-| Tool                             | What it does                                                                     | Reads only |
-| -------------------------------- | -------------------------------------------------------------------------------- | ---------- |
-| `krudo_rule_lint`                | Are the architecture rules kept? Imports against the rules file                  | ✓          |
-| `krudo_skill_list`               | Which skills can I use? Every copy, and the one that resolves                    | ✓          |
-| `krudo_skill_show`               | Read one skill: its body, with the frontmatter stripped                          | ✓          |
-| `krudo_skill_lint`               | Are the skill files and their bindings sound?                                    | ✓          |
-| `krudo_evidence_imports`         | What does this file import? Each import with where it resolves, read in process  | ✓          |
-| `krudo_evidence_callers`         | Who calls this symbol? Each call site, per the sources of `designs.sources`      | ✓          |
-| `krudo_evidence_implementations` | What implements this interface? Each type, per the sources                       | ✓          |
-| `krudo_evidence_search`          | Where is this name? Symbols from the sources, files from the krudo root          | ✓          |
-| `krudo_recall_search`            | What was decided before? Decisions, findings, report cards and lessons; no model | ✓          |
+| Tool                             | What it does                                                                                     | Reads only |
+| -------------------------------- | ------------------------------------------------------------------------------------------------ | ---------- |
+| `krudo_rule_lint`                | Are the architecture rules kept? Imports against the rules file                                  | ✓          |
+| `krudo_skill_list`               | Which skills can I use? Every copy, and the one that resolves                                    | ✓          |
+| `krudo_skill_show`               | Read one skill: its body, with the frontmatter stripped                                          | ✓          |
+| `krudo_skill_lint`               | Are the skill files and their bindings sound?                                                    | ✓          |
+| `krudo_evidence_imports`         | What does this file import? Each import with where it resolves, read in process                  | ✓          |
+| `krudo_evidence_callers`         | Who calls this symbol? Each call site, per the sources of `designs.sources`                      | ✓          |
+| `krudo_evidence_implementations` | What implements this interface? Each type, per the sources                                       | ✓          |
+| `krudo_evidence_search`          | Where is this name? Symbols from the sources, files from the krudo root                          | ✓          |
+| `krudo_recall_search`            | What was decided before? Decisions, findings, report cards and lessons; no model                 | ✓          |
+| `krudo_design_open`              | What shape should this work take? The Planner proposes; four code gates check                    |            |
+| `krudo_design_list`              | Which designs are there? Every design with its state and next step                               | ✓          |
+| `krudo_design_lint`              | Does the design still hold? The code gates again at the head; nothing written                    | ✓          |
+| `krudo_design_agree`             | The user agrees the design: the shape, or the tasks; gated like `krudo_agree`                    |            |
+| `krudo_design_review`            | Do the tasks still deliver the agreed shape? Calls the model; findings anchored in touched files |            |
+| `krudo_design_import`            | Bring an OpenSpec change in as a design; the same code gates; no model                           |            |
 
 The last four ask a source. A repository names its sources in `krudo.config.ts`
 (`designs.sources`: `agentLsp`, real language servers, and `codebaseMemory`,
@@ -94,8 +102,10 @@ prompts shows the project's skills with their descriptions:
 
 ## Only the user agrees
 
-`krudo_agree` puts the question to the client through elicitation before
-calling the verb. Only an accept (the user confirmed in the harness) goes on.
+Any tool marked as the user's decision — `krudo_agree`, and `krudo_design_agree`
+for the shape or the tasks of a design — puts its question to the client
+through elicitation before calling the verb. Only an accept (the user
+confirmed in the harness) goes on.
 A decline, or a client that cannot be asked, answers `needsTheUser` with the
 command to type in a terminal. The main agent never agrees for the user.
 

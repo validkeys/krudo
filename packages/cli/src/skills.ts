@@ -202,5 +202,29 @@ The coverage line says what krudo could and could not evaluate, per language. A 
 - Never edit \`krudo/architecture/rules.yaml\` to silence a finding. Only the user changes the rules.
 - Never call a violation clean because the lint passed on another machine; read the coverage line.`
     )
+  },
+  {
+    name: 'krudo-design',
+    description:
+      'Use before a change that crosses files, packages or layers. Runs `krudo design open` to have the Planner propose the shape, reads what the code gates found, and leaves every agreement to the user.',
+    text: skill(
+      'krudo-design',
+      'Use before a change that crosses files, packages or layers. Runs `krudo design open` to have the Planner propose the shape, reads what the code gates found, and leaves every agreement to the user.',
+      `## When to design
+
+Run \`krudo design open "<goal>"\` before a change that crosses files, packages or layers: a feature, an endpoint, a port. It calls the Planner once and writes a design under \`krudo/designs/<id>/\`: a summary, the interfaces, the phases and their tasks with the paths they touch, and the decisions it needs from the user.
+
+## How to read it
+
+Four code gates run before you see the design, and no model is in them: touched-paths (every task lists a path, and each is in the tree or marked new:), layers (the imports of the touched files against the architecture rules, and a cycle through a touched file), blast-radius (who calls each interface, asked of the sources in designs.sources) and interfaces (each names a file, and each annotation a rule of the rules file). Every item is numbered.
+
+A check that could not run is unverified and is never clean: it counts against the design until what its reason names is there, or the user passes it over. To see the gates again at the head, run \`krudo design list\` for every design and \`krudo design lint <id>\` for one; once the shape is agreed, \`krudo design review <id>\` sets the tasks against the head. To bring an OpenSpec change in, run \`krudo design import <folder>\`.
+
+## Never
+
+- Never call \`krudo design agree\` on behalf of the user. Only the user agrees the shape, and only the user agrees the tasks.
+- Never edit the files under \`krudo/designs/\` to make a gate pass. Fix the design, or the code, and run \`krudo design lint <id>\` again.
+- Never call an unverified check clean. Name it to the user with what would verify it.`
+    )
   }
 ]

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -30,8 +30,13 @@ const mcpSrc = join(import.meta.dirname, '../src/index.ts')
 // Server script template — a TypeScript file run with tsx.
 // ---------------------------------------------------------------------------
 
-const makeServerScript = (callTable: Record<string, unknown>, prompts: ReadonlyArray<unknown> = []): string => `
+const makeServerScript = (
+  callTable: Record<string, unknown>,
+  prompts: ReadonlyArray<unknown> = [],
+  callsFile = ''
+): string => `
 import { serveMcp, tools } from '${mcpSrc}';
+import { appendFileSync } from 'node:fs';
 
 const answers: Record<string, unknown> = ${JSON.stringify(callTable)};
 
@@ -39,7 +44,8 @@ serveMcp({
   instructions: 'Rule 1\\nRule 2\\nRule 3\\nRule 4\\nRule 5',
   tools,
   prompts: ${JSON.stringify(prompts)},
-  call: async (name: string, args: ReadonlyArray<string>, cwd: string, context: { channel: 'agent' }) => {
+  call: async (name: string, args: ReadonlyArray<string>, cwd: string, context: { channel: 'agent'; agreedBy?: string }) => {
+    if (${JSON.stringify(callsFile)} !== '') appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify({ name, context }) + '\\n');
     if (answers[name] === 'throw') throw new Error('simulated tool error');
     const result = answers[name];
     if (result !== undefined) return result as { exit: 0; result: unknown; text: string; diagnostics: string[] };
@@ -48,14 +54,28 @@ serveMcp({
 }).then(() => process.exit(0));
 `
 
-/** Spawn the server and return a connected client. */
+/** What a test answers when the server puts a question to the user: accept with the content, decline, or cancel. */
+type Elicit = () => {
+  action: 'accept' | 'decline' | 'cancel'
+  content?: Record<string, string | number | boolean | string[]>
+}
+
+/** Spawn the server and return a connected client; with `elicit`, a client that can answer elicitation. */
 const startServer = async (
   callTable: Record<string, unknown> = {},
-  prompts: ReadonlyArray<unknown> = []
-): Promise<{ client: Client; stop: () => Promise<void> }> => {
+  prompts: ReadonlyArray<unknown> = [],
+  elicit?: Elicit
+): Promise<{
+  client: Client
+  stop: () => Promise<void>
+  calls: () => ReadonlyArray<{ name: string; context: unknown }>
+  asked: () => ReadonlyArray<string>
+}> => {
   const dir = scratch()
   const scriptPath = join(dir, 'server.ts')
-  writeFileSync(scriptPath, makeServerScript(callTable, prompts))
+  const callsFile = join(dir, 'calls.jsonl')
+  writeFileSync(scriptPath, makeServerScript(callTable, prompts, callsFile))
+  const asked: string[] = []
 
   const transport = new StdioClientTransport({
     command: tsxBin,
@@ -64,11 +84,28 @@ const startServer = async (
     stderr: 'pipe'
   })
 
-  const client = new Client({ name: 'test', version: '0.0.0' })
+  const client = new Client(
+    { name: 'test', version: '0.0.0' },
+    elicit === undefined ? {} : { capabilities: { elicitation: {} } }
+  )
+  if (elicit !== undefined) {
+    client.setRequestHandler('elicitation/create', async (request) => {
+      asked.push(String((request.params as { message?: unknown }).message))
+      return elicit()
+    })
+  }
   await client.connect(transport)
 
   return {
     client,
+    asked: () => [...asked],
+    calls: () =>
+      existsSync(callsFile)
+        ? readFileSync(callsFile, 'utf8')
+            .split('\n')
+            .filter((l) => l !== '')
+            .map((l) => JSON.parse(l))
+        : [],
     stop: async () => {
       await client.close().catch(() => {})
     }
@@ -80,7 +117,7 @@ const startServer = async (
 // ---------------------------------------------------------------------------
 
 describe('the MCP server', () => {
-  it('listTools gives the thirteen legacy names in order, then the vocabulary tools', async () => {
+  it('listTools gives the thirteen legacy names in order, then the fifteen vocabulary tools: twenty-eight', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -106,7 +143,13 @@ describe('the MCP server', () => {
         'krudo_evidence_callers',
         'krudo_evidence_implementations',
         'krudo_evidence_search',
-        'krudo_recall_search'
+        'krudo_recall_search',
+        'krudo_design_open',
+        'krudo_design_list',
+        'krudo_design_lint',
+        'krudo_design_agree',
+        'krudo_design_review',
+        'krudo_design_import'
       ])
     } finally {
       await stop()
@@ -203,7 +246,7 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
-  it('the fourteen read-only tools are listed with readOnlyHint true', async () => {
+  it('the sixteen read-only tools are listed with readOnlyHint true', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -213,6 +256,8 @@ describe('the MCP server', () => {
         'krudo_ai_check',
         'krudo_briefs',
         'krudo_claims',
+        'krudo_design_lint',
+        'krudo_design_list',
         'krudo_done',
         'krudo_evidence_callers',
         'krudo_evidence_implementations',
@@ -431,6 +476,112 @@ describe('prompts beside the tools', () => {
     try {
       expect(client.getServerCapabilities()?.prompts).toBeUndefined()
       expect(client.getServerCapabilities()?.tools).toBeDefined()
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+})
+
+// ---------------------------------------------------------------------------
+// P3: any user-gated tool elicits before it runs (decision 60)
+// ---------------------------------------------------------------------------
+
+describe('the user gate of any tool marked userGate (P3)', () => {
+  const agreed = {
+    exit: 0,
+    result: {
+      design: 'd_0123456789ab',
+      part: 'shape',
+      agreed: true,
+      state: 'shape-agreed',
+      next: 'krudo design agree d_0123456789ab tasks',
+      report: 'krudo/designs/d_0123456789ab/decisions.jsonl'
+    },
+    text: 'agreed',
+    diagnostics: []
+  }
+
+  it("krudo_design_agree puts its question to the user before the verb runs, and runs it as the user's word only when they confirm", async () => {
+    const { client, stop, calls, asked } = await startServer({ krudo_design_agree: agreed }, [], () => ({
+      action: 'accept',
+      content: { confirmed: true }
+    }))
+    try {
+      const answer = await client.callTool({
+        name: 'krudo_design_agree',
+        arguments: { design: 'd_0123456789ab', part: 'shape' }
+      })
+      expect(answer.isError).toBeFalsy()
+      expect(answer.structuredContent).toMatchObject({ agreed: true })
+      expect(asked()).toEqual(['Do you, the user, agree the shape of design d_0123456789ab? Only the user agrees.'])
+      expect(calls()).toEqual([{ name: 'krudo_design_agree', context: { channel: 'agent', agreedBy: 'elicitation' } }])
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('when the user declines or cancels, the verb is never called and the answer is needsTheUser', async () => {
+    for (const action of ['decline', 'cancel'] as const) {
+      const { client, stop, calls, asked } = await startServer({ krudo_design_agree: agreed }, [], () => ({ action }))
+      try {
+        const answer = await client.callTool({
+          name: 'krudo_design_agree',
+          arguments: { design: 'd_0123456789ab', part: 'tasks' }
+        })
+        expect(answer.isError).toBe(true)
+        const content = answer.content as Array<{ text?: string }>
+        expect(JSON.parse(content[0]!.text!)).toMatchObject({
+          error: true,
+          blocked: true,
+          next: 'krudo design agree d_0123456789ab tasks'
+        })
+        expect(content[0]!.text).toContain('Only the user can run this')
+        expect(asked()).toHaveLength(1)
+        expect(calls()).toEqual([])
+      } finally {
+        await stop()
+      }
+    }
+  }, 60_000)
+
+  it('a client that cannot elicit gets needsTheUser, and the verb is never called', async () => {
+    const { client, stop, calls } = await startServer({ krudo_design_agree: agreed })
+    try {
+      const answer = await client.callTool({
+        name: 'krudo_design_agree',
+        arguments: { design: 'd_0123456789ab', part: 'shape' }
+      })
+      expect(answer.isError).toBe(true)
+      const content = answer.content as Array<{ text?: string }>
+      expect(JSON.parse(content[0]!.text!)).toMatchObject({
+        blocked: true,
+        next: 'krudo design agree d_0123456789ab shape'
+      })
+      expect(calls()).toEqual([])
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('krudo_agree is one gated tool now: it elicits with its own question, and a read tool never elicits', async () => {
+    const { client, stop, calls, asked } = await startServer({}, [], () => ({
+      action: 'accept',
+      content: { confirmed: true }
+    }))
+    try {
+      await client.callTool({ name: 'krudo_agree', arguments: { brief: 'b_111111111111', what: 'requirements' } })
+      expect(asked()).toEqual(['Do you, the user, agree requirements of brief b_111111111111? Only the user agrees.'])
+      expect(calls()).toEqual([{ name: 'krudo_agree', context: { channel: 'agent', agreedBy: 'elicitation' } }])
+      await client.callTool({ name: 'krudo_design_list', arguments: {} })
+      expect(asked()).toHaveLength(1)
+      expect(calls()[1]).toEqual({ name: 'krudo_design_list', context: { channel: 'agent' } })
+      const listed = (await client.listTools()).tools.filter(
+        (t) => t.name === 'krudo_agree' || t.name === 'krudo_design_agree'
+      )
+      expect(listed.map((t) => [t.name, t.annotations?.readOnlyHint, t.annotations?.idempotentHint])).toEqual([
+        ['krudo_agree', false, true],
+        ['krudo_design_agree', false, true]
+      ])
     } finally {
       await stop()
     }

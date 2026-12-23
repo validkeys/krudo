@@ -14,6 +14,7 @@ import { evidenceImports } from '../src/evidenceimports.js'
 import { evidenceCallers, evidenceImplementations, evidenceSearch } from '../src/evidencesource.js'
 import { recallSearch } from '../src/recall.js'
 import { ruleLint } from '../src/rulelint.js'
+import { designAgree, designImport, designLint, designList, designOpen, designReview } from '../src/design.js'
 import { skillSlots } from '../src/skillfiles.js'
 
 const repo = join(import.meta.dirname, '../../..')
@@ -316,7 +317,7 @@ describe('the sources, the evidence verbs and recall search are documented where
   })
 
   it('the command table counts the tools the daemon mcp row says it serves', () => {
-    expect(read('packages/cli/README.md')).toContain('twenty-two tools')
+    expect(read('packages/cli/README.md')).toContain('twenty-eight tools')
   })
 
   it('CONTRIBUTING names where the sources, the evidence verbs and the recall live', () => {
@@ -355,5 +356,69 @@ describe('the folder scope and the baseline wording of krudo rule lint are docum
       expect(text).toContain('none — every violation is new')
     }
     expect(section).toContain('`how`')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The design noun (D1–D8, P3, L1)
+// ---------------------------------------------------------------------------
+
+describe('the design noun is documented where it ships', () => {
+  it("the CLI README's krudo design section names the verbs, the gates, the files, the pass and the door", () => {
+    const section = read('packages/cli/README.md').split('## krudo design')[1]!.split('\n## ')[0]!
+    for (const word of [
+      'krudo design open',
+      'krudo design list',
+      'krudo design lint',
+      'krudo design agree',
+      'krudo design review',
+      'krudo design import',
+      'touched-paths',
+      'layers',
+      'blast-radius',
+      'interfaces',
+      'unverified',
+      'krudo/designs/',
+      'decisions.jsonl',
+      'findings.json',
+      '--pass',
+      'krudo_design_agree',
+      'OpenSpec',
+      'Exit codes',
+      'Only the user agrees'
+    ]) {
+      expect(section, word).toContain(word)
+    }
+  })
+
+  it('the MCP README names the six design tools and the gate that elicits for each of them; AGENTS.md and CONTRIBUTING name where the design lives', () => {
+    const mcp = read('packages/mcp/README.md')
+    for (const name of [
+      'krudo_design_open',
+      'krudo_design_list',
+      'krudo_design_lint',
+      'krudo_design_agree',
+      'krudo_design_review',
+      'krudo_design_import'
+    ]) {
+      expect(mcp, name).toContain(name)
+    }
+    expect(mcp).toContain('twenty-eight')
+    for (const file of ['designstore.ts', 'designgates.ts', 'design.ts', 'planner.ts']) {
+      expect(read('CONTRIBUTING.md'), file).toContain(file)
+    }
+    expect(read('AGENTS.md')).toContain('designgates.ts')
+  })
+
+  it('the help of every design verb says a path is relative to the current directory where it names --root', () => {
+    for (const command of [designOpen, designList, designLint, designAgree, designReview, designImport]) {
+      expect(command.help, command.name).toMatch(/relative to the current/i)
+    }
+    expect(designAgree.help).toContain('--pass <n>')
+    expect(designAgree.help).toContain('--reason')
+  })
+
+  it('.gitignore keeps krudo/designs/ out of the repository, like the briefs', () => {
+    expect(read('.gitignore')).toContain('**/krudo/designs/')
   })
 })

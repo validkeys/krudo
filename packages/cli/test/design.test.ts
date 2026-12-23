@@ -6,7 +6,8 @@ import { Effect } from 'effect'
 import { runRole, type ModelPort, type ModelRequest, type PlannerOutput } from '@krudo/agents'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Evidence, Row } from '../src/evidencefacts.js'
-import { makeDesign } from '../src/design.js'
+import { makeDesign, designVerbs } from '../src/design.js'
+import { commands, main, verbs as registry } from '../src/index.js'
 import { type AskFn } from '../src/designgates.js'
 import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun } from '../src/designstore.js'
 
@@ -635,5 +636,76 @@ describe('krudo design import', () => {
     const answer = await bring.run(['--json', '--root', root, scratch()], root)
     expect(answer.exit).toBe(2)
     expect(answer.diagnostics.join('\\n')).toContain('proposal.md')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Registered: the registry, the dispatch, the help
+// ---------------------------------------------------------------------------
+
+describe('the design commands are registered', () => {
+  it('the registry names the six verbs, and each dispatches to its own verb', () => {
+    expect([
+      registry['design_open'],
+      registry['design_list'],
+      registry['design_lint'],
+      registry['design_agree'],
+      registry['design_review'],
+      registry['design_import']
+    ]).toEqual([
+      designVerbs.open,
+      designVerbs.list,
+      designVerbs.lint,
+      designVerbs.agree,
+      designVerbs.review,
+      designVerbs.import
+    ])
+    expect(commands.map((command) => command.name)).toEqual(
+      expect.arrayContaining([
+        'design open',
+        'design list',
+        'design lint',
+        'design agree',
+        'design review',
+        'design import'
+      ])
+    )
+  })
+
+  it('krudo design shows its group help naming every verb; each --help exits 0 and says what it does', async () => {
+    const outs: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      outs.push(String(t))
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const cwd = scratch()
+    expect(await main(['design'], cwd)).toBe(0)
+    for (const word of [
+      'design open',
+      'design list',
+      'design lint',
+      'design agree',
+      'design review',
+      'design import',
+      'Only the user agrees'
+    ]) {
+      expect(outs[0], word).toContain(word)
+    }
+    for (const [name, verb] of [
+      ['open', 'Calls the model once'],
+      ['list', 'No model is called'],
+      ['lint', 'No model is called'],
+      ['agree', 'Only the user agrees'],
+      ['review', 'Calls the model once'],
+      ['import', 'no model is called']
+    ] as const) {
+      outs.length = 0
+      expect(await main(['design', name, '--help'], cwd), name).toBe(0)
+      expect(outs.join(''), name).toContain(verb)
+      expect(outs.join(''), name).toContain('Exit codes')
+    }
+    expect(await main(['--help'], cwd)).toBe(0)
+    expect(outs.join('')).toContain('krudo design open')
   })
 })

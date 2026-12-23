@@ -25,6 +25,7 @@ import { examplesCmd, examplesVerb } from './examples.js'
 import { ruleLint, ruleLintVerb } from './rulelint.js'
 import { evidenceImports, evidenceImportsVerb } from './evidenceimports.js'
 import { recallSearch, recallSearchVerb } from './recall.js'
+import { designAgree, designImport, designList, designLint, designOpen, designReview, designVerbs } from './design.js'
 import {
   evidenceCallers,
   evidenceCallersVerb,
@@ -81,7 +82,13 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [evidenceCallersVerb.name]: evidenceCallersVerb,
   [evidenceImplementationsVerb.name]: evidenceImplementationsVerb,
   [evidenceSearchVerb.name]: evidenceSearchVerb,
-  [recallSearchVerb.name]: recallSearchVerb
+  [recallSearchVerb.name]: recallSearchVerb,
+  [designVerbs.open.name]: designVerbs.open,
+  [designVerbs.list.name]: designVerbs.list,
+  [designVerbs.lint.name]: designVerbs.lint,
+  [designVerbs.agree.name]: designVerbs.agree,
+  [designVerbs.review.name]: designVerbs.review,
+  [designVerbs.import.name]: designVerbs.import
 }
 
 /**
@@ -169,7 +176,14 @@ export const commands: ReadonlyArray<Command> = [
   { ...evidenceImplementations, name: 'evidence implementations' },
   { ...evidenceSearch, name: 'evidence search' },
   // recall group
-  { ...recallSearch, name: 'recall search' }
+  { ...recallSearch, name: 'recall search' },
+  // design group
+  designOpen,
+  designList,
+  designLint,
+  designAgree,
+  designReview,
+  designImport
 ]
 
 // ---------------------------------------------------------------------------
@@ -244,6 +258,14 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   // recall group
   map.set('recall search', { verb: 'recall_search', cmd: recallSearch })
 
+  // design group
+  map.set('design open', { verb: 'design_open', cmd: designOpen })
+  map.set('design list', { verb: 'design_list', cmd: designList })
+  map.set('design lint', { verb: 'design_lint', cmd: designLint })
+  map.set('design agree', { verb: 'design_agree', cmd: designAgree })
+  map.set('design review', { verb: 'design_review', cmd: designReview })
+  map.set('design import', { verb: 'design_import', cmd: designImport })
+
   return map
 }
 
@@ -314,6 +336,14 @@ krudo evidence — facts about the code
 
 krudo recall — what was decided before
   krudo recall search "<query>"   decisions, findings, report cards and lessons; no model
+
+krudo design — how the work should be shaped
+  krudo design open "<goal>"      the Planner proposes interfaces, phases and tasks; the code gates check
+  krudo design list               every design, with its state and its next step
+  krudo design lint <id>          the code gates again at the head; no model
+  krudo design agree <id> shape|tasks   the user agrees (user only)
+  krudo design review <id>        the tasks against the agreed shape at the head
+  krudo design import <folder>    bring an OpenSpec change in; no model
 
 Flat shortcuts:
   krudo run                   run the tests with evidence on
@@ -386,7 +416,16 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo evidence imports <path>            the imports of one file, and where each resolves; no model
   krudo evidence callers <symbol>          who calls a symbol, per the sources; unverified without one
   krudo evidence implementations <interface>   what implements an interface, per the sources
-  krudo evidence search "<query>"          symbols and files by name`
+  krudo evidence search "<query>"          symbols and files by name`,
+
+  design: `krudo design — how the work should be shaped
+
+  krudo design open "<goal>" [--for <brief>]   the Planner proposes the interfaces, the phases and the tasks; the code gates check
+  krudo design list                           every design, with its state and its next step; no model
+  krudo design lint <id>                      the code gates again at the head; no model, nothing written
+  krudo design agree <id> shape|tasks         the user agrees the shape, or the tasks; Only the user agrees
+  krudo design review <id>                    the tasks against the agreed shape at the head
+  krudo design import <folder>                bring an OpenSpec change in as a design; no model`
 }
 
 // ---------------------------------------------------------------------------

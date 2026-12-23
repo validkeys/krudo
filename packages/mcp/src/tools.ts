@@ -46,6 +46,8 @@ export interface Tool {
   readonly proposal?: boolean | undefined
   /** True when only the user may run this tool: the door elicits before running (P3). */
   readonly userGate?: boolean | undefined
+  /** The question the door puts to the user before a gated tool runs, from its arguments. Required when `userGate` is set (P3). */
+  readonly userQuestion?: ((args: Record<string, unknown>) => string) | undefined
   /** The pure answer for this tool from its verb's result. Unset on a legacy tool. */
   readonly answer?: ((answer: VerbAnswer) => unknown) | undefined
 }
@@ -227,12 +229,21 @@ const krudo_answer: Tool = {
   }
 }
 
+/** Builds the agree elicitation question from the args. A batch names the closed and passed-over numbers, so one question covers the whole decision. */
+const agreeQuestion = (args: Record<string, unknown>): string => {
+  const brief = typeof args['brief'] === 'string' ? args['brief'] : 'this brief'
+  const what = typeof args['what'] === 'string' ? args['what'] : 'the requirements'
+  const pass = typeof args['pass'] === 'string' && args['pass'] !== '' ? ` and pass ${args['pass']} over` : ''
+  return `Do you, the user, agree ${what}${pass} of brief ${brief}? Only the user agrees.`
+}
+
 /**
  * Records the user's agreement.
  *
  * The input says which agreement it is: `requirements`, `tests`,
  * `proposal <n>`, the `proposals [n,n]` batch, `pass <n>`, or `change <n>`.
  * The toArgs maps each form to the command line the verb parses.
+ * Only the user agrees: the door puts the question to them before this tool runs (P3).
  */
 const krudo_agree: Tool = {
   name: 'krudo_agree',
@@ -282,6 +293,8 @@ const krudo_agree: Tool = {
     brief: z.string().optional().describe('The brief id.'),
     state: z.string().optional().describe('The brief lifecycle state after agreement.')
   }),
+  userGate: true,
+  userQuestion: agreeQuestion,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   readsOnly: false,
   toArgs: (args) => {
@@ -1241,6 +1254,9 @@ export const checkTool = (tool: Tool): ReadonlyArray<string> => {
       `${tool.name}: the first line of the description is not "${describeVerb(verb, tool.proposal ?? true)}"`
     )
   }
+  if (tool.userGate === true && tool.userQuestion === undefined) {
+    reasons.push(`${tool.name}: a user-gated tool gives no question to put to the user (P3)`)
+  }
   const shape = tool.outputSchema.shape
   for (const field of ['next', 'report'] as const) {
     if (!(field in shape)) reasons.push(`${tool.name}: the output does not declare ${field}`)
@@ -1269,6 +1285,271 @@ export const checkRegistry = (registry: ReadonlyArray<Tool>): ReadonlyArray<stri
   return reasons
 }
 
+// ---------------------------------------------------------------------------
+// The design tools (D1–D8, P2, P3)
+// ---------------------------------------------------------------------------
+
+const gate = z.enum(['touched-paths', 'layers', 'blast-radius', 'interfaces'])
+const gateStatus = z.enum(['clean', 'finding', 'unverified'])
+const designState = z.enum(['proposed', 'shape-agreed', 'tasks-agreed', 'agreed'])
+const designId = z
+  .string()
+  .regex(/^d_[0-9a-f]{12}$/)
+  .describe('The design id, as krudo design list names it.')
+const designRoot = z
+  .string()
+  .optional()
+  .describe('The krudo root, relative to the current directory. Default: found upward.')
+
+/** One item of a gate run: a finding, or a check that could not run (decision 54). */
+const gateItem = z.object({
+  n: z.number().describe('The number --pass <n> names.'),
+  kind: z.enum(['finding', 'unverified']),
+  gate,
+  key: z.string().describe('Recognised across runs, so a pass-over is remembered.'),
+  path: z.string().optional(),
+  line: z.number().optional(),
+  rule: z.string().optional(),
+  severity: z.enum(['error', 'warning']),
+  text: z.string(),
+  verifiedBy: z.string().optional().describe('For an unverified check: what would have verified it.'),
+  passed: z
+    .object({ reason: z.string(), at: z.string(), by: z.string() })
+    .optional()
+    .describe('Set when the user passed this item over, with the reason.')
+})
+
+/** What every design answer rests on (P2): the gates, what they found, and the facts' coverage and sources. */
+const designBasis = {
+  gates: z
+    .array(z.object({ gate, status: gateStatus }))
+    .optional()
+    .describe('D2 touched-paths, D3 layers, D4 blast-radius, D5 interfaces: what each came to.'),
+  items: z.array(gateItem).optional().describe('The findings, then the checks that could not run, numbered.'),
+  callers: z
+    .array(
+      z.object({
+        interface: z.string(),
+        path: z.string(),
+        source: z.string().describe('The source that answered; "none" when nothing was asked.'),
+        rows: z.array(z.object({ path: z.string(), line: z.number().optional(), name: z.string() })).optional(),
+        note: z.string().optional()
+      })
+    )
+    .optional()
+    .describe('Who calls each interface, as the sources answered (D4).'),
+  ...factOutput
+}
+
+const krudo_design_open: Tool = vocabTool({
+  noun: 'design',
+  verb: 'open',
+  title: 'What shape should this work take?',
+  more:
+    'The Planner reads the goal, the architecture as krudo/architecture/rules.yaml states it, what krudo rule lint finds at the head, ' +
+    'and the brief when one is named; it proposes the interfaces, the phases and the tasks with the paths they touch, and the decisions it needs from the user. ' +
+    'Four code gates then check the proposal against the tree, the rules and the sources of designs.sources; a check that could not run is unverified, never clean. ' +
+    'The design is written under krudo/designs/<id>/. Only the user agrees it: krudo design agree.',
+  inputSchema: z.strictObject({
+    root: designRoot,
+    goal: z.string().min(1).describe("What is to be built, in the user's words."),
+    for: z.string().optional().describe('The brief the design is for, by id.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    design: designId.optional(),
+    state: designState.optional(),
+    goal: z.string().optional(),
+    revision: z.string().optional().describe('The head the gates ran at.'),
+    ...designBasis
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['for'] === 'string' && args['for']) a.push('--for', args['for'])
+    if (typeof args['goal'] === 'string' && args['goal']) a.push(args['goal'])
+    return a
+  }
+})
+
+const krudo_design_list: Tool = vocabTool({
+  noun: 'design',
+  verb: 'list',
+  title: 'Which designs are there?',
+  more:
+    'Every design under krudo/designs/, newest first, with its state and the command that takes it further; ' +
+    'a folder that cannot be read is named with the reason.',
+  inputSchema: z.strictObject({ root: designRoot }),
+  outputSchema: z.object({
+    ...baseOutput,
+    designs: z
+      .array(
+        z.object({
+          id: designId,
+          goal: z.string(),
+          state: designState,
+          brief: z.string().optional(),
+          openedAt: z.string(),
+          next: z.string()
+        })
+      )
+      .optional(),
+    invalid: z.array(z.object({ path: z.string(), reason: z.string() })).optional()
+  }),
+  toArgs: (args) => (typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : [])
+})
+
+const krudo_design_lint: Tool = vocabTool({
+  noun: 'design',
+  verb: 'lint',
+  title: 'Does the design still hold?',
+  more:
+    'The four code gates again at the head of a design, with every pass-over it remembers, numbering what they found: ' +
+    'item n is what krudo design agree --pass <n> names. Nothing is written.',
+  inputSchema: z.strictObject({ root: designRoot, design: designId }),
+  outputSchema: z.object({
+    ...baseOutput,
+    design: designId.optional(),
+    state: designState.optional(),
+    goal: z.string().optional(),
+    revision: z.string().optional(),
+    ...designBasis
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['design'] === 'string' && args['design']) a.push(args['design'])
+    return a
+  }
+})
+
+/** The question krudo_design_agree puts to the user: the part of the design, and any item passed over. */
+const designAgreeQuestion = (args: Record<string, unknown>): string => {
+  const design = typeof args['design'] === 'string' ? args['design'] : 'this design'
+  const part = args['part'] === 'tasks' ? 'tasks' : 'shape'
+  const pass = typeof args['pass'] === 'number' ? `, passing item ${args['pass']} over` : ''
+  return `Do you, the user, agree the ${part} of design ${design}${pass}? Only the user agrees.`
+}
+
+const krudo_design_agree: Tool = {
+  ...vocabTool({
+    noun: 'design',
+    verb: 'agree',
+    title: 'The user agrees the design',
+    more:
+      'Only the user. The code gates run first; the agreement is refused, and recorded as refused, while an item is open or a check ' +
+      'could not run, unless it is passed over with --pass <n> and --reason, as in krudo design agree <id> shape --pass 2 --reason "why". ' +
+      'Agreeing the shape accepts the summary, the interfaces ' +
+      'and the phases; agreeing the tasks accepts the task list; a design is agreed when both are. ' +
+      'Every decision is appended to krudo/designs/<id>/decisions.jsonl.',
+    inputSchema: z
+      .strictObject({
+        root: designRoot,
+        design: designId,
+        part: z
+          .enum(['shape', 'tasks'])
+          .describe('What to agree: the shape (summary, interfaces, phases) or the tasks.'),
+        pass: z.number().int().min(1).optional().describe('Pass this item over, as krudo design lint numbered it.'),
+        reason: z.string().optional().describe('Why it is passed over; required with pass.')
+      })
+      .refine((value) => value.pass === undefined || (typeof value.reason === 'string' && value.reason !== ''), {
+        message: 'reason is required with pass',
+        path: ['reason']
+      }),
+    outputSchema: z.object({
+      ...baseOutput,
+      design: designId.optional(),
+      part: z.enum(['shape', 'tasks']).optional(),
+      agreed: z.boolean().optional(),
+      state: designState.optional(),
+      passed: z.object({ n: z.number(), reason: z.string() }).optional(),
+      ...designBasis
+    }),
+    toArgs: (args) => {
+      const a: string[] = []
+      if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+      if (typeof args['design'] === 'string' && args['design']) a.push(args['design'])
+      if (args['part'] === 'shape' || args['part'] === 'tasks') a.push(args['part'])
+      if (typeof args['pass'] === 'number') a.push('--pass', String(args['pass']))
+      if (typeof args['reason'] === 'string' && args['reason']) a.push('--reason', args['reason'])
+      return a
+    }
+  }),
+  userQuestion: designAgreeQuestion
+}
+
+const krudo_design_review: Tool = vocabTool({
+  noun: 'design',
+  verb: 'review',
+  title: 'Do the tasks still deliver the agreed shape?',
+  more:
+    'Needs the shape agreed. The code gates run at the head; then the Planner, as a reviewer, reads the design as agreed and what the head ' +
+    'shows of it — which paths of each task are there, whether each interface is implemented, asked of the sources of designs.sources — ' +
+    'and says what the tasks amount to and every risk it can see, each anchored at a file and line. ' +
+    'The review is written to krudo/designs/<id>/findings.json.',
+  inputSchema: z.strictObject({ root: designRoot, design: designId }),
+  outputSchema: z.object({
+    ...baseOutput,
+    design: designId.optional(),
+    state: designState.optional(),
+    goal: z.string().optional(),
+    revision: z.string().optional(),
+    onCourse: z.boolean().optional(),
+    summary: z.string().optional(),
+    findings: z
+      .array(z.object({ path: z.string(), line: z.number(), severity: z.enum(['error', 'warning']), text: z.string() }))
+      .optional()
+      .describe('The advisory findings, each anchored in a touched file.'),
+    implementations: z
+      .array(
+        z.object({
+          interface: z.string(),
+          status: z.enum(['implemented', 'missing', 'unverified', 'new']),
+          where: z.string().optional(),
+          detail: z.string().optional()
+        })
+      )
+      .optional()
+      .describe('Whether each interface is implemented at the head, per the sources.'),
+    unverified: z.array(z.object({ reason: z.string(), verifiedBy: z.string() })).optional(),
+    ...designBasis
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['design'] === 'string' && args['design']) a.push(args['design'])
+    return a
+  }
+})
+
+const krudo_design_import: Tool = vocabTool({
+  noun: 'design',
+  verb: 'import',
+  title: 'Bring an OpenSpec change in',
+  more:
+    'Reads proposal.md, design.md and tasks.md from the folder of an OpenSpec change and writes a design from them: ' +
+    'each fenced block of design.md an interface, each checklist item of tasks.md a task with the paths it cites. ' +
+    'The code gates then run as for krudo design open.',
+  inputSchema: z.strictObject({
+    root: designRoot,
+    folder: z.string().min(1).describe("The OpenSpec change's folder, relative to the current directory.")
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    design: designId.optional(),
+    state: designState.optional(),
+    goal: z.string().optional(),
+    revision: z.string().optional(),
+    ...designBasis
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['folder'] === 'string' && args['folder']) a.push(args['folder'])
+    return a
+  }
+})
+
 /** The vocabulary tools, one per verb of a noun. Grows by slice; 26 in total at the end. */
 export const vocabTools: ReadonlyArray<Tool> = [
   krudo_rule_lint,
@@ -1279,7 +1560,13 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_evidence_callers,
   krudo_evidence_implementations,
   krudo_evidence_search,
-  krudo_recall_search
+  krudo_recall_search,
+  krudo_design_open,
+  krudo_design_list,
+  krudo_design_lint,
+  krudo_design_agree,
+  krudo_design_review,
+  krudo_design_import
 ]
 
 /** The thirteen tools that predate the vocabulary. They keep their names for now. */

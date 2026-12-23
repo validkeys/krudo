@@ -1,17 +1,19 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdirSync, realpathSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { call, serve } from '../src/daemon.js'
-import { main } from '../src/index.js'
+import { main, verbs } from '../src/index.js'
 import { evidenceImportsVerb } from '../src/evidenceimports.js'
 import { evidenceCallersVerb, evidenceImplementationsVerb, evidenceSearchVerb } from '../src/evidencesource.js'
 import { recallSearchVerb } from '../src/recall.js'
 import { agentLspAnswers, answersFile, stdioCommand } from './sourcestub.js'
+import { designVerbs } from '../src/design.js'
+import { saveDesign } from '../src/designstore.js'
 import { type RuleLintResult, ruleLintVerb } from '../src/rulelint.js'
 import { skillLintVerb, skillListVerb, skillShowVerb } from '../src/skill.js'
 
@@ -568,7 +570,7 @@ const polyglot = (): string => {
 }
 
 describe('one verb, three doors (P1): krudo rule lint over five languages', () => {
-  it('every door gives the same findings, in the five languages, and twenty-two tools are served', async () => {
+  it('every door gives the same findings, in the five languages, and twenty-eight tools are served', async () => {
     const root = polyglot()
     const reference = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(reference.exit).toBe(1)
@@ -605,8 +607,8 @@ describe('one verb, three doors (P1): krudo rule lint over five languages', () =
     await client.connect(transport)
     try {
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(22)
-      expect(tools.slice(13).map((t) => t.name)).toEqual([
+      expect(tools).toHaveLength(28)
+      expect(tools.slice(13, 22).map((t) => t.name)).toEqual([
         'krudo_rule_lint',
         'krudo_skill_list',
         'krudo_skill_show',
@@ -787,4 +789,298 @@ describe('one verb, three doors (P1): krudo evidence callers, implementations, s
       await client.close().catch(() => {})
     }
   }, 120_000)
+})
+
+// ---------------------------------------------------------------------------
+// The design noun: a krudo root with the rules and a clean domain
+// ---------------------------------------------------------------------------
+
+const DESIGN_GOAL = 'Keep the domain clean'
+
+/** A git repository on `main` with the rules file and a domain that keeps them: a design can be proposed, linted and agreed over it. */
+const designRoot = (): string => {
+  const root = scratch()
+  git(root, 'init', '-q', '-b', 'main')
+  write(root, 'go.mod', 'module github.com/x/mod\n\ngo 1.25\n')
+  write(
+    root,
+    'krudo/architecture/rules.yaml',
+    `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/storage"]
+        rationale: The domain depends only on its own ports.
+        remediation: Declare a port and wire it in internal/app
+`
+  )
+  write(root, 'internal/storage/store.go', 'package storage\n\nvar X = 1\n')
+  write(root, 'internal/domain/order.go', 'package domain\n\nvar _ = 1\n')
+  git(root, 'add', '-A')
+  git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init')
+  return root
+}
+
+const PROPOSAL = {
+  summary: 'The domain gets a Save port.',
+  interfaces: [
+    {
+      name: 'Save',
+      signature: 'Save(key string): Promise<void>',
+      path: 'internal/domain/order.go',
+      new: false,
+      callers: 1,
+      rules: ['domain/internal/storage']
+    }
+  ],
+  phases: [
+    {
+      name: 'Port',
+      goal: 'The domain saves through a port.',
+      tasks: [{ id: 'T1', title: 'Declare the port', paths: [{ path: 'internal/domain/order.go', new: false }] }]
+    }
+  ],
+  decisions: []
+}
+
+/** A design already written, as `design open` would have left it, with its shape agreed. */
+const writtenDesign = (root: string, state: 'proposed' | 'shape-agreed'): string => {
+  const id = 'd_0123456789ab'
+  saveDesign(root, {
+    id,
+    goal: DESIGN_GOAL,
+    openedAt: '2026-12-22T10:00:00.000Z',
+    baseCommit: 'none',
+    source: 'planner',
+    state,
+    summary: PROPOSAL.summary,
+    decisions: [],
+    interfaces: PROPOSAL.interfaces,
+    phases: PROPOSAL.phases
+  })
+  return id
+}
+
+/** A design id and the paths that hold it differ from one run to the next; everything else must be the same on every door. */
+const moduloId = (json: string): string => json.replace(/d_[0-9a-f]{12}/g, 'd_X')
+
+const replayOf = (answer: unknown): void => {
+  const file = join(scratch(), 'replay.json')
+  writeFileSync(file, JSON.stringify({ answers: Array(8).fill(answer) }))
+  vi.stubEnv('KRUDO_MODEL_REPLAY', file)
+}
+
+const mcpClient = async (cwd: string) => {
+  const transport = new StdioClientTransport({
+    command: 'node',
+    args: [krudoBin, 'daemon', 'mcp'],
+    env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+    cwd,
+    stderr: 'pipe'
+  })
+  const client = new Client({ name: 'test', version: '0.0.0' })
+  await client.connect(transport)
+  return client
+}
+
+describe('one verb, three doors (P1): krudo design open, list, lint, agree, review and import', () => {
+  it('open answers the same design on the verb, the CLI and MCP, a scripted Planner through the replay file, modulo the id', async () => {
+    replayOf(PROPOSAL)
+    const root = designRoot()
+    const verb = await designVerbs.open.run(['--json', '--root', root, DESIGN_GOAL], root)
+    // No source is configured: the blast-radius gate cannot run, and the design is still written.
+    expect(verb.exit).toBe(1)
+    expect((verb.result as { design: string }).design).toMatch(/^d_[0-9a-f]{12}$/)
+
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['design', 'open', '--json', '--root', root, DESIGN_GOAL], root)
+    expect(cli.exit).toBe(1)
+    expect(moduloId(cli.stdout.trimEnd())).toBe(moduloId(JSON.stringify(verb.result, null, 2)))
+
+    const client = await mcpClient(root)
+    try {
+      const answer = await client.callTool({ name: 'krudo_design_open', arguments: { root, goal: DESIGN_GOAL } })
+      expect(answer.isError).toBeFalsy()
+      expect(moduloId(JSON.stringify(answer.structuredContent, null, 2))).toBe(
+        moduloId(JSON.stringify(verb.result, null, 2))
+      )
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 90_000)
+
+  it('with no model behind it, open is refused the same way in process and through the daemon, and nothing is written', async () => {
+    const root = designRoot()
+    const verb = await designVerbs.open.run(['--json', '--root', root, DESIGN_GOAL], root)
+    expect(verb.exit).toBe(1)
+    expect(verb.diagnostics.join('\n')).toContain('the Planner refused')
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      const called = await call(
+        { id: 1, verb: 'design_open', args: ['--json', '--root', root, DESIGN_GOAL], cwd: root },
+        { socket }
+      )
+      expect(called.exit).toBe(1)
+      expect(called.result).toEqual(verb.result)
+      expect(called.diagnostics.join('\n')).toContain('the Planner refused')
+      const binary = await throughDaemon(socket, ['design', 'open', '--json', '--root', root, DESIGN_GOAL], root)
+      expect(binary.status).toBe(1)
+      expect(JSON.parse(binary.stdout)).toEqual(verb.result)
+    } finally {
+      await daemon.close()
+    }
+    expect(existsSync(join(root, 'krudo', 'designs'))).toBe(false)
+  }, 90_000)
+
+  it('list, lint and a refused agree are the same on every door; the text through the daemon is byte for byte', async () => {
+    const root = designRoot()
+    const id = writtenDesign(root, 'proposed')
+    const own = ['--root', root]
+    const calls = [
+      { tool: 'krudo_design_list', verb: 'design_list', command: ['design', 'list'], args: [...own], input: { root } },
+      {
+        tool: 'krudo_design_lint',
+        verb: 'design_lint',
+        command: ['design', 'lint'],
+        args: [...own, id],
+        input: { root, design: id }
+      },
+      {
+        tool: 'krudo_design_agree',
+        verb: 'design_agree',
+        command: ['design', 'agree'],
+        args: [...own, id, 'shape'],
+        input: { root, design: id, part: 'shape' }
+      }
+    ]
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      for (const { verb, command, args } of calls) {
+        const reference = await verbs[verb]!.run([...args, '--json'], root)
+        // A list is not a check: it exits 0. The lint and the agreement meet an unverified check and exit 1.
+        expect(reference.exit, verb).toBe(verb === 'design_list' ? 0 : 1)
+        vi.stubEnv('KRUDO_DAEMON', 'off')
+        vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+        const cli = await throughCli([...command, '--json', ...args], root)
+        expect(cli.exit, verb).toBe(reference.exit)
+        expect(JSON.parse(cli.stdout), verb).toEqual(reference.result)
+        const called = await call({ id: 1, verb, args: [...args, '--json'], cwd: root }, { socket })
+        expect(called.result, verb).toEqual(reference.result)
+        const json = await throughDaemon(socket, [...command, '--json', ...args], root)
+        expect(json.status, `${verb}: ${json.stderr}`).toBe(reference.exit)
+        expect(JSON.parse(json.stdout), verb).toEqual(reference.result)
+        const text = await throughDaemon(socket, [...command, ...args], root)
+        expect(text.status, verb).toBe(reference.exit)
+        expect(text.stdout, verb).toBe(`\n${reference.text}\n`)
+      }
+    } finally {
+      await daemon.close()
+    }
+    // MCP: the read tools answer as the verb does; the gated one never runs without the user.
+    const client = await mcpClient(root)
+    try {
+      for (const { tool, input, verb, args } of calls) {
+        if (verb === 'design_agree') {
+          const gated = await client.callTool({ name: tool, arguments: input })
+          expect(gated.isError).toBe(true)
+          const told = JSON.parse((gated.content as Array<{ text?: string }>)[0]!.text!) as {
+            blocked?: boolean
+            next?: string
+          }
+          expect(told).toMatchObject({ blocked: true })
+          expect(told.next).toContain(`krudo design agree`)
+          expect(told.next).toContain(`${id} shape`)
+          continue
+        }
+        const reference = await verbs[verb]!.run([...args, '--json'], root)
+        const answer = await client.callTool({ name: tool, arguments: input })
+        expect(answer.isError, tool).toBeFalsy()
+        expect(answer.structuredContent, tool).toEqual(reference.result)
+      }
+      const tools = (await client.listTools()).tools
+      expect(tools).toHaveLength(28)
+      expect(tools.slice(22).map((t) => t.name)).toEqual([
+        'krudo_design_open',
+        'krudo_design_list',
+        'krudo_design_lint',
+        'krudo_design_agree',
+        'krudo_design_review',
+        'krudo_design_import'
+      ])
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 180_000)
+
+  it('review needs the shape agreed on every door (exit 2); agreed, with a scripted review, the verb, the CLI and MCP answer the same', async () => {
+    const root = designRoot()
+    const id = writtenDesign(root, 'proposed')
+    const usage = await designVerbs.review.run(['--json', '--root', root, id], root)
+    expect(usage.exit).toBe(2)
+    expect(usage.diagnostics.join('\n')).toContain(`krudo design agree ${id} shape`)
+
+    saveDesign(root, {
+      id,
+      goal: DESIGN_GOAL,
+      openedAt: '2026-12-22T10:00:00.000Z',
+      baseCommit: 'none',
+      source: 'planner',
+      state: 'shape-agreed',
+      summary: PROPOSAL.summary,
+      decisions: [],
+      interfaces: PROPOSAL.interfaces,
+      phases: PROPOSAL.phases
+    })
+    replayOf({ onCourse: true, summary: 'The port is declared.', findings: [] })
+    const verb = await designVerbs.review.run(['--json', '--root', root, id], root)
+    expect(verb.exit).toBe(1)
+    expect((verb.result as { readonly unverified: ReadonlyArray<unknown> }).unverified).toHaveLength(1)
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['design', 'review', '--json', '--root', root, id], root)
+    expect(cli.exit).toBe(1)
+    expect(JSON.parse(cli.stdout)).toEqual(verb.result)
+    const client = await mcpClient(root)
+    try {
+      const answer = await client.callTool({ name: 'krudo_design_review', arguments: { root, design: id } })
+      expect(answer.isError).toBeFalsy()
+      expect(answer.structuredContent).toEqual(verb.result)
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 90_000)
+
+  it('import gives the same design on the verb, the CLI and MCP, and calls no model', async () => {
+    const root = designRoot()
+    const change = scratch()
+    write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
+    write(
+      change,
+      'design.md',
+      '# Design\n\n## The port\n\nIn `internal/domain/order.go`:\n\n```ts\nsave(key: string): Promise<void>\n```\n'
+    )
+    write(change, 'tasks.md', '## Phase 1\n\n- [ ] 1.1 Declare the port in `internal/domain/order.go`\n')
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const verb = await designVerbs.import.run(['--json', '--root', root, change], root)
+    expect(verb.exit).toBe(1)
+    const cli = await throughCli(['design', 'import', '--json', '--root', root, change], root)
+    expect(cli.exit).toBe(1)
+    expect(moduloId(cli.stdout.trimEnd())).toBe(moduloId(JSON.stringify(verb.result, null, 2)))
+    const client = await mcpClient(root)
+    try {
+      const answer = await client.callTool({ name: 'krudo_design_import', arguments: { root, folder: change } })
+      expect(answer.isError).toBeFalsy()
+      expect(moduloId(JSON.stringify(answer.structuredContent, null, 2))).toBe(
+        moduloId(JSON.stringify(verb.result, null, 2))
+      )
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 90_000)
 })
