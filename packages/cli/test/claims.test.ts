@@ -10,11 +10,12 @@ import { claimsVerb, format, index } from '../src/claims.js'
 import { readLatest } from '../src/evidence.js'
 import { resolveWorkspace } from '../src/workspace.js'
 import { main } from '../src/index.js'
+import type * as EvidenceMod from '../src/evidence.js'
 
 // readLatest is replaced so a test can hand the claims an evidence file
 // without writing one into the fixture that other test files read.
 vi.mock('../src/evidence.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/evidence.js')>()),
+  ...(await importOriginal<typeof EvidenceMod>()),
   readLatest: vi.fn()
 }))
 
