@@ -36,7 +36,7 @@ export interface CallContext {
 export interface ServeOptions {
   /** The instructions shown to the client after connect: what the server is for, and how to start. */
   readonly instructions: string
-  /** The nine tools, in the order of the spec. */
+  /** The tools, in the order of the spec. */
   readonly tools: ReadonlyArray<Tool>
   /**
    * Built-in skills to advertise through the SDK Skills extension (SEP-2640).
@@ -112,7 +112,7 @@ const agreeQuestion = (args: Record<string, unknown>): string => {
   return `Do you, the user, agree ${what}${pass} of brief ${brief}? Only the user agrees.`
 }
 /**
- * Serves the nine krudo tools over stdio.
+ * Serves the krudo tools over stdio.
  *
  * Returns a promise that resolves when stdin closes (the server is done).
  * stdout is the protocol channel; log with console.error or not at all.

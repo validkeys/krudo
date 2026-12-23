@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { tools } from '../src/tools.js'
 
 const EXPECTED_NAMES = [
+  'krudo_claim_next',
   'krudo_claims',
   'krudo_brief',
+  'krudo_brief_from_code',
   'krudo_briefs',
   'krudo_answer',
   'krudo_agree',
@@ -17,14 +19,15 @@ const EXPECTED_NAMES = [
   'krudo_examples'
 ] as const
 
-describe('the thirteen tools', () => {
-  it('the names are the thirteen, in the order of the spec', () => {
+describe('the tools', () => {
+  it('the names are in the order of the spec', () => {
     expect(tools.map((t) => t.name)).toEqual([...EXPECTED_NAMES])
   })
 
-  it('exactly six tools read only: krudo_claims, krudo_briefs, krudo_review, krudo_done, krudo_ai_check, krudo_examples', () => {
+  it('exactly seven tools read only: krudo_claim_next, krudo_claims, krudo_briefs, krudo_review, krudo_done, krudo_ai_check, krudo_examples', () => {
     const readOnly = tools.filter((t) => t.readsOnly)
     expect(readOnly.map((t) => t.name)).toEqual([
+      'krudo_claim_next',
       'krudo_claims',
       'krudo_briefs',
       'krudo_review',
@@ -34,7 +37,7 @@ describe('the thirteen tools', () => {
     ])
   })
 
-  it('the three read-only tools have readOnlyHint true', () => {
+  it('the read-only tools have readOnlyHint true', () => {
     for (const tool of tools.filter((t) => t.readsOnly)) {
       expect(tool.annotations.readOnlyHint, tool.name).toBe(true)
     }
@@ -140,7 +143,7 @@ describe('the thirteen tools', () => {
     }
   })
 
-  it('the JSON of all nine tools together is under twelve thousand characters', () => {
+  it('the JSON of all tools together is under twelve thousand characters', () => {
     const json = JSON.stringify(
       tools.map((t) => ({
         name: t.name,

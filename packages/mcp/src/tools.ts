@@ -26,7 +26,7 @@ export interface Tool {
     readonly idempotentHint?: boolean
     readonly openWorldHint?: boolean
   }
-  /** True when this tool changes nothing (four of the nine). */
+  /** True when this tool reads without changing anything. */
   readonly readsOnly: boolean
   /** Turn the tool's typed input into the verb's string arguments. */
   readonly toArgs: (args: Record<string, unknown>) => ReadonlyArray<string>
@@ -50,7 +50,7 @@ const baseOutput = {
 }
 
 // ---------------------------------------------------------------------------
-// The nine tools, in the order of the spec.
+// The tools, in the order of the spec.
 // ---------------------------------------------------------------------------
 
 /** Lists what the product does: what it claims and whether each claim is proven. */
@@ -632,7 +632,7 @@ const krudo_claim_next: Tool = {
   }
 }
 
-/** The fifteen MCP tools, in the order of the spec. */
+/** The MCP tools, in the order of the spec. */
 export const tools: ReadonlyArray<Tool> = [
   krudo_claim_next,
   krudo_claims,
