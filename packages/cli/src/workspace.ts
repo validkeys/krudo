@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, r
 import { basename, dirname, join, matchesGlob, relative, resolve, sep } from 'node:path'
 import { Data, Effect } from 'effect'
 import { parse } from 'yaml'
+import { gitTopLevel } from './git.js'
 
 export class WorkspaceError extends Data.TaggedError('WorkspaceError')<{
   readonly message: string
@@ -85,7 +86,11 @@ const findRoot = (start: string): Root => {
     dir = parent
   }
   if (nearestPackage === undefined) {
-    throw new Error(`${start} is not inside a Node project: no package.json was found above it`)
+    // A repository without a package.json is still a workspace: the git top
+    // is where krudo keeps its one folder.
+    const gitTop = gitTopLevel(start)
+    if (gitTop !== undefined) return { root: gitTop, globs: [] }
+    throw new Error(`${start} is not inside a git repository and has no package.json`)
   }
   return { root: nearestPackage, globs: [] }
 }
@@ -95,7 +100,11 @@ const atRoot = (dir: string): Root => {
   const globs = workspaceGlobs(dir)
   if (globs !== undefined) return { root: dir, globs }
   if (existsSync(join(dir, 'package.json'))) return { root: dir, globs: [] }
-  throw new Error(`${dir} is not a package: it has no package.json`)
+  // The explicit override keeps its hard requirement: no git fallback, since
+  // the caller named the root and should say a directory that holds it.
+  throw new Error(
+    `${dir} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
+  )
 }
 
 const packageAt = (dir: string): WorkspacePackage => {
