@@ -385,12 +385,16 @@ const runInProcess = async (name: string, args: ReadonlyArray<string>, cwd: stri
  * to `emit`; `isJson` is derived from the verb's args at the call site.
  *
  * The error path is fixed behaviour: when `--json` is given and the verb
- * failed (exit !== 0) with no result to serialise — undefined, null, or an
- * object with no keys — the wrapped `{ error: ... }` shape is printed
+ * failed non-fatally (exit 1) with no result to serialise — undefined, null,
+ * or an object with no keys — the wrapped `{ error: ... }` shape is printed
  * instead of a bare `null` or `{}`. A machine reading the wire must be able
  * to tell a failure from an empty success.
+ *
+ * A usage error, exit 2, prints its diagnostics and leaves stdout empty on
+ * both doors, so a caller parsing stdout on success never reads a phantom
+ * result.
  */
-const emitResponse = (
+export const emitResponse = (
   response: {
     exit: 0 | 1 | 2
     result: unknown
@@ -405,7 +409,7 @@ const emitResponse = (
     (typeof response.result === 'object' &&
       !Array.isArray(response.result) &&
       Object.keys(response.result).length === 0)
-  if (isJson && response.exit !== 0 && empty) {
+  if (isJson && response.exit === 1 && empty) {
     const message = response.text !== '' ? response.text : response.diagnostics.join('\n')
     out(JSON.stringify({ error: message }, null, 2))
     return response.exit

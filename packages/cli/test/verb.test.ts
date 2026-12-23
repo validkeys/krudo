@@ -11,7 +11,7 @@ import { generateVerb } from '../src/generate.js'
 import { gapsVerb } from '../src/gaps.js'
 import { healVerb } from '../src/heal.js'
 import { reviewVerb } from '../src/review.js'
-import { verbs } from '../src/index.js'
+import { emitResponse, verbs } from '../src/index.js'
 
 // ---------------------------------------------------------------------------
 // Spy helpers — same pattern as cli.test.ts
@@ -92,6 +92,41 @@ describe('emit', () => {
 
   it('returns the exit code 2', () => {
     expect(run({ exit: 2, result: {}, text: '', diagnostics: [] }, false)).toBe(2)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// emitResponse
+// ---------------------------------------------------------------------------
+
+describe('emitResponse', () => {
+  it('with json true and exit 2, nothing is written to stdout', () => {
+    stdout = ''
+    stderr = ''
+    capture()
+    emitResponse(
+      {
+        exit: 2,
+        result: { findings: [], unverified: [] },
+        text: '',
+        diagnostics: ['krudo: not a scope: "nope"']
+      },
+      true
+    )
+    expect(stdout).toBe('')
+    expect(stderr).toBe('krudo: not a scope: "nope"\n')
+  })
+
+  it('with json true, exit 1 and an empty result, stdout is the wrapped error', () => {
+    stdout = ''
+    stderr = ''
+    capture()
+    emitResponse(
+      { exit: 1, result: {}, text: 'krudo: no open brief', diagnostics: ['krudo: no open brief'] },
+      true
+    )
+    const printed = JSON.parse(stdout) as { error?: unknown }
+    expect(printed.error).toBe('krudo: no open brief')
   })
 })
 
