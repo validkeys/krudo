@@ -756,7 +756,10 @@ describe('freeze semantics (A2)', () => {
     expect(result.findings.map((f) => f.path)).toEqual(['internal/domain/new.go'])
     expect(result.grandfathered.map((f) => f.path)).toEqual(['internal/domain/old.go'])
     const main = git(root, 'rev-parse', 'main')
-    expect(result.baseline).toEqual({ revision: main, from: 'main' })
+    // The result says how the baseline was chosen: the merge-base with the default branch (decision 44).
+    expect(result.baseline).toEqual({ revision: main, from: 'main', how: 'merge-base' })
+    const { text } = await ruleLintVerb.run(['--root', root], root)
+    expect(text).toContain(`baseline: ${main.slice(0, 7)} (merge-base with main)`)
   })
 
   it('with only the old violation on the branch the lint passes', async () => {
@@ -803,12 +806,47 @@ describe('freeze semantics (A2)', () => {
     expect(text.text).not.toContain(first)
   })
 
+  it('the result says how the baseline was chosen: given with --baseline, the merge-base, or none (decision 44)', async () => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    const first = git(root, 'rev-parse', 'HEAD')
+    write(root, 'internal/domain/newer.go', GO_STORAGE)
+    commit(root, 'second')
+    const head = git(root, 'rev-parse', 'HEAD')
+
+    // A revision given with --baseline is used as given: it is not a merge-base, and the text says so.
+    const given = await ruleLintVerb.run(['--json', '--root', root, '--baseline', first], root)
+    expect((given.result as RuleLintResult).baseline).toEqual({ revision: first, from: first, how: 'given' })
+    const givenText = await ruleLintVerb.run(['--root', root, '--baseline', first], root)
+    expect(givenText.text).toContain(`baseline: ${first.slice(0, 7)} (given with --baseline)`)
+    expect(givenText.text).not.toContain('merge-base')
+    // A branch name given with --baseline is given too, though it is also the default branch: only `how` tells them apart.
+    const branch = await ruleLintVerb.run(['--json', '--root', root, '--baseline', 'main'], root)
+    expect((branch.result as RuleLintResult).baseline).toEqual({ revision: head, from: 'main', how: 'given' })
+    const headGiven = await ruleLintVerb.run(['--json', '--root', root, '--baseline', 'HEAD'], root)
+    expect((headGiven.result as RuleLintResult).baseline).toEqual({ revision: head, from: 'HEAD', how: 'given' })
+
+    // Without --baseline it is the merge-base with the default branch.
+    const merged = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect((merged.result as RuleLintResult).baseline).toEqual({ revision: head, from: 'main', how: 'merge-base' })
+
+    // With no default branch to merge from, there is none, and every violation is new.
+    git(root, 'branch', '-q', '-m', 'trunk')
+    const none = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect((none.result as RuleLintResult).baseline).toEqual({ revision: 'none', from: 'none', how: 'none' })
+    expect((none.result as RuleLintResult).findings.map((f) => f.path)).toEqual([
+      'internal/domain/newer.go',
+      'internal/domain/old.go'
+    ])
+    const noneText = await ruleLintVerb.run(['--root', root], root)
+    expect(noneText.text).toContain('baseline: none — every violation is new')
+  })
+
   it('without a baseline every violation is new', async () => {
     const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
     git(root, 'branch', '-q', '-m', 'trunk')
     const answer = await ruleLintVerb.run(['--json', '--root', root], root)
     const result = answer.result as RuleLintResult
-    expect(result.baseline).toEqual({ revision: 'none', from: 'none' })
+    expect(result.baseline).toEqual({ revision: 'none', from: 'none', how: 'none' })
     expect(result.findings.map((f) => f.path)).toEqual(['internal/domain/old.go'])
     expect(result.grandfathered).toEqual([])
   })
@@ -822,7 +860,7 @@ describe('freeze semantics (A2)', () => {
     const answer = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(answer.exit).toBe(1)
     expect(answer.result).toMatchObject({
-      baseline: { revision: 'none', from: 'none' },
+      baseline: { revision: 'none', from: 'none', how: 'none' },
       findings: [{ path: 'internal/domain/old.go' }]
     })
   })

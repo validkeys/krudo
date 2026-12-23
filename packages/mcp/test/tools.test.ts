@@ -301,6 +301,31 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(lint.inputSchema.safeParse({ baseline: 'main; rm -rf /' }).success).toBe(false)
     expect(lint.inputSchema.safeParse({ path: '' }).success).toBe(false)
   })
+
+  it('krudo_rule_lint says how its baseline was chosen, and refuses a baseline that does not say', () => {
+    const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
+    const answer = {
+      next: 'x',
+      report: '',
+      rules: 'krudo/architecture/rules.yaml',
+      baseline: { revision: 'def456', from: 'main', how: 'merge-base' },
+      findings: [],
+      grandfathered: [],
+      unverified: [],
+      coverage: [{ language: 'go', files: 3, imports: 12, resolved: 12, unresolved: 0, unverified: 0, parseErrors: 0 }],
+      sources: [{ source: 'tree-sitter', query: 'imports', revision: 'abc123', digest: 'f'.repeat(64) }]
+    }
+    // The three ways the verb answers (decision 44); the door refuses a property the schema does not declare.
+    for (const how of ['merge-base', 'given', 'none']) {
+      expect(lint.outputSchema.safeParse({ ...answer, baseline: { ...answer.baseline, how } }).success, how).toBe(true)
+    }
+    expect(lint.outputSchema.safeParse({ ...answer, baseline: { revision: 'def456', from: 'main' } }).success).toBe(
+      false
+    )
+    expect(
+      lint.outputSchema.safeParse({ ...answer, baseline: { revision: 'def456', from: 'main', how: 'guessed' } }).success
+    ).toBe(false)
+  })
 })
 
 // ---------------------------------------------------------------------------

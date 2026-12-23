@@ -347,4 +347,13 @@ describe('the folder scope and the baseline wording of krudo rule lint are docum
       expect(text).toContain('must be under the krudo root')
     }
   })
+
+  it('the help and the README say how a baseline is chosen, each of the three ways', () => {
+    for (const text of [ruleLint.help, section]) {
+      expect(text).toContain('(merge-base with main)')
+      expect(text).toContain('(given with --baseline)')
+      expect(text).toContain('none — every violation is new')
+    }
+    expect(section).toContain('`how`')
+  })
 })

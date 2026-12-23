@@ -270,7 +270,7 @@ describe('a vocabulary tool through the door', () => {
         ],
         sources: [{ source: 'tree-sitter', query: 'go/imports', revision: 'abc123', baseline: 'def456' }],
         rules: 'krudo/architecture/rules.yaml',
-        baseline: { revision: 'def456', from: 'main' },
+        baseline: { revision: 'def456', from: 'main', how: 'merge-base' },
         next: 'Fix the findings, then run krudo rule lint again.',
         report: ''
       },

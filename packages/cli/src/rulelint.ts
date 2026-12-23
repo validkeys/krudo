@@ -61,10 +61,13 @@ export interface Finding {
   readonly digest: string
 }
 
-/** What a lint was measured from: the revision, and the branch or revision that named it. */
+/** What a lint was measured from: the revision, the branch or revision that named it, and how it was chosen. */
 export interface Baseline {
   readonly revision: string
+  /** The default branch krudo found, the revision as `--baseline` gave it, or `none`. */
   readonly from: string
+  /** `merge-base`: the merge-base with the default branch. `given`: the revision `--baseline` named, used as given. `none`: every violation is new. */
+  readonly how: 'merge-base' | 'given' | 'none'
 }
 
 /** The result of `krudo rule lint`, identical on every door (P1). */
@@ -438,7 +441,7 @@ const keyOf = (finding: Pick<Finding, 'rule' | 'path' | 'imported'>): string =>
 
 const empty: RuleLintResult = {
   rules: defaultRulesPath,
-  baseline: { revision: 'none', from: 'none' },
+  baseline: { revision: 'none', from: 'none', how: 'none' },
   findings: [],
   grandfathered: [],
   unverified: [],
@@ -476,11 +479,11 @@ export const lint = (options: LintOptions): LintAnswer => {
   if (options.baseline !== undefined) {
     const sha = revParse(root, options.baseline)
     if (sha === undefined) return { ok: false, message: `unknown revision "${options.baseline}"` }
-    baseline = { revision: sha, from: options.baseline }
+    baseline = { revision: sha, from: options.baseline, how: 'given' }
   } else {
     const branch = defaultBranch(root)
     const sha = branch === undefined ? undefined : mergeBase(root, branch.ref)
-    if (branch !== undefined && sha !== undefined) baseline = { revision: sha, from: branch.name }
+    if (branch !== undefined && sha !== undefined) baseline = { revision: sha, from: branch.name, how: 'merge-base' }
   }
 
   let baselineFindings: ReadonlyArray<Finding> = []
@@ -538,10 +541,14 @@ const findingLines = (f: Finding): ReadonlyArray<string> => [
 /** How a named revision reads in a sentence: a full sha as seven characters, anything else as it was given. */
 const sinceLabel = (from: string): string => (/^[0-9a-f]{40}$/.test(from) ? from.slice(0, 7) : from)
 
-const baselineNote = (baseline: Baseline): string =>
-  baseline.revision === 'none'
-    ? 'none — every violation is new'
-    : `${baseline.revision.slice(0, 7)} (merge-base with ${sinceLabel(baseline.from)})`
+/** The `baseline:` line: the revision and how it was chosen (decision 44). */
+const baselineNote = (baseline: Baseline): string => {
+  if (baseline.how === 'none') return 'none — every violation is new'
+  const revision = baseline.revision.slice(0, 7)
+  return baseline.how === 'given'
+    ? `${revision} (given with --baseline)`
+    : `${revision} (merge-base with ${baseline.from})`
+}
 
 /** The text the command prints without `--json`: findings, grandfathered, the coverage line, then next. */
 export const textOf = (result: RuleLintResult): string => {
@@ -636,7 +643,9 @@ not evaluate is unverified, with the reason and what would verify it, and
 never counts as clean: a parse error that holds or breaks an import, or an
 import that names no module (import(name)), leaves the file so. A violation
 present at the baseline is grandfathered: only violations new since then
-fail.
+fail. The baseline line says how it was chosen: (merge-base with <branch>),
+(given with --baseline), or none — every violation is new; in the JSON,
+baseline.how is merge-base, given or none.
 
 A target names what the resolver places: a Go import is a package directory,
 a TypeScript or Python import a file. Name both forms, or a parent.
@@ -661,8 +670,9 @@ Arguments:
 
 Options:
   --root <dir>       The krudo root. Default: found as described above
-  --baseline <rev>   Violations present at this revision are grandfathered.
-                     Default: the merge-base with the default branch
+  --baseline <rev>   Violations present at this revision are grandfathered,
+                     used as given. Default: the merge-base with the default
+                     branch
   --json             Print JSON instead of text
   -h, --help         Show what this command does
 

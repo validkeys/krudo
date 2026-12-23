@@ -311,8 +311,11 @@ Without the file the exit is 2 and the message names the path to create.
 **Freeze semantics:** a violation also present at the baseline is
 grandfathered and kept on the record; only new ones fail. The default
 baseline is the merge-base with the default branch (`origin/HEAD`, else `main`
-or `master`); `--baseline <rev>` names another. On a tree with no git every
-violation is new.
+or `master`); `--baseline <rev>` names another, used as given. On a tree with
+no git every violation is new. The result says how the baseline was chosen:
+the `baseline:` line reads `1ed08b0 (merge-base with main)`,
+`1ed08b0 (given with --baseline)` or `none — every violation is new`, and
+`baseline` in the JSON carries `how`: `merge-base`, `given` or `none`.
 
 **Coverage, always:** the last line before `next` says, per language, what
 krudo resolved and what it could not. A file krudo could not evaluate is

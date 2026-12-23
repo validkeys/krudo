@@ -672,10 +672,15 @@ const krudo_rule_lint: Tool = vocabTool({
     baseline: z
       .object({
         revision: z.string().describe('The commit, or "none".'),
-        from: z.string().describe('The branch or revision it was taken from.')
+        from: z.string().describe('The default branch krudo found, the revision as --baseline gave it, or "none".'),
+        how: z
+          .enum(['merge-base', 'given', 'none'])
+          .describe(
+            'How it was chosen: the merge-base with the default branch, a revision given with --baseline, or none.'
+          )
       })
       .optional()
-      .describe('What new findings are measured from.'),
+      .describe('What new findings are measured from, and how it was chosen.'),
     findings: z.array(findingSchema).optional().describe('The new violations.'),
     grandfathered: z.array(findingSchema).optional().describe('The violations already present at the baseline.'),
     unverified: z
