@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { main } from '../src/index.js'
+import type * as KrudoAi from '@krudo/ai'
 
 // ---------------------------------------------------------------------------
 // In-memory credential store
@@ -12,7 +13,7 @@ let configStore: { model?: string; decisionModel?: string } = {}
 // the I/O-bound ones (config file and keychain) with in-memory equivalents.
 // ---------------------------------------------------------------------------
 vi.mock('@krudo/ai', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@krudo/ai')>()
+  const actual = await importOriginal<typeof KrudoAi>()
   return {
     ...actual,
     readConfig: () => configStore,
