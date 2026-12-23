@@ -660,7 +660,9 @@ const krudo_rule_lint: Tool = vocabTool({
     root: z.string().optional().describe('The krudo root, relative to the current directory. Default: found upward.'),
     path: relativePath
       .optional()
-      .describe('Only this folder, relative to the current directory. Default: the whole krudo root.'),
+      .describe(
+        'Only this folder: relative to the current directory, under the krudo root. Default: the whole krudo root.'
+      ),
     baseline: revision
       .optional()
       .describe('Violations present at this revision are grandfathered. Default: merge-base with the default branch.')

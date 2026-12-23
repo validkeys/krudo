@@ -296,6 +296,14 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(lint.inputSchema.safeParse({ root: 'x', baseline: 'main', path: 'p', nope: 1 }).success).toBe(false)
   })
 
+  it('krudo_rule_lint says its path is read from the current directory and kept under the krudo root', () => {
+    const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
+    const path = (lint.inputSchema.shape as Record<string, { readonly description?: string | undefined }>)['path']
+    expect(path?.description).toBe(
+      'Only this folder: relative to the current directory, under the krudo root. Default: the whole krudo root.'
+    )
+  })
+
   it('krudo_rule_lint refuses a baseline that is not a revision and a path that is empty', () => {
     const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
     expect(lint.inputSchema.safeParse({ baseline: 'main; rm -rf /' }).success).toBe(false)
