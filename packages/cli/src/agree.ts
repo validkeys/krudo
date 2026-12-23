@@ -18,7 +18,14 @@ import {
 } from './lock.js'
 import { readClaimSource } from './source.js'
 import { emit, type Verb, type VerbContext, type VerbResult } from './verb.js'
-import { read as readBrief, save as saveBrief, archivedNote, type Brief, type Requirement } from './briefstore.js'
+import {
+  read as readBrief,
+  save as saveBrief,
+  archivedNote,
+  type Brief,
+  type BriefAgreement,
+  type Requirement
+} from './briefstore.js'
 
 // ---------------------------------------------------------------------------
 // howSent: determine the channel the agreement came through
@@ -282,6 +289,7 @@ const runBriefRequirements = async (
   const agreementRecord = { by, at, through, afterMs }
   const agreedRequirements = brief.requirements.map((req) => ({ ...req, agreed: true }))
 
+  const newAgreement: BriefAgreement = { type: 'requirements', by, at, through }
   const updatedBrief: Brief = {
     ...brief,
     state: 'agreed',
@@ -289,7 +297,8 @@ const runBriefRequirements = async (
     ruleOverrides: brief.ruleOverrides.map((r) => ({
       ...r,
       agreed: { ...r.agreed }
-    }))
+    })),
+    agreements: [...(brief.agreements ?? []), newAgreement]
   }
 
   const ws = await runEffect(resolveWorkspace({ start: cwd }))
@@ -418,9 +427,11 @@ const runBriefRule = async (
     agreed: { by, at, through, afterMs }
   }
 
+  const newAgreement: BriefAgreement = { type: 'rule', by, at, through }
   const updatedBrief: Brief = {
     ...brief,
-    ruleOverrides: [...brief.ruleOverrides, narrowing]
+    ruleOverrides: [...brief.ruleOverrides, narrowing],
+    agreements: [...(brief.agreements ?? []), newAgreement]
   }
 
   const ws = await runEffect(resolveWorkspace({ start: cwd }))
@@ -564,7 +575,12 @@ const runBriefTests = async (
   await agreeEntries({ pkgPath, entries, agreed: agreeRecord })
 
   // Update the brief to frozen.
-  const frozenBrief = { ...brief, state: 'frozen' as const }
+  const newAgreement: BriefAgreement = { type: 'tests', by, at, through }
+  const frozenBrief: Brief = {
+    ...brief,
+    state: 'frozen' as const,
+    agreements: [...(brief.agreements ?? []), newAgreement]
+  }
   const briefFilePath = saveBrief(pkgPath, frozenBrief)
   const briefFileRelative = wsRoot ? relative(wsRoot, briefFilePath) : briefFilePath
 
@@ -720,13 +736,17 @@ const runBriefChange = async (
     r.n === n ? { ...r, status: 'agreed' as const, agreedBy: by, agreedAt: at, agreedThrough: through } : r
   )
 
+  const newAgreement: BriefAgreement = { type: 'change', by, at, through }
+  const agreements = [...(brief.agreements ?? []), newAgreement]
+
   let updatedBrief: Brief
   if (stayFrozen) {
     // Confirmation on a frozen brief: record the approval, stay frozen.
     // No new requirement is added — the question was about act mechanics only.
     updatedBrief = {
       ...brief,
-      changeRequests: updatedChangeRequests
+      changeRequests: updatedChangeRequests,
+      agreements
     }
   } else {
     // Add the new requirement from the change request to the brief.
@@ -753,7 +773,8 @@ const runBriefChange = async (
       ...(isAmendment ? { amendment: true } : {}),
       state: 'agreed',
       changeRequests: updatedChangeRequests,
-      requirements: [...brief.requirements, newReq]
+      requirements: [...brief.requirements, newReq],
+      agreements
     }
   }
 
