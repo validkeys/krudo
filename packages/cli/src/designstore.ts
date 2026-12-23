@@ -1,0 +1,451 @@
+import { randomBytes } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import type { PlannerDecision, PlannerInterface, PlannerPhase } from '@krudo/agents'
+import type { Coverage, Source } from './codefacts.js'
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+/** Where a design is in its life. Slice 5: proposed, then its shape agreed, then agreed. */
+export type DesignState = 'proposed' | 'shape-agreed' | 'agreed'
+
+/**
+ * One design (the `design` noun, D1, D8): the shape proposed for a goal —
+ * the interfaces, the phases and their tasks with the paths they touch — and
+ * the decisions the Planner needs from the user. What became of it is in
+ * `findings.json` and `decisions.jsonl` beside these.
+ */
+export interface Design {
+  readonly id: string
+  readonly goal: string
+  /** The brief the design is for, when one was named. */
+  readonly brief?: string | undefined
+  readonly openedAt: string
+  /** HEAD when the design was opened; `none` without git. */
+  readonly baseCommit: string
+  /** `planner` when the Planner proposed it; `import` when it was brought in. */
+  readonly source: 'planner' | 'import'
+  readonly state: DesignState
+  readonly summary: string
+  readonly decisions: ReadonlyArray<PlannerDecision>
+  readonly interfaces: ReadonlyArray<PlannerInterface>
+  readonly phases: ReadonlyArray<PlannerPhase>
+}
+
+/** The four code gates of a design (D2–D5). */
+export type GateName = 'touched-paths' | 'layers' | 'blast-radius' | 'interfaces'
+
+export const gateNames: ReadonlyArray<GateName> = ['touched-paths', 'layers', 'blast-radius', 'interfaces']
+
+/** What a gate came to: clean, a finding, or a check that could not run. */
+export type GateStatus = 'clean' | 'finding' | 'unverified'
+
+/**
+ * One item of a gate run: a finding, or a check that could not run. `n` is
+ * the number `--pass <n>` names. `key` is stable across runs, so a pass-over
+ * is recognised the next time (decision 54).
+ */
+export interface GateItem {
+  readonly n: number
+  readonly kind: 'finding' | 'unverified'
+  readonly gate: GateName
+  readonly key: string
+  readonly path?: string | undefined
+  readonly line?: number | undefined
+  readonly rule?: string | undefined
+  readonly severity: 'error' | 'warning'
+  readonly text: string
+  /** For an unverified check: what would have verified it (F12). */
+  readonly verifiedBy?: string | undefined
+  /** Set when the user passed this item over, with the reason. */
+  readonly passed?: { readonly reason: string; readonly at: string; readonly by: string } | undefined
+}
+
+/** An item before it is numbered: what a gate found, and how it is recognised again. */
+export interface RawItem {
+  readonly kind: 'finding' | 'unverified'
+  readonly gate: GateName
+  readonly key: string
+  readonly path?: string | undefined
+  readonly line?: number | undefined
+  readonly rule?: string | undefined
+  readonly severity: 'error' | 'warning'
+  readonly text: string
+  readonly verifiedBy?: string | undefined
+}
+
+/** Who calls an interface of the design, as the sources answered (D4). */
+export interface InterfaceCallers {
+  readonly interface: string
+  readonly path: string
+  /** The source that answered; `none` when nothing was asked. */
+  readonly source: string
+  readonly rows: ReadonlyArray<{ readonly path: string; readonly line?: number | undefined; readonly name: string }>
+  /** Why nothing was asked, when nothing was. */
+  readonly note?: string | undefined
+}
+
+/** A pass-over the user made: which item, why, when and by whom. */
+export interface PassOver {
+  readonly key: string
+  readonly reason: string
+  readonly at: string
+  readonly by: string
+}
+
+/** What the code gates said at a revision: written to `findings.json`. */
+export interface GateRun {
+  readonly at: string
+  readonly revision: string
+  readonly gates: ReadonlyArray<{ readonly gate: GateName; readonly status: GateStatus }>
+  readonly items: ReadonlyArray<GateItem>
+  readonly callers: ReadonlyArray<InterfaceCallers>
+  readonly coverage: ReadonlyArray<Coverage>
+  readonly sources: ReadonlyArray<Source>
+  /** Every pass-over ever made on this design, the oldest first. */
+  readonly passedOver: ReadonlyArray<PassOver>
+  /** The last review, when there was one (decision 56). */
+  readonly review?:
+    | {
+        readonly at: string
+        readonly revision: string
+        readonly onCourse: boolean
+        readonly summary: string
+        readonly findings: ReadonlyArray<{
+          readonly path: string
+          readonly line: number
+          readonly severity: 'error' | 'warning'
+          readonly text: string
+        }>
+      }
+    | undefined
+}
+
+/** How a decision reached the ledger. */
+export type DecisionChannel = 'terminal' | 'agent' | 'elicitation'
+
+/** What is decided about a design (L1). */
+export type DecisionKind = 'opened' | 'imported' | 'agree refused' | 'passed over' | 'shape agreed' | 'tasks agreed'
+
+/** One line of `decisions.jsonl`: append-only, never rewritten (L1). */
+export interface DesignDecision {
+  readonly at: string
+  readonly actor: string
+  readonly channel: DecisionChannel
+  readonly decision: DecisionKind
+  readonly reason?: string | undefined
+  readonly targets: ReadonlyArray<string>
+}
+
+/** What reading a design returns: the design, or why it could not be read, naming the file. */
+export type DesignRead =
+  { readonly ok: true; readonly design: Design } | { readonly ok: false; readonly message: string }
+
+// ---------------------------------------------------------------------------
+// Paths and ids
+// ---------------------------------------------------------------------------
+
+/** A design id: `d_` and twelve hex characters, as a brief's is `b_` and twelve. */
+export const DESIGN_ID = /^d_[0-9a-f]{12}$/
+
+export const newDesignId = (): string => {
+  const bytes = randomBytes(6)
+  return `d_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** Absolute path of `krudo/designs/` under a krudo root. */
+export const designsDir = (root: string): string => join(root, 'krudo', 'designs')
+
+/** Absolute path of one design's folder. */
+export const designDir = (root: string, id: string): string => join(designsDir(root), id)
+
+/** The five files of a design, as their names are under its folder (D8). */
+export const DESIGN_FILES = ['design.md', 'interfaces.md', 'tasks.md', 'findings.json', 'decisions.jsonl'] as const
+
+/** A file of a design, relative to the krudo root: what `report` carries. */
+export const designFile = (id: string, file: (typeof DESIGN_FILES)[number]): string => `krudo/designs/${id}/${file}`
+
+// ---------------------------------------------------------------------------
+// Frontmatter
+// ---------------------------------------------------------------------------
+
+/** Splits a file krudo wrote into its YAML frontmatter and its body; undefined when it has no frontmatter. */
+const splitFrontmatter = (text: string): { readonly data: unknown; readonly body: string } | undefined => {
+  if (!text.startsWith('---\n')) return undefined
+  const end = text.indexOf('\n---\n', 4)
+  if (end === -1) return undefined
+  try {
+    return { data: parseYaml(text.slice(4, end)), body: text.slice(end + 5) }
+  } catch {
+    return undefined
+  }
+}
+
+/** A file whose frontmatter is its record: the data krudo reads back, and the body krudo renders for people. */
+const markdown = (data: Record<string, unknown>, body: string): string =>
+  `---\n${stringifyYaml(JSON.parse(JSON.stringify(data)) as Record<string, unknown>)}---\n\n${body.trimEnd()}\n`
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const strings = (value: unknown): ReadonlyArray<string> =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+
+/** Reads a list of records out of frontmatter; anything else is an empty list, which the gates then name. */
+const records = (value: unknown): ReadonlyArray<Record<string, unknown>> =>
+  Array.isArray(value) ? value.filter(isRecord) : []
+
+/** One interface as `interfaces.md` holds it. */
+const interfaceFrom = (value: Record<string, unknown>): PlannerInterface => ({
+  name: String(value['name'] ?? ''),
+  signature: String(value['signature'] ?? ''),
+  path: String(value['path'] ?? ''),
+  new: value['new'] === true,
+  ...(typeof value['callers'] === 'number' ? { callers: value['callers'] } : {}),
+  rules: strings(value['rules'])
+})
+
+/** One phase with its tasks as `tasks.md` holds it. */
+const phaseFrom = (value: Record<string, unknown>): PlannerPhase => ({
+  name: String(value['name'] ?? ''),
+  goal: String(value['goal'] ?? ''),
+  tasks: records(value['tasks']).map((task) => ({
+    id: String(task['id'] ?? ''),
+    title: String(task['title'] ?? ''),
+    paths: records(task['paths']).map((p) => ({ path: String(p['path'] ?? ''), new: p['new'] === true }))
+  }))
+})
+
+/** One decision the Planner needs from the user, as `design.md` holds it. */
+const decisionFrom = (value: Record<string, unknown>): PlannerDecision => ({
+  question: String(value['question'] ?? ''),
+  options: strings(value['options']),
+  recommendation: String(value['recommendation'] ?? '')
+})
+
+// ---------------------------------------------------------------------------
+// Render
+// ---------------------------------------------------------------------------
+
+/** `design.md`: the record in the frontmatter; the goal, the summary and the decisions for the user below it. */
+export const renderDesignMd = (design: Design): string => {
+  const body: Array<string> = [`# ${design.goal}`, '', '## Summary', '', design.summary, '']
+  if (design.decisions.length > 0) {
+    body.push('## Decisions for the user', '')
+    design.decisions.forEach((decision, i) => {
+      body.push(`${i + 1}. ${decision.question}`)
+      for (const option of decision.options) body.push(`   - ${option}`)
+      body.push(`   - Recommended: ${decision.recommendation}`, '')
+    })
+  }
+  if (design.brief !== undefined) body.push(`Brief: ${design.brief}`, '')
+  return markdown({ ...design, interfaces: undefined, phases: undefined }, body.join('\n'))
+}
+
+/** `interfaces.md`: the interfaces in the frontmatter; one section each below it, with the signature. */
+export const renderInterfacesMd = (design: Design): string => {
+  const body: Array<string> = ['# Interfaces', '']
+  for (const iface of design.interfaces) {
+    body.push(`## ${iface.name}`, '', `- File: ${iface.new ? 'new: ' : ''}${iface.path}`)
+    if (iface.callers !== undefined) body.push(`- Callers at the head: ${iface.callers}`)
+    if (iface.rules.length > 0) body.push(`- Held to: ${iface.rules.join(', ')}`)
+    body.push('', '```ts', iface.signature, '```', '')
+  }
+  return markdown({ interfaces: design.interfaces }, body.join('\n'))
+}
+
+/** `tasks.md`: the phases and tasks in the frontmatter; the checklist below it. */
+export const renderTasksMd = (design: Design): string => {
+  const body: Array<string> = ['# Tasks', '']
+  for (const phase of design.phases) {
+    body.push(`## ${phase.name}`, '', phase.goal, '')
+    for (const task of phase.tasks) {
+      body.push(`- [ ] ${task.id} ${task.title}`)
+      for (const p of task.paths) body.push(`  - ${p.new ? 'new: ' : ''}\`${p.path}\``)
+    }
+    body.push('')
+  }
+  return markdown({ phases: design.phases }, body.join('\n'))
+}
+
+// ---------------------------------------------------------------------------
+// Read and write
+// ---------------------------------------------------------------------------
+
+const readText = (file: string): string | undefined => {
+  try {
+    return readFileSync(file, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
+/** Reads one file's frontmatter, or says which file could not be read. */
+const frontmatterOf = (
+  file: string,
+  named: string
+): { readonly ok: true; readonly data: Record<string, unknown> } | { readonly ok: false; readonly message: string } => {
+  const text = readText(file)
+  if (text === undefined) return { ok: false, message: `${named} is not there` }
+  const split = splitFrontmatter(text)
+  if (split === undefined || !isRecord(split.data))
+    return { ok: false, message: `${named} has no readable frontmatter` }
+  return { ok: true, data: split.data }
+}
+
+/** Reads a design by id. An id that is not an id, a folder that is not there, or a file that does not read is a message naming it. */
+export const readDesign = (root: string, id: string): DesignRead => {
+  if (!DESIGN_ID.test(id)) return { ok: false, message: `"${id}" is not a design id (d_ and twelve hex characters)` }
+  const dir = designDir(root, id)
+  if (!existsSync(dir)) return { ok: false, message: `no design ${id} under the krudo root` }
+  const head = frontmatterOf(join(dir, 'design.md'), `krudo/designs/${id}/design.md`)
+  if (!head.ok) return head
+  const iface = frontmatterOf(join(dir, 'interfaces.md'), `krudo/designs/${id}/interfaces.md`)
+  if (!iface.ok) return iface
+  const tasks = frontmatterOf(join(dir, 'tasks.md'), `krudo/designs/${id}/tasks.md`)
+  if (!tasks.ok) return tasks
+  const d = head.data
+  const state = d['state']
+  if (state !== 'proposed' && state !== 'shape-agreed' && state !== 'agreed') {
+    return {
+      ok: false,
+      message: `krudo/designs/${id}/design.md has no state krudo knows (proposed, shape-agreed, agreed)`
+    }
+  }
+  return {
+    ok: true,
+    design: {
+      id,
+      goal: String(d['goal'] ?? ''),
+      ...(typeof d['brief'] === 'string' ? { brief: d['brief'] } : {}),
+      openedAt: String(d['openedAt'] ?? ''),
+      baseCommit: String(d['baseCommit'] ?? 'none'),
+      source: d['source'] === 'import' ? 'import' : 'planner',
+      state,
+      summary: String(d['summary'] ?? ''),
+      decisions: records(d['decisions']).map(decisionFrom),
+      interfaces: records(iface.data['interfaces']).map(interfaceFrom),
+      phases: records(tasks.data['phases']).map(phaseFrom)
+    }
+  }
+}
+
+/** Writes a design's three markdown files atomically each. The folder is created when absent. */
+export const saveDesign = (root: string, design: Design): string => {
+  const dir = designDir(root, design.id)
+  mkdirSync(dir, { recursive: true })
+  const write = (file: string, text: string): void => {
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+    writeFileSync(tmp, text, 'utf8')
+    renameSync(tmp, file)
+  }
+  write(join(dir, 'design.md'), renderDesignMd(design))
+  write(join(dir, 'interfaces.md'), renderInterfacesMd(design))
+  write(join(dir, 'tasks.md'), renderTasksMd(design))
+  return dir
+}
+
+/** The last gate run of a design; undefined when there is none or it does not read. */
+export const readGateRun = (root: string, id: string): GateRun | undefined => {
+  const text = readText(join(designDir(root, id), 'findings.json'))
+  if (text === undefined) return undefined
+  try {
+    const parsed = JSON.parse(text) as GateRun
+    return isRecord(parsed) && Array.isArray(parsed.items) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Writes the last gate run to `findings.json`, atomically. */
+export const saveGateRun = (root: string, id: string, run: GateRun): string => {
+  const file = join(designDir(root, id), 'findings.json')
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(tmp, JSON.stringify(run, null, 2) + '\n', 'utf8')
+  renameSync(tmp, file)
+  return file
+}
+
+/** Appends one decision to `decisions.jsonl`. The file is only ever appended to (L1). */
+export const record = (root: string, id: string, decision: DesignDecision): void => {
+  const dir = designDir(root, id)
+  mkdirSync(dir, { recursive: true })
+  appendFileSync(join(dir, 'decisions.jsonl'), JSON.stringify(decision) + '\n', 'utf8')
+}
+
+/** Every decision recorded on a design, in order; a line that does not read is left out. */
+export const decisionsOf = (root: string, id: string): ReadonlyArray<DesignDecision> => {
+  const text = readText(join(designDir(root, id), 'decisions.jsonl'))
+  if (text === undefined) return []
+  const out: Array<DesignDecision> = []
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue
+    try {
+      const parsed = JSON.parse(line) as DesignDecision
+      if (isRecord(parsed) && typeof parsed['decision'] === 'string') out.push(parsed)
+    } catch {
+      // A line that is not JSON counts as none.
+    }
+  }
+  return out
+}
+
+/** One design as `design list` names it. */
+export interface DesignSummary {
+  readonly id: string
+  readonly goal: string
+  readonly state: DesignState
+  readonly brief?: string | undefined
+  readonly openedAt: string
+  /** What to do next, as a command. */
+  readonly next: string
+}
+
+/** What a design waits for, as a command. */
+export const nextOf = (design: Pick<Design, 'id' | 'state'>): string => {
+  switch (design.state) {
+    case 'proposed':
+      return `krudo design agree ${design.id} shape`
+    case 'shape-agreed':
+      return `krudo design agree ${design.id} tasks`
+    case 'agreed':
+      return `krudo design review ${design.id}`
+  }
+}
+
+/** A folder under `krudo/designs/` that is not a design. */
+export interface InvalidDesign {
+  readonly path: string
+  readonly reason: string
+}
+
+/** Every design under the krudo root, newest first; a folder that cannot be read is named with the reason, never fatal to the others. */
+export const listDesigns = (
+  root: string
+): { readonly designs: ReadonlyArray<DesignSummary>; readonly invalid: ReadonlyArray<InvalidDesign> } => {
+  const dir = designsDir(root)
+  if (!existsSync(dir)) return { designs: [], invalid: [] }
+  const designs: Array<DesignSummary> = []
+  const invalid: Array<InvalidDesign> = []
+  for (const name of readdirSync(dir).sort()) {
+    const read = readDesign(root, name)
+    if (!read.ok) {
+      invalid.push({ path: `krudo/designs/${name}`, reason: read.message })
+      continue
+    }
+    designs.push({
+      id: read.design.id,
+      goal: read.design.goal,
+      state: read.design.state,
+      ...(read.design.brief !== undefined ? { brief: read.design.brief } : {}),
+      openedAt: read.design.openedAt,
+      next: nextOf(read.design)
+    })
+  }
+  designs.sort((a, b) => b.openedAt.localeCompare(a.openedAt) || a.id.localeCompare(b.id))
+  invalid.sort((a, b) => a.path.localeCompare(b.path))
+  return { designs, invalid }
+}

@@ -112,6 +112,8 @@ export interface FileFacts {
 export interface EvaluateContext {
   readonly go: GoContext
   readonly revision: string
+  /** The package a file belongs to, by language (decision 51); undefined: only Go is placed by package. */
+  readonly packageOf?: ((path: string, language: Language) => string | undefined) | undefined
 }
 
 /** What the evaluator returns. */
@@ -159,10 +161,10 @@ const goPackageOf = (path: string, module: string | undefined): string | undefin
   return dir === '' ? module : `${module}/${dir}`
 }
 
-/** Whether a layer claims a file: by a path glob on its path, or by a package glob on its Go package path. */
-const layerClaims = (layer: Rules['layers'][number], file: FileFacts, go: GoContext): boolean => {
+/** Whether a layer claims a file: by a path glob on its path, or by a package glob on the package it belongs to. */
+const layerClaims = (layer: Rules['layers'][number], file: FileFacts, context: EvaluateContext): boolean => {
   if (layer.include.paths.some((pattern) => matchGlob(pattern, file.path))) return true
-  const pkg = goPackageOf(file.path, go.module)
+  const pkg = context.packageOf?.(file.path, file.language) ?? goPackageOf(file.path, context.go.module)
   return pkg !== undefined && layer.include.packages.some((pattern) => matchGlob(pattern, pkg))
 }
 
@@ -234,7 +236,7 @@ export const evaluate = (rules: Rules, files: ReadonlyArray<FileFacts>, context:
       if (krudoOwn(file.path) || testFileOf[file.language](file.path)) continue
       const target = imported.resolution.kind === 'path' ? imported.resolution.path : imported.resolution.specifier
       for (const layer of rules.layers) {
-        if (!layerClaims(layer, file, context.go)) continue
+        if (!layerClaims(layer, file, context)) continue
         for (const forbid of layer.forbidImport) {
           const hit = forbid.targets.find((candidate) => matchGlobPath(candidate, target))
           if (hit === undefined) continue
@@ -405,7 +407,7 @@ export const fileFacts = (tree: Tree, path: string, context: ResolveContext): Fi
 }
 
 /** What one tree gave the evaluator. */
-interface TreeFacts {
+export interface TreeFacts {
   readonly facts: ReadonlyArray<FileFacts>
   /** A digest of every file read, so the same facts are the same digest (F1). */
   readonly digest: string
@@ -418,7 +420,7 @@ interface TreeFacts {
  * `allowed`: it is out of scope, neither read nor unverified. The resolvers
  * still see every file of the tree, since an import can end in any of them.
  */
-const factsOf = (tree: Tree, scope: string, allowed: ReadonlyArray<Language> | undefined): TreeFacts => {
+export const factsOf = (tree: Tree, scope: string, allowed: ReadonlyArray<Language> | undefined): TreeFacts => {
   const context = resolveContext(tree.files, tree.read)
   const scoped = sourceFiles(tree.files).filter(
     (path) =>
@@ -473,7 +475,11 @@ export const lint = (options: LintOptions): LintAnswer => {
   const scope = (options.path ?? '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
   const headRevision = headSha(root) ?? 'none'
   const headFacts = factsOf({ ...workingTree(root), revision: headRevision }, scope, allowed)
-  const headEval = evaluate(parsed.rules, headFacts.facts, { go: headFacts.context.go, revision: headRevision })
+  const headEval = evaluate(parsed.rules, headFacts.facts, {
+    go: headFacts.context.go,
+    revision: headRevision,
+    packageOf: headFacts.context.packageOf
+  })
 
   let baseline: Baseline = empty.baseline
   if (options.baseline !== undefined) {
@@ -497,7 +503,11 @@ export const lint = (options: LintOptions): LintAnswer => {
       scope,
       allowed
     )
-    baselineFindings = evaluate(parsed.rules, baseFacts.facts, { go: baseFacts.context.go, revision }).findings
+    baselineFindings = evaluate(parsed.rules, baseFacts.facts, {
+      go: baseFacts.context.go,
+      revision,
+      packageOf: baseFacts.context.packageOf
+    }).findings
     sources.push({ source: 'tree-sitter', query: 'imports', revision, digest: baseFacts.digest })
   }
 

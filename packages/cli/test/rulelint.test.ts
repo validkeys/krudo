@@ -173,6 +173,25 @@ var _ = app.X
 
 const GO_APP = 'package app\n\nvar X = 1\n'
 
+/** Layers that claim by package: a JavaScript or TypeScript package by the name of its nearest package.json, a JVM package by the name its files declare. */
+const PACKAGES_RULES = `version: v1alpha1
+layers:
+  - name: app
+    include:
+      packages: ["@x/mod"]
+    forbid_import:
+      - targets: ["internal/storage/**"]
+        rationale: r
+        remediation: m
+  - name: repo
+    include:
+      packages: ["com.x.repo"]
+    forbid_import:
+      - targets: ["com/x/storage/**"]
+        rationale: r
+        remediation: m
+`
+
 /** A TypeScript file whose first line never closes: the import after it is inside the error. */
 const TS_BROKEN = "const a = require('./x'\nimport d from './esm.js'\n"
 
@@ -718,6 +737,28 @@ layers:
     )
     expect(text).toContain('python 1 import resolved, 1 import unresolved, 1 file unverified (module not found)')
     expect(text).toContain('kotlin 1 import resolved, 1 file unverified (parse error)')
+  })
+
+  it('a layer may claim files of the other languages by their package: the nearest package.json, or the package the file declares (decision 51)', async () => {
+    const root = repo({
+      'package.json': '{"name":"@x/mod","type":"module"}\n',
+      'internal/storage/store.ts': 'export const x = 1\n',
+      'internal/storage/__init__.py': ''
+    })
+    write(root, 'krudo/architecture/rules.yaml', PACKAGES_RULES)
+    // Both violations are in the working tree only, so both are new since the baseline.
+    write(root, 'src/main/kotlin/com/x/repo/Repo.kt', 'package com.x.repo\n\nimport com.x.storage.Save\n\nclass Repo\n')
+    write(root, 'src/main/kotlin/com/x/storage/Save.kt', 'package com.x.storage\n\nfun Save() {}\n')
+    write(root, 'internal/order.py', 'from storage import x\n')
+    write(root, 'src/app/cart.ts', "import { x } from '../../internal/storage/store.js'\nexport const y = x\n")
+    // A package.json of its own: this file is not in the layer the root's name claims.
+    write(root, 'src/other/package.json', '{"name":"@x/other"}\n')
+    write(root, 'src/other/thing.ts', "import { x } from '../../internal/storage/store.js'\nexport const y = x\n")
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect((answer.result as RuleLintResult).findings.map((f) => [f.rule, f.path])).toEqual([
+      ['app/internal/storage/**', 'src/app/cart.ts'],
+      ['repo/com/x/storage/**', 'src/main/kotlin/com/x/repo/Repo.kt']
+    ])
   })
 
   it('a relative import of a file that is not source still resolves: every file of the tree is within reach', async () => {

@@ -290,7 +290,9 @@ violations that are new since a baseline.
 
 **The rules file** is a layers file in plainer-code's `v1alpha1` schema, and a
 plainer-code rules file loads unchanged. Each layer selects its files by
-path globs (`include.paths`) or by import-path globs (`include.packages`),
+path globs (`include.paths`) or by package globs (`include.packages`: a Go
+import path; the name of the nearest `package.json` for TypeScript and
+JavaScript; the package a Java or Kotlin file declares),
 and forbids import targets, each with a `rationale` and a `remediation` and a
 `severity` of `error` (the default) or `warning`:
 

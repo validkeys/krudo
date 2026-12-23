@@ -44,6 +44,12 @@ export interface ResolveContext {
   readonly python: ReadonlyMap<string, ReadonlyArray<PythonPlace>>
   /** Every Java and Kotlin type and package, by every dotted name it can be imported under. */
   readonly jvm: JvmPlaces
+  /**
+   * The package a file belongs to, for `include.packages` (decision 51): Go by its module path and directory,
+   * TypeScript and JavaScript by the name of the nearest `package.json`, Java and Kotlin by the package the
+   * file declares; undefined for Python and for a file krudo does not read.
+   */
+  readonly packageOf: (path: string, language: Language) => string | undefined
 }
 
 /** A resolver: one specifier, read from one file, to one resolution. */
@@ -424,13 +430,43 @@ export const resolveContext = (
     cache.set(dir, aliases)
     return aliases
   }
-  return {
-    go: { module: goModule(read('go.mod')), dirs: goDirs(files.filter((path) => path.endsWith('.go'))) },
-    paths,
-    aliasesOf,
-    python: pythonIndex(files),
-    jvm: jvmIndex(files, read)
+  // The name of the nearest package.json above a directory, for `include.packages` over TypeScript and JavaScript.
+  const packageNames = new Map<string, string | undefined>()
+  const packageNameOf = (dir: string): string | undefined => {
+    if (packageNames.has(dir)) return packageNames.get(dir)
+    const text = read(dir === '.' ? 'package.json' : `${dir}/package.json`)
+    let name: string | undefined
+    if (text !== undefined) {
+      try {
+        const parsed = JSON.parse(text) as { name?: unknown }
+        if (typeof parsed.name === 'string') name = parsed.name
+      } catch {
+        name = undefined
+      }
+    }
+    const found = name ?? (dir === '.' ? undefined : packageNameOf(dirOf(dir)))
+    packageNames.set(dir, found)
+    return found
   }
+  const go = { module: goModule(read('go.mod')), dirs: goDirs(files.filter((path) => path.endsWith('.go'))) }
+  const packageOf = (path: string, language: Language): string | undefined => {
+    switch (language) {
+      case 'go': {
+        if (go.module === undefined) return undefined
+        const dir = dirOf(path)
+        return dir === '.' ? go.module : `${go.module}/${dir}`
+      }
+      case 'ts':
+      case 'js':
+        return packageNameOf(dirOf(path))
+      case 'java':
+      case 'kotlin':
+        return declaredPackage(path, read)
+      default:
+        return undefined
+    }
+  }
+  return { go, paths, aliasesOf, python: pythonIndex(files), jvm: jvmIndex(files, read), packageOf }
 }
 
 /** The resolver table. A language without an entry resolves nothing yet (F11). */

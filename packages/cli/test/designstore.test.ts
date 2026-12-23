@@ -1,0 +1,269 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  decisionsOf,
+  designFile,
+  designsDir,
+  DESIGN_FILES,
+  DESIGN_ID,
+  listDesigns,
+  newDesignId,
+  nextOf,
+  readDesign,
+  readGateRun,
+  record,
+  saveDesign,
+  saveGateRun,
+  type Design
+} from '../src/designstore.js'
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const scratch = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'krudo-designstore-'))
+  dirs.push(dir)
+  return dir
+}
+
+const design = (change: Partial<Design> = {}): Design => ({
+  id: 'd_0123456789ab',
+  goal: 'Let a shopper remove an item from the cart',
+  brief: 'b_111111111111',
+  openedAt: '2026-12-22T10:00:00.000Z',
+  baseCommit: 'abc123',
+  source: 'planner',
+  state: 'proposed',
+  summary: 'The cart line gets a Remove button.\nIt calls DELETE at once.',
+  decisions: [{ question: 'Remove at once?', options: ['At once', 'After a confirmation'], recommendation: 'At once' }],
+  interfaces: [
+    {
+      name: 'removeItem',
+      signature: 'removeItem(cartId: string, itemId: string): Promise<void>',
+      path: 'src/app/cart.ts',
+      new: false,
+      callers: 2,
+      rules: ['domain/internal/storage']
+    },
+    {
+      name: 'RemoveButton',
+      signature: '(item: Item) => JSX.Element',
+      path: 'src/app/RemoveButton.tsx',
+      new: true,
+      rules: []
+    }
+  ],
+  phases: [
+    {
+      name: 'Remove',
+      goal: 'A shopper can take an item out.',
+      tasks: [
+        { id: 'T1', title: 'Add the endpoint', paths: [{ path: 'src/app/cart.ts', new: false }] },
+        { id: 'T2', title: 'Add the button', paths: [{ path: 'src/app/RemoveButton.tsx', new: true }] }
+      ]
+    }
+  ],
+  ...change
+})
+
+describe('a design is written as five files and reads back the same', () => {
+  it('the folder holds the five files, and the frontmatter gives back what was written', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const dir = designsDir(root)
+    expect([...readdirSync(dir)].sort()).toEqual(['d_0123456789ab'])
+    expect([...readdirSync(join(dir, 'd_0123456789ab'))].sort()).toEqual(['design.md', 'interfaces.md', 'tasks.md'])
+    const read = readDesign(root, 'd_0123456789ab')
+    expect(read).toEqual({ ok: true, design: design() })
+    // The ledger and the findings come with the first decision and the first gate run (below).
+    expect(DESIGN_FILES.slice(0, 3).map((file) => designFile('d_0123456789ab', file))).toEqual([
+      'krudo/designs/d_0123456789ab/design.md',
+      'krudo/designs/d_0123456789ab/interfaces.md',
+      'krudo/designs/d_0123456789ab/tasks.md'
+    ])
+  })
+
+  it('the bodies render the record for people: the summary, the decisions, a section per interface, a task list', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const dir = join(designsDir(root), 'd_0123456789ab')
+    const designMd = readFileSync(join(dir, 'design.md'), 'utf8')
+    expect(designMd).toMatch(/^---\n[\s\S]*\n---\n\n# Let a shopper remove an item from the cart\n/)
+    expect(designMd).toContain('The cart line gets a Remove button.\nIt calls DELETE at once.')
+    expect(designMd).toContain('1. Remove at once?')
+    expect(designMd).toContain('Recommended: At once')
+    const interfaces = readFileSync(join(dir, 'interfaces.md'), 'utf8')
+    expect(interfaces).toContain('## removeItem')
+    expect(interfaces).toContain('```ts\nremoveItem(cartId: string, itemId: string): Promise<void>\n```')
+    expect(interfaces).toContain('- File: new: src/app/RemoveButton.tsx')
+    expect(interfaces).toContain('- Held to: domain/internal/storage')
+    const tasks = readFileSync(join(dir, 'tasks.md'), 'utf8')
+    expect(tasks).toContain('- [ ] T1 Add the endpoint')
+    expect(tasks).toContain('`src/app/cart.ts`')
+    expect(tasks).toContain('new: `src/app/RemoveButton.tsx`')
+  })
+
+  it('the ledger appends and is never rewritten, across a reopen', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const file = join(designsDir(root), 'd_0123456789ab', 'decisions.jsonl')
+    record(root, 'd_0123456789ab', {
+      at: '2026-12-22T10:00:01.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'opened',
+      targets: []
+    })
+    const first = readFileSync(file, 'utf8')
+    expect(first.endsWith('\n')).toBe(true)
+    record(root, 'd_0123456789ab', {
+      at: '2026-12-22T10:05:00.000Z',
+      actor: 'Kay',
+      channel: 'elicitation',
+      decision: 'shape agreed',
+      targets: ['removeItem', 'RemoveButton']
+    })
+    const second = readFileSync(file, 'utf8')
+    expect(second.startsWith(first)).toBe(true)
+    expect(decisionsOf(root, 'd_0123456789ab').map((d) => d.decision)).toEqual(['opened', 'shape agreed'])
+    expect(decisionsOf(root, 'd_0123456789ab')[1]).toEqual({
+      at: '2026-12-22T10:05:00.000Z',
+      actor: 'Kay',
+      channel: 'elicitation',
+      decision: 'shape agreed',
+      targets: ['removeItem', 'RemoveButton']
+    })
+    expect(decisionsOf(root, 'd_000000000000')).toEqual([])
+  })
+
+  it('a line that is not JSON is left out, never fatal to the lines beside it', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const file = join(designsDir(root), 'd_0123456789ab', 'decisions.jsonl')
+    writeFileSync(
+      file,
+      '{not json\n\n{"at":"2026-12-22T10:00:01.000Z","actor":"Kay","channel":"terminal","decision":"opened","targets":[]}\n'
+    )
+    expect(decisionsOf(root, 'd_0123456789ab').map((d) => d.decision)).toEqual(['opened'])
+  })
+
+  it('the last gate run is written whole and read back; none is undefined', () => {
+    const root = scratch()
+    expect(readGateRun(root, 'd_0123456789ab')).toBeUndefined()
+    saveDesign(root, design())
+    saveGateRun(root, 'd_0123456789ab', {
+      at: '2026-12-22T10:00:02.000Z',
+      revision: 'abc123',
+      gates: [{ gate: 'layers', status: 'clean' }],
+      items: [
+        {
+          n: 1,
+          kind: 'unverified',
+          gate: 'blast-radius',
+          key: 'blast-radius:removeItem:unverified',
+          severity: 'error',
+          text: 'no source is configured',
+          verifiedBy: 'a source in designs.sources'
+        }
+      ],
+      callers: [{ interface: 'removeItem', path: 'src/app/cart.ts', source: 'none', rows: [] }],
+      coverage: [],
+      sources: [],
+      passedOver: []
+    })
+    expect(readGateRun(root, 'd_0123456789ab')).toMatchObject({ revision: 'abc123', items: [{ n: 1 }] })
+  })
+})
+
+describe('a design that cannot be read is refused with its file named', () => {
+  it('an id that is not an id, a design that is not there, a file that is not there', () => {
+    const root = scratch()
+    expect(readDesign(root, 'd_123')).toEqual({
+      ok: false,
+      message: '"d_123" is not a design id (d_ and twelve hex characters)'
+    })
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({
+      ok: false,
+      message: 'no design d_0123456789ab under the krudo root'
+    })
+    mkdirSync(join(designsDir(root), 'd_0123456789ab'), { recursive: true })
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({
+      ok: false,
+      message: 'krudo/designs/d_0123456789ab/design.md is not there'
+    })
+    writeFileSync(join(designsDir(root), 'd_0123456789ab', 'design.md'), 'no frontmatter here\n')
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({
+      ok: false,
+      message: 'krudo/designs/d_0123456789ab/design.md has no readable frontmatter'
+    })
+  })
+
+  it('a state krudo does not know', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const file = join(designsDir(root), 'd_0123456789ab', 'design.md')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('state: proposed', 'state: decided'))
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({
+      ok: false,
+      message: 'krudo/designs/d_0123456789ab/design.md has no state krudo knows (proposed, shape-agreed, agreed)'
+    })
+  })
+})
+
+describe('design list', () => {
+  it('names every design newest first with its state and next step, and a folder that does not read with its reason', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    saveDesign(
+      root,
+      design({
+        id: 'd_ba0000000000',
+        openedAt: '2026-12-22T11:00:00.000Z',
+        state: 'agreed',
+        brief: undefined,
+        decisions: []
+      })
+    )
+    mkdirSync(join(designsDir(root), 'd_cccccccccccc'), { recursive: true })
+    const listed = listDesigns(root)
+    expect(listed.designs.map((d) => [d.id, d.state, d.next])).toEqual([
+      ['d_ba0000000000', 'agreed', 'krudo design review d_ba0000000000'],
+      ['d_0123456789ab', 'proposed', 'krudo design agree d_0123456789ab shape']
+    ])
+    expect(listed.designs[1]!.brief).toBe('b_111111111111')
+    expect(listed.invalid).toEqual([
+      { path: 'krudo/designs/d_cccccccccccc', reason: 'krudo/designs/d_cccccccccccc/design.md is not there' }
+    ])
+    expect(nextOf({ id: 'd_x', state: 'shape-agreed' })).toBe('krudo design agree d_x tasks')
+  })
+
+  it('no folder is no design and no invalid entry', () => {
+    expect(listDesigns(scratch())).toEqual({ designs: [], invalid: [] })
+  })
+
+  it('ids are d_ and twelve hex characters, and never the same twice', () => {
+    const root = scratch()
+    const ids = new Set(Array.from({ length: 20 }, newDesignId))
+    expect([...ids].every((id) => DESIGN_ID.test(id))).toBe(true)
+    expect(ids.size).toBe(20)
+    expect(designFile('d_0123456789ab', 'findings.json')).toBe('krudo/designs/d_0123456789ab/findings.json')
+    // With the ledger and the findings, the folder holds the five files D8 names.
+    saveDesign(root, design())
+    record(root, 'd_0123456789ab', { at: 'x', actor: 'a', channel: 'terminal', decision: 'opened', targets: [] })
+    saveGateRun(root, 'd_0123456789ab', {
+      at: 'x',
+      revision: 'none',
+      gates: [],
+      items: [],
+      callers: [],
+      coverage: [],
+      sources: [],
+      passedOver: []
+    })
+    expect([...readdirSync(join(designsDir(root), 'd_0123456789ab'))].sort()).toEqual([...DESIGN_FILES].sort())
+  })
+})
