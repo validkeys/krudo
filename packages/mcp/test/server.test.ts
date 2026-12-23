@@ -38,14 +38,16 @@ const mcpSrc = join(import.meta.dirname, '../src/index.ts')
 // Server script template — a TypeScript file run with tsx.
 // ---------------------------------------------------------------------------
 
-const makeServerScript = (callTable: Record<string, unknown>): string => `
+const makeServerScript = (callTable: Record<string, unknown>, skillsJson = '[]'): string => `
 import { serveMcp, tools } from '${mcpSrc}';
 
 const answers: Record<string, unknown> = ${JSON.stringify(callTable)};
+const skills: ReadonlyArray<{ name: string; description: string; text: string }> = ${skillsJson};
 
 serveMcp({
   instructions: 'Rule 1\\nRule 2\\nRule 3\\nRule 4\\nRule 5',
   tools,
+  skills,
   call: async (name: string, args: ReadonlyArray<string>, cwd: string, context: { channel: 'agent' }) => {
     if (answers[name] === 'throw') throw new Error('simulated tool error');
     const result = answers[name];
@@ -57,11 +59,12 @@ serveMcp({
 
 /** Spawn the server and return a connected client. */
 const startServer = async (
-  callTable: Record<string, unknown> = {}
+  callTable: Record<string, unknown> = {},
+  skillsJson = '[]'
 ): Promise<{ client: Client; stop: () => Promise<void> }> => {
   const dir = scratch()
   const scriptPath = join(dir, 'server.ts')
-  writeFileSync(scriptPath, makeServerScript(callTable))
+  writeFileSync(scriptPath, makeServerScript(callTable, skillsJson))
 
   const transport = new StdioClientTransport({
     command: tsxBin,
@@ -230,7 +233,14 @@ describe('the MCP server', () => {
   }, 30_000)
 
   it('skills/list returns the four built-in skills', async () => {
-    const { client, stop } = await startServer()
+    // Skill stubs shaped like the entries in packages/cli/src/skills.ts; the
+    // frontmatter inside text is what the catalog parses.
+    const skills = ['krudo-done', 'krudo-brief', 'krudo-goalposts', 'krudo-build'].map((name) => ({
+      name,
+      description: name,
+      text: `---\nname: ${name}\ndescription: ${name}\n---\n\nBody.\n`
+    }))
+    const { client, stop } = await startServer({}, JSON.stringify(skills))
     try {
       // The client has no named skills/list method yet, so call it raw and
       // parse only what the assertion needs. A skill entry carries its

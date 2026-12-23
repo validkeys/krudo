@@ -1,6 +1,7 @@
 import { type Command, out, UsageError } from './command.js'
 import { renderRules, builderRules } from '@krudo/agents'
 import { serveMcp, tools, type VerbAnswer } from '@krudo/mcp'
+import { skills } from './skills.js'
 import type { VerbContext } from './verb.js'
 
 /** The function signature that runVerbByName exports from index.ts. */
@@ -79,6 +80,11 @@ Example:
     await serveMcp({
       instructions,
       tools,
+      // Skill content is defined in skills.ts; packages/mcp receives data only.
+      // Scope decision: built-in skills only. Project-local (.agents/skills/)
+      // skills are excluded — they vary per repository and require nodeSkillFiles
+      // validation. Revisit when the extension stabilises further.
+      skills,
       call: async (name, verbArgs, verbCwd, context) => {
         // Map the tool name to the verb name (strip the krudo_ prefix).
         const verbName = name.replace(/^krudo_/, '')

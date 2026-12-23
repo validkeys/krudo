@@ -39,6 +39,21 @@ export interface ServeOptions {
   /** The nine tools, in the order of the spec. */
   readonly tools: ReadonlyArray<Tool>
   /**
+   * Built-in skills to advertise through the SDK Skills extension (SEP-2640).
+   * Each entry is a skill name, its one-line description, and its full SKILL.md
+   * text. When supplied, a SkillCatalog is built from these entries and attached
+   * to the server before connecting; when omitted, no skills extension is
+   * registered and skills/list stays unreachable.
+   *
+   * Skill resolution lives in `packages/cli` — this field is populated by
+   * `makeMcp`. `packages/mcp` only receives the data; it never reads skill files.
+   *
+   * Scope: built-in skills only (defined in `packages/cli/src/skills.ts`).
+   * Project-local skills from `.agents/skills/` are excluded until
+   * `nodeSkillFiles` integration is validated in a follow-up spike.
+   */
+  readonly skills?: ReadonlyArray<{ readonly name: string; readonly description: string; readonly text: string }>
+  /**
    * Runs the verb behind a tool. The server does not run verbs itself —
    * it passes each call to this function and formats the answer.
    *
@@ -96,19 +111,6 @@ const agreeQuestion = (args: Record<string, unknown>): string => {
   const pass = typeof args['pass'] === 'string' && args['pass'] !== '' ? ` and pass ${args['pass']} over` : ''
   return `Do you, the user, agree ${what}${pass} of brief ${brief}? Only the user agrees.`
 }
-
-/** One placeholder SKILL.md for the Gate 1 proof: frontmatter is all the catalog parses. */
-const gate1SkillText = (name: string): string => `---\nname: ${name}\ndescription: ${name}\n---\n\nPlaceholder body.\n`
-
-/** The four built-in skills, hard-coded for Gate 1; `options.skills` takes over in the next milestone. */
-const gate1SkillFiles = (): Record<string, string> =>
-  Object.fromEntries(
-    ['krudo-done', 'krudo-brief', 'krudo-goalposts', 'krudo-build'].map((name) => [
-      `${name}/SKILL.md`,
-      gate1SkillText(name)
-    ])
-  )
-
 /**
  * Serves the nine krudo tools over stdio.
  *
@@ -116,13 +118,20 @@ const gate1SkillFiles = (): Record<string, string> =>
  * stdout is the protocol channel; log with console.error or not at all.
  */
 export const serveMcp = async (options: ServeOptions): Promise<void> => {
-  const { instructions, tools, call } = options
+  const { instructions, tools, skills, call } = options
   const cwd = process.cwd()
   const agentContext: CallContext = { channel: 'agent' }
 
   // The Skills extension (SEP-2640) catalog is async to build, so it is ready
   // before the transport connects; attach() below only works on a fresh server.
-  const catalog = await SkillCatalog.load(memorySkillFiles(gate1SkillFiles()))
+  // Skills resolve to '<name>/SKILL.md' in memory — the text carries the
+  // frontmatter the catalog parses.
+  const catalog =
+    skills && skills.length > 0
+      ? await SkillCatalog.load(
+          memorySkillFiles(Object.fromEntries(skills.map((skill) => [`${skill.name}/SKILL.md`, skill.text])))
+        )
+      : undefined
 
   return new Promise<void>((resolve) => {
     serveStdio(() => {
@@ -136,7 +145,7 @@ export const serveMcp = async (options: ServeOptions): Promise<void> => {
 
       // attach() declares the skills capability and registers the skills
       // methods; it must run before serveStdio connects the transport.
-      catalog.attach(server)
+      catalog?.attach(server)
 
       for (const tool of tools) {
         server.registerTool(
