@@ -209,7 +209,8 @@ describe('a design that cannot be read is refused with its file named', () => {
     writeFileSync(file, readFileSync(file, 'utf8').replace('state: proposed', 'state: decided'))
     expect(readDesign(root, 'd_0123456789ab')).toEqual({
       ok: false,
-      message: 'krudo/designs/d_0123456789ab/design.md has no state krudo knows (proposed, shape-agreed, agreed)'
+      message:
+        'krudo/designs/d_0123456789ab/design.md has no state krudo knows (proposed, shape-agreed, tasks-agreed, agreed)'
     })
   })
 })

@@ -10,7 +10,7 @@ import type { Coverage, Source } from './codefacts.js'
 // ---------------------------------------------------------------------------
 
 /** Where a design is in its life. Slice 5: proposed, then its shape agreed, then agreed. */
-export type DesignState = 'proposed' | 'shape-agreed' | 'agreed'
+export type DesignState = 'proposed' | 'shape-agreed' | 'tasks-agreed' | 'agreed'
 
 /**
  * One design (the `design` noun, D1, D8): the shape proposed for a goal —
@@ -309,10 +309,10 @@ export const readDesign = (root: string, id: string): DesignRead => {
   if (!tasks.ok) return tasks
   const d = head.data
   const state = d['state']
-  if (state !== 'proposed' && state !== 'shape-agreed' && state !== 'agreed') {
+  if (state !== 'proposed' && state !== 'shape-agreed' && state !== 'tasks-agreed' && state !== 'agreed') {
     return {
       ok: false,
-      message: `krudo/designs/${id}/design.md has no state krudo knows (proposed, shape-agreed, agreed)`
+      message: `krudo/designs/${id}/design.md has no state krudo knows (proposed, shape-agreed, tasks-agreed, agreed)`
     }
   }
   return {
@@ -411,6 +411,8 @@ export const nextOf = (design: Pick<Design, 'id' | 'state'>): string => {
       return `krudo design agree ${design.id} shape`
     case 'shape-agreed':
       return `krudo design agree ${design.id} tasks`
+    case 'tasks-agreed':
+      return `krudo design agree ${design.id} shape`
     case 'agreed':
       return `krudo design review ${design.id}`
   }

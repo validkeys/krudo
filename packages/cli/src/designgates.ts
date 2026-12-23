@@ -221,7 +221,14 @@ export const runGates = async (facts: GateFacts): Promise<GateRunResult> => {
   // D5: every interface names a file, and every annotation a rule of the rules file.
   const ids = ruleIdsOf(rules.rules)
   for (const iface of design.interfaces) {
-    if (!isRootPath(iface.path)) {
+    if (iface.path === '') {
+      finding({
+        gate: 'interfaces',
+        key: `interfaces:${iface.name}:no-file`,
+        severity: 'error',
+        text: `interface "${iface.name}" names no file`
+      })
+    } else if (!isRootPath(iface.path)) {
       finding({
         gate: 'interfaces',
         key: `interfaces:${iface.name}:${iface.path}:not-a-path`,
@@ -325,7 +332,7 @@ export const runGates = async (facts: GateFacts): Promise<GateRunResult> => {
         path: iface.path,
         source: 'none',
         rows: [],
-        note: 'new: nothing calls it at the head'
+        note: iface.new ? 'new: nothing calls it at the head' : `not at the head: ${iface.path}`
       })
       continue
     }

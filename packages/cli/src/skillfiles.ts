@@ -272,7 +272,7 @@ export const skillsHomeTooHigh = (): SkillsHomeTooHigh | undefined => {
 export const skillSlots: ReadonlyArray<SkillSlot> = ['review', 'design', 'planner', 'summarize', 'explain']
 
 /** The slot each role answers. A role with no entry is sent no skill, whatever is bound. */
-const slotsOf: Readonly<Partial<Record<string, SkillSlot>>> = { referee: 'review' }
+const slotsOf: Readonly<Partial<Record<string, SkillSlot>>> = { referee: 'review', planner: 'planner' }
 
 /** The slot a role answers, or undefined when it answers none. */
 export const skillSlotOf = (role: string): SkillSlot | undefined => slotsOf[role]
