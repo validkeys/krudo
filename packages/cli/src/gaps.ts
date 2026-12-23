@@ -55,6 +55,8 @@ export interface GapProposal {
   readonly newFeature?: boolean | undefined
   /** Why the proposal was passed over. Said only on one that was. */
   readonly passedOverReason?: string | undefined
+  /** When the proposal was passed over. Present only when status is 'passed-over'. */
+  readonly passedOverAt?: string | undefined
 }
 
 // ---------------------------------------------------------------------------

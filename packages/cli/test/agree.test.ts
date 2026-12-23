@@ -663,12 +663,16 @@ describe('krudo agree <brief> pass <n> (through agree.main)', () => {
     const briefId = await makeGapCheckBrief(pkg)
     const { read: readBriefFn } = await import('../src/briefstore.js')
 
+    const fixedAt = '2026-12-11T10:00:00.000Z'
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+
     const exit = await run([briefId, 'pass', '1', '--reason', 'Not worth a claim', '--json'], pkg)
     expect(exit).toBe(0)
 
     const updated = readBriefFn(pkg, briefId)
-    const proposals = updated!.proposals as Array<{ n: number; passedOverReason?: string }>
+    const proposals = updated!.proposals as Array<{ n: number; passedOverReason?: string; passedOverAt?: string }>
     expect(proposals.find((p) => p.n === 1)?.passedOverReason).toBe('Not worth a claim')
+    expect(proposals.find((p) => p.n === 1)?.passedOverAt).toBe(fixedAt)
   })
 
   it('passing every pending proposal leaves all of them passed-over', async () => {
@@ -791,19 +795,47 @@ describe('krudo agree <brief> proposals (through agree.main)', () => {
     const briefId = await makeGapCheckBrief(pkg)
     const { read: readBriefFn } = await import('../src/briefstore.js')
 
+    const fixedAt = '2026-12-11T10:00:00.000Z'
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+
     const exit = await run([briefId, 'proposals', '1,3', '--pass', '2', '--reason', 'Not worth a claim', '--json'], pkg)
     expect(exit).toBe(0)
 
     const updated = readBriefFn(pkg, briefId)
-    const proposals = updated!.proposals as Array<{ n: number; status: string; passedOverReason?: string }>
+    const proposals = updated!.proposals as Array<{
+      n: number
+      status: string
+      passedOverReason?: string
+      passedOverAt?: string
+    }>
     expect(proposals.find((p) => p.n === 1)?.status).toBe('agreed')
     expect(proposals.find((p) => p.n === 3)?.status).toBe('agreed')
     expect(proposals.find((p) => p.n === 2)?.status).toBe('passed-over')
     expect(proposals.find((p) => p.n === 2)?.passedOverReason).toBe('Not worth a claim')
+    expect(proposals.find((p) => p.n === 2)?.passedOverAt).toBe(fixedAt)
 
     // Only the closed gaps became requirements.
     const names = updated!.requirements.map((r) => r.name)
     expect(names).toEqual(['A shopper can add an item', 'Gap one', 'Gap three'])
+  })
+
+  it('the passed-over time survives a second save-and-read of the brief', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn, save: saveBrief } = await import('../src/briefstore.js')
+
+    const fixedAt = '2026-12-11T10:00:00.000Z'
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+
+    const exit = await run([briefId, 'proposals', '--pass', '1', '--reason', 'x', '--json'], pkg)
+    expect(exit).toBe(0)
+
+    // Save the read brief straight back, then read it again: the timestamp must survive.
+    const firstRead = readBriefFn(pkg, briefId)!
+    saveBrief(pkg, firstRead)
+    const secondRead = readBriefFn(pkg, briefId)
+    const proposals = secondRead!.proposals as Array<{ n: number; passedOverAt?: string }>
+    expect(proposals.find((p) => p.n === 1)?.passedOverAt).toBe(fixedAt)
   })
 
   it('`--pass` with no close list passes only the named gaps over and writes no requirement', async () => {

@@ -811,6 +811,8 @@ interface StoredProposal {
   readonly status: 'pending' | 'agreed' | 'passed-over'
   /** Why the proposal was passed over. Said only on one that was. */
   readonly passedOverReason?: string | undefined
+  /** When the proposal was passed over. Present only when status is 'passed-over'. */
+  readonly passedOverAt?: string | undefined
 }
 
 /**
@@ -1132,9 +1134,16 @@ const runBriefPass = async (
   })()
 
   // Mark the proposal as passed over, with the reason when one was given.
+  // The time is written even when no reason was given.
+  const at = process.env['KRUDO_AGREE_AT'] ?? new Date().toISOString()
   const updatedProposals = proposals.map((p) =>
     p.n === n
-      ? { ...p, status: 'passed-over' as const, ...(reason !== undefined ? { passedOverReason: reason } : {}) }
+      ? {
+          ...p,
+          status: 'passed-over' as const,
+          passedOverAt: at,
+          ...(reason !== undefined ? { passedOverReason: reason } : {})
+        }
       : p
   )
   const pendingRemain = updatedProposals.some((p) => p.status === 'pending')
@@ -1323,12 +1332,14 @@ const runBriefProposals = async (
     newRequirements.push(requirement)
   }
 
+  const at = process.env['KRUDO_AGREE_AT'] ?? new Date().toISOString()
   const updatedProposals = proposals.map((p) => {
     if (toClose.includes(p.n)) return { ...p, status: 'agreed' as const }
     if (passNumbers.includes(p.n)) {
       return {
         ...p,
         status: 'passed-over' as const,
+        passedOverAt: at,
         ...(reason !== undefined ? { passedOverReason: reason } : {})
       }
     }

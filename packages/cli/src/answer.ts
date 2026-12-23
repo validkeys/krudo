@@ -532,6 +532,7 @@ export const answerVerb: Verb<BriefResult> = {
             ? {
                 ...p,
                 status: 'passed-over' as const,
+                passedOverAt: now.toISOString(),
                 passedOverReason: 'The requirements were redrawn by a later answer.'
               }
             : p
