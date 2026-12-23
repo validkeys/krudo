@@ -951,7 +951,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           },
           text: '',
           diagnostics: [
-            `krudo: the review was refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}:\n${proposal.reasons.map((r) => `  - ${r}`).join('\n')}`
+            `krudo: the review was refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${proposal.reasons.map((r) => `  - ${r}`).join('\n')}`
           ]
         }
       }

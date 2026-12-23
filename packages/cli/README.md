@@ -203,13 +203,14 @@ A claim is done when it passes at every executor that ran it, and none of them i
 pnpm krudo init
 ````
 
-It writes five kinds of file:
+It writes six kinds of file:
 
-- **Skills** — `.agents/skills/<name>/SKILL.md`: one per skill krudo ships (`krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint`), and no other name. Owned by krudo and updated when the text changes; see [krudo skill](#krudo-skill).
+- **Skills** — `.agents/skills/<name>/SKILL.md`: one per skill krudo ships (`krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint`, `krudo-design`), and no other name. Owned by krudo and updated when the text changes; see [krudo skill](#krudo-skill).
 - **Project rules** — `krudo/AGENTS.md` at the krudo root, one file. Written once; the project fills in its own content. Never overwritten.
 - **Pointer** — `AGENTS.md` at the krudo root, with a managed block that names `krudo/AGENTS.md` and says to read it before writing tests.
 - **Hooks** (with `--hooks`) — `.claude/settings.json`: the Claude Code stop hook. It runs `krudo done` and blocks Claude from stopping when the work is not done.
 - **MCP entry** — the file of each agent host the project already uses (`.mcp.json` for Claude Code, `opencode.json`, and so on), with a `krudo` server. Other servers in the file are kept.
+- **The ignore** — `.gitignore` at the krudo root gains `**/krudo/designs/`: a design is a local record of who agreed what, never committed. The other lines of the file are kept as they are.
 
 Running `krudo init` again is safe. Skills are updated only when their text changes. Project rules are never overwritten. The pointer block is replaced in place.
 
@@ -607,7 +608,7 @@ could not place, or an interface no source could be asked about (no source in
 `tasks.md` (their frontmatter is the record krudo reads back; the markdown
 below it is for people), `findings.json` (the last gate run, and the last
 review) and `decisions.jsonl`, which is only ever appended to: the time, who,
-through which channel, what was decided and why. `krudo recall search` finds a
+through which channel, what was decided and why. `krudo setup init` keeps the folder out of git. `krudo recall search` finds a
 design's decisions.
 
 **Only the user agrees.** `krudo design agree <id> shape` accepts the summary,

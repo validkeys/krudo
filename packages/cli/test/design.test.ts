@@ -558,6 +558,7 @@ describe('krudo design review', () => {
     expect(refused.diagnostics.join('\n')).toContain(
       'internal/storage/store.go is not a touched file that exists at HEAD'
     )
+    expect(refused.diagnostics[0]).toMatch(/^krudo: the review was refused \(3 attempts\):\n  - /)
     expect(readGateRun(root, id)?.review).toBeUndefined()
     const none = makeDesign({ runRole, modelPort: port([PROPOSAL, REVIEW]), ask: scriptedAsk() })
     const id2 = (await none.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design

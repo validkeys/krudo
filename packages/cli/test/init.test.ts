@@ -604,3 +604,65 @@ describe('the help of setup init agrees with what it writes', () => {
     expect(init.help).toContain(`${words[skills.length]} skills`)
   })
 })
+
+// ---------------------------------------------------------------------------
+// The ignore of krudo's own records (§11): a design is local, never committed
+// ---------------------------------------------------------------------------
+
+describe('setup init keeps krudo/designs/ out of the repository', () => {
+  const project = (): string => {
+    const dir = scratch()
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), '{"name":"@test/init","type":"module"}\n')
+    return dir
+  }
+  const jsonOf = async (
+    args: ReadonlyArray<string>,
+    cwd: string
+  ): Promise<{ exit: number; result: Record<string, unknown> }> => {
+    let text = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      text += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const exit = await init.main([...args, '--json'], cwd)
+    vi.restoreAllMocks()
+    return { exit, result: JSON.parse(text) as Record<string, unknown> }
+  }
+  const block = '# krudo: a design is a local record of who agreed what; it is never committed\n**/krudo/designs/\n'
+
+  it('the .gitignore of the krudo root gains **/krudo/designs/ beside what it holds, once; without one it is created', async () => {
+    const root = project()
+    writeFileSync(join(root, '.gitignore'), 'node_modules/\n')
+    const first = await jsonOf([], root)
+    expect(first.exit).toBe(0)
+    expect(first.result['gitignore']).toEqual({ path: '.gitignore', action: 'updated' })
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe(`node_modules/\n\n${block}`)
+    const again = await jsonOf([], root)
+    expect(again.result['gitignore']).toEqual({ path: '.gitignore', action: 'skipped' })
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe(`node_modules/\n\n${block}`)
+    const bare = project()
+    const created = await jsonOf([], bare)
+    expect(created.result['gitignore']).toEqual({ path: '.gitignore', action: 'created' })
+    expect(readFileSync(join(bare, '.gitignore'), 'utf8')).toBe(block)
+  })
+
+  it('a dry run says what it would do and writes nothing; the text output lists the file with its action', async () => {
+    const root = project()
+    writeFileSync(join(root, '.gitignore'), 'dist/\n')
+    const dry = await jsonOf(['--dry-run'], root)
+    expect(dry.result['gitignore']).toEqual({ path: '.gitignore', action: 'updated' })
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe('dist/\n')
+    let text = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      text += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    await init.main([], root)
+    expect(text).toContain('updated  .gitignore')
+    expect(init.help).toContain('Writes six kinds of file')
+    expect(init.help).toContain('**/krudo/designs/')
+  })
+})

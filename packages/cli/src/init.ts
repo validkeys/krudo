@@ -14,6 +14,12 @@ import { relativeTo, resolveWorkspace } from './workspace.js'
  */
 type InitAction = 'created' | 'skipped' | 'updated' | 'manual'
 
+/** What `krudo setup init` adds to the repository's `.gitignore`: a design is a local record, never committed (§11). */
+const designsIgnore = '**/krudo/designs/'
+const ignoreBlock = `# krudo: a design is a local record of who agreed what; it is never committed
+${designsIgnore}
+`
+
 interface InitEntry {
   readonly path: string
   readonly action: InitAction
@@ -45,12 +51,15 @@ export const init: Command = {
   summary: 'Install the skills and scaffold project rules for each agent host',
   help: `krudo setup init: install the skills, scaffold project rules, and configure agent hooks
 
-Writes five kinds of file, each path relative to the krudo root:
+Writes six kinds of file, each path relative to the krudo root:
 
   Skills          .agents/skills/<name>/SKILL.md
                   Six skills: krudo-done, krudo-brief, krudo-goalposts,
                   krudo-build, krudo-rule-lint, krudo-design.
                   Every agent host that looks in .agents/skills reads them.
+  Ignore          .gitignore at the krudo root gains **/krudo/designs/: a design is
+                  a local record of who agreed what, never committed. The other
+                  lines of the file are kept as they are.
                   Owned by krudo — updated when the text changes.
 
   Project rules   krudo/AGENTS.md at the krudo root. Written once and never
@@ -98,7 +107,7 @@ Options:
   --hooks        Also write the Claude Code stop hook into .claude/settings.json
   --dry-run      Report what would be written and write nothing
   --json         Print JSON instead of text:
-                  { skills, projectRules, pointer, claudeMd, mcp, agentHosts, hooks }
+                  { skills, projectRules, pointer, claudeMd, mcp, agentHosts, hooks, gitignore }
   -h, --help     Show this help
 
 Exit codes: 0 on success, 1 when a write failed or the hooks could not be merged, 2 for a usage error.
@@ -114,6 +123,7 @@ Example:
   created  krudo/AGENTS.md
   created  AGENTS.md
   created  .mcp.json
+  updated  .gitignore
 
   $ krudo setup init --hooks
   skipped  .agents/skills/krudo-done/SKILL.md
@@ -125,6 +135,7 @@ Example:
   skipped  krudo/AGENTS.md
   skipped  AGENTS.md
   skipped  .mcp.json
+  skipped  .gitignore
   created  .claude/settings.json`,
 
   main: async (args, cwd) => {
@@ -326,6 +337,19 @@ Example:
       }
     }
 
+    // --- The ignore of krudo's own records (§11): a design is a local record of who agreed what ---
+    const ignoreAbs = join(root, '.gitignore')
+    const ignoreText = existsSync(ignoreAbs) ? readFileSync(ignoreAbs, 'utf8') : undefined
+    let ignoreEntry: InitEntry
+    if (ignoreText !== undefined && ignoreText.split('\n').includes(designsIgnore)) {
+      ignoreEntry = { path: relativeTo(root, ignoreAbs), action: 'skipped' }
+    } else {
+      // Beside what the file holds: nothing of the repository's own is touched.
+      const next = ignoreText === undefined ? '' : `${ignoreText.endsWith('\n') ? ignoreText : `${ignoreText}\n`}\n`
+      if (!dryRun) writeFileSync(ignoreAbs, `${next}${ignoreBlock}`, 'utf8')
+      ignoreEntry = { path: relativeTo(root, ignoreAbs), action: ignoreText === undefined ? 'created' : 'updated' }
+    }
+
     // --- Output ---
     if (json) {
       out(
@@ -339,7 +363,8 @@ Example:
             // wrote for more than one host.
             mcp: mcpEntries.find((entry) => entry.path === '.mcp.json') ?? null,
             agentHosts: mcpEntries,
-            hooks: hooksEntry ?? null
+            hooks: hooksEntry ?? null,
+            gitignore: ignoreEntry
           },
           null,
           2
@@ -350,6 +375,7 @@ Example:
       if (claudeEntry) all.push(claudeEntry)
       all.push(...mcpEntries)
       if (hooksEntry) all.push(hooksEntry)
+      all.push(ignoreEntry)
       for (const entry of all) {
         out(`${entry.action.padEnd(8)} ${entry.path}`)
       }
