@@ -378,6 +378,15 @@ describe('D4: the blast-radius gate asks the sources who calls each interface', 
     expect(run.ok && run.sources[1]).toMatchObject({ source: 'agent-lsp', query: 'callers Save' })
   })
 
+  it('an interface that is not new and claims no count is a finding naming what the source finds', async () => {
+    const root = goTree()
+    const { ask } = scriptedAsk({ Save: answered([{ path: 'internal/app/app.go', line: 7, name: 'wire' }]) })
+    const run = await runGates(facts(root, design({ interfaces: [iface()] }), { ...noSource, ask }))
+    expect(run.ok && texts(run.items)).toEqual([
+      'finding blast-radius: interface "Save" is not new and claims no caller count; agent-lsp finds 1'
+    ])
+  })
+
   it('a claimed count that differs is a finding naming both numbers', async () => {
     const root = goTree()
     const { ask } = scriptedAsk({ Save: answered([{ path: 'internal/app/app.go', line: 7, name: 'wire' }]) })
@@ -418,8 +427,10 @@ describe('D4: the blast-radius gate asks the sources who calls each interface', 
     ])
     const elsewhere = scriptedAsk({ Save: answered([], { path: 'internal/app/other.go', line: 3 }) })
     const second = await runGates(facts(root, design({ interfaces: [iface()] }), { ...noSource, ask: elsewhere.ask }))
+    // The interface claims no count either: both are said.
     expect(second.ok && texts(second.items)).toEqual([
-      'finding blast-radius: interface "Save" names internal/domain/order.go, and agent-lsp finds the symbol at internal/app/other.go:3'
+      'finding blast-radius: interface "Save" names internal/domain/order.go, and agent-lsp finds the symbol at internal/app/other.go:3',
+      'finding blast-radius: interface "Save" is not new and claims no caller count; agent-lsp finds 0'
     ])
   })
 

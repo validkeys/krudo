@@ -592,8 +592,9 @@ and the **decisions** it needs from you.
 - `layers` refuses a touched file importing what its layer forbids (the same
   evaluator as `krudo rule lint`) and a cycle among resolved imports through a
   touched file.
-- `blast-radius` refuses an interface whose claimed caller count differs from
-  what the sources return, or that the sources find in another file.
+- `blast-radius` refuses an interface that is not new and claims no caller
+  count, one whose claimed count differs from what the sources return, or one
+  that the sources find in another file.
 - `interfaces` refuses an interface naming no file, or a file that is not
   there, and an annotation naming no rule of the rules file.
 

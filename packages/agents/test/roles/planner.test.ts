@@ -141,6 +141,15 @@ it('an interface with an empty signature, or an annotation that is not layer/tar
   }
 })
 
+it('an interface that is not new and claims no caller count is refused: the blast radius is stated, then checked', () => {
+  const rest = { ...good.interfaces[0]! }
+  delete (rest as { callers?: number }).callers
+  const reasons = planner.gate(proposal({ interfaces: [rest] }), input)
+  expect(reasons.join('\n')).toContain('Interface "removeItem" is not new and claims no caller count')
+  const fresh = planner.gate(proposal({ interfaces: [{ ...rest, new: true }] }), input)
+  expect(fresh).toEqual([])
+})
+
 it('an interface whose file no task touches is refused', () => {
   const reasons = planner.gate(
     proposal({ interfaces: [{ ...good.interfaces[0]!, path: 'internal/app/nowhere.ts' }] }),

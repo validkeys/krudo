@@ -387,6 +387,15 @@ export const runGates = async (facts: GateFacts): Promise<GateRunResult> => {
         text: `interface "${iface.name}" names ${iface.path}, and ${source} finds the symbol at ${evidence.target.path}:${evidence.target.line}`
       })
     }
+    if (iface.callers === undefined) {
+      finding({
+        gate: 'blast-radius',
+        key: `blast-radius:${iface.name}:no-claim`,
+        path: iface.path,
+        severity: 'error',
+        text: `interface "${iface.name}" is not new and claims no caller count; ${source} finds ${rows.length}`
+      })
+    }
     if (iface.callers !== undefined && iface.callers !== rows.length) {
       finding({
         gate: 'blast-radius',

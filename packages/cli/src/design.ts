@@ -470,13 +470,14 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   const establish = async (
     design: Design,
     prepared: Prepared,
-    how: DesignDecision['decision']
+    how: DesignDecision['decision'],
+    channel: DesignDecision['channel']
   ): Promise<VerbResult<DesignGatesResult>> => {
     saveDesign(prepared.root, design)
     record(prepared.root, design.id, {
       at: design.openedAt,
       actor: actorOf(prepared.root),
-      channel: 'terminal',
+      channel,
       decision: how,
       targets: [design.goal]
     })
@@ -507,7 +508,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
 
   const openVerb: Verb<DesignGatesResult> = {
     name: 'design_open',
-    run: async (args, cwd) => {
+    run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
         parsed = parse(args)
@@ -589,7 +590,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         interfaces: proposal.output!.interfaces,
         phases: proposal.output!.phases
       }
-      return establish(design, prepared, 'opened')
+      return establish(design, prepared, 'opened', howSent(context))
     }
   }
 
@@ -985,7 +986,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
 
   const importVerb: Verb<DesignGatesResult> = {
     name: 'design_import',
-    run: async (args, cwd) => {
+    run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
         parsed = parse(args)
@@ -1031,7 +1032,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         interfaces: interfacesOf(designMd!),
         phases: tasksOf(tasksMd!, prepared.root)
       }
-      return establish(design, prepared, 'imported')
+      return establish(design, prepared, 'imported', howSent(context))
     }
   }
 
@@ -1253,8 +1254,8 @@ const GATES = `The four code gates then read the tree, the rules and the sources
 a model: touched-paths (every task lists a path, and each is in the tree or
 marked new:), layers (the imports of the touched files against the rules, and
 a cycle through a touched file), blast-radius (who calls each interface,
-asked of the sources of designs.sources; the claimed count must equal what
-they return) and interfaces (each names a file, and each annotation a rule of
+asked of the sources of designs.sources; an interface that is not new claims
+a count, and it must equal what they return) and interfaces (each names a file, and each annotation a rule of
 the rules file). A check that could not run is unverified, never clean.`
 
 const openHelp = `krudo design open: the Planner proposes the shape of the work

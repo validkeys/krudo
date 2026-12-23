@@ -452,6 +452,13 @@ describe('krudo design agree', () => {
     expect(shape.result.state).toBe('agreed')
   })
 
+  it('a design opened through an agent channel records how it was opened', async () => {
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root, { channel: 'agent' })
+    expect(decisionsOf(root, answer.result.design).map((d) => [d.decision, d.channel])).toEqual([['opened', 'agent']])
+  })
+
   it('through an agent channel the decision says so', async () => {
     const { root, id } = await opened()
     const { agree } = agreeing()
@@ -628,7 +635,9 @@ describe('krudo design import', () => {
     expect(readFileSync(join(designDir(root, id), 'interfaces.md'), 'utf8')).toContain('- File: (none)')
     // The second block names no file: a D5 finding. The first is asked of the sources and is clean.
     expect(answer.result.items.map((item) => [item.kind, item.gate, item.text])).toEqual([
-      ['finding', 'interfaces', 'interface "store" names no file']
+      ['finding', 'interfaces', 'interface "store" names no file'],
+      // Nothing states the blast radius of the imported interface yet: the frontmatter has to say how many callers it has.
+      ['finding', 'blast-radius', 'interface "save" is not new and claims no caller count; agent-lsp finds 1']
     ])
     expect(answer.result.callers.map((c) => [c.interface, c.source, c.note])).toEqual([
       ['save', 'agent-lsp', undefined],

@@ -138,7 +138,8 @@ Rules:
 - Divide the work into phases; each phase has a goal and tasks; each task
   lists every path it touches, relative to the krudo root. Mark a path that
   does not exist yet with new: true.
-- Every interface's file is touched by some task.
+- Every interface's file is touched by some task, and an interface that is
+  not new says how many call sites it has at the head (callers).
 - List the decisions you need from the user: the question, the options, and
   your recommendation.
 - Invent no path the project does not have unless you mark it new.
@@ -193,6 +194,10 @@ Respond with valid JSON:
         reasons.push(`Interface "${iface.name}" names ${iface.path}, and no task touches it.`)
       for (const rule of iface.rules) {
         if (!isRuleAnnotation(rule)) reasons.push(`"${rule}" of interface "${iface.name}" is not layer/target.`)
+      }
+      // The blast radius is stated by the Planner and checked by the sources (D4): an interface that exists claims its callers.
+      if (!iface.new && iface.callers === undefined) {
+        reasons.push(`Interface "${iface.name}" is not new and claims no caller count.`)
       }
       if (iface.callers !== undefined && (!Number.isInteger(iface.callers) || iface.callers < 0)) {
         reasons.push(`Interface "${iface.name}" claims ${iface.callers} callers: a count is a whole number from zero.`)
