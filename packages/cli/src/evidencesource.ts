@@ -198,7 +198,10 @@ const answeredBy = (rows: ReadonlyArray<{ readonly source: SourceName }>, source
 /** The text of `krudo evidence callers`: the symbol, the target, each caller, then the basis. */
 export const callersText = (result: CallersResult): string => {
   const lines: Array<string> = []
-  if (!result.found) {
+  // Nothing could verify it is not "no source knows": the question was never answered.
+  if (result.unverified.length > 0) {
+    lines.push(head(`callers of ${result.symbol}: nothing could verify it`), '')
+  } else if (!result.found) {
     lines.push(head(`callers of ${result.symbol}: no source knows a symbol named ${result.symbol}`), '')
   } else {
     lines.push(
@@ -219,7 +222,9 @@ export const callersText = (result: CallersResult): string => {
 /** The text of `krudo evidence implementations`: the interface, the target, each implementation, then the basis. */
 export const implementationsText = (result: ImplementationsResult): string => {
   const lines: Array<string> = []
-  if (!result.found) {
+  if (result.unverified.length > 0) {
+    lines.push(head(`implementations of ${result.interface}: nothing could verify it`), '')
+  } else if (!result.found) {
     lines.push(head(`implementations of ${result.interface}: no source knows a symbol named ${result.interface}`), '')
   } else {
     const n = result.implementations.length

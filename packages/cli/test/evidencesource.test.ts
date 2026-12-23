@@ -250,6 +250,7 @@ describe('krudo evidence callers: the answer', () => {
     expect(result.next).toBe(
       `Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } }`
     )
+    expect(answer.text.split('\n')[0]).toBe('callers of total: nothing could verify it')
     expect(answer.text).toContain('unverified: no source is configured — verified by a source in designs.sources')
   })
 
