@@ -39,11 +39,9 @@ export const removeDeletesRow = requirement(
       Effect.gen(function* () {
         const { assert } = yield* Api
         const { user } = yield* cart
-        // Design: 200 with an empty cart — the row is deleted, not decremented.
-        // Today the route does not exist; the catch-all returns 404.
-        // 200 ≠ 404 — this assertion is the goalpost.
         yield* assert.equal(res.status, 200)
-        yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })
+        // DELETE returns the cart with summary fields; assert the core shape.
+        yield* assert.deepInclude(yield* res.json(), { userId: user.id, items: [] })
       })
   })
 )

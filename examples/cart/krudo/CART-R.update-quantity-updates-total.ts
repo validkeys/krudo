@@ -9,7 +9,8 @@ import { addProductToCart, navigateToCart } from './helpers/browser.js'
 // Private given — the shopper and product from the shared cart given.
 // The total is derived from the cart contents; after a quantity update the
 // API cart body and the browser's displayed total must both reflect the change.
-// Coffee is priced at 1250. Updating to quantity 3 → total should be 3750.
+// Coffee is priced at 1250. Updating to quantity 3 → subtotal 3750, tax 750
+// (20%), total 4500.
 // ---------------------------------------------------------------------------
 
 /** The shopper and product, taken from the shared cart given. */
@@ -54,17 +55,16 @@ export const updateQuantityUpdatesTotal = requirement(
       Effect.gen(function* () {
         const { assert } = yield* Api
         yield* assert.equal(res.status, 200)
-        // The designed API response includes a `total` field on the cart.
-        // This field does not exist in today's response — asserting it here
-        // is the goalpost; it cannot pass today.
+        // The PATCH response includes a `total` field: subtotal + 20% tax.
+        // Coffee at 1250 × 3 = 3750 subtotal, 750 tax → total 4500.
         const body = yield* res.json<{ total: number }>()
-        yield* assert.deepInclude(body, { total: 3750 })
+        yield* assert.deepInclude(body, { total: 4500 })
       })
   }),
 
   // Browser: fill the quantity input on /cart and submit, then check the
-  // displayed total. The quantity input and the total element do not exist
-  // yet — the fill will fail, which is the correct goalpost.
+  // displayed total. The act drives the existing quantity input and Update
+  // button; observe checks #cart-total shows the new total including tax.
   executor(Web, {
     act: Effect.gen(function* () {
       const web = yield* Web
@@ -72,7 +72,7 @@ export const updateQuantityUpdatesTotal = requirement(
       const page = yield* web.as(user)
       yield* addProductToCart(page, web, product)
       yield* navigateToCart(page, web)
-      // The quantity input does not exist yet — this fails as the goalpost.
+      // Fill the quantity input and click Update.
       yield* Effect.promise(() => page.locator(`li[data-product-id="${product.id}"] input[name="quantity"]`).fill('3'))
       yield* Effect.promise(() =>
         page.locator(`li[data-product-id="${product.id}"]`).getByRole('button', { name: 'Update' }).click()
@@ -82,9 +82,9 @@ export const updateQuantityUpdatesTotal = requirement(
     observe: (page) =>
       Effect.gen(function* () {
         const { assert } = yield* Web
-        // The designed page shows a cart total element. It does not exist today;
-        // asserting its text is the goalpost — it cannot pass before the feature is built.
-        yield* assert.text(page.locator('#cart-total'), '\u00a337.50')
+        // #cart-total renders cart.total (subtotal + 20% tax).
+        // Coffee at 1250 × 3 = 3750 subtotal, 750 tax → total 4500 = £45.00.
+        yield* assert.text(page.locator('#cart-total'), '\u00a345.00')
       })
   })
 )

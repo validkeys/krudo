@@ -7,15 +7,9 @@ import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
 import { addProductToCart, navigateToCart } from './helpers/browser.js'
 
-/**
+/* *
  * A shopper who removes an item and then views their cart no longer sees that
  * product listed.
- *
- * Goalpost:
- * - Domain: removeItem throws today. The act will fail.
- * - API: DELETE returns 404 today. The observe asserts 200 — fails until route exists.
- * - Browser: the Remove button (data-testid="remove-<id>") does not exist today.
- *   The act fails at the click — that is the goalpost.
  */
 export const removePersists = requirement(
   'A shopper who removes an item and then views their cart no longer sees that product listed',
@@ -57,7 +51,7 @@ export const removePersists = requirement(
       Effect.gen(function* () {
         const { assert } = yield* Api
         const { user } = yield* cart
-        // Design: DELETE returns 200; today it returns 404 — this is the goalpost
+        // Design: DELETE returns 200; assert it.
         yield* assert.equal(removeStatus, 200)
         yield* assert.equal(getRes.status, 200)
         const body = yield* getRes.json<{ userId: string; items: Array<{ productId: string }> }>()
@@ -69,8 +63,7 @@ export const removePersists = requirement(
       })
   }),
 
-  // Browser: the Remove button (data-testid="remove-<id>") does not exist yet.
-  // The act fails at the click — that is the goalpost.
+  // Browser: click the Remove button (data-testid="remove-<id>") and confirm the item is gone.
   executor(Web, {
     act: Effect.gen(function* () {
       const web = yield* Web
@@ -78,7 +71,6 @@ export const removePersists = requirement(
       const page = yield* web.as(user)
       yield* addProductToCart(page, web, product)
       yield* navigateToCart(page, web)
-      // The Remove button does not exist yet — this click will time out.
       yield* Effect.promise(() => page.getByTestId(`remove-${product.id}`).click())
       return { page, productId: product.id }
     }),

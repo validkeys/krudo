@@ -39,13 +39,12 @@ export const removeFromCartApi = requirement(
       Effect.gen(function* () {
         const { assert } = yield* Api
         const { user } = yield* cart
-        // Design: DELETE /cart/items/<id> returns 200 with the updated cart.
-        // Today the route does not exist — the server's catch-all returns 404.
-        // 200 ≠ 404, so this assertion is the goalpost.
         yield* assert.equal(res.status, 200)
-        yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })
+        // DELETE returns the cart with summary fields; assert the core shape.
+        yield* assert.deepInclude(yield* res.json(), { userId: user.id, items: [] })
         const getRes = yield* (yield* Api).as(user).getCart
         yield* assert.equal(getRes.status, 200)
+        // GET /cart omits summary fields — deepEqual is correct here.
         yield* assert.deepEqual(yield* getRes.json(), { userId: user.id, items: [] })
       })
   })

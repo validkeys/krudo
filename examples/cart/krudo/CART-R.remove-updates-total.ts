@@ -7,13 +7,6 @@ import { addProductToCart, navigateToCart } from './helpers/browser.js'
 
 /**
  * A shopper who removes an item sees the cart total update to reflect the removal.
- *
- * Goalpost:
- * - API: DELETE returns 404 today. The observe asserts removeStatus === 200 — fails
- *   until the route is built.
- * - Browser: the Remove button (data-testid="remove-<id>") does not exist today.
- *   The act fails at the click — that is the goalpost. Once built, #cart-count must
- *   decrease.
  */
 export const removeUpdatesTotal = requirement(
   'A shopper who removes an item sees the cart total update to reflect the removal',
@@ -49,15 +42,12 @@ export const removeUpdatesTotal = requirement(
     observe: ({ removeStatus, beforeCount, afterCount, removedQuantity }) =>
       Effect.gen(function* () {
         const { assert } = yield* Api
-        // Design: DELETE returns 200; today it returns 404 — this is the goalpost
+        // Design: DELETE returns 200.
         yield* assert.equal(removeStatus, 200)
         yield* assert.equal(afterCount, beforeCount - removedQuantity)
       })
   }),
 
-  // Browser: the Remove button (data-testid="remove-<id>") does not exist yet.
-  // The act fails at the click — that is the goalpost. Once built, #cart-count must
-  // decrease.
   executor(Web, {
     act: Effect.gen(function* () {
       const web = yield* Web
@@ -65,14 +55,12 @@ export const removeUpdatesTotal = requirement(
       const page = yield* web.as(user)
       yield* addProductToCart(page, web, product)
       yield* navigateToCart(page, web)
-      // Capture count before removal.
       const beforeCount = yield* Effect.promise(() =>
         page
           .locator('#cart-count')
           .textContent()
           .then((t) => parseInt(t ?? '0', 10))
       )
-      // The Remove button does not exist yet — this click will time out.
       yield* Effect.promise(() => page.getByTestId(`remove-${product.id}`).click())
       return { page, beforeCount }
     }),
