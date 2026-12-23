@@ -121,10 +121,7 @@ describe('emitResponse', () => {
     stdout = ''
     stderr = ''
     capture()
-    emitResponse(
-      { exit: 1, result: {}, text: 'krudo: no open brief', diagnostics: ['krudo: no open brief'] },
-      true
-    )
+    emitResponse({ exit: 1, result: {}, text: 'krudo: no open brief', diagnostics: ['krudo: no open brief'] }, true)
     const printed = JSON.parse(stdout) as { error?: unknown }
     expect(printed.error).toBe('krudo: no open brief')
   })
