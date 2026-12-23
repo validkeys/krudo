@@ -4,7 +4,7 @@
     "removeFromCartApi": {
       "id": "removeFromCartApi",
       "file": "krudo/CART-R.remove-from-cart-api.ts",
-      "hash": "68e227daf9ef5b0b8a871a451393436e2ec6f468f2417fa2f6e6857f5cfc4f0d",
+      "hash": "47bdbba14d49104af2688a74e7f2f762e1cf1a9f374be17de1d7668d1b22ce7a",
       "name": "A shopper can remove an item from their cart via the API",
       "givens": [
         "shopper",
@@ -22,17 +22,26 @@
         },
         {
           "boundary": "Api",
-          "hash": "31a94e3b777951deea6ccd87d8fc9505a3264a58f8df33fb00b748e8ceddae53",
-          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        // Design: DELETE /cart/items/<id> returns 200 with the updated cart.\n        // Today the route does not exist — the server's catch-all returns 404.\n        // 200 ≠ 404, so this assertion is the goalpost.\n        yield* assert.equal(res.status, 200)\n        yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })\n        const getRes = yield* (yield* Api).as(user).getCart\n        yield* assert.equal(getRes.status, 200)\n        yield* assert.deepEqual(yield* getRes.json(), { userId: user.id, items: [] })\n      })"
+          "hash": "cc5bc1a7255865c304b5cb73c3a267ab4312291946e4c3b9abfd4d46328da0cb",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        yield* assert.equal(res.status, 200)\n        // DELETE returns the cart with summary fields; assert the core shape.\n        yield* assert.deepInclude(yield* res.json(), { userId: user.id, items: [] })\n        const getRes = yield* (yield* Api).as(user).getCart\n        yield* assert.equal(getRes.status, 200)\n        // GET /cart omits summary fields — deepEqual is correct here.\n        yield* assert.deepEqual(yield* getRes.json(), { userId: user.id, items: [] })\n      })"
         }
       ],
       "agreed": {
         "by": "Kyle Davis <validkeys@gmail.com>",
-        "at": "2026-12-18T13:45:52.752Z",
-        "through": "terminal",
-        "brief": "b_a938dadc0f54"
+        "at": "2026-12-23T01:52:00.967Z",
+        "through": "terminal"
       },
-      "history": [],
+      "history": [
+        {
+          "hash": "68e227daf9ef5b0b8a871a451393436e2ec6f468f2417fa2f6e6857f5cfc4f0d",
+          "agreed": {
+            "by": "Kyle Davis <validkeys@gmail.com>",
+            "at": "2026-12-18T13:45:52.752Z",
+            "through": "terminal",
+            "brief": "b_a938dadc0f54"
+          }
+        }
+      ],
       "notProven": []
     },
     "removeFromCartBrowser": {
@@ -66,7 +75,7 @@
     "removeDeletesRow": {
       "id": "removeDeletesRow",
       "file": "krudo/CART-R.remove-deletes-row.ts",
-      "hash": "a8dd7b3d4f9215a1dcb2309603e5ef1bc0c451fedf92b64462a8642ea19c0e82",
+      "hash": "b878feb4af7a80721d290267055750d4fcaa90e50c6963353592bd971788eade",
       "name": "Removing an item identifies the target by product ID and deletes the entire cart row",
       "givens": [
         "shopper",
@@ -84,17 +93,26 @@
         },
         {
           "boundary": "Api",
-          "hash": "85c3d3bbb67a77ad334ed66b7b7e83ae39934ea642949cb8b16dcda7aec543b5",
-          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        // Design: 200 with an empty cart — the row is deleted, not decremented.\n        // Today the route does not exist; the catch-all returns 404.\n        // 200 ≠ 404 — this assertion is the goalpost.\n        yield* assert.equal(res.status, 200)\n        yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })\n      })"
+          "hash": "8e3822cd4dcbb932c6c55f5ddb5a4fa34458379f3cd511411769271d85a3f74d",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        yield* assert.equal(res.status, 200)\n        // DELETE returns the cart with summary fields; assert the core shape.\n        yield* assert.deepInclude(yield* res.json(), { userId: user.id, items: [] })\n      })"
         }
       ],
       "agreed": {
         "by": "Kyle Davis <validkeys@gmail.com>",
-        "at": "2026-12-18T13:45:52.752Z",
-        "through": "terminal",
-        "brief": "b_a938dadc0f54"
+        "at": "2026-12-23T01:52:00.967Z",
+        "through": "terminal"
       },
-      "history": [],
+      "history": [
+        {
+          "hash": "a8dd7b3d4f9215a1dcb2309603e5ef1bc0c451fedf92b64462a8642ea19c0e82",
+          "agreed": {
+            "by": "Kyle Davis <validkeys@gmail.com>",
+            "at": "2026-12-18T13:45:52.752Z",
+            "through": "terminal",
+            "brief": "b_a938dadc0f54"
+          }
+        }
+      ],
       "notProven": []
     },
     "cannotRemoveMissingItem": {
@@ -212,7 +230,7 @@
     "removeLastItemEmptiesCart": {
       "id": "removeLastItemEmptiesCart",
       "file": "krudo/CART-R.remove-last-item-empties-cart.ts",
-      "hash": "a5bd1cf9b505afb1029dc01b447b4f94a7bb52082f7f488c986ef42187e8cf85",
+      "hash": "2d97ce26b5604649d9c9112d90d50e6e2f540f6fb141eb0f4c17d85bdc83a354",
       "name": "A shopper who removes the last item from their cart is left with an empty cart rather than an error",
       "givens": [
         "shopper",
@@ -230,23 +248,32 @@
         },
         {
           "boundary": "Api",
-          "hash": "89a9ecf9dfaf58575f9bf7d170aa2596cbe3d6d04f75d46f3ec9ee1d3375f6f3",
-          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        // Design requires 200 with an empty-cart body.\n        // Today it returns 404 — this is the goalpost.\n        yield* assert.equal(res.status, 200)\n        yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })\n        const getRes = yield* (yield* Api).as(user).getCart\n        yield* assert.equal(getRes.status, 200)\n        yield* assert.deepEqual(yield* getRes.json(), { userId: user.id, items: [] })\n      })"
+          "hash": "b2a5b698c6c7c253d5af2edaa69a38553410e2e52ec323a06d316b329d1c8d56",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        yield* assert.equal(res.status, 200)\n        // DELETE returns the cart with summary fields; assert the core shape.\n        // DELETE returns the cart with summary fields; assert the core shape.\n        yield* assert.deepInclude(yield* res.json(), { userId: user.id, items: [] })\n        const getRes = yield* (yield* Api).as(user).getCart\n        yield* assert.equal(getRes.status, 200)\n        // GET /cart omits summary fields — deepEqual is correct here.\n        yield* assert.deepEqual(yield* getRes.json(), { userId: user.id, items: [] })\n      })"
         }
       ],
       "agreed": {
         "by": "Kyle Davis <validkeys@gmail.com>",
-        "at": "2026-12-18T13:45:52.752Z",
-        "through": "terminal",
-        "brief": "b_a938dadc0f54"
+        "at": "2026-12-23T01:52:00.967Z",
+        "through": "terminal"
       },
-      "history": [],
+      "history": [
+        {
+          "hash": "a5bd1cf9b505afb1029dc01b447b4f94a7bb52082f7f488c986ef42187e8cf85",
+          "agreed": {
+            "by": "Kyle Davis <validkeys@gmail.com>",
+            "at": "2026-12-18T13:45:52.752Z",
+            "through": "terminal",
+            "brief": "b_a938dadc0f54"
+          }
+        }
+      ],
       "notProven": []
     },
     "removePersists": {
       "id": "removePersists",
       "file": "krudo/CART-R.remove-persists.ts",
-      "hash": "93adda54d8fbc8bef27ebc2caa6ad88db6bac44032dcb2bafe02579df84dd1ed",
+      "hash": "62200436500fae8d18f720f761d5b4009f49ccc34c333f79e469e0bed86e17bc",
       "name": "A shopper who removes an item and then views their cart no longer sees that product listed",
       "givens": [
         "shopper",
@@ -265,8 +292,8 @@
         },
         {
           "boundary": "Api",
-          "hash": "f3aad1df9c83c04914e4dbc870fd904eda93181f50bef9e299757b8d0cc0cf11",
-          "text": "({ removeStatus, getRes, product }) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        // Design: DELETE returns 200; today it returns 404 — this is the goalpost\n        yield* assert.equal(removeStatus, 200)\n        yield* assert.equal(getRes.status, 200)\n        const body = yield* getRes.json<{ userId: string; items: Array<{ productId: string }> }>()\n        yield* assert.equal(\n          body.items.some((i) => i.productId === product.id),\n          false\n        )\n        yield* assert.deepEqual(body, { userId: user.id, items: [] })\n      })"
+          "hash": "57f6727fac8be7214aeeca9f34bb67257a163f09728d142e582a58735260ca90",
+          "text": "({ removeStatus, getRes, product }) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        const { user } = yield* cart\n        // Design: DELETE returns 200; assert it.\n        yield* assert.equal(removeStatus, 200)\n        yield* assert.equal(getRes.status, 200)\n        const body = yield* getRes.json<{ userId: string; items: Array<{ productId: string }> }>()\n        yield* assert.equal(\n          body.items.some((i) => i.productId === product.id),\n          false\n        )\n        yield* assert.deepEqual(body, { userId: user.id, items: [] })\n      })"
         },
         {
           "boundary": "Web",
@@ -276,7 +303,7 @@
       ],
       "agreed": {
         "by": "Kyle Davis <validkeys@gmail.com>",
-        "at": "2026-12-22T23:49:41.704Z",
+        "at": "2026-12-23T01:52:00.967Z",
         "through": "terminal"
       },
       "history": [
@@ -288,6 +315,14 @@
             "through": "terminal",
             "brief": "b_a938dadc0f54"
           }
+        },
+        {
+          "hash": "93adda54d8fbc8bef27ebc2caa6ad88db6bac44032dcb2bafe02579df84dd1ed",
+          "agreed": {
+            "by": "Kyle Davis <validkeys@gmail.com>",
+            "at": "2026-12-22T23:49:41.704Z",
+            "through": "terminal"
+          }
         }
       ],
       "notProven": []
@@ -295,7 +330,7 @@
     "removeUpdatesTotal": {
       "id": "removeUpdatesTotal",
       "file": "krudo/CART-R.remove-updates-total.ts",
-      "hash": "7c4db26d1590f12e3cc89fd0c1a2421fe70be855e2bb4d0337985c10729a90c0",
+      "hash": "c774637b55105f11077adec0637efd611874cefcdd4b338c7bb84f8c6448ed46",
       "name": "A shopper who removes an item sees the cart total update to reflect the removal",
       "givens": [
         "shopper",
@@ -308,8 +343,8 @@
       "observes": [
         {
           "boundary": "Api",
-          "hash": "ece564d165df816809952e3ffa04fd23d1d275bee6c78b291ffd34ad2f2f8dca",
-          "text": "({ removeStatus, beforeCount, afterCount, removedQuantity }) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        // Design: DELETE returns 200; today it returns 404 — this is the goalpost\n        yield* assert.equal(removeStatus, 200)\n        yield* assert.equal(afterCount, beforeCount - removedQuantity)\n      })"
+          "hash": "f8e0e8e547b539f0655cd84d7de19ac2b46ecb5d2cad89225b51b25f605bbe7a",
+          "text": "({ removeStatus, beforeCount, afterCount, removedQuantity }) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        // Design: DELETE returns 200.\n        yield* assert.equal(removeStatus, 200)\n        yield* assert.equal(afterCount, beforeCount - removedQuantity)\n      })"
         },
         {
           "boundary": "Web",
@@ -319,11 +354,20 @@
       ],
       "agreed": {
         "by": "Kyle Davis <validkeys@gmail.com>",
-        "at": "2026-12-18T13:45:52.752Z",
-        "through": "terminal",
-        "brief": "b_a938dadc0f54"
+        "at": "2026-12-23T01:52:00.967Z",
+        "through": "terminal"
       },
-      "history": [],
+      "history": [
+        {
+          "hash": "7c4db26d1590f12e3cc89fd0c1a2421fe70be855e2bb4d0337985c10729a90c0",
+          "agreed": {
+            "by": "Kyle Davis <validkeys@gmail.com>",
+            "at": "2026-12-18T13:45:52.752Z",
+            "through": "terminal",
+            "brief": "b_a938dadc0f54"
+          }
+        }
+      ],
       "notProven": []
     },
     "partialRemovalKeepsRemaining": {
@@ -629,7 +673,7 @@
     "updateQuantityUpdatesTotal": {
       "id": "updateQuantityUpdatesTotal",
       "file": "krudo/CART-R.update-quantity-updates-total.ts",
-      "hash": "69809902f2c66a4c2eb2eb86d18ffdb5aadf28ef73ee0b807efad9c8a567c67f",
+      "hash": "081e699de4532b0bc476a53e6dd6df9358e9bdaa7c92b15a27d8879a47263f92",
       "name": "A shopper who updates an item’s quantity sees the cart total update to reflect the new quantity",
       "givens": [
         "shopper",
@@ -643,22 +687,31 @@
       "observes": [
         {
           "boundary": "Api",
-          "hash": "87525f464b785f1a463d2de764ded3422ecf56bb0c7accdf632b88542b474f8b",
-          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        yield* assert.equal(res.status, 200)\n        // The designed API response includes a `total` field on the cart.\n        // This field does not exist in today's response — asserting it here\n        // is the goalpost; it cannot pass today.\n        const body = yield* res.json<{ total: number }>()\n        yield* assert.deepInclude(body, { total: 3750 })\n      })"
+          "hash": "e04a13f762aaf2658f8dc154b91fc875205377605f19de8d2ac7b638fe276abe",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        yield* assert.equal(res.status, 200)\n        // The PATCH response includes a `total` field: subtotal + 20% tax.\n        // Coffee at 1250 × 3 = 3750 subtotal, 750 tax → total 4500.\n        const body = yield* res.json<{ total: number }>()\n        yield* assert.deepInclude(body, { total: 4500 })\n      })"
         },
         {
           "boundary": "Web",
-          "hash": "74b3f556891a97ff08e5b565cf8eb62d7d55324c46311a5df23d50a21fe13a23",
-          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        // The designed page shows a cart total element. It does not exist today;\n        // asserting its text is the goalpost — it cannot pass before the feature is built.\n        yield* assert.text(page.locator('#cart-total'), '\\u00a337.50')\n      })"
+          "hash": "90516dfa3a6265bdc37963d041208c0c6f88963db95e7d9dd61c5de89cc74c19",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        // #cart-total renders cart.total (subtotal + 20% tax).\n        // Coffee at 1250 × 3 = 3750 subtotal, 750 tax → total 4500 = £45.00.\n        yield* assert.text(page.locator('#cart-total'), '\\u00a345.00')\n      })"
         }
       ],
       "agreed": {
         "by": "Kyle Davis <validkeys@gmail.com>",
-        "at": "2026-12-21T13:03:03.052Z",
-        "through": "terminal",
-        "brief": "b_4249a2762789"
+        "at": "2026-12-23T01:52:00.967Z",
+        "through": "terminal"
       },
-      "history": [],
+      "history": [
+        {
+          "hash": "69809902f2c66a4c2eb2eb86d18ffdb5aadf28ef73ee0b807efad9c8a567c67f",
+          "agreed": {
+            "by": "Kyle Davis <validkeys@gmail.com>",
+            "at": "2026-12-21T13:03:03.052Z",
+            "through": "terminal",
+            "brief": "b_4249a2762789"
+          }
+        }
+      ],
       "notProven": []
     },
     "sameProductNoCountIncrease": {
@@ -831,7 +884,7 @@
     "removeResponseIncludesSummary": {
       "id": "removeResponseIncludesSummary",
       "file": "krudo/CART-R.remove-response-includes-summary.ts",
-      "hash": "b585d47a9029f2da888c3abee58cb95994f0fac5b621151a065a2654ac5e9ce1",
+      "hash": "a5ac11f293b4415ad520df19779b5a7c66c0b8e957dfaf0824b83724e01d34dd",
       "name": "After removing an item, the API response includes updated subtotal, tax, and total figures",
       "givens": [
         "shopper",
@@ -843,17 +896,26 @@
       "observes": [
         {
           "boundary": "Api",
-          "hash": "9c8b4e6f67567ca3bee5c81c4e0715ee273b3990015f6e96e2bcbff63cec97f4",
-          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        // The route must return 200 (not the 404 fallthrough) with the updated cart.\n        yield* assert.equal(res.status, 200)\n        const body = yield* res.json<{ subtotal: number; tax: number; total: number }>()\n        // After removing the only item: subtotal=0, tax=0, total=0.\n        yield* assert.equal(body.subtotal, 0)\n        yield* assert.equal(body.tax, 0)\n        yield* assert.equal(body.total, 0)\n      })"
+          "hash": "e0c672a62970ef0c2fcfd29ae7ee350350082d39b6753de68d0cd8fe4c7726d2",
+          "text": "(res) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Api\n        yield* assert.equal(res.status, 200)\n        const body = yield* res.json<{ subtotal: number; tax: number; total: number }>()\n        // After removing the only item: subtotal=0, tax=0, total=0.\n        yield* assert.equal(body.subtotal, 0)\n        yield* assert.equal(body.tax, 0)\n        yield* assert.equal(body.total, 0)\n      })"
         }
       ],
       "agreed": {
         "by": "Kyle Davis <validkeys@gmail.com>",
-        "at": "2026-12-22T14:00:39.561Z",
-        "through": "terminal",
-        "brief": "b_5374d46f073f"
+        "at": "2026-12-23T01:52:00.967Z",
+        "through": "terminal"
       },
-      "history": [],
+      "history": [
+        {
+          "hash": "b585d47a9029f2da888c3abee58cb95994f0fac5b621151a065a2654ac5e9ce1",
+          "agreed": {
+            "by": "Kyle Davis <validkeys@gmail.com>",
+            "at": "2026-12-22T14:00:39.561Z",
+            "through": "terminal",
+            "brief": "b_5374d46f073f"
+          }
+        }
+      ],
       "notProven": []
     },
     "updateQuantityResponseSummary": {
@@ -1262,7 +1324,7 @@
     "updateQuantityDomUpdate": {
       "id": "updateQuantityDomUpdate",
       "file": "krudo/CART-R.update-quantity-dom-update.ts",
-      "hash": "7d5630336f062bd720ff813a46a3db99639703f066e65b557dc695f5918e600c",
+      "hash": "9f0ea645477360576c09ada8d69ad2abd0797a9790cb3fb93ceac40b91016271",
       "name": "After successfully updating a quantity in the browser, the displayed quantity updates without a page reload",
       "givens": [
         "shopper",
@@ -1274,16 +1336,25 @@
       "observes": [
         {
           "boundary": "Web",
-          "hash": "177227c1ae87936285eab61f5310014ac56d7498461e5fe41d14ea041c02b0a5",
-          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        const { product } = yield* cart\n        const qInput = `[data-testid=\"${quantityInputTestId(product.id)}\"]`\n        // The input value must have updated to 3 without navigating away.\n        yield* Effect.promise(() =>\n          page\n            .locator(qInput)\n            .inputValue()\n            .then((val) => {\n              if (val !== '3') throw new Error(`Expected quantity input to be '3', got '${val}'`)\n            })\n        )\n        // The URL must still be /cart — no page reload.\n        yield* assert.url(page, /\\/cart$/)\n        // The header count must have been refreshed to reflect the new quantity.\n        yield* assert.text(page.locator('#cart-count'), '1')\n        // The summary subtotal must have updated: Coffee at 1250 × 3 = 3750.\n        yield* assert.text(page.locator('[data-testid=\"subtotal\"]'), /3750/)\n      })"
+          "hash": "06947043333215a2339f169dc58376c7fbbd4d514b393bdd1df1f3639ae50ea5",
+          "text": "(page) =>\n      Effect.gen(function* () {\n        const { assert } = yield* Web\n        const { product } = yield* cart\n        const qInput = `[data-testid=\"${quantityInputTestId(product.id)}\"]`\n        // The input value must have updated to 3 without navigating away.\n        yield* Effect.promise(() =>\n          page\n            .locator(qInput)\n            .inputValue()\n            .then((val) => {\n              if (val !== '3') throw new Error(`Expected quantity input to be '3', got '${val}'`)\n            })\n        )\n        // The URL must still be /cart — no page reload.\n        yield* assert.url(page, /\\/cart$/)\n        // The header count must have been refreshed to reflect the new quantity.\n        yield* assert.text(page.locator('#cart-count'), '1')\n        // The summary subtotal must have updated: Coffee at 1250 × 3 = 3750 pence = £37.50.\n        yield* assert.text(page.locator('[data-testid=\"subtotal\"]'), '£37.50')\n      })"
         }
       ],
       "agreed": {
         "by": "Kyle Davis <validkeys@gmail.com>",
-        "at": "2026-12-22T23:49:41.704Z",
+        "at": "2026-12-23T01:52:00.967Z",
         "through": "terminal"
       },
-      "history": [],
+      "history": [
+        {
+          "hash": "7d5630336f062bd720ff813a46a3db99639703f066e65b557dc695f5918e600c",
+          "agreed": {
+            "by": "Kyle Davis <validkeys@gmail.com>",
+            "at": "2026-12-22T23:49:41.704Z",
+            "through": "terminal"
+          }
+        }
+      ],
       "notProven": []
     },
     "updateQuantityErrorNoSummary": {

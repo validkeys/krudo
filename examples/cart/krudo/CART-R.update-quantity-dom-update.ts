@@ -53,8 +53,8 @@ export const updateQuantityDomUpdate = requirement(
         yield* assert.url(page, /\/cart$/)
         // The header count must have been refreshed to reflect the new quantity.
         yield* assert.text(page.locator('#cart-count'), '1')
-        // The summary subtotal must have updated: Coffee at 1250 × 3 = 3750.
-        yield* assert.text(page.locator('[data-testid="subtotal"]'), /3750/)
+        // The summary subtotal must have updated: Coffee at 1250 × 3 = 3750 pence = £37.50.
+        yield* assert.text(page.locator('[data-testid="subtotal"]'), '£37.50')
       })
   })
 )
