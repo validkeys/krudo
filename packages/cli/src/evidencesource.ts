@@ -6,6 +6,7 @@ import { type Command, err, messageOf, UsageError } from './command.js'
 import {
   ask,
   type Disagreement,
+  type Evidence,
   type FailedSource,
   type UnverifiedEvidence,
   type SourceCoverage
@@ -145,7 +146,12 @@ const short = (revision: string): string => (revision === 'none' ? 'none' : revi
 const at = (row: Located): string => `${row.path}:${row.line}${row.column === undefined ? '' : `:${row.column}`}`
 
 /** The lines every source-backed answer ends with: who did not answer, the disagreements, the unverified, the sources, the coverage, then next (F1, F9, F12). */
-const basisLines = (result: Basis): ReadonlyArray<string> => {
+/** The unverified lines: why nothing could be verified, and what would. */
+const unverifiedLines = (result: Basis): ReadonlyArray<string> =>
+  result.unverified.map((u) => caution(`unverified: ${u.reason} — verified by ${u.verifiedBy}`))
+
+/** The lines every source-backed answer ends with (F1, F9, F12). */
+const basisLines = (result: Basis, options: { readonly unverifiedFirst?: boolean } = {}): ReadonlyArray<string> => {
   const lines: Array<string> = []
   for (const failure of result.failed) lines.push(caution(`  ${failure.source} did not answer: ${failure.reason}`))
   for (const d of result.disagreements) {
@@ -156,11 +162,12 @@ const basisLines = (result: Basis): ReadonlyArray<string> => {
     ]
     lines.push(caution(`  disagreement with ${d.other}: ${sides.join('; ')}`))
   }
-  for (const u of result.unverified) lines.push(caution(`unverified: ${u.reason} — verified by ${u.verifiedBy}`))
+  // A search with nothing found of the tree says why before it lists what it read itself.
+  if (!options.unverifiedFirst) lines.push(...unverifiedLines(result))
   const sources = result.sources.map((s) => `${s.source} at ${short(s.revision)} (${s.query})`)
   lines.push(quiet(`sources: ${sources.length > 0 ? sources.join(' · ') : 'none'}`))
   const coverage = result.coverage.map((c) => `${c.language} ${c.files} files (${c.sources.join(', ') || 'no source'})`)
-  lines.push(`${quiet('coverage:')} ${coverage.join(' · ')}`)
+  lines.push(`${quiet('coverage:')} ${coverage.length > 0 ? coverage.join(' · ') : 'nothing in scope'}`)
   lines.push('', `${quiet('next:')} ${result.next}`)
   return lines
 }
@@ -263,6 +270,9 @@ export const searchByText = (result: SearchResult): string => {
     ),
     ''
   )
+  // Nothing could be asked of a source: said first, before what krudo read itself.
+  const unverifiedFirst = result.symbols.length === 0 && result.unverified.length > 0
+  if (unverifiedFirst) lines.push(...unverifiedLines(result), '')
   if (result.symbols.length > 0) {
     lines.push('  symbols:')
     const width = Math.max(...result.symbols.map((s) => s.name.length))
@@ -274,7 +284,7 @@ export const searchByText = (result: SearchResult): string => {
     for (const f of result.files) lines.push(`    ${f.path}`)
     lines.push('')
   }
-  lines.push(...basisLines(result))
+  lines.push(...basisLines(result, { unverifiedFirst }))
   return lines.join('\n')
 }
 
@@ -418,7 +428,16 @@ interface Ready {
   readonly wanted: string
   readonly configured: ReadonlyArray<ConfiguredSource>
   readonly languages: ReadonlyArray<Language> | undefined
+  /** Why no source can be asked, when `designs.languages` names no language of the tree; undefined when one can. */
+  readonly nothingToAsk: string | undefined
 }
+
+/** Why a language allowlist leaves nothing a source could be asked about. */
+const NOTHING_TO_ASK = (allowed: ReadonlyArray<Language>): string =>
+  `designs.languages in ${krudoConfigFile} names ${allowed.join(', ')}, and no file under the krudo root is written in ${allowed.length > 1 ? 'any of them' : 'it'}: nothing could be asked`
+
+/** What would verify an answer nothing could be asked for: an allowlist with a language of the tree in it. */
+const ASKABLE_BY = `designs.languages in ${krudoConfigFile} naming a language a file under the krudo root is written in`
 
 type Prepared =
   | { readonly ok: true; readonly ready: Ready }
@@ -458,24 +477,28 @@ const prepare = async (
   if (!sources.ok) return { ok: false, message: sources.message }
 
   const tree = workingTree(root)
-  // A language allowlist that names no language of the tree leaves nothing a source could be asked about:
-  // refused here, before any source is started. A search also reads files, which have no language to scope.
+  // A language allowlist that names no language of the tree leaves nothing a source could be asked about.
+  // For callers and implementations that is the whole question: a usage error here, before any source is
+  // started. A search also reads files, which have no language to scope, so it goes on and asks no source.
   const allowed = languages.languages
-  if (
-    options.askingSources &&
-    allowed !== undefined &&
-    !sourceFiles(tree.files).some((file) => allowed.includes(languageOf(file)!))
-  ) {
-    return {
-      ok: false,
-      message: `designs.languages in ${krudoConfigFile} names ${allowed.join(', ')}, and no file under the krudo root is written in ${allowed.length > 1 ? 'any of them' : 'it'}: nothing could be asked`
-    }
-  }
+  const nothingToAsk =
+    allowed !== undefined && !sourceFiles(tree.files).some((file) => allowed.includes(languageOf(file)!))
+      ? NOTHING_TO_ASK(allowed)
+      : undefined
+  if (options.askingSources && nothingToAsk !== undefined) return { ok: false, message: nothingToAsk }
   const revision = parsed.rev === undefined ? tree.revision : revParse(root, parsed.rev)
   if (revision === undefined) return { ok: false, message: `unknown revision "${parsed.rev}"` }
   return {
     ok: true,
-    ready: { target, root, tree, wanted: revision, configured: sources.sources, languages: languages.languages }
+    ready: {
+      target,
+      root,
+      tree,
+      wanted: revision,
+      configured: sources.sources,
+      languages: languages.languages,
+      nothingToAsk
+    }
   }
 }
 
@@ -611,28 +634,43 @@ export const evidenceSearchVerb: Verb<SearchResult> = {
     })
     if ('help' in prepared) return { exit: 0, result: emptySearch, text: searchHelp, diagnostics: [] }
     if (!prepared.ok) return usage(emptySearch, prepared.message)
-    const { target, root, tree, wanted, configured, languages } = prepared.ready
-    const evidence = await ask<WithSource<SymbolHit>>({
-      root,
-      files: tree.files,
-      revision: tree.revision,
-      wanted,
-      configured,
-      languages,
-      question: 'search',
-      target
-    })
+    const { target, root, tree, wanted, configured, languages, nothingToAsk } = prepared.ready
+    // No file of the tree is in a language designs.languages names: a source could not be asked about any of
+    // it, so none is started and the symbols are unverified. The files are still read.
+    const evidence: Evidence<WithSource<SymbolHit>> = nothingToAsk
+      ? {
+          rows: [],
+          found: false,
+          target: undefined,
+          unverified: [{ reason: nothingToAsk, verifiedBy: ASKABLE_BY }],
+          disagreements: [],
+          failed: [],
+          coverage: [],
+          sources: []
+        }
+      : await ask<WithSource<SymbolHit>>({
+          root,
+          files: tree.files,
+          revision: tree.revision,
+          wanted,
+          configured,
+          languages,
+          question: 'search',
+          target
+        })
     const files = fileHits(tree.files, target)
     const symbols = evidence.rows.slice(0, SYMBOLS_SHOWN)
     const unverified = evidence.unverified[0]
     const next =
-      unverified !== undefined
-        ? nextOf({ ...evidence, unverified: [unverified] }, 'evidence search', target)
-        : symbols.length > 0
-          ? `krudo evidence callers ${symbols[0]!.name} gives who calls a symbol.`
-          : files.length > 0
-            ? `krudo evidence imports ${files[0]!.path} gives what a file imports.`
-            : `Try a shorter word, or a part of a name: krudo evidence search "<query>".`
+      nothingToAsk !== undefined
+        ? `Set designs.languages in ${krudoConfigFile} to a language of this repository, then run krudo evidence search ${target} again.`
+        : unverified !== undefined
+          ? nextOf({ ...evidence, unverified: [unverified] }, 'evidence search', target)
+          : symbols.length > 0
+            ? `krudo evidence callers ${symbols[0]!.name} gives who calls a symbol.`
+            : files.length > 0
+              ? `krudo evidence imports ${files[0]!.path} gives what a file imports.`
+              : `Try a shorter word, or a part of a name: krudo evidence search "<query>".`
     const result: SearchResult = {
       query: target,
       found: evidence.found || files.length > 0,

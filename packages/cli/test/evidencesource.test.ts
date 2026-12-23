@@ -438,10 +438,32 @@ describe('krudo evidence callers: the answer', () => {
       )
       expect(answer.result.failed, verb.name).toEqual([])
     }
-    // A search still reads the files of the krudo root, which have no language to scope.
-    const search = await evidenceSearchVerb.run(['--json', '--root', root, 'cart'], root)
+    // A search still reads the files of the krudo root, which have no language to scope. Its symbols would come
+    // from a source asked about the tree, and no file of the tree is in scope: so no source is started, the
+    // symbols are unverified, and the exit is 1 (the UAT's re-test).
+    const other = project()
+    other.configure({ graph: false, languages: ['go'] })
+    const search = await evidenceSearchVerb.run(['--json', '--root', other.root, 'cart'], other.root)
     expect(search.exit).toBe(1)
-    expect((search.result as SearchResult).files.map((file) => file.path)).toContain('src/app/cart.ts')
+    const found = search.result as SearchResult
+    expect(found.files.map((file) => file.path)).toContain('src/app/cart.ts')
+    // Nothing of the tree could be asked, and the files were found.
+    expect([found.symbols, found.found, found.sources, found.coverage]).toEqual([[], true, [], []])
+    expect(found.unverified).toEqual([
+      {
+        reason:
+          'designs.languages in krudo.config.ts names go, and no file under the krudo root is written in it: nothing could be asked',
+        verifiedBy: 'designs.languages in krudo.config.ts naming a language a file under the krudo root is written in'
+      }
+    ])
+    expect(found.next).toBe(
+      'Set designs.languages in krudo.config.ts to a language of this repository, then run krudo evidence search cart again.'
+    )
+    // No language is in scope, and the coverage line says so rather than printing nothing.
+    expect(search.text).toContain('coverage: nothing in scope')
+    expect(search.text.split('\n')[2]).toBe(
+      'unverified: designs.languages in krudo.config.ts names go, and no file under the krudo root is written in it: nothing could be asked — verified by designs.languages in krudo.config.ts naming a language a file under the krudo root is written in'
+    )
   })
 
   it('a config that cannot be loaded is a usage error before any source is started', async () => {

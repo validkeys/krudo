@@ -489,7 +489,9 @@ does not. No model is called; the verbs write nothing.
 knows the symbol · 2 usage: no symbol, an unknown `--rev`, a
 `designs.sources` that does not read, or `designs.languages` that leaves
 nothing to ask (no file of the tree in a language it names, or a target in
-another language).
+another language). For `search`, an allowlist that names no language of the
+tree is not a usage error: no source is started, the symbols are `unverified`
+and the exit is 1, and the files are still read.
 
 The verbs ask through one function (`ask` in `evidencefacts.ts`), which is
 the one a gate asks through when it needs who calls a symbol (F13): an
