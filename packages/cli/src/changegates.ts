@@ -233,6 +233,17 @@ export const resolveTarget = async (root: string, given: string, ghPort: GhPort 
 /** A file that is never code: krudo's own wiring and records (decision 29). */
 const isKrudoOwn = (path: string): boolean => path === 'krudo.config.ts' || path.startsWith('krudo/')
 
+/** krudo's own records, the folders `.gitignore` keeps out of the repository: no task lists them, so committed ones are never drift (found by the dogfood). */
+const KRUDO_RECORDS: ReadonlyArray<string> = [
+  'krudo/briefs/',
+  'krudo/designs/',
+  'krudo/changes/',
+  'krudo/evidence/',
+  'krudo/proposals/'
+]
+
+const isKrudoRecord = (path: string): boolean => KRUDO_RECORDS.some((folder) => path.startsWith(folder))
+
 /** A claim file by the rule `claimFiles` applies: TypeScript, and no declaration file. */
 const isClaimFile = (path: string): boolean =>
   (path.endsWith('.ts') || path.endsWith('.mts') || path.endsWith('.cts')) && !path.endsWith('.d.ts')
@@ -514,7 +525,7 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
         design.phases.flatMap((phase) => phase.tasks.flatMap((task) => task.paths.map((p) => p.path)))
       )
       for (const path of target.files.map((file) => file.path)) {
-        if (allowed.has(path)) continue
+        if (allowed.has(path) || isKrudoRecord(path)) continue
         items.push({
           kind: 'finding',
           gate: 'scope',

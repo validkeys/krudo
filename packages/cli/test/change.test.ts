@@ -246,11 +246,15 @@ describe('krudo change lint and krudo change list', () => {
 
   it('change list names each change newest first with its state and next step, and a folder that cannot be read with its reason', async () => {
     const { root, id } = await opened({ 'internal/domain/order.go': SAVES })
+    // A second change over a violation: its recorded run holds an open finding, so the lint takes it further, not a review.
+    change(root, { 'internal/domain/bad.go': STORAGE_IMPORT })
+    const { open, list } = made()
+    const dirty = (await open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
     mkdirSync(join(root, 'krudo', 'changes', 'junk'), { recursive: true })
-    const { list } = made()
     const answer = await list.run(['--json', '--root', root], root)
     expect(answer.exit).toBe(0)
     expect(answer.result.changes.map((c) => [c.id, c.target, c.state, c.next])).toEqual([
+      [dirty, 'branch:feat', 'opened', `krudo change lint ${dirty}`],
       [id, 'branch:feat', 'opened', `krudo change review ${id}`]
     ])
     expect(answer.result.invalid).toEqual([
@@ -258,6 +262,7 @@ describe('krudo change lint and krudo change list', () => {
     ])
     expect(answer.result.report).toBe('')
     expect(answer.text).toContain(`c_${id.slice(2)}  opened`)
+    expect(answer.text).toContain(`next: krudo change lint ${dirty}`)
     expect(answer.text).toContain(`next: krudo change review ${id}`)
   })
 })

@@ -301,17 +301,25 @@ export const decisionsOf = (root: string, id: string): ReadonlyArray<ChangeDecis
 // What a change waits for
 // ---------------------------------------------------------------------------
 
-/** What a change waits for, as a command or a sentence. A review counts only at the head the target was last resolved to. */
-export const nextOf = (change: ChangeRecord, review: ChangeReview | undefined): string => {
+/**
+ * What a change waits for, as a command or a sentence. A review counts only
+ * at the head the target was last resolved to, and a recorded run with an
+ * open item sends the user to the lint first: the review would only repeat
+ * what the gates said.
+ */
+export const nextOf = (change: ChangeRecord, review: ChangeReview | undefined, run: ChangeRun | undefined): string => {
   switch (change.state) {
     case 'agreed':
       return 'The change is agreed; nothing further.'
     case 'rejected':
       return `Address what the rejection named, then run krudo change review ${change.id}.`
-    case 'opened':
+    case 'opened': {
+      if (run !== undefined && run.items.some((item) => item.passed === undefined))
+        return `krudo change lint ${change.id}`
       return review !== undefined && review.revision === change.target.head
         ? `krudo change agree ${change.id}`
         : `krudo change review ${change.id}`
+    }
   }
 }
 
@@ -330,6 +338,7 @@ export const listChanges = (
       continue
     }
     const { change } = read
+    const run = readRun(root, name)
     changes.push({
       id: change.id,
       target: change.target.given,
@@ -338,7 +347,7 @@ export const listChanges = (
       brief: change.brief,
       openedAt: change.openedAt,
       head: change.target.head,
-      next: nextOf(change, readRun(root, name)?.review)
+      next: nextOf(change, run?.review, run)
     })
   }
   changes.sort((a, b) => b.openedAt.localeCompare(a.openedAt) || a.id.localeCompare(b.id))

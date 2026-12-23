@@ -700,7 +700,9 @@ guard` and the `krudo evidence` verbs use:
   test, a stub, a sleep, an unagreed claim, an observe that checks nothing —
   in every language krudo reads.
 - `scope` (C3): with a linked design (`--design <id>`), every changed path is
-  one its agreed tasks touch; anything else is drift.
+  one its agreed tasks touch; anything else is drift. krudo's own records
+  (`krudo/briefs`, `designs`, `changes`, `evidence`, `proposals`) are never
+  drift: no task lists them.
 - `contract` (C4): with a linked design, every interface is implemented at
   the head, asked of the sources of `designs.sources`: the symbol is located
   in the file the design names.
@@ -716,7 +718,10 @@ items are numbered, and that is the number `--pass <n>` names.
 **The files.** `krudo/changes/<id>/` holds `target.json` (the target and its
 files), `findings.json` (the last gate run, the pass-overs and the last
 review), `decisions.jsonl` (append-only: the time, who, through which
-channel, what was decided and why) and, once reviewed, `summary.md`. A
+channel, what was decided and why) and, once reviewed, `summary.md`.
+`krudo change list` names the lint as the next step while the last run
+holds an open item, the review while none is at the head, and the agreement
+after that. A
 target's record is written by the verbs that write; `krudo change lint`
 writes nothing. `krudo setup init` keeps the folder out of git, and `krudo
 recall search` finds a change's decisions.

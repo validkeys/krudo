@@ -163,6 +163,13 @@ describe('krudo change store', () => {
   it('list names every change newest first with its state and next step, and a folder that cannot be read with its reason', () => {
     const root = scratch()
     saveTarget(root, change({ id: 'c_000000000001', openedAt: '2026-12-23T09:00:00.000Z' }))
+    saveRun(
+      root,
+      'c_000000000001',
+      run({
+        items: [{ n: 1, kind: 'finding', gate: 'rules', key: 'rules:x', severity: 'error', text: 'A violation.' }]
+      })
+    )
     saveTarget(root, change({ id: 'c_000000000002', openedAt: '2026-12-23T11:00:00.000Z', state: 'agreed' }))
     saveTarget(root, change({ id: 'c_000000000003', openedAt: '2026-12-23T10:00:00.000Z' }))
     saveRun(root, 'c_000000000003', reviewed())
@@ -173,7 +180,7 @@ describe('krudo change store', () => {
     expect(listed.changes.map((c) => [c.id, c.state, c.head, c.next])).toEqual([
       ['c_000000000002', 'agreed', 'b'.repeat(40), 'The change is agreed; nothing further.'],
       ['c_000000000003', 'opened', 'b'.repeat(40), 'krudo change agree c_000000000003'],
-      ['c_000000000001', 'opened', 'b'.repeat(40), 'krudo change review c_000000000001'],
+      ['c_000000000001', 'opened', 'b'.repeat(40), 'krudo change lint c_000000000001'],
       [
         'c_000000000004',
         'rejected',
@@ -188,10 +195,18 @@ describe('krudo change store', () => {
     expect(listChanges(scratch())).toEqual({ changes: [], invalid: [] })
   })
 
-  it('a review at another head does not count: the change waits to be reviewed again', () => {
-    expect(nextOf(change(), reviewed({ revision: 'c'.repeat(40) }).review)).toBe('krudo change review c_0123456789ab')
-    expect(nextOf(change(), reviewed({ revision: 'b'.repeat(40) }).review)).toBe('krudo change agree c_0123456789ab')
-    expect(nextOf(change(), undefined)).toBe('krudo change review c_0123456789ab')
+  it('a review at another head does not count: the change waits to be reviewed again; a recorded run with an open item waits for the lint', () => {
+    expect(nextOf(change(), reviewed({ revision: 'c'.repeat(40) }).review, undefined)).toBe(
+      'krudo change review c_0123456789ab'
+    )
+    expect(nextOf(change(), reviewed().review, reviewed())).toBe('krudo change agree c_0123456789ab')
+    expect(nextOf(change(), undefined, undefined)).toBe('krudo change review c_0123456789ab')
+    // The review is at the head and says nothing, but the gates left a finding open: the lint comes first.
+    const open = run({
+      ...reviewed(),
+      items: [{ n: 1, kind: 'finding', gate: 'rules', key: 'rules:x', severity: 'error', text: 'A violation.' }]
+    })
+    expect(nextOf(change(), open.review, open)).toBe('krudo change lint c_0123456789ab')
   })
 
   it('summary.md carries the target, the summary and one digest per file, at the head it was written', () => {

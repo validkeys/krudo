@@ -1348,8 +1348,10 @@ against krudo/architecture/rules.yaml, measured from the base), guard (the
 fouls of krudo claim guard over the diff), scope (with a linked design, every
 changed path is one its tasks touch), contract (with a linked design, every
 interface is implemented at the head, asked of the sources of
-designs.sources) and claims (with a linked brief, krudo done passes). A gate
-whose link is absent is not linked: not a check that ran. A check that could
+designs.sources) and claims (with a linked brief, krudo done passes). krudo's
+own records (krudo/briefs, designs, changes, evidence and proposals) are
+never drift: no task lists them. A gate whose link is absent is not linked:
+not a check that ran. A check that could
 not run is unverified, never clean, and it blocks agreement until you pass
 it over with a reason. The sources answer for the working tree, so a change
 at another commit leaves its contract check unverified.`

@@ -296,7 +296,14 @@ describe('the rules, guard and scope gates', () => {
 
   it('C3: with an agreed design, a path of the diff that no task touches is drift; a design not agreed is one finding; no design is not-linked', async () => {
     const { root } = repo()
-    change(root, { 'internal/domain/bad.go': STORAGE_IMPORT })
+    change(root, {
+      'internal/domain/bad.go': STORAGE_IMPORT,
+      // krudo's own records, committed by a repository that has not ignored them: never drift, for no task lists them.
+      'krudo/changes/c_000000000000/target.json': '{}',
+      'krudo/designs/d_000000000000/design.md': '---\n---\n',
+      'krudo/briefs/b_000000000000.json': '{}',
+      'krudo/evidence/latest.json': '{}'
+    })
     const target = await targetOf(root)
     saveTheDesign(root, { state: 'agreed' })
     const agreed = await gates({ root, target, design: theDesign(root) })
