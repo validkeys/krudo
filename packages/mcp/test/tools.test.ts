@@ -983,6 +983,20 @@ describe('the design tools', () => {
       ...basis
     }
     expect(review.outputSchema.safeParse(reviewed).success).toBe(true)
+    // A source may locate an interface in another file than the design names (decision 85).
+    expect(
+      review.outputSchema.safeParse({
+        ...reviewed,
+        implementations: [
+          {
+            interface: 'Save',
+            status: 'elsewhere',
+            where: 'internal/storage/store.go:3',
+            detail: 'the design names internal/domain/order.go'
+          }
+        ]
+      }).success
+    ).toBe(true)
     expect(review.outputSchema.safeParse({ ...reviewed, findings: [{ path: 'x', text: 't' }] }).success).toBe(false)
     expect(
       review.outputSchema.safeParse({ ...reviewed, implementations: [{ interface: 'S', status: 'maybe' }] }).success

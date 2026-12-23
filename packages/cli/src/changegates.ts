@@ -248,10 +248,26 @@ const isKrudoRecord = (path: string): boolean => KRUDO_RECORDS.some((folder) => 
 const isClaimFile = (path: string): boolean =>
   (path.endsWith('.ts') || path.endsWith('.mts') || path.endsWith('.cts')) && !path.endsWith('.d.ts')
 
-/** Whether an interface of the linked design is implemented at the head, per the sources (C4, decision 69). */
-const contractOf = async (
+/** What the contract check needs: the root, the head it answers for, and what it may ask. A change passes its target's head; a design review the head it runs at. */
+export interface ContractFacts {
+  readonly root: string
+  readonly head: string
+  readonly configured: ReadonlyArray<ConfiguredSource>
+  readonly languages: ReadonlyArray<Language> | undefined
+  readonly ask: AskFn
+}
+
+/**
+ * Whether each interface of a design is implemented at a head, per the
+ * sources (C4, decision 69). One code path for a change's contract gate and
+ * for `design review` (F13): an interface is implemented when a source
+ * locates the symbol named, in the file the design names; located in another
+ * file is `elsewhere`; a source that looked and knows no such symbol is
+ * `missing`, which is an answer; a check that could not run is `unverified`.
+ */
+export const contractOf = async (
   design: Design,
-  facts: ChangeGateFacts,
+  facts: ContractFacts,
   tree: Tree,
   workingSha: string
 ): Promise<{
@@ -284,7 +300,7 @@ const contractOf = async (
       root: facts.root,
       files: tree.files,
       revision: workingSha,
-      wanted: facts.target.head,
+      wanted: facts.head,
       configured: facts.configured,
       languages: facts.languages,
       question: 'implementations',
@@ -333,7 +349,12 @@ const contractOf = async (
         severity: 'error',
         text: `interface "${iface.name}" is declared at ${where.path}:${where.line}, and the design names ${iface.path}`
       })
-      contract.push({ interface: iface.name, status: 'elsewhere', where: `${where.path}:${where.line}`, detail: '' })
+      contract.push({
+        interface: iface.name,
+        status: 'elsewhere',
+        where: `${where.path}:${where.line}`,
+        detail: `the design names ${iface.path}`
+      })
       continue
     }
     contract.push({
@@ -541,7 +562,12 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   // C4: with a linked design, every interface is implemented at the head, per the sources.
   let contract: ReadonlyArray<ContractStatus> = []
   if (tree !== undefined && design !== undefined) {
-    const answered = await contractOf(design, facts, tree, workingSha)
+    const answered = await contractOf(
+      design,
+      { root, head: target.head, configured: facts.configured, languages: facts.languages, ask: facts.ask },
+      tree,
+      workingSha
+    )
     contract = answered.contract
     items.push(...answered.items)
     push(...answered.sources)

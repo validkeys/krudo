@@ -48,12 +48,14 @@ import {
   type InvalidDesign,
   type PassOver
 } from './designstore.js'
+import { type ChangeRawItem, type ContractStatus } from './changestore.js'
+import { contractOf } from './changegates.js'
 import { loadRules, numberItems, openItems, runGates, type AskFn } from './designgates.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { canonical, codeRoot } from './gitrev.js'
 import { artifactDocuments, memoryDocuments, searchDocuments } from './recallindex.js'
 import { memoryFilePath } from './repoid.js'
-import { allowedLanguages, designConfig, krudoConfigFile, lint, workingTree } from './rulelint.js'
+import { allowedLanguages, designConfig, lint, workingTree } from './rulelint.js'
 import { modelPort } from './roleport.js'
 import { boundSkill, withSkill } from './skillfiles.js'
 import { sourcesOf, type ConfiguredSource } from './sources.js'
@@ -117,13 +119,8 @@ export interface DesignAgreeResult {
   readonly report: string
 }
 
-/** Whether an interface is implemented at the head, per the sources. */
-export interface Implementation {
-  readonly interface: string
-  readonly status: 'implemented' | 'missing' | 'unverified' | 'new'
-  readonly where: string
-  readonly detail: string
-}
+/** Whether an interface is implemented at the head, per the sources: the change's contract check, read by the review (decision 85). */
+export type Implementation = ContractStatus
 
 /** What `design review` answers. */
 export interface DesignReviewResult {
@@ -832,57 +829,27 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
             return { path: p.path, exists: there, lines: there ? lineCount(p.path) : 0 }
           })
         }))
-      const implementations: Array<Implementation> = []
-      const unverified: Array<{ reason: string; verifiedBy: string }> = []
+      // Whether each interface is implemented, read by the change's contract check (decision 85): one reading for both.
       const sources: Array<Source> = [...run.sources]
-      for (const iface of design.interfaces) {
-        if (iface.new) {
-          implementations.push({ interface: iface.name, status: 'new', where: '', detail: 'new: not there yet' })
-          continue
-        }
-        if (!isThere(iface.path)) {
-          implementations.push({
-            interface: iface.name,
-            status: 'missing',
-            where: '',
-            detail: 'the file is not at the head'
-          })
-          continue
-        }
-        const evidence = await ask({
+      const checked = await contractOf(
+        design,
+        {
           root: prepared.root,
-          files: tree.files,
-          revision: run.revision,
-          wanted: run.revision,
+          head: run.revision,
           configured: prepared.configured,
           languages: prepared.languages,
-          question: 'implementations',
-          target: iface.name
-        })
-        for (const answered of evidence.sources) {
-          if (!sources.some((s) => s.source === answered.source && s.query === answered.query)) sources.push(answered)
-        }
-        // krudo's own files are not code (decision 29): an implementation a source reads in them is none.
-        const codeRows = evidence.rows.filter((row) => !(row.path === krudoConfigFile || row.path.startsWith('krudo/')))
-        if (evidence.unverified.length > 0 || !evidence.found || codeRows.length === 0) {
-          const reason = evidence.unverified[0]?.reason ?? `no source knows a symbol named ${iface.name}`
-          const verifiedBy = evidence.unverified[0]?.verifiedBy ?? `a source that knows the symbol at ${iface.path}`
-          unverified.push({
-            reason: `whether interface "${iface.name}" is implemented could not be asked: ${reason}`,
-            verifiedBy
-          })
-          implementations.push({ interface: iface.name, status: 'unverified', where: '', detail: reason })
-          continue
-        }
-        // Checked above: a code row is there.
-        const first = codeRows[0]!
-        implementations.push({
-          interface: iface.name,
-          status: 'implemented',
-          where: `${first.path}:${first.line ?? 1}`,
-          detail: ''
-        })
+          ask
+        },
+        tree,
+        tree.revision
+      )
+      const implementations: ReadonlyArray<Implementation> = checked.contract
+      for (const answered of checked.sources) {
+        if (!sources.some((s) => s.source === answered.source && s.query === answered.query)) sources.push(answered)
       }
+      const unverified: Array<{ reason: string; verifiedBy: string }> = checked.items
+        .filter((item: ChangeRawItem) => item.kind === 'unverified')
+        .map((item) => ({ reason: item.text, verifiedBy: item.verifiedBy ?? '' }))
 
       const input: DesignReviewInput = {
         design: { goal: design.goal, summary: design.summary, interfaces: design.interfaces, phases: design.phases },
@@ -1419,7 +1386,9 @@ const reviewHelp = `krudo design review: the tasks against the agreed shape at t
 Needs the shape agreed. Calls the model once. The code gates run at the head
 first; then the Planner, as a reviewer, is given the design as agreed and
 what the head shows of it — which paths of each task are there, and whether
-each interface is implemented, asked of the sources of designs.sources — and
+each interface is implemented, asked of the sources of designs.sources (a
+source locating the symbol in the file the design names; in another file it
+is elsewhere, and a source that knows no such symbol is missing) — and
 says what the tasks amount to, whether the work is on course, and every risk
 it can see. Each finding must be anchored at a file and line of a touched
 file that exists, and none may repeat a code gate. The review is written to

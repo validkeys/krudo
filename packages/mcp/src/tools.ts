@@ -1532,13 +1532,15 @@ const krudo_design_review: Tool = vocabTool({
       .array(
         z.object({
           interface: z.string(),
-          status: z.enum(['implemented', 'missing', 'unverified', 'new']),
-          where: z.string().optional(),
+          status: z.enum(['implemented', 'elsewhere', 'missing', 'unverified', 'new']),
+          where: z.string().optional().describe('Where the symbol is at the head, when a source locates it.'),
           detail: z.string().optional()
         })
       )
       .optional()
-      .describe('Whether each interface is implemented at the head, per the sources.'),
+      .describe(
+        'Whether each interface is implemented at the head, per the sources: the symbol located in the file the design names. elsewhere: located in another file than the design names.'
+      ),
     unverified: z.array(z.object({ reason: z.string(), verifiedBy: z.string() })).optional(),
     ...designBasis
   }),

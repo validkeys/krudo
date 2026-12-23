@@ -532,7 +532,9 @@ describe('krudo design review', () => {
       onCourse: false,
       summary: 'The port is declared.',
       findings: [{ path: 'internal/domain/order.go', line: 3, severity: 'warning', text: 'The port is not used yet.' }],
-      implementations: [{ interface: 'Save', status: 'implemented', where: 'internal/app/app.go:7' }],
+      // Implemented as the change's contract gate reads it (decision 85): the symbol located in the file the design names.
+      implementations: [{ interface: 'Save', status: 'implemented', where: 'internal/domain/order.go:9' }],
+      unverified: [],
       report: `krudo/designs/${id}/findings.json`
     })
     // The gates ran at open and at each agreement; the review asks once more, then asks whether the interface is implemented.
@@ -540,6 +542,73 @@ describe('krudo design review', () => {
     expect(readGateRun(root, id)?.review).toMatchObject({ onCourse: false, summary: 'The port is declared.' })
     expect(model.prompts[1]).toContain('## The design as agreed')
     expect(model.prompts[1]).toContain('- T1 Declare the port')
+  })
+
+  it('"implemented" is read as the change gate reads it (decision 85): located in the file the design names, with or without implementing types; elsewhere and unknown are said so, and are not unverified', async () => {
+    const root = repo()
+    const review = (): ModelPort => port([PROPOSAL, REVIEW])
+    const agreed = async (made: ReturnType<typeof makeDesign>): Promise<string> => {
+      const id = (await made.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
+      const shape = await made.agree.run(['--json', '--root', root, id, 'shape'], root)
+      expect(shape.exit, shape.diagnostics.join('\n')).toBe(0)
+      await made.agree.run(['--json', '--root', root, id, 'tasks'], root)
+      return id
+    }
+    // A source that locates Save in its file and returns no implementing type: a function has none, and it is implemented all the same.
+    const locatedOnly: AskFn = scriptedAsk(
+      { Save: found([one]) },
+      { Save: { ...found([]), target: { path: 'internal/domain/order.go', line: 9 } } }
+    )
+    const made = makeDesign({ runRole, modelPort: review(), ask: locatedOnly })
+    const id = await agreed(made)
+    const answer = await made.review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.implementations).toEqual([
+      { interface: 'Save', status: 'implemented', where: 'internal/domain/order.go:9', detail: '' }
+    ])
+    expect(answer.result.unverified).toEqual([])
+    // Located in another file than the design names: said so, with where.
+    const elsewhere = makeDesign({
+      runRole,
+      modelPort: review(),
+      ask: scriptedAsk({ Save: found([one]) }, { Save: found([], { path: 'internal/storage/store.go', line: 3 }) })
+    })
+    const elsewhereId = await agreed(elsewhere)
+    const other = await elsewhere.review.run(['--json', '--root', root, elsewhereId], root)
+    expect(other.result.implementations).toEqual([
+      {
+        interface: 'Save',
+        status: 'elsewhere',
+        where: 'internal/storage/store.go:3',
+        detail: 'the design names internal/domain/order.go'
+      }
+    ])
+    expect(other.result.unverified).toEqual([])
+    // Every source looked and none knows the name: not implemented, which is an answer, not a check that could not run.
+    const unknown = makeDesign({
+      runRole,
+      modelPort: review(),
+      ask: scriptedAsk(
+        { Save: found([one]) },
+        {
+          Save: {
+            ...found([]),
+            rows: [],
+            found: false,
+            target: undefined,
+            unverified: [],
+            failed: [{ source: 'agent-lsp', reason: 'found no symbol named Save' }]
+          }
+        }
+      )
+    })
+    const unknownId = await agreed(unknown)
+    const absent = await unknown.review.run(['--json', '--root', root, unknownId], root)
+    expect(absent.result.implementations).toEqual([
+      { interface: 'Save', status: 'missing', where: '', detail: 'found no symbol named Save' }
+    ])
+    expect(absent.result.unverified).toEqual([])
+    expect(absent.text).toContain('Save  missing')
   })
 
   it('the role gate refuses a finding with no anchor in a touched file; no source leaves the implementation check unverified', async () => {

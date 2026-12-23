@@ -662,7 +662,11 @@ writes nothing. `krudo design review <id>`, once the shape is agreed, calls
 the model once more: the Planner, as a reviewer, reads the design and what the
 head shows of it — which paths of each task are there, whether each interface
 is implemented, asked of the sources — and says what the tasks amount to and
-every risk it can see, each anchored at a file and line. `krudo design import
+every risk it can see, each anchored at a file and line. An interface is
+_implemented_ when a source locates its symbol in the file the design names —
+the same reading as `krudo change open`'s contract gate; located in another
+file it is `elsewhere`, and a source that knows no such symbol says `missing`.
+`krudo design import
 <folder>` brings an OpenSpec change in (`proposal.md`, `design.md`, `tasks.md`)
 without a model: each fenced block of `design.md` an interface, each checklist
 item of `tasks.md` a task with the paths it cites.
