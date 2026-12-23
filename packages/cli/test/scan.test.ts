@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { scan, testingLayerFiles } from '../src/scan.js'
+import { assertsSomething, scan, testingLayerFiles } from '../src/scan.js'
 
 const repo = join(import.meta.dirname, '../../..')
 const exampleKrudo = join(repo, 'examples/cart/krudo')
@@ -298,7 +298,7 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
     ).toEqual([2])
   })
 
-  it('the fouls that are still line patterns are read in TypeScript and JavaScript only', () => {
+  it('sleep, retry and implementation-check are read in TypeScript and JavaScript only', () => {
     expect(scan('x.go', 'q := "SELECT * FROM t"\n')).toEqual([])
     expect(scan('x_test.go', 't.Log("SELECT")\n')).toEqual([])
     expect(scan('x.py', 'q = "SELECT * FROM t"\n')).toEqual([])
@@ -327,5 +327,100 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
       [1, 'tautology'],
       [2, 'stub']
     ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The last three line patterns as trees (decision 81): sleep, retry, implementation-check
+// ---------------------------------------------------------------------------
+
+describe('scan reads sleep, retry and implementation-check as syntax trees', () => {
+  it('a sleep is a call on anything, however it is written; never a word in a comment, a string, a regular expression or a name', () => {
+    const text = [
+      'const a = Effect.sleep(100)',
+      'await page.',
+      '  waitForTimeout(500)',
+      'setTimeout(() => {}, 10)',
+      'window.setTimeout(go, 10)',
+      "// Effect.sleep('commented')",
+      "const s = 'Effect.sleep inside a string'",
+      'const re = /\\bwaitForTimeout\\b/',
+      'const timer = setTimeout'
+    ].join('\n')
+    expect(linesOf('a.test.ts', text, 'sleep')).toEqual([1, 2, 4, 5])
+  })
+
+  it('a krudo-wait reason excuses a sleep on the line above it, or on any line it is written over; an empty one does not', () => {
+    const excused = [
+      '// krudo-wait: the indexer needs a moment',
+      'await page.',
+      '  waitForTimeout(500)',
+      '',
+      'Effect.sleep(10) // krudo-wait: the clock is replaced'
+    ].join('\n')
+    expect(linesOf('a.test.ts', excused, 'sleep')).toEqual([])
+    const reasonless = ['// krudo-wait:', 'Effect.sleep(10)'].join('\n')
+    expect(linesOf('a.test.ts', reasonless, 'sleep')).toEqual([2])
+  })
+
+  it('a retry is Effect.retry written or called, a retry call on anything, a retries count, or a retry or retries key', () => {
+    const text = [
+      'yield* Effect.retry(effect, { times: 3 })',
+      'const again = Effect.retry',
+      'promise.',
+      '  retry({ times: 2 })',
+      'const opts = { retries: 3 }',
+      'let retries = 2',
+      'retries = 4',
+      "const o = { 'retry': 'exponential' }",
+      '// Effect.retry',
+      "const s = 'retries: 3'",
+      'function retry() {}'
+    ].join('\n')
+    expect(linesOf('a.test.ts', text, 'retry')).toEqual([1, 2, 3, 5, 6, 7, 8])
+  })
+
+  it('an implementation check is SQL words in a string or a template, or an assertion on a mock; not in a comment, a word or a name', () => {
+    const text = [
+      "const q = 'SELECT * FROM items'",
+      'const r = `DELETE FROM ${table} WHERE id = $1`',
+      'const u = "UPDATE t SET a = 1"',
+      'expect(mock).toHaveBeenCalledWith(1)',
+      'expect(mock).toHaveBeenCalledOnce()',
+      "// 'INSERT INTO t' in a comment",
+      "const s = 'the shopper selects an item'",
+      'const word = SELECT'
+    ].join('\n')
+    expect(linesOf('a.test.ts', text, 'implementation-check')).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('the line patterns stay as the floor under a parse error, for all six fouls', () => {
+    const text = [
+      "f<typeof import('./m')>(Effect.sleep(1))",
+      'const opts = { retries: 3 }',
+      "const q = 'SELECT 1'"
+    ].join('\n')
+    // An import type used as a type argument does not parse: the tree reads nothing whole, the lines are read.
+    expect(scan('a.test.ts', text).map((f) => [f.line, f.rule])).toEqual([
+      [1, 'sleep'],
+      [2, 'retry'],
+      [3, 'implementation-check']
+    ])
+  })
+
+  it('an observe asserts when it calls an assertion, however it is written; one that checks nothing does not', () => {
+    expect(assertsSomething('() => Effect.void')).toBe(false)
+    expect(assertsSomething('(result) => result')).toBe(false)
+    expect(assertsSomething('const { assert } = yield* App\nyield* assert.deepEqual(r, 1)')).toBe(true)
+    expect(
+      assertsSomething(
+        '(result) =>\n  Effect.gen(function* () {\n    yield* assert.\n      deepEqual(result, { ok: true })\n  })'
+      )
+    ).toBe(true)
+    expect(assertsSomething('(r) => {\n  expect(r).\n    toBe(2)\n}')).toBe(true)
+    expect(assertsSomething("(r) => { const m = 'assert.deepEqual'; return m }")).toBe(false)
+    // The floor: an observe the grammar cannot read is read by the line pattern.
+    expect(assertsSomething("(r) => f<typeof import('./m')>(assert.deepEqual(r, 1))")).toBe(true)
+    expect(assertsSomething("(r) => f<typeof import('./m')>(r)")).toBe(false)
   })
 })

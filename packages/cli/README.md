@@ -233,15 +233,22 @@ Compares every claim against `krudo/lock.json` and scans the testing layer for p
 - `claim-removed` — a claim was deleted while its lock entry remains
 - `unagreed-claim` — a claim was added without being agreed
 - `observe-asserts-nothing` — an observe that checks nothing
-- `skipped-test` — `it.skip`, `test.skip`, `test.fixme`, `xtest`, `xit`
+- `skipped-test` — `it.skip`, `test.skip`, `test.fixme`, `xtest`, `xit`, `t.Skip`
 - `stub` — `vi.mock`, `vi.fn`, `vi.spyOn`, `jest.*`, `sinon`, `nock`
-- `sleep` — `Effect.sleep`, `waitForTimeout`, `setTimeout`
-- `retry` — `Effect.retry`, `retries:`, `.retry()`
-- `implementation-check` — SQL text, or an assertion on mock calls
+- `sleep` — `Effect.sleep`, a `sleep` or `waitForTimeout` called on anything, `setTimeout`
+- `retry` — `Effect.retry` written or called, `.retry()`, `retries: 3`, `let retries = 2`
+- `implementation-check` — SQL words in a string or a template, or an assertion on a mock (`toHaveBeenCalled…`)
 - `tautology` — `assert.equal(x, x)` or `expect(true)`
 - `stale-evidence` — a file changed after the evidence was recorded
 
-**Declaring a justified stub:** add a `krudo-stub: <reason>` comment on the line above or the same line. A stub in a boundary that `krudo/AGENTS.md` marks "never stubbed" is still a foul, whatever the comment says.
+Every scan foul is read from the syntax tree, so it holds however it is
+written and a commented-out call, a word in a string or a regular expression
+is not one. `skipped-test` is read in every language krudo reads; the other
+five in TypeScript and JavaScript, where the tests are written on `it`,
+`expect`, `vi` and `assert`. A file that does not parse is read by its lines
+too, so nothing that was a foul stops being one.
+
+**Declaring a justified stub:** add a `krudo-stub: <reason>` comment on the line above or the same line; a justified sleep takes `krudo-wait: <reason>`. A stub in a boundary that `krudo/AGENTS.md` marks "never stubbed" is still a foul, whatever the comment says.
 
 **Exit codes:** 0 when clean, 1 when there is a foul, 2 for a usage error.
 

@@ -265,6 +265,36 @@ describe('fouls', () => {
     expect(result.fouls.some((f) => f.rule === 'observe-asserts-nothing')).toBe(true)
   })
 
+  it('an observe whose assertion is split over lines still asserts: no observe-asserts-nothing (decision 81)', () => {
+    const { dir, lock } = makePackage()
+    const file = join(dir, 'krudo', 'r.ts')
+    const source: ClaimSource = {
+      export: 'r',
+      name: 'I can do it',
+      feature: 'F',
+      givens: [],
+      executors: [
+        {
+          tag: 'App',
+          act: 'Effect.void',
+          observe:
+            '(result) =>\n  Effect.gen(function* () {\n    yield* assert.\n      deepEqual(result, { ok: true })\n  })',
+          actRange: { start: 0, end: 11 },
+          observeRange: { start: 12, end: 90 }
+        }
+      ]
+    }
+    const result = fouls({
+      claims: [{ id: 'r', code: undefined, name: 'I can do it', givens: [], executors: ['App'], file: 'krudo/r.ts' }],
+      sources: new Map([[file, source]]),
+      lock,
+      texts: new Map(),
+      agentsText: undefined,
+      evidenceAt: undefined
+    })
+    expect(result.fouls.filter((f) => f.rule === 'observe-asserts-nothing')).toEqual([])
+  })
+
   it('an it.skip in an executor file gives skipped-test with its line', () => {
     const { dir, lock } = makePackage()
     const execFile = join(dir, 'krudo', 'executors', 'app.ts')

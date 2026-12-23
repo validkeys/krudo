@@ -22,9 +22,8 @@ export interface Finding {
 // ---------------------------------------------------------------------------
 // Line patterns
 //
-// `sleep`, `retry` and `implementation-check` are read this way. For
-// `skipped-test`, `stub` and `tautology` the line is the floor under the
-// syntax tree: a file that does not parse is read this way too.
+// The floor under the syntax tree: a file that does not parse is read this
+// way for all six fouls. A file that parses is read from the tree only.
 // ---------------------------------------------------------------------------
 
 // Strips a line-comment from text, returning the code part only.
@@ -163,6 +162,40 @@ const TS_TAUTOLOGY = `
   (#eq? @a @b)) @foul
 `
 
+/** A wait in a test: a sleep or a timeout called on anything, or a timer. */
+const TS_SLEEP = `
+(call_expression
+  function: (member_expression property: (property_identifier) @via)
+  (#match? @via "^(sleep|waitForTimeout|setTimeout)$")) @foul
+(call_expression function: (identifier) @fn (arguments) (#match? @fn "^(sleep|setTimeout)$")) @foul
+`
+
+/** A retry: Effect.retry written or called, a retry called on anything, a count of retries, a retry or retries key. */
+const TS_RETRY = `
+(member_expression
+  object: (identifier) @obj
+  property: (property_identifier) @via
+  (#eq? @obj "Effect")
+  (#eq? @via "retry")) @foul
+(call_expression
+  function: (member_expression property: (property_identifier) @via)
+  (#eq? @via "retry")) @foul
+(pair key: (property_identifier) @key (#match? @key "^(retry|retries)$")) @foul
+(pair key: (string (string_fragment) @key) (#match? @key "^(retry|retries)$")) @foul
+(variable_declarator name: (identifier) @name (#eq? @name "retries")) @foul
+(assignment_expression left: (identifier) @name (#eq? @name "retries")) @foul
+`
+
+/** SQL words as they are written in a string or a template, and an assertion on a mock. The query reads `\\b` as the regex's `\b`, so each is written twice. */
+const SQL_WORDS = String.raw`\\b(SELECT|INSERT|UPDATE|DELETE FROM)\\b`
+const TS_IMPLEMENTATION_CHECK = `
+(string (string_fragment) @frag (#match? @frag "${SQL_WORDS}")) @foul
+((template_string) @foul (#match? @foul "${SQL_WORDS}"))
+(call_expression
+  function: (member_expression property: (property_identifier) @via)
+  (#match? @via "^toHaveBeenCalled")) @foul
+`
+
 const GO_SKIP = `
 (call_expression
   function: (selector_expression operand: (identifier) @recv field: (field_identifier) @method)
@@ -205,6 +238,9 @@ interface TreeRule {
 const SCRIPT_RULES: ReadonlyArray<TreeRule> = [
   { query: TS_SKIP, rule: 'skipped-test' },
   { query: TS_STUB, rule: 'stub' },
+  { query: TS_SLEEP, rule: 'sleep' },
+  { query: TS_RETRY, rule: 'retry' },
+  { query: TS_IMPLEMENTATION_CHECK, rule: 'implementation-check' },
   { query: TS_TAUTOLOGY, rule: 'tautology' }
 ]
 
@@ -238,13 +274,13 @@ const RULE_ORDER: Readonly<Record<ScanRule, number>> = {
   tautology: 5
 }
 
-/** A stub is excused by a krudo-stub reason on the line above it, or on one of the lines it is written over. */
-const stubExcused = (lines: ReadonlyArray<string>, node: SyntaxNode): boolean => {
+/** A stub or a sleep is excused by a krudo-stub or krudo-wait reason on the line above it, or on one of the lines it is written over. */
+const excused = (lines: ReadonlyArray<string>, node: SyntaxNode, kind: 'stub' | 'sleep'): boolean => {
   const first = node.startPosition.row
-  if (first > 0 && hasReason(lines[first - 1] ?? '', 'stub')) return true
+  if (first > 0 && hasReason(lines[first - 1] ?? '', kind)) return true
   for (let i = first; i <= node.endPosition.row; i++) {
     const [, comment] = stripLineComment(lines[i] ?? '')
-    if (comment !== undefined && hasReason(comment, 'stub')) return true
+    if (comment !== undefined && hasReason(comment, kind)) return true
   }
   return false
 }
@@ -263,11 +299,11 @@ const followedByMatcher = (node: SyntaxNode): boolean => {
 /**
  * Scans a file for the six fouls. Pure: no I/O.
  *
- * `skipped-test`, `stub` and `tautology` are read from the syntax tree, so
- * they hold however the foul is written and in every language krudo reads
- * (F6). The line patterns are the floor under the tree: a file that does not
- * parse is read by both. `sleep`, `retry` and `implementation-check` are line
- * patterns still, and are read in TypeScript and JavaScript only.
+ * Every foul is read from the syntax tree, so each holds however it is
+ * written and wherever a comment, a string or a regular expression holds the
+ * same words (F6). `skipped-test` is read in every language krudo reads; the
+ * other five in TypeScript and JavaScript. The line patterns are the floor
+ * under the tree: a file that does not parse is read by both (decision 81).
  */
 export const scan = (file: string, text: string): ReadonlyArray<Finding> => {
   const language = languageOf(file)
@@ -286,29 +322,67 @@ export const scan = (file: string, text: string): ReadonlyArray<Finding> => {
   for (const { query, rule } of TREE_RULES[language] ?? []) {
     for (const match of queryTree(tree, query)) {
       const node = match.captures.find((capture) => capture.name === 'foul')!.node
-      if (rule === 'stub' && stubExcused(lines, node)) continue
+      if (rule === 'stub' && excused(lines, node, 'stub')) continue
+      if (rule === 'sleep' && excused(lines, node, 'sleep')) continue
       if (rule === 'tautology' && followedByMatcher(node)) continue
       add(rule, node.startPosition.row + 1)
     }
   }
 
-  // The line patterns.
-  const byLine = tree.parseError
-  for (let i = 0; SCRIPTS.includes(language) && i < lines.length; i++) {
-    const rawLine = lines[i]!
-    const lineNum = i + 1
-    const [code] = stripLineComment(rawLine)
-    const hit = (patterns: ReadonlyArray<RegExp>): boolean => patterns.some((pattern) => pattern.test(code))
+  // The line patterns: only under a parse error.
+  if (tree.parseError) {
+    for (let i = 0; SCRIPTS.includes(language) && i < lines.length; i++) {
+      const rawLine = lines[i]!
+      const lineNum = i + 1
+      const [code] = stripLineComment(rawLine)
+      const hit = (patterns: ReadonlyArray<RegExp>): boolean => patterns.some((pattern) => pattern.test(code))
 
-    if (byLine && hit(SKIP_PATTERNS)) add('skipped-test', lineNum)
-    if (byLine && hit(STUB_PATTERNS) && !isJustified(lines, i, 'stub')) add('stub', lineNum)
-    if (hit(SLEEP_PATTERNS) && !isJustified(lines, i, 'sleep')) add('sleep', lineNum)
-    if (hit(RETRY_PATTERNS)) add('retry', lineNum)
-    if (hit(IMPL_PATTERNS)) add('implementation-check', lineNum)
-    if (byLine && hit(TAUTOLOGY_PATTERNS)) add('tautology', lineNum)
+      if (hit(SKIP_PATTERNS)) add('skipped-test', lineNum)
+      if (hit(STUB_PATTERNS) && !isJustified(lines, i, 'stub')) add('stub', lineNum)
+      if (hit(SLEEP_PATTERNS) && !isJustified(lines, i, 'sleep')) add('sleep', lineNum)
+      if (hit(RETRY_PATTERNS)) add('retry', lineNum)
+      if (hit(IMPL_PATTERNS)) add('implementation-check', lineNum)
+      if (hit(TAUTOLOGY_PATTERNS)) add('tautology', lineNum)
+    }
   }
 
   return [...found.values()].sort((a, b) => a.line - b.line || RULE_ORDER[a.rule] - RULE_ORDER[b.rule])
+}
+
+// ---------------------------------------------------------------------------
+// observe-asserts-nothing: whether an observe checks anything
+// ---------------------------------------------------------------------------
+
+/** What counts as checking something: a call on `assert`, a vitest matcher, or `expect` itself. */
+const OBSERVE_ASSERTS = `
+(call_expression
+  function: (member_expression object: (identifier) @obj)
+  (#eq? @obj "assert")) @asserts
+(call_expression
+  function: (member_expression property: (property_identifier) @via)
+  (#match? @via "^to[A-Z]")) @asserts
+(call_expression function: (identifier) @fn (arguments) (#match? @fn "^(expect|assert)$")) @asserts
+`
+
+/** The floor under the tree: the words the line pattern always accepted. */
+const ASSERTION_PATTERN =
+  /\b(assert\.\w+|expect\(|\.toEqual|\.toMatch|\.toContain|\.toBe|\.toHaveLength|\.toDeepEqual)\b/
+
+/**
+ * Whether an observe checks something. The observe is an expression, usually
+ * an arrow function that yields assertions; it is read as a tree inside an
+ * async generator, so `yield*` and `await` parse as they do in a claim. A
+ * call on `assert`, a matcher called on anything (`toBe`, `toEqual`,
+ * `toHaveBeenCalledWith`…) or `expect(…)` counts; the words alone, in a
+ * string or a comment, do not. An observe the grammar cannot read falls back
+ * to the line pattern, so nothing that was a check stops being one.
+ */
+export const assertsSomething = (observe: string): boolean => {
+  const parsed = parseTree(`async function* __krudo_observe() {\n${observe}\n}`, 'observe.ts')
+  if (parsed === undefined) return ASSERTION_PATTERN.test(observe)
+  const asserted = queryTree(parsed, OBSERVE_ASSERTS).length > 0
+  // Under a parse error both readers count, as they do for the six fouls; a tree that parses decides alone.
+  return parsed.parseError ? asserted || ASSERTION_PATTERN.test(observe) : asserted
 }
 
 // ---------------------------------------------------------------------------
