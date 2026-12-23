@@ -319,7 +319,7 @@ export const diffFingerprint = (
 
 /** One entry for the agree() call. */
 export interface AgreeEntry {
-  readonly claim: Pick<import('./claims.js').Claim, 'id' | 'code'>
+  readonly claim: Pick<Claim, 'id' | 'code'>
   readonly fp: Fingerprint
   readonly file: string
 }

@@ -9,9 +9,9 @@ import { resolveWorkspace } from './workspace.js'
 import { read as readBrief, save as saveBrief, latest as latestBrief, archivedNote } from './briefstore.js'
 import type { Brief } from './briefstore.js'
 import { readLatest } from './evidence.js'
-import { fouls as computeFouls, type FoulsInput } from './guard.js'
+import { fouls as computeFouls, type FoulsInput, type Foul } from './guard.js'
 import { drift, type DriftInput, type DriftFact } from './drift.js'
-import { reportCard, byHost, formatReportCard, formatByHost, type ReportCard } from './reportcard.js'
+import { reportCard, byHost, formatReportCard, formatByHost, type ReportCard, type HostRow } from './reportcard.js'
 import { readClaimSource } from './source.js'
 import { readLock } from './lock.js'
 import { claimFiles, relativeTo } from './workspace.js'
@@ -52,7 +52,7 @@ export interface ReviewResult {
   /** Whether the work is on course. */
   readonly onCourse: boolean
   /** Fouls found by the kernel. */
-  readonly fouls: ReadonlyArray<import('./guard.js').Foul>
+  readonly fouls: ReadonlyArray<Foul>
   /** Guard rails from the Referee. */
   readonly rails: ReadonlyArray<ReviewRail>
   /** Drift facts. */
@@ -60,7 +60,7 @@ export interface ReviewResult {
   /** The report card for this brief. */
   readonly reportCard: ReportCard
   /** The report cards by agent host. */
-  readonly byHost: ReadonlyArray<import('./reportcard.js').HostRow>
+  readonly byHost: ReadonlyArray<HostRow>
   /** Rule overrides in effect. */
   readonly ruleOverrides: ReadonlyArray<{ rule: string; reason: string }>
   /** The path of the brief file, relative to the krudo root. */

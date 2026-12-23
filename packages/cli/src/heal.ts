@@ -10,6 +10,7 @@ import { read as readBrief, save as saveBrief, archivedNote } from './briefstore
 import type { Brief } from './briefstore.js'
 import { readLatest } from './evidence.js'
 import { runTests, type RunRecord } from './prove.js'
+import type { DiscoveryReport } from './discover.js'
 import { readClaimSource, replaceRange, readGivenSources } from './source.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
@@ -33,7 +34,7 @@ export interface HealDeps {
    * called before the Healer to supply live DOM evidence.
    * Tests omit this field; real deps supply it.
    */
-  readonly discoverOf?: (claimCode: string, pkgPath: string, wsRoot: string) => Promise<import('./discover.js').DiscoveryReport | undefined>
+  readonly discoverOf?: (claimCode: string, pkgPath: string, wsRoot: string) => Promise<DiscoveryReport | undefined>
 }
 
 // ---------------------------------------------------------------------------
@@ -407,7 +408,7 @@ Example:
 
     // Discovery: when the failing boundary is browser, get live DOM evidence.
     // Run once — used for --discover diagnostics and for the Healer.
-    let discovery: import('./discover.js').DiscoveryReport | undefined
+    let discovery: DiscoveryReport | undefined
     if (targetBoundary === 'browser' && deps.discoverOf !== undefined) {
       try {
         discovery = await deps.discoverOf(claimTarget, pkgPath, workspace.root)
