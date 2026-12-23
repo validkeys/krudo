@@ -1056,16 +1056,44 @@ const goalOf = (proposal: string): string => {
   return (proposal.split('\n').find((line) => line.trim() !== '') ?? '').trim()
 }
 
-/** The summary: the proposal without its first heading. */
+/** The summary: the proposal without its headings (they would nest inside design.md), as the paragraphs they head. */
 const summaryOf = (proposal: string): string =>
   proposal
     .split('\n')
-    .filter((line, i, all) => !(i === all.findIndex((l) => l.startsWith('# ')) && line.startsWith('# ')))
+    .filter((line) => !/^#{1,6}\s/.test(line))
     .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim()
     .slice(0, 4000)
 
-/** The interfaces of a `design.md`: one per fenced block, named by the heading above it, filed at the first path cited since that heading. */
+/** The name a signature gives its interface: the identifier it declares, when it declares one. */
+const nameInSignature = (signature: string): string | undefined => {
+  const match =
+    /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?\s+|class\s+|interface\s+|type\s+|const\s+|func\s+|def\s+|fn\s+)?([A-Za-z_$][\w$]*)\s*(?:[(:<]|\s*=)/.exec(
+      signature
+    )
+  if (match === null) return undefined
+  const name = match[1]!
+  return [
+    'function',
+    'class',
+    'interface',
+    'type',
+    'const',
+    'export',
+    'default',
+    'async',
+    'func',
+    'def',
+    'fn',
+    'new',
+    'return'
+  ].includes(name)
+    ? undefined
+    : name
+}
+
+/** The interfaces of a `design.md`: one per fenced block, named by its signature when it declares one and else by the heading above it, filed at the first path cited since that heading. */
 const interfacesOf = (designMd: string): ReadonlyArray<PlannerInterface> => {
   const interfaces: Array<PlannerInterface> = []
   const lines = designMd.split('\n')
@@ -1076,10 +1104,12 @@ const interfacesOf = (designMd: string): ReadonlyArray<PlannerInterface> => {
     if (line.startsWith('```')) {
       const body: Array<string> = []
       for (i = i + 1; i < lines.length && !lines[i]!.startsWith('```'); i++) body.push(lines[i]!)
+      const signature = body.join('\n').trim()
       const path = citedPaths(since.join('\n'))[0] ?? ''
       interfaces.push({
-        name: heading.replace(/^#+\s*/, '').trim() || `Interface ${interfaces.length + 1}`,
-        signature: body.join('\n').trim(),
+        name:
+          (nameInSignature(signature) ?? heading.replace(/^#+\s*/, '').trim()) || `Interface ${interfaces.length + 1}`,
+        signature,
         path,
         new: false,
         rules: []

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Effect } from 'effect'
@@ -571,7 +571,11 @@ describe('krudo design import', () => {
   it('reads an OpenSpec change, marks a cited path that is not there new, runs the gates, and calls no model', async () => {
     const root = repo()
     const change = scratch()
-    write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
+    write(
+      change,
+      'proposal.md',
+      '# Add a save port\n\nThe domain saves through a port, never through the storage.\n\n## Why\n\nThe layer rule forbids the import.\n'
+    )
     write(
       change,
       'design.md',
@@ -585,7 +589,7 @@ describe('krudo design import', () => {
     const { import: bring } = makeDesign({
       runRole,
       modelPort: failing,
-      ask: scriptedAsk({ 'The port': found([one]) })
+      ask: scriptedAsk({ save: found([one]) })
     })
     const answer = await bring.run(['--json', '--root', root, change], root)
     expect(answer.exit).toBe(1)
@@ -596,16 +600,18 @@ describe('krudo design import', () => {
       design: expect.objectContaining({
         goal: 'Add a save port',
         source: 'import',
-        summary: 'The domain saves through a port.',
+        // The proposal's headings are left out of the summary: they would nest inside design.md.
+        summary: 'The domain saves through a port, never through the storage.\n\nThe layer rule forbids the import.',
+        // An interface is named by its signature when the signature names one, else by the heading above it.
         interfaces: [
           {
-            name: 'The port',
+            name: 'save',
             signature: 'save(key: string): Promise<void>',
             path: 'internal/domain/order.go',
             new: false,
             rules: []
           },
-          { name: 'The store', signature: 'store(key: string): Promise<void>', path: '', new: false, rules: [] }
+          { name: 'store', signature: 'store(key: string): Promise<void>', path: '', new: false, rules: [] }
         ],
         phases: [
           {
@@ -619,13 +625,14 @@ describe('krudo design import', () => {
         ]
       })
     })
+    expect(readFileSync(join(designDir(root, id), 'interfaces.md'), 'utf8')).toContain('- File: (none)')
     // The second block names no file: a D5 finding. The first is asked of the sources and is clean.
     expect(answer.result.items.map((item) => [item.kind, item.gate, item.text])).toEqual([
-      ['finding', 'interfaces', 'interface "The store" names no file']
+      ['finding', 'interfaces', 'interface "store" names no file']
     ])
     expect(answer.result.callers.map((c) => [c.interface, c.source, c.note])).toEqual([
-      ['The port', 'agent-lsp', undefined],
-      ['The store', 'none', 'not at the head: ']
+      ['save', 'agent-lsp', undefined],
+      ['store', 'none', 'not at the head: ']
     ])
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['imported'])
   })

@@ -249,7 +249,11 @@ export const renderDesignMd = (design: Design): string => {
 export const renderInterfacesMd = (design: Design): string => {
   const body: Array<string> = ['# Interfaces', '']
   for (const iface of design.interfaces) {
-    body.push(`## ${iface.name}`, '', `- File: ${iface.new ? 'new: ' : ''}${iface.path}`)
+    body.push(
+      `## ${iface.name}`,
+      '',
+      `- File: ${iface.path === '' ? '(none)' : `${iface.new ? 'new: ' : ''}${iface.path}`}`
+    )
     if (iface.callers !== undefined) body.push(`- Callers at the head: ${iface.callers}`)
     if (iface.rules.length > 0) body.push(`- Held to: ${iface.rules.join(', ')}`)
     body.push('', '```ts', iface.signature, '```', '')
