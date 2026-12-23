@@ -5,9 +5,13 @@ import type { Tool } from './tools.js'
 import {
   claimsAnswer,
   briefAnswer,
+  briefFromCodeAnswer,
   briefsAnswer,
   answerAnswer,
   agreeAnswer,
+  aiCheckAnswer,
+  aiSetupRulesAnswer,
+  examplesAnswer,
   generateAnswer,
   healAnswer,
   reviewAnswer,
@@ -74,12 +78,20 @@ const answerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
       return claimsAnswer(verbAnswer)
     case 'krudo_brief':
       return briefAnswer(verbAnswer)
+    case 'krudo_brief_from_code':
+      return briefFromCodeAnswer(verbAnswer)
     case 'krudo_briefs':
       return briefsAnswer(verbAnswer)
     case 'krudo_answer':
       return answerAnswer(verbAnswer)
     case 'krudo_agree':
       return agreeAnswer(verbAnswer)
+    case 'krudo_ai_check':
+      return aiCheckAnswer(verbAnswer)
+    case 'krudo_ai_setup_rules':
+      return aiSetupRulesAnswer(verbAnswer)
+    case 'krudo_examples':
+      return examplesAnswer(verbAnswer)
     case 'krudo_generate':
       return generateAnswer(verbAnswer)
     case 'krudo_heal':

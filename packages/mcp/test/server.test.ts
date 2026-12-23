@@ -190,6 +190,179 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
+  it('an ai_check answer reaches the client even though the verb exits 1 when gaps exist', async () => {
+    // Exit 1 here is the verb's normal "gaps found" answer, NOT an error.
+    const aiCheckResult = {
+      exit: 1 as const,
+      result: {
+        page: 'krudo/AGENTS.md',
+        sections: [
+          { title: 'Executors', status: 'missing' },
+          { title: 'Never stubbed', status: 'empty' }
+        ],
+        gaps: 2,
+        next: 'Run krudo setup ai setup-rules to fill them through a guided interview.',
+        report: ''
+      },
+      text: 'krudo setup ai check: 2 sections of the rules page need writing.',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_ai_check: aiCheckResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_ai_check', arguments: {} })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({
+        next: 'Run krudo setup ai setup-rules to fill them through a guided interview.',
+        report: '',
+        gaps: 2,
+        sections: [
+          { title: 'Executors', status: 'missing' },
+          { title: 'Never stubbed', status: 'empty' }
+        ]
+      })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('an ai_setup_rules ask-mode answer keeps the questions for the user', async () => {
+    // Ask mode: the rulesmith asked one question and the answer relays it.
+    const aiSetupRulesResult = {
+      exit: 0 as const,
+      result: {
+        page: 'krudo/AGENTS.md',
+        sections: [{ title: 'Executors', status: 'missing' }],
+        gaps: 4,
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        questions: [{ section: 'Executors', text: 'Which boundaries drive this app?' }],
+        next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+        report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json'
+      },
+      text: 'Brief b_a1b2c3d4e5f6: 1 question about the rules page.',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_ai_setup_rules: aiSetupRulesResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_ai_setup_rules', arguments: {} })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({
+        next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+        report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json',
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        questions: [{ section: 'Executors', text: 'Which boundaries drive this app?' }],
+        gaps: 4
+      })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('an examples list answer carries the example rows', async () => {
+    // List mode: the verb returns the examples and no report path or next.
+    const examplesListResult = {
+      exit: 0 as const,
+      result: {
+        examples: [
+          {
+            id: 'constrained-auth-and-error-shape',
+            title: 'Constrained auth',
+            tags: ['fulfilled', 'api'],
+            description: 'Refuse a login before checking the password.',
+            source: 'built-in'
+          }
+        ]
+      },
+      text: 'Use `krudo setup examples --get <id>` to read an example in full.',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_examples: examplesListResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_examples', arguments: {} })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({
+        next: 'Use the example as a style anchor when writing a new claim.',
+        report: '',
+        examples: [
+          {
+            id: 'constrained-auth-and-error-shape',
+            title: 'Constrained auth',
+            tags: ['fulfilled', 'api'],
+            description: 'Refuse a login before checking the password.',
+            source: 'built-in'
+          }
+        ]
+      })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('an examples get-not-found answer is an error whose message is the verb text', async () => {
+    // The verb signals not-found through exit 1 with EMPTY diagnostics.
+    const examplesNotFoundResult = {
+      exit: 1 as const,
+      result: {},
+      text: 'No example with id "nope".',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_examples: examplesNotFoundResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_examples', arguments: { id: 'nope' } })
+      expect(result.isError).toBe(true)
+      const content = result.content as Array<{ type: string; text?: string }>
+      const parsed = JSON.parse(content[0]?.text ?? '') as Record<string, unknown>
+      expect(parsed).toEqual({ error: true, message: 'No example with id "nope".', next: 'krudo setup examples' })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('a brief_from_code answer flattens requirements and keeps the overlapping claims', async () => {
+    // A requirement carries its whole placement; the verb returns no next.
+    const fromCodeResult = {
+      exit: 0 as const,
+      result: {
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        requirements: [
+          {
+            n: 1,
+            name: 'A shopper can remove an item',
+            outcome: 'The item is gone',
+            givens: [],
+            placement: { feature: 'Shopping cart', existing: false, reason: 'Not built' },
+            behaviour: 'existing',
+            covers: [],
+            agreed: false
+          }
+        ],
+        overlapping: ['cart.i-can-add'],
+        filesRead: ['src/cart.ts'],
+        ruleOverrides: [],
+        report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json'
+      },
+      text: 'Brief b_a1b2c3d4e5f6 opened from code.',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_brief_from_code: fromCodeResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_brief_from_code', arguments: { files: ['src/cart.ts'] } })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({
+        next: 'krudo agree b_a1b2c3d4e5f6 requirements',
+        report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json',
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        requirements: [{ n: 1, name: 'A shopper can remove an item' }],
+        overlapping: ['cart.i-can-add']
+      })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
   it('a call() that throws gives isError true and no crash', async () => {
     const { client, stop } = await startServer({ krudo_claims: 'throw' })
     try {

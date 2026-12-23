@@ -246,6 +246,59 @@ export interface GenerateAnswer {
   gaps?: ReadonlyArray<unknown>
 }
 
+export interface AiCheckAnswer {
+  next: string
+  report: string
+  /**
+   * How many sections of the testing-rules page still need writing. The verb
+   * states it on every result, 0 included: a caller asking "is the page
+   * complete?" needs to see 0, not an absent field.
+   */
+  gaps?: number
+  /** One row per canonical section of the rules page, with its status. */
+  sections?: ReadonlyArray<{ title: string; status: string }>
+}
+
+export interface AiSetupRulesAnswer {
+  next: string
+  report: string
+  /** The rules brief driving the interview, when one is open. */
+  brief?: string
+  /** The rules brief state after this call. */
+  state?: string
+  /** The questions waiting for the user; relay them through krudo_answer. */
+  questions?: ReadonlyArray<{ section: string; text: string }>
+  /** The section titles written this call, in write mode. */
+  written?: ReadonlyArray<string>
+  /** How many sections still need writing after this call. */
+  gaps?: number
+}
+
+export interface ExamplesAnswer {
+  next: string
+  report: string
+  /** The matching examples, in list mode. */
+  examples?: ReadonlyArray<{ id: string; title: string; tags: string[]; description: string; source: string }>
+  /** The full markdown body of one example, in get mode. */
+  body?: string
+}
+
+export interface BriefFromCodeAnswer {
+  next: string
+  report: string
+  /** The brief id opened from the code (e.g. b_a1b2c3d4e5f6). */
+  brief?: string
+  /** The brief state after extraction; always requirements. */
+  state?: string
+  /** The requirements the Archaeologist extracted, as {n, name} only. */
+  requirements?: ReadonlyArray<{ n: number; name: string }>
+  /**
+   * Claim ids the Archaeologist found already cover this area. Tells the
+   * builder which claims to read before writing a new one.
+   */
+  overlapping?: ReadonlyArray<string>
+}
+
 // ---------------------------------------------------------------------------
 // Answer functions — one per tool
 // ---------------------------------------------------------------------------
@@ -264,7 +317,12 @@ export const claimsAnswer = (answer: VerbAnswer): ClaimsAnswer | ToolError => {
     // When any claim is unproven, point directly to `krudo_claim_next` — it already
     // prioritises constrained > fulfilled and failing > never-run so the agent
     // does not need to interpret the list itself.
-    next: answer.exit === 0 && hasUnproven ? 'Call krudo_claim_next to find what to implement next.' : answer.exit === 0 ? 'krudo_done' : 'krudo claims --help',
+    next:
+      answer.exit === 0 && hasUnproven
+        ? 'Call krudo_claim_next to find what to implement next.'
+        : answer.exit === 0
+          ? 'krudo_done'
+          : 'krudo claims --help',
     report: reportFrom(answer.result),
     claims
   }
@@ -598,4 +656,135 @@ export const claimNextAnswer = (answer: VerbAnswer): ClaimNextAnswer | ToolError
     next: `Run \`krudo run\` to check your work, then call krudo_done to see overall state.`,
     report: reportFrom(answer.result)
   }
+}
+
+// ---------------------------------------------------------------------------
+// The setup tools: ai_check, ai_setup_rules, examples, brief from-code
+// ---------------------------------------------------------------------------
+
+/**
+ * `aiCheckAnswer`: what the testing-rules page is missing.
+ *
+ * Deliberately no `failureOf`: the verb exits 1 whenever the rules page has
+ * gaps, and that exit is its normal "here is what is missing" answer carrying
+ * sections and a next — treating it as a failure would hide the report.
+ */
+export const aiCheckAnswer = (answer: VerbAnswer): AiCheckAnswer | ToolError => {
+  if (answer.exit === 2)
+    return { error: true, message: errorMessage(answer, 'usage error'), next: 'krudo setup ai check' }
+  const result: AiCheckAnswer = {
+    // The verb always sets a next on its result; the fallbacks cover a
+    // malformed result so the caller is never left without a step.
+    next:
+      stringFrom(answer.result, 'next') ||
+      (numberField(answer.result, 'gaps') > 0 ? 'krudo setup ai setup-rules' : 'krudo done'),
+    report: reportFrom(answer.result)
+  }
+  const sections = arrayFrom(answer.result, 'sections').map((section) => ({
+    title: stringField(section, 'title'),
+    status: stringField(section, 'status')
+  }))
+  if (sections.length > 0) result.sections = sections
+  // The verb states `gaps` on every result, 0 included: a caller asking
+  // whether the page is complete needs to see 0, not an absent field.
+  if (fieldOf(answer.result, 'gaps') !== undefined) result.gaps = numberField(answer.result, 'gaps')
+  return result
+}
+
+/**
+ * `aiSetupRulesAnswer`: one turn of the rules interview.
+ *
+ * A rulesmith refusal arrives as exit 1 with diagnostics and an empty report,
+ * which `failureOf` turns into a ToolError. A write-mode exit 1 (sections
+ * still missing after writing) carries empty diagnostics and passes through
+ * as a normal answer, as does the ask-mode exit 0.
+ */
+export const aiSetupRulesAnswer = (answer: VerbAnswer): AiSetupRulesAnswer | ToolError => {
+  const err = failureOf(answer, 'krudo setup ai setup-rules')
+  if (err) return err
+  const result: AiSetupRulesAnswer = {
+    // The verb always sets a next on its result.
+    next: stringFrom(answer.result, 'next') || 'krudo setup ai check',
+    report: reportFrom(answer.result)
+  }
+  const briefId = stringFrom(answer.result, 'brief')
+  if (briefId) result.brief = briefId
+  const state = stringFrom(answer.result, 'state')
+  if (state) result.state = state
+  const questions = arrayFrom(answer.result, 'questions').map((question) => ({
+    section: stringField(question, 'section'),
+    text: stringField(question, 'text')
+  }))
+  if (questions.length > 0) result.questions = questions
+  const written = arrayFrom(answer.result, 'written') as ReadonlyArray<string>
+  if (written.length > 0) result.written = written
+  if (fieldOf(answer.result, 'gaps') !== undefined) result.gaps = numberField(answer.result, 'gaps')
+  return result
+}
+
+/**
+ * `examplesAnswer`: the example claims, listed or read in full.
+ *
+ * No `failureOf` alone: the verb signals "not found" through exit 1 with
+ * EMPTY diagnostics (packages/cli/src/examples.ts), which `failureOf` would
+ * let through as success — so the exits are handled explicitly here.
+ */
+export const examplesAnswer = (answer: VerbAnswer): ExamplesAnswer | ToolError => {
+  if (answer.exit === 2) {
+    return { error: true, message: errorMessage(answer, 'usage error'), next: 'krudo setup examples' }
+  }
+  if (answer.exit === 1) {
+    // Not-found arrives with empty diagnostics; the verb puts the human
+    // message in `text`, which is what the caller should see.
+    return {
+      error: true,
+      message: answer.text || 'example not found',
+      next: 'krudo setup examples'
+    }
+  }
+  const result: ExamplesAnswer = {
+    // The verb returns neither a report path nor a next; the answer still
+    // carries the two required fields, so the caller gets a usable step.
+    next: 'Use the example as a style anchor when writing a new claim.',
+    report: ''
+  }
+  const examples = arrayFrom(answer.result, 'examples').map((example) => ({
+    id: stringField(example, 'id'),
+    title: stringField(example, 'title'),
+    tags: arrayFrom(example, 'tags') as string[],
+    description: stringField(example, 'description'),
+    source: stringField(example, 'source')
+  }))
+  if (examples.length > 0) result.examples = examples
+  const body = stringFrom(answer.result, 'body')
+  if (body) result.body = body
+  return result
+}
+
+/** `briefFromCodeAnswer`: the brief the Archaeologist opened from existing code. */
+export const briefFromCodeAnswer = (answer: VerbAnswer): BriefFromCodeAnswer | ToolError => {
+  const err = failureOf(answer, 'krudo brief from-code')
+  if (err) return err
+  const briefId = stringFrom(answer.result, 'brief')
+  const result: BriefFromCodeAnswer = {
+    // The verb sets no next on its result; with a brief open, agreeing the
+    // requirements is the next step of the standard pipeline.
+    next:
+      stringFrom(answer.result, 'next') || (briefId ? `krudo agree ${briefId} requirements` : 'krudo brief from-code'),
+    report: reportFrom(answer.result)
+  }
+  if (briefId) result.brief = briefId
+  const state = stringFrom(answer.result, 'state')
+  if (state) result.state = state
+  // Flatten requirements to {n, name} only — simpler for the builder to consume.
+  const rawReqs = arrayFrom(answer.result, 'requirements')
+  result.requirements = rawReqs.map((r) => {
+    const req = r as Record<string, unknown>
+    return { n: (req['n'] as number) ?? 0, name: (req['name'] as string) ?? '' }
+  })
+  // The tool declares `overlapping` and it tells the builder which claims
+  // already cover the area, so the ids are carried when there are any.
+  const overlapping = arrayFrom(answer.result, 'overlapping') as ReadonlyArray<string>
+  if (overlapping.length > 0) result.overlapping = overlapping
+  return result
 }
