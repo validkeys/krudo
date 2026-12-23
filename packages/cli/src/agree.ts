@@ -17,7 +17,7 @@ import {
   writeLock
 } from './lock.js'
 import { readClaimSource } from './source.js'
-import { emit, type Verb, type VerbContext } from './verb.js'
+import { emit, type Verb, type VerbContext, type VerbResult } from './verb.js'
 import { read as readBrief, save as saveBrief, archivedNote, type Brief, type Requirement } from './briefstore.js'
 
 // ---------------------------------------------------------------------------
@@ -151,7 +151,7 @@ const runBriefForm = async (
   restArgs: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   // An archived brief is kept for the record, but krudo never acts on it.
   const archived = await archivedRefusal(briefId, cwd)
   if (archived !== undefined) {
@@ -218,7 +218,7 @@ const runBriefRequirements = async (
   _rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   // Find the package — search from cwd upward.
   let pkgPath: string | undefined
   try {
@@ -335,7 +335,7 @@ const runBriefRule = async (
   rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
   try {
     parsed = parseArgs({
@@ -452,7 +452,7 @@ const runBriefTests = async (
   _rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   // Find the package.
   let pkgPath: string | undefined
   let wsRoot: string | undefined
@@ -625,7 +625,7 @@ const runBriefChange = async (
   rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   const nStr = rest[0]
   const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
   if (isNaN(n) || n <= 0) {
@@ -861,7 +861,7 @@ const runBriefProposal = async (
   rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   // The first positional is the number.
   const nStr = rest[0]
   const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
@@ -1020,7 +1020,7 @@ const runBriefPass = async (
   rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   const parsed = (() => {
     try {
       return parseArgs({
@@ -1181,7 +1181,7 @@ const runBriefProposals = async (
   rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   const parsed = (() => {
     try {
       return parseArgs({
@@ -1534,7 +1534,7 @@ export const agreeVerb: Verb<AgreeResult> = {
 const runNotProven = async (
   args: ReadonlyArray<string>,
   cwd: string
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
   try {
     parsed = parseArgs({
