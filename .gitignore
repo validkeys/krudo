@@ -13,6 +13,7 @@ playwright-report/
 **/krudo/evidence/
 **/krudo/briefs/
 **/krudo/designs/
+**/krudo/changes/
 **/krudo/proposals/
 .krudo-proposals/
 .krudo/

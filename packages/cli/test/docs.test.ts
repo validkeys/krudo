@@ -13,6 +13,7 @@ import { skills } from '../src/skills.js'
 import { evidenceImports } from '../src/evidenceimports.js'
 import { evidenceCallers, evidenceImplementations, evidenceSearch } from '../src/evidencesource.js'
 import { recallSearch } from '../src/recall.js'
+import { init } from '../src/init.js'
 import { ruleLint } from '../src/rulelint.js'
 import { designAgree, designImport, designLint, designList, designOpen, designReview } from '../src/design.js'
 import {
@@ -431,8 +432,10 @@ describe('the design noun is documented where it ships', () => {
     expect(designAgree.help).toContain('--reason')
   })
 
-  it('.gitignore keeps krudo/designs/ out of the repository, like the briefs', () => {
+  it('.gitignore keeps krudo/designs/ and krudo/changes/ out of the repository, like the briefs', () => {
     expect(read('.gitignore')).toContain('**/krudo/designs/')
+    expect(read('.gitignore')).toContain('**/krudo/changes/')
+    expect(init.help).toContain('**/krudo/changes/')
   })
 })
 

@@ -226,5 +226,30 @@ A check that could not run is unverified and is never clean: it counts against t
 - Never edit the files under \`krudo/designs/\` to make a gate pass. Fix the design, or the code, and run \`krudo design lint <id>\` again.
 - Never call an unverified check clean. Name it to the user with what would verify it.`
     )
+  },
+  {
+    name: 'krudo-review',
+    description:
+      'Use when a change is ready to be judged — a branch, a range or a pull request. Opens it with `krudo change open`, reads what the blocking gates found, reviews it, and leaves agreeing and rejecting to the user.',
+    text: skill(
+      'krudo-review',
+      'Use when a change is ready to be judged — a branch, a range or a pull request. Opens it with `krudo change open`, reads what the blocking gates found, reviews it, and leaves agreeing and rejecting to the user.',
+      `## When a change is ready
+
+Run \`krudo change open <target>\` on what is to be judged: \`pr:<n>\`, \`branch:<name>\` or \`<a>..<b>\`. Name the design it delivers with \`--design <id>\` and the brief with \`--brief <id>\` when there are any. No model is called: five blocking gates read the change at its head — rules (the architecture rules), guard (the fouls over the diff), scope (the tasks of the design), contract (its interfaces at the head) and claims (krudo done for the brief).
+
+## How to read it
+
+Every item is numbered: a finding, or a check that could not run. A check that could not run is unverified and is never clean: it counts against the change until what its reason names is there, or the user passes it over. To see the gates again at the head, run \`krudo change lint <id>\`; for every change, \`krudo change list\`.
+
+Then run \`krudo change review <id>\`: it says what the change does and names every risk it can see. To ask about one passage, run \`krudo change ask <id> "<question>" --at <path>:<line>\`.
+
+## Never
+
+- Never call \`krudo change agree\` or \`krudo change reject\` on behalf of the user. Only the user decides.
+- Never post a review to the pull request for the user: \`--post\` is the user's.
+- Never edit the files under \`krudo/changes/\` to make a gate pass. Fix the code, and run \`krudo change lint <id>\` again.
+- Never call an unverified check clean. Name it to the user with what would verify it.`
+    )
   }
 ]

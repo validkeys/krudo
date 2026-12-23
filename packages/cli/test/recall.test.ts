@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commands, main, verbs } from '../src/index.js'
 import { record, saveDesign, saveGateRun } from '../src/designstore.js'
+import { record as recordChange, saveRun as saveChangeRun, saveTarget } from '../src/changestore.js'
 import { recallSearch, recallSearchVerb, type RecallHit, type RecallResult } from '../src/recall.js'
 
 // ---------------------------------------------------------------------------
@@ -353,6 +354,107 @@ describe('krudo recall search: the answer', () => {
     // An item the user passed over is not an open finding.
     expect(open.hits.map((h) => h.title)).not.toContain('design d_0123456789ab: blast-radius unverified')
     expect(refused.coverage.map((c) => c.kind)).toEqual(['decision', 'finding'])
+  })
+
+  it("a change's decisions and its open items are memory too: found with their time, at their files (decision 84)", async () => {
+    const { root } = root_({ brief: false, card: false, memory: false })
+    saveTarget(root, {
+      id: 'c_0123456789ab',
+      openedAt: '2026-12-23T10:00:00.000Z',
+      state: 'rejected',
+      target: {
+        given: 'pr:12',
+        kind: 'pr',
+        base: 'a'.repeat(40),
+        head: 'b'.repeat(40),
+        baseLabel: 'main',
+        headLabel: 'feat',
+        files: [],
+        pullRequest: undefined
+      },
+      design: undefined,
+      brief: undefined
+    })
+    recordChange(root, 'c_0123456789ab', {
+      at: '2026-12-23T11:00:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'agree refused',
+      reason: 'no review exists at the head bbbbbbb',
+      targets: ['pr:12', `review:none:${'b'.repeat(40)}`]
+    })
+    recordChange(root, 'c_0123456789ab', {
+      at: '2026-12-23T11:05:00.000Z',
+      actor: 'Kay',
+      channel: 'elicitation',
+      decision: 'rejected',
+      reason: 'Save returns nil for every key',
+      targets: ['pr:12']
+    })
+    saveChangeRun(root, 'c_0123456789ab', {
+      at: '2026-12-23T11:06:00.000Z',
+      revision: 'b'.repeat(40),
+      gates: [{ gate: 'rules', status: 'finding' }],
+      items: [
+        {
+          n: 1,
+          kind: 'finding',
+          gate: 'rules',
+          key: 'rules:domain/internal/storage:internal/domain/order.go:internal/storage',
+          path: 'internal/domain/order.go',
+          line: 3,
+          rule: 'domain/internal/storage',
+          severity: 'error',
+          text: 'internal/domain/order.go:3 imports internal/storage, which the layer domain forbids'
+        }
+      ],
+      contract: [],
+      coverage: [],
+      sources: [],
+      passedOver: [],
+      review: {
+        at: '2026-12-23T11:04:00.000Z',
+        revision: 'b'.repeat(40),
+        summary: 'The domain learns to save.',
+        digest: [],
+        findings: [
+          { path: 'internal/domain/order.go', line: 4, severity: 'warning', text: 'Save returns nil for now.' }
+        ]
+      }
+    })
+    const refused = (await run(['--json', '--root', root, 'refused'], root)).result as RecallResult
+    expect(refused.hits.map((h) => [h.kind, h.title, h.at, h.path])).toEqual([
+      [
+        'decision',
+        'change c_0123456789ab: agree refused',
+        '2026-12-23T11:00:00.000Z',
+        'krudo/changes/c_0123456789ab/decisions.jsonl'
+      ]
+    ])
+    const rejected = (await run(['--json', '--root', root, 'rejected'], root)).result as RecallResult
+    expect(rejected.hits.map((h) => [h.kind, h.title, h.text, h.at])).toEqual([
+      [
+        'decision',
+        'change c_0123456789ab: rejected',
+        'rejected: Save returns nil for every key (Kay, elicitation)',
+        '2026-12-23T11:05:00.000Z'
+      ]
+    ])
+    const findings = (await run(['--json', '--root', root, 'nil'], root)).result as RecallResult
+    // The review's advisory finding is a finding, at the time of the review; the rejection says nil too and is a decision.
+    expect(findings.hits.map((h) => [h.kind, h.title, h.path, h.at])).toEqual(
+      expect.arrayContaining([
+        [
+          'finding',
+          'change c_0123456789ab: review warning',
+          'krudo/changes/c_0123456789ab/findings.json',
+          '2026-12-23T11:04:00.000Z'
+        ]
+      ])
+    )
+    expect(findings.hits.map((h) => h.kind).sort()).toEqual(['decision', 'finding'])
+    const open = (await run(['--json', '--root', root, 'imports internal/storage'], root)).result as RecallResult
+    expect(open.hits.map((h) => [h.kind, h.title])).toEqual([['finding', 'change c_0123456789ab: rules finding']])
   })
 
   it('without a memory file the briefs are the memory; without briefs there is nothing to find', async () => {

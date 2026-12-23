@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { briefsDir, list, type Brief } from './briefstore.js'
 import { decodeEntity, savedAtFromName } from './memory.js'
 import { formatReportCard, type ReportCard } from './reportcard.js'
+import { CHANGE_ID } from './changestore.js'
 import { DESIGN_ID } from './designstore.js'
 
 // ---------------------------------------------------------------------------
@@ -323,6 +324,86 @@ export const designDocuments = (root: string, ofRoot: (path: string) => string):
           text: item['text'],
           path: ofRoot(findings),
           at: typeof run.at === 'string' ? run.at : undefined,
+          tags: []
+        })
+      }
+    } catch {
+      // A run that is not JSON is none.
+    }
+  }
+  return documents
+}
+
+/** A change's decisions and its open items and advisory findings: every `krudo/changes/<id>/` under a krudo root (L1, F8, decision 84). */
+export const changeDocuments = (root: string, ofRoot: (path: string) => string): ReadonlyArray<RecallDocument> => {
+  const dir = join(root, 'krudo', 'changes')
+  if (!existsSync(dir)) return []
+  const documents: Array<RecallDocument> = []
+  for (const name of readdirSync(dir).sort()) {
+    if (!CHANGE_ID.test(name)) continue
+    const ledger = join(dir, name, 'decisions.jsonl')
+    if (existsSync(ledger)) {
+      for (const line of readFileSync(ledger, 'utf8').split('\n')) {
+        if (line.trim() === '') continue
+        try {
+          const decision = JSON.parse(line) as {
+            decision?: unknown
+            reason?: unknown
+            actor?: unknown
+            channel?: unknown
+            at?: unknown
+          }
+          if (typeof decision.decision !== 'string') continue
+          const why = typeof decision.reason === 'string' ? `: ${decision.reason}` : ''
+          const who =
+            typeof decision.actor === 'string' ? ` (${decision.actor}, ${String(decision.channel ?? 'terminal')})` : ''
+          documents.push({
+            kind: 'decision',
+            title: `change ${name}: ${decision.decision}`,
+            text: `${decision.decision}${why}${who}`,
+            path: ofRoot(ledger),
+            at: typeof decision.at === 'string' ? decision.at : undefined,
+            tags: []
+          })
+        } catch {
+          // A line that is not JSON is none.
+        }
+      }
+    }
+    const findings = join(dir, name, 'findings.json')
+    if (!existsSync(findings)) continue
+    try {
+      const run = JSON.parse(readFileSync(findings, 'utf8')) as {
+        at?: unknown
+        items?: unknown
+        review?: { at?: unknown; findings?: unknown }
+      }
+      if (!Array.isArray(run.items)) continue
+      for (const item of run.items as Array<Record<string, unknown>>) {
+        // An item the user passed over is settled; the open ones are what a later search should find.
+        if (item['passed'] !== undefined || typeof item['text'] !== 'string' || typeof item['gate'] !== 'string')
+          continue
+        documents.push({
+          kind: 'finding',
+          title: `change ${name}: ${item['gate']} ${String(item['kind'] ?? 'finding')}`,
+          text: item['text'],
+          path: ofRoot(findings),
+          at: typeof run.at === 'string' ? run.at : undefined,
+          tags: []
+        })
+      }
+      // The review's advisory findings are findings too, at the time of the review.
+      const review = run.review
+      for (const finding of (review !== undefined && Array.isArray(review.findings) ? review.findings : []) as Array<
+        Record<string, unknown>
+      >) {
+        if (typeof finding['text'] !== 'string' || typeof finding['path'] !== 'string') continue
+        documents.push({
+          kind: 'finding',
+          title: `change ${name}: review ${String(finding['severity'] ?? 'finding')}`,
+          text: `${finding['path']}${typeof finding['line'] === 'number' ? `:${finding['line']}` : ''} ${finding['text']}`,
+          path: ofRoot(findings),
+          at: typeof review?.at === 'string' ? review.at : typeof run.at === 'string' ? run.at : undefined,
           tags: []
         })
       }

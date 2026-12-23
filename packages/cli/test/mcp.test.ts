@@ -225,6 +225,7 @@ describe('krudo mcp through the real binary', () => {
         'krudo-design',
         'krudo-done',
         'krudo-goalposts',
+        'krudo-review',
         'krudo-rule-lint',
         'ship-it'
       ])

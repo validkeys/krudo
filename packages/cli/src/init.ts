@@ -14,11 +14,9 @@ import { relativeTo, resolveWorkspace } from './workspace.js'
  */
 type InitAction = 'created' | 'skipped' | 'updated' | 'manual'
 
-/** What `krudo setup init` adds to the repository's `.gitignore`: a design is a local record, never committed (§11). */
-const designsIgnore = '**/krudo/designs/'
-const ignoreBlock = `# krudo: a design is a local record of who agreed what; it is never committed
-${designsIgnore}
-`
+/** What `krudo setup init` adds to the repository's `.gitignore` (§11): a design and a change are local records, never committed. */
+const ignoreComment = '# krudo: a design or a change is a local record of who agreed what; it is never committed'
+const krudoIgnores: ReadonlyArray<string> = ['**/krudo/designs/', '**/krudo/changes/']
 
 interface InitEntry {
   readonly path: string
@@ -54,13 +52,14 @@ export const init: Command = {
 Writes six kinds of file, each path relative to the krudo root:
 
   Skills          .agents/skills/<name>/SKILL.md
-                  Six skills: krudo-done, krudo-brief, krudo-goalposts,
-                  krudo-build, krudo-rule-lint, krudo-design.
+                  Seven skills: krudo-done, krudo-brief, krudo-goalposts,
+                  krudo-build, krudo-rule-lint, krudo-design, krudo-review.
                   Every agent host that looks in .agents/skills reads them.
-  Ignore          .gitignore at the krudo root gains **/krudo/designs/: a design is
-                  a local record of who agreed what, never committed. The other
-                  lines of the file are kept as they are.
-                  Owned by krudo — updated when the text changes.
+  Ignore          .gitignore at the krudo root gains **/krudo/designs/ and
+                  **/krudo/changes/: a design and a change are local records
+                  of who agreed what, never committed. The other lines of the
+                  file are kept as they are, and only the lines it lacks are
+                  added. Owned by krudo — updated when the text changes.
 
   Project rules   krudo/AGENTS.md at the krudo root. Written once and never
                   touched again, so the project can fill in its own content.
@@ -120,6 +119,7 @@ Example:
   created  .agents/skills/krudo-build/SKILL.md
   created  .agents/skills/krudo-rule-lint/SKILL.md
   created  .agents/skills/krudo-design/SKILL.md
+  created  .agents/skills/krudo-review/SKILL.md
   created  krudo/AGENTS.md
   created  AGENTS.md
   created  .mcp.json
@@ -132,6 +132,7 @@ Example:
   skipped  .agents/skills/krudo-build/SKILL.md
   skipped  .agents/skills/krudo-rule-lint/SKILL.md
   skipped  .agents/skills/krudo-design/SKILL.md
+  skipped  .agents/skills/krudo-review/SKILL.md
   skipped  krudo/AGENTS.md
   skipped  AGENTS.md
   skipped  .mcp.json
@@ -337,16 +338,22 @@ Example:
       }
     }
 
-    // --- The ignore of krudo's own records (§11): a design is a local record of who agreed what ---
+    // --- The ignore of krudo's own records (§11): a design and a change are local records of who agreed what ---
     const ignoreAbs = join(root, '.gitignore')
     const ignoreText = existsSync(ignoreAbs) ? readFileSync(ignoreAbs, 'utf8') : undefined
+    const ignoreLines = new Set((ignoreText ?? '').split('\n'))
+    // Only the lines the file lacks are added; the comment comes with a fresh block and never twice.
+    const missing = krudoIgnores.filter((line) => !ignoreLines.has(line))
     let ignoreEntry: InitEntry
-    if (ignoreText !== undefined && ignoreText.split('\n').includes(designsIgnore)) {
+    if (ignoreText !== undefined && missing.length === 0) {
       ignoreEntry = { path: relativeTo(root, ignoreAbs), action: 'skipped' }
     } else {
       // Beside what the file holds: nothing of the repository's own is touched.
-      const next = ignoreText === undefined ? '' : `${ignoreText.endsWith('\n') ? ignoreText : `${ignoreText}\n`}\n`
-      if (!dryRun) writeFileSync(ignoreAbs, `${next}${ignoreBlock}`, 'utf8')
+      const had = ignoreText === undefined ? '' : ignoreText.endsWith('\n') ? ignoreText : `${ignoreText}\n`
+      // A comment krudo wrote before, in the words of an earlier version, is the block's comment still.
+      const commented = [...ignoreLines].some((line) => line.startsWith('# krudo:'))
+      const comment = commented ? '' : `${ignoreText === undefined ? '' : '\n'}${ignoreComment}\n`
+      if (!dryRun) writeFileSync(ignoreAbs, `${had}${comment}${missing.join('\n')}\n`, 'utf8')
       ignoreEntry = { path: relativeTo(root, ignoreAbs), action: ignoreText === undefined ? 'created' : 'updated' }
     }
 

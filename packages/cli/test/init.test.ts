@@ -630,9 +630,10 @@ describe('setup init keeps krudo/designs/ out of the repository', () => {
     vi.restoreAllMocks()
     return { exit, result: JSON.parse(text) as Record<string, unknown> }
   }
-  const block = '# krudo: a design is a local record of who agreed what; it is never committed\n**/krudo/designs/\n'
+  const block =
+    '# krudo: a design or a change is a local record of who agreed what; it is never committed\n**/krudo/designs/\n**/krudo/changes/\n'
 
-  it('the .gitignore of the krudo root gains **/krudo/designs/ beside what it holds, once; without one it is created', async () => {
+  it('the .gitignore of the krudo root gains **/krudo/designs/ and **/krudo/changes/ beside what it holds, once; without one it is created', async () => {
     const root = project()
     writeFileSync(join(root, '.gitignore'), 'node_modules/\n')
     const first = await jsonOf([], root)
@@ -664,5 +665,21 @@ describe('setup init keeps krudo/designs/ out of the repository', () => {
     expect(text).toContain('updated  .gitignore')
     expect(init.help).toContain('Writes six kinds of file')
     expect(init.help).toContain('**/krudo/designs/')
+    expect(init.help).toContain('**/krudo/changes/')
+  })
+
+  it('a .gitignore that already holds the designs line from an earlier krudo gains the changes line alone, with no second comment (decision 82)', async () => {
+    const root = project()
+    writeFileSync(
+      join(root, '.gitignore'),
+      'node_modules/\n\n# krudo: a design is a local record of who agreed what; it is never committed\n**/krudo/designs/\n'
+    )
+    const first = await jsonOf([], root)
+    expect(first.result['gitignore']).toEqual({ path: '.gitignore', action: 'updated' })
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe(
+      'node_modules/\n\n# krudo: a design is a local record of who agreed what; it is never committed\n**/krudo/designs/\n**/krudo/changes/\n'
+    )
+    const again = await jsonOf([], root)
+    expect(again.result['gitignore']).toEqual({ path: '.gitignore', action: 'skipped' })
   })
 })
