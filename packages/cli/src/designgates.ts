@@ -85,6 +85,8 @@ const ruleIdsOf = (rules: Rules): ReadonlySet<string> => {
 // ---------------------------------------------------------------------------
 
 /** A file that is never an importer under the layer rules: krudo's own wiring, or a test file. */
+const isKrudoOwn = (path: string): boolean => path === krudoConfigFile || path.startsWith('krudo/')
+
 const isExempt = (path: string): boolean => path === krudoConfigFile || path.startsWith('krudo/') || isTestFile(path)
 
 /**
@@ -347,11 +349,12 @@ export const runGates = async (facts: GateFacts): Promise<GateRunResult> => {
       target: iface.name
     })
     const source = evidence.sources[0]?.source ?? 'none'
-    const rows = evidence.rows.map((row) => ({
-      path: row.path,
-      ...(row.line !== undefined ? { line: row.line } : {}),
-      name: row.name
-    }))
+    // krudo's own files are not code (decision 29): a symbol or a caller a source reads in them is neither.
+    const rows = evidence.rows
+      .filter((row) => !isKrudoOwn(row.path))
+      .map((row) => ({ path: row.path, ...(row.line !== undefined ? { line: row.line } : {}), name: row.name }))
+    const target = evidence.target !== undefined && !isKrudoOwn(evidence.target.path) ? evidence.target : undefined
+    const found = evidence.found && (target !== undefined || rows.length > 0)
     for (const answered of evidence.sources) {
       if (!sources.some((s) => s.source === answered.source && s.query === answered.query)) sources.push(answered)
     }
@@ -367,7 +370,7 @@ export const runGates = async (facts: GateFacts): Promise<GateRunResult> => {
       continue
     }
     callers.push({ interface: iface.name, path: iface.path, source, rows })
-    if (!evidence.found) {
+    if (!found) {
       unverified({
         gate: 'blast-radius',
         key: `blast-radius:${iface.name}:unknown`,
@@ -377,14 +380,14 @@ export const runGates = async (facts: GateFacts): Promise<GateRunResult> => {
       })
       continue
     }
-    if (evidence.target !== undefined && evidence.target.path !== iface.path) {
+    if (target !== undefined && target.path !== iface.path) {
       finding({
         gate: 'blast-radius',
         key: `blast-radius:${iface.name}:elsewhere`,
         path: iface.path,
-        line: evidence.target.line,
+        line: target.line,
         severity: 'error',
-        text: `interface "${iface.name}" names ${iface.path}, and ${source} finds the symbol at ${evidence.target.path}:${evidence.target.line}`
+        text: `interface "${iface.name}" names ${iface.path}, and ${source} finds the symbol at ${target.path}:${target.line}`
       })
     }
     if (iface.callers === undefined) {

@@ -53,7 +53,7 @@ import { ask as askEvidence } from './evidencefacts.js'
 import { canonical, codeRoot } from './gitrev.js'
 import { artifactDocuments, memoryDocuments, searchDocuments } from './recallindex.js'
 import { memoryFilePath } from './repoid.js'
-import { allowedLanguages, designConfig, lint, workingTree } from './rulelint.js'
+import { allowedLanguages, designConfig, krudoConfigFile, lint, workingTree } from './rulelint.js'
 import { modelPort } from './roleport.js'
 import { boundSkill, withSkill } from './skillfiles.js'
 import { sourcesOf, type ConfiguredSource } from './sources.js'
@@ -862,7 +862,9 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         for (const answered of evidence.sources) {
           if (!sources.some((s) => s.source === answered.source && s.query === answered.query)) sources.push(answered)
         }
-        if (evidence.unverified.length > 0 || !evidence.found) {
+        // krudo's own files are not code (decision 29): an implementation a source reads in them is none.
+        const codeRows = evidence.rows.filter((row) => !(row.path === krudoConfigFile || row.path.startsWith('krudo/')))
+        if (evidence.unverified.length > 0 || !evidence.found || codeRows.length === 0) {
           const reason = evidence.unverified[0]?.reason ?? `no source knows a symbol named ${iface.name}`
           const verifiedBy = evidence.unverified[0]?.verifiedBy ?? `a source that knows the symbol at ${iface.path}`
           unverified.push({
@@ -872,11 +874,12 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           implementations.push({ interface: iface.name, status: 'unverified', where: '', detail: reason })
           continue
         }
-        const first = evidence.rows[0]
+        // Checked above: a code row is there.
+        const first = codeRows[0]!
         implementations.push({
           interface: iface.name,
-          status: first === undefined ? 'missing' : 'implemented',
-          where: first === undefined ? '' : `${first.path}:${first.line ?? 1}`,
+          status: 'implemented',
+          where: `${first.path}:${first.line ?? 1}`,
           detail: ''
         })
       }

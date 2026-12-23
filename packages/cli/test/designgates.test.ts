@@ -434,6 +434,25 @@ describe('D4: the blast-radius gate asks the sources who calls each interface', 
     ])
   })
 
+  it("krudo's own files are not code: a symbol a source finds only under krudo/ is not found, and a caller row under krudo/ is not a caller", async () => {
+    const root = goTree()
+    const own = { path: 'krudo/designs/d_0123456789ab/interfaces.md', line: 17, name: 'The port' }
+    const elsewhere = scriptedAsk({ Save: answered([own], { path: own.path, line: own.line }) })
+    const lost = await runGates(
+      facts(root, design({ interfaces: [iface({ callers: 1 })] }), { ...noSource, ask: elsewhere.ask })
+    )
+    expect(lost.ok && texts(lost.items)).toEqual([
+      'unverified blast-radius: who calls interface "Save" could not be asked: no source knows a symbol named Save'
+    ])
+    // Found in the code, with a row that is only the design's own text beside it.
+    const mixed = scriptedAsk({ Save: answered([own, { path: 'internal/app/app.go', line: 7, name: 'wire' }]) })
+    const run = await runGates(
+      facts(root, design({ interfaces: [iface({ callers: 1 })] }), { ...noSource, ask: mixed.ask })
+    )
+    expect(run.ok && run.items).toEqual([])
+    expect(run.ok && run.callers[0]!.rows).toEqual([{ path: 'internal/app/app.go', line: 7, name: 'wire' }])
+  })
+
   it('an interface marked new is not asked, and the result says so', async () => {
     const root = goTree()
     const { ask, calls } = scriptedAsk()
