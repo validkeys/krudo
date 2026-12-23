@@ -184,7 +184,7 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('claim gaps', { verb: 'gaps', cmd: gaps })
   map.set('claim heal', { verb: 'heal', cmd: healCmd })
   map.set('claim brief', { verb: 'claim-brief', cmd: claimBriefCmd })
-  map.set('claim next', { verb: 'claim-next', cmd: claimNextCmd })
+  map.set('claim next', { verb: 'claim_next', cmd: claimNextCmd })
   map.set('claim codes', { verb: 'codes', cmd: codes })
   map.set('claim agree', { verb: 'agree', cmd: agree })
 

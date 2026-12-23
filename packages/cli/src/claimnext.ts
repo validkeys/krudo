@@ -163,7 +163,7 @@ export const claimNextCmd: Command = makeClaimNext().cmd
 
 /** The `krudo claim next` verb (for the verb registry and daemon routing). */
 export const claimNextVerb: Verb<ClaimNextResult> = {
-  name: 'claim-next',
+  name: 'claim_next',
   daemon: 'prefer',
   run: async (args, cwd, _context) => {
     const { run } = makeClaimNext()

@@ -412,7 +412,9 @@ const krudo_gaps: Tool = {
 const krudo_done: Tool = {
   name: 'krudo_done',
   title: 'Am I done?',
-  description: 'Check whether every claim passes at every boundary it is registered for, and no claim is vacuous.',
+  description:
+    'Check whether every claim passes at every boundary it is registered for, and no claim is vacuous. ' +
+    'When done is false, run krudo claim next — it picks the highest-priority failing claim and prints its full brief with goalposts. Do not interpret the claims list yourself.',
   inputSchema: z.object({
     package: z.string().optional().describe('A package name or a path relative to the working directory.')
   }),
@@ -564,8 +566,55 @@ const krudo_brief_from_code: Tool = {
   }
 }
 
-/** The fourteen MCP tools, in the order of the spec. */
+/**
+ * Finds the highest-priority uncovered claim and returns its full brief.
+ * Always call this instead of reasoning from the claims list yourself.
+ * The `next` field in the response tells you exactly what to implement.
+ */
+const krudo_claim_next: Tool = {
+  name: 'krudo_claim_next',
+  title: 'What should I implement next?',
+  description:
+    'Find the highest-priority uncovered claim and return its full brief — failing boundaries, observe goalposts, and a model act to follow. ' +
+    'Always call this instead of scanning krudo_claims yourself. ' +
+    'The result tells you exactly what to implement next. ' +
+    'Priority order: constrained failing > constrained never-run > fulfilled failing > fulfilled never-run.',
+  inputSchema: z.object({
+    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    found: z.boolean().describe('Whether there is a next claim to work on.'),
+    code: z.string().optional().describe('The claim code, e.g. CART-R.update-quantity-updates-total.'),
+    name: z.string().optional().describe('The requirement plain-text name.'),
+    feature: z.string().optional().describe('The parent feature name.'),
+    file: z.string().optional().describe('The claim file path relative to the krudo root.'),
+    failingBoundaries: z.array(z.string()).optional().describe('Boundaries still failing.'),
+    executors: z
+      .array(
+        z.object({
+          boundary: z.string(),
+          status: z.string(),
+          observe: z.string().describe('The goalpost — do not modify this.'),
+          act: z.string().describe('The current act — rewrite this to make observe pass.'),
+          failure: z.string().optional().describe('The failure message, when status is failed.')
+        })
+      )
+      .optional()
+      .describe('One entry per executor with its current status and goalpost.')
+  }),
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
+  readsOnly: true,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['package'] === 'string' && args['package']) a.push('--root', args['package'])
+    return a
+  }
+}
+
+/** The fifteen MCP tools, in the order of the spec. */
 export const tools: ReadonlyArray<Tool> = [
+  krudo_claim_next,
   krudo_claims,
   krudo_brief,
   krudo_brief_from_code,

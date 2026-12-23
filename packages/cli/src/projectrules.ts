@@ -112,12 +112,13 @@ export const POINTER_END = '<!-- krudo:pointer:end -->'
 
 /**
  * Returns the managed block for the root AGENTS.md (and for CLAUDE.md, when
- * the project has one): a short note on what krudo is, where to start, and how
- * to check work in progress, then one line per krudo/AGENTS.md path.
+ * the project has one): a short note on what krudo is, where to start, how
+ * to check work in progress, and a directive to prefer the MCP tools and
+ * follow the `next` field in each response.
  *
- * The note stays short on purpose. The rules live in the skills and in the
- * MCP server instructions, and MCP tools are named differently by each host,
- * so neither is repeated here.
+ * MCP tool names vary by host so they are not repeated here, but the
+ * instruction to prefer MCP over CLI is host-agnostic and prevents agents
+ * from falling back to shell commands and reasoning about the claims list.
  *
  * The block is wrapped in HTML comment markers so it is invisible in Markdown
  * renderers while still being machine-replaceable on the next run.
@@ -133,7 +134,9 @@ krudo is how this project tests: the user agrees the requirements, krudo writes 
 
 Start every piece of work with \`krudo brief "<text>"\` and write no code until the user has agreed the requirements and the tests. The \`krudo-brief\` skill has the steps.
 
-To check work in progress, ask krudo: \`krudo review\` says whether it is on course, \`krudo done\` whether it is finished. \`krudo gaps\` names the situations not claimed yet, for a feature, a brief or the whole product. \`krudo review\` answers for an open brief.${projectRules}
+To check work in progress, ask krudo: \`krudo review\` says whether it is on course, \`krudo done\` whether it is finished. \`krudo gaps\` names the situations not claimed yet, for a feature, a brief or the whole product. \`krudo review\` answers for an open brief.
+
+**Prefer the krudo MCP tools over the CLI.** The MCP server is already connected — use it for every krudo action. The \`next\` field in every MCP response tells you exactly what to do next; follow it rather than reasoning from the claims list yourself.${projectRules}
 
 ${POINTER_END}`
 }

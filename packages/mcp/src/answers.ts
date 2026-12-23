@@ -245,16 +245,20 @@ export interface GenerateAnswer {
 /** `claimsAnswer`: the claims and their status. */
 export const claimsAnswer = (answer: VerbAnswer): ClaimsAnswer | ToolError => {
   if (answer.exit === 2) return { error: true, message: errorMessage(answer, 'usage error'), next: 'krudo claims' }
+  const claims = arrayFrom(answer.result, 'claims').map((claim) => ({
+    id: stringField(claim, 'id'),
+    feature: stringField(claim, 'feature'),
+    name: stringField(claim, 'name'),
+    proven: fieldOf(claim, 'proven') === true
+  }))
+  const hasUnproven = claims.some((c) => !c.proven)
   return {
-    next: answer.exit === 0 ? 'krudo done' : 'krudo claims --help',
+    // When any claim is unproven, point directly to `krudo_claim_next` — it already
+    // prioritises constrained > fulfilled and failing > never-run so the agent
+    // does not need to interpret the list itself.
+    next: answer.exit === 0 && hasUnproven ? 'Call krudo_claim_next to find what to implement next.' : answer.exit === 0 ? 'krudo_done' : 'krudo claims --help',
     report: reportFrom(answer.result),
-    // Keep what the tool declares: a claim carries its file, givens and more.
-    claims: arrayFrom(answer.result, 'claims').map((claim) => ({
-      id: stringField(claim, 'id'),
-      feature: stringField(claim, 'feature'),
-      name: stringField(claim, 'name'),
-      proven: fieldOf(claim, 'proven') === true
-    }))
+    claims
   }
 }
 
@@ -464,13 +468,90 @@ export const doneAnswer = (answer: VerbAnswer): DoneAnswer | ToolError => {
   const reasons = arrayFrom(answer.result, 'reasons') as ReadonlyArray<string>
   const evidenceAt = stringFrom(answer.result, 'evidenceAt')
   const result: DoneAnswer = {
+    // When not done, point to `krudo_claim_next`: it picks the highest-priority
+    // failing claim and returns its full brief with goalposts so the agent
+    // knows exactly what to implement. Do not interpret the list yourself.
     next: done
       ? 'Run "krudo review" to judge whether the work is on course (needs an open brief).'
-      : 'krudo heal <brief> <claim>',
+      : 'Call krudo_claim_next to find what to implement next.',
     report: reportFrom(answer.result),
     done,
     notDone: reasons
   }
   if (evidenceAt) result.evidenceAt = evidenceAt
   return result
+}
+
+// ---------------------------------------------------------------------------
+// ClaimNextAnswer
+// ---------------------------------------------------------------------------
+
+export interface ClaimNextAnswer {
+  next: string
+  report: string
+  found: boolean
+  code?: string
+  name?: string
+  feature?: string
+  file?: string
+  failingBoundaries?: ReadonlyArray<string>
+  executors?: ReadonlyArray<{
+    boundary: string
+    status: string
+    observe: string
+    act: string
+    failure?: string
+  }>
+}
+
+/**
+ * `claimNextAnswer`: the highest-priority uncovered claim with its full brief.
+ *
+ * When found is false (exit 1), all claims are proven — nothing left to do.
+ * When found is true, `executors` carries each boundary's observe (the frozen
+ * goalpost) and act (what to rewrite). The `next` field says what to do after
+ * implementing: run `krudo run` to check, then call `krudo_done` to verify.
+ */
+export const claimNextAnswer = (answer: VerbAnswer): ClaimNextAnswer | ToolError => {
+  if (answer.exit === 2) return { error: true, message: errorMessage(answer, 'usage error'), next: 'krudo claim next' }
+  // exit 1 = all claims proven
+  if (answer.exit === 1) {
+    return {
+      found: false,
+      next: 'All claims are proven. Run krudo_done to get the final evidence summary.',
+      report: reportFrom(answer.result)
+    }
+  }
+  const brief = fieldOf(answer.result, 'brief') as Record<string, unknown> | undefined
+  if (!brief) {
+    return { error: true, message: 'claim next returned no brief', next: 'krudo claim next' }
+  }
+  const executors = arrayFrom(brief, 'executors').map((e) => {
+    const boundary = stringField(e, 'boundary')
+    const status = stringField(e, 'status')
+    const observe = stringField(e, 'observe')
+    const act = stringField(e, 'act')
+    const failure = fieldOf(e, 'failure')
+    return {
+      boundary,
+      status,
+      observe,
+      act,
+      ...(typeof failure === 'string' && failure ? { failure } : {})
+    }
+  })
+  const failingBoundaries = arrayFrom(brief, 'failingBoundaries') as ReadonlyArray<string>
+  const code = stringField(brief, 'code')
+  return {
+    found: true,
+    code,
+    name: stringField(brief, 'name'),
+    feature: stringField(brief, 'feature'),
+    file: stringField(brief, 'file'),
+    failingBoundaries,
+    executors,
+    // After implementing, run the tests then call krudo_done to check overall state.
+    next: `Run \`krudo run\` to check your work, then call krudo_done to see overall state.`,
+    report: reportFrom(answer.result)
+  }
 }

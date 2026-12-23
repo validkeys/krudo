@@ -12,6 +12,7 @@ import {
   reviewAnswer,
   gapsAnswer,
   doneAnswer,
+  claimNextAnswer,
   needsTheUser,
   type VerbAnswer
 } from './answers.js'
@@ -51,6 +52,8 @@ export interface ServeOptions {
 /** Maps a tool name to its answer function. */
 const answerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
   switch (name) {
+    case 'krudo_claim_next':
+      return claimNextAnswer(verbAnswer)
     case 'krudo_claims':
       return claimsAnswer(verbAnswer)
     case 'krudo_brief':
