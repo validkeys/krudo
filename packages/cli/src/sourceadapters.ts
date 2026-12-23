@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type SourceLink } from './sources.js'
+import { languageOf } from './syntax.js'
 
 // ---------------------------------------------------------------------------
 // What each source is asked, and how its answer becomes rows (F10, F13)
@@ -382,9 +383,11 @@ export const codebaseMemoryAdapter = (link: SourceLink, root: string): SourceAda
         line: firstLine(row[2])
       }))
     )
-    const first = hits[0]
-    if (first === undefined || first.file === undefined || first.line === undefined) return undefined
-    return { qns: hits.map((hit) => hit.qn), target: { path: first.file, line: first.line } }
+    // A symbol lives in code: the graph also holds the sections of markdown (a design's own text), which
+    // are passed over for a file krudo reads as source.
+    const placed = hits.find((hit) => hit.file !== undefined && languageOf(hit.file) !== undefined) ?? hits[0]
+    if (placed === undefined || placed.file === undefined || placed.line === undefined) return undefined
+    return { qns: hits.map((hit) => hit.qn), target: { path: placed.file, line: placed.line } }
   }
 
   /** Asks whether each file of an answer is still as the graph indexed it. */

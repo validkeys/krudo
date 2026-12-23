@@ -465,6 +465,39 @@ describe('the codebase-memory adapter', () => {
     }
   })
 
+  it("a symbol lives in code: a hit in a file krudo does not read as source (a design's own markdown) is passed over for one in a file it does", async () => {
+    const { root, link, close } = await openStub(
+      'codebaseMemory',
+      codebaseMemoryAnswers({
+        ...graphAnswers(),
+        search_graph: {
+          result: {
+            cols: ['name', 'label', 'lines', 'in', 'out'],
+            groups: [
+              {
+                qn_prefix: 'shop.krudo.designs.d_1.interfaces',
+                file: 'krudo/designs/d_1/interfaces.md',
+                rows: [['Save', 'Section', '18-19', 0, 0]]
+              },
+              {
+                qn_prefix: 'shop.internal.storage',
+                file: 'internal/storage/store.go',
+                rows: [['Save', 'Function', '3-3', 0, 0]]
+              }
+            ],
+            total: 2
+          }
+        }
+      })
+    )
+    try {
+      const answer = await codebaseMemoryAdapter(link, root).callers('Save')
+      expect(answer.ok && answer.target).toEqual({ path: 'internal/storage/store.go', line: 3 })
+    } finally {
+      await close()
+    }
+  })
+
   it('a dotted path narrows the symbol by its container', async () => {
     const { root, file, link, close } = await openStub('codebaseMemory', graphAnswers())
     try {
