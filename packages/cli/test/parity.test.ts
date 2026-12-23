@@ -337,18 +337,20 @@ describe('parity', () => {
       120_000
     )
 
-    it('a failed verb answered through the daemon with --json prints the wrapped error, not null', async () => {
+    it('a usage error answered through either door with --json prints nothing on stdout', async () => {
       // Two positionals is a usage error for claims: the session answers
-      // exit 2 with an empty result, and emitResponse must print
-      // { error: ... } rather than a bare null or {}.
+      // exit 2, and both doors must leave stdout empty so a caller that
+      // parses stdout on success never reads a phantom result.
       const copy = copies['claims']
-      const door = await runDoor('claims', ['--json', '--root', copy, 'one', 'two'], copy, true)
+      const daemonDoor = await runDoor('claims', ['--json', '--root', copy, 'one', 'two'], copy, true)
+      const inProcessDoor = await runDoor('claims', ['--json', '--root', copy, 'one', 'two'], copy, false)
 
-      expect(door.exit).toBe(2)
-      expect(door.out.length).toBeGreaterThan(0)
-      const printed = JSON.parse(door.out) as { error?: unknown }
-      expect(typeof printed.error).toBe('string')
-      expect(printed.error).toBe('claims takes at most one package')
+      expect(daemonDoor.exit).toBe(2)
+      expect(daemonDoor.out).toBe('')
+      expect(daemonDoor.errOut).toContain('claims takes at most one package')
+      expect(inProcessDoor.exit).toBe(2)
+      expect(inProcessDoor.out).toBe('')
+      expect(inProcessDoor.errOut).toContain('claims takes at most one package')
     }, 60_000)
 
     it('an unknown verb is answered by the session with an empty result and a diagnostic', async () => {
