@@ -358,6 +358,29 @@ describe('the agent-lsp adapter', () => {
     }
   })
 
+  it('an answer that is not JSON where krudo expects it is a failure saying how to get JSON: a server krudo did not start must run with AGENT_LSP_OUTPUT_FORMAT=json', async () => {
+    // agent-lsp's default wire format is not JSON; krudo starts it with JSON, but a url source is the user's to start.
+    const { root, link, close } = await openStub(
+      'agentLsp',
+      agentLspAnswers({
+        go_to_symbol: { text: 'go_to_symbol: file line column end_line end_column\nGCF v1 …' },
+        go_to_implementation: { text: 'go_to_implementation: file line column …' },
+        find_symbol: { text: 'find_symbol: name kind …' }
+      })
+    )
+    try {
+      for (const answer of [
+        await agentLspAdapter(link, root).callers('total'),
+        await agentLspAdapter(link, root).search('ord')
+      ]) {
+        expect(answer).toEqual({ ok: false, reason: expect.stringContaining('AGENT_LSP_OUTPUT_FORMAT=json') })
+        expect(answer.ok ? '' : answer.reason).toContain('not JSON')
+      }
+    } finally {
+      await close()
+    }
+  })
+
   it('a file outside the krudo root is named by its absolute path', async () => {
     const root = fixture()
     const outside = join(root, '..', 'lib', 'dep.ts')
@@ -554,6 +577,22 @@ describe('the codebase-memory adapter', () => {
       expect(callsOf(file)[1]!.arguments['query']).toBe(
         "MATCH (a)-[:IMPLEMENTS]->(b) WHERE b.qualified_name = 'stub.src.app.Store' RETURN a.name AS name, a.file_path AS file, a.start_line AS line ORDER BY file, line LIMIT 200"
       )
+    } finally {
+      await close()
+    }
+  })
+
+  it('an answer in the tree format, where krudo asked for JSON, is a failure and not an empty answer', async () => {
+    const { root, link, close } = await openStub(
+      'codebaseMemory',
+      codebaseMemoryAnswers({
+        search_graph: { treeFormat: false, text: 'project: stub\nsearch_graph: 1 (cols: name)' }
+      })
+    )
+    try {
+      const answer = await codebaseMemoryAdapter(link, root).callers('total')
+      expect(answer).toEqual({ ok: false, reason: expect.stringContaining('not JSON') })
+      expect(answer.ok ? '' : answer.reason).toContain('search_graph')
     } finally {
       await close()
     }

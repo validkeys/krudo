@@ -143,6 +143,25 @@ const attempted = async <T>(asked: Promise<T>): Promise<T | { ok: false; reason:
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** Why agent-lsp would answer in a form krudo cannot read: its default wire format is not JSON. */
+const AGENT_LSP_JSON =
+  'A server krudo did not start must run with AGENT_LSP_OUTPUT_FORMAT=json, or its answers are not JSON.'
+
+/** Why codebase-memory would: krudo asked for JSON and it answered in its tree format instead. */
+const GRAPH_JSON = 'krudo asked for JSON (format: json) and the graph answered in another format.'
+
+/**
+ * What a tool answered where krudo expects JSON. A plain-text answer there is
+ * not an empty answer: it is a source answering in a form krudo cannot read,
+ * which is a failure that says how to get JSON.
+ */
+const jsonOf = (answer: unknown, tool: string, hint: string): unknown => {
+  if (typeof answer === 'string') {
+    throw new Error(`${tool} answered in a form krudo cannot read (not JSON): ${answer.slice(0, 200).trim()}. ${hint}`)
+  }
+  return answer
+}
+
 // ---------------------------------------------------------------------------
 // agent-lsp: real language servers
 // ---------------------------------------------------------------------------
@@ -186,7 +205,13 @@ const notFound = <T>(): Answer<T> => ({ ok: true, found: false, target: undefine
  */
 export const agentLspAdapter = (link: SourceLink, root: string): SourceAdapter => {
   const locate = async (symbol: string): Promise<Located | undefined> => {
-    const found = recordsOf(await link.call('go_to_symbol', { symbol_path: symbol, workspace_root: root }))
+    const found = recordsOf(
+      jsonOf(
+        await link.call('go_to_symbol', { symbol_path: symbol, workspace_root: root }),
+        'go_to_symbol',
+        AGENT_LSP_JSON
+      )
+    )
     const first = found[0]
     const file = text(first?.['file'])
     const line = num(first?.['line'])
@@ -258,7 +283,9 @@ export const agentLspAdapter = (link: SourceLink, root: string): SourceAdapter =
   const implementations = async (symbol: string): Promise<Answer<Implementation>> => {
     const target = await locate(symbol)
     if (target === undefined) return notFound()
-    const found = recordsOf(await link.call('go_to_implementation', position(target)))
+    const found = recordsOf(
+      jsonOf(await link.call('go_to_implementation', position(target)), 'go_to_implementation', AGENT_LSP_JSON)
+    )
     const rows = found.flatMap((item) => {
       const path = text(item['file'])
       const line = num(item['line'])
@@ -271,7 +298,7 @@ export const agentLspAdapter = (link: SourceLink, root: string): SourceAdapter =
   }
 
   const search = async (query: string): Promise<Answer<SymbolHit>> => {
-    const found = await link.call('find_symbol', { query })
+    const found = jsonOf(await link.call('find_symbol', { query }), 'find_symbol', AGENT_LSP_JSON)
     const list = Array.isArray(found) ? found : recordsOf(recordOf(found)?.['symbols'])
     const rows = list.flatMap((item) => {
       const name = text(item['name'])
@@ -333,17 +360,19 @@ const literal = (value: string): string => `'${value.replace(/\\/g, '\\\\').repl
 export const codebaseMemoryAdapter = (link: SourceLink, root: string): SourceAdapter => {
   const project = root
 
+  /** One tool call, in JSON: the graph's tree format is for people, not for krudo. */
+  const ask = async (tool: string, args: Record<string, unknown>): Promise<unknown> =>
+    jsonOf(await link.call(tool, { project, ...args, format: 'json' }), tool, GRAPH_JSON)
+
   /** The qualified names of the symbols a name matches, and where the first is. */
   const locate = async (symbol: string): Promise<{ qns: ReadonlyArray<string>; target: Located } | undefined> => {
     const leaf = leafOf(symbol)
     const container = symbol.includes('.') ? `(^|\\.)${escaped(symbol)}$` : undefined
     const found = recordOf(
-      await link.call('search_graph', {
-        project,
+      await ask('search_graph', {
         name_pattern: `^${escaped(leaf)}$`,
         ...(container !== undefined ? { qn_pattern: container } : {}),
-        limit: 20,
-        format: 'json'
+        limit: 20
       })
     )
     const hits = recordsOf(found?.['groups']).flatMap((group) =>
@@ -365,12 +394,10 @@ export const codebaseMemoryAdapter = (link: SourceLink, root: string): SourceAda
       const paths = files.slice(at, at + 128)
       for (let offset = 0; ; offset += 128) {
         const answer = recordOf(
-          await link.call('check_index_coverage', {
-            project,
+          await ask('check_index_coverage', {
             paths,
             path_limit: 128,
-            ...(offset > 0 ? { path_offset: offset } : {}),
-            format: 'json'
+            ...(offset > 0 ? { path_offset: offset } : {})
           })
         )
         for (const path of recordsOf(answer?.['paths'])) {
@@ -393,10 +420,8 @@ export const codebaseMemoryAdapter = (link: SourceLink, root: string): SourceAda
     edge: 'CALLS|CALL_REFERENCE' | 'IMPLEMENTS',
     qn: string
   ): Promise<ReadonlyArray<Record<string, unknown>>> => {
-    const answer = await link.call('query_graph', {
-      project,
-      query: `MATCH (a)-[:${edge}]->(b) WHERE b.qualified_name = ${literal(qn)} RETURN a.name AS name, a.file_path AS file, a.start_line AS line ORDER BY file, line LIMIT 200`,
-      format: 'json'
+    const answer = await ask('query_graph', {
+      query: `MATCH (a)-[:${edge}]->(b) WHERE b.qualified_name = ${literal(qn)} RETURN a.name AS name, a.file_path AS file, a.start_line AS line ORDER BY file, line LIMIT 200`
     })
     return tableOf(answer)
   }
@@ -446,7 +471,7 @@ export const codebaseMemoryAdapter = (link: SourceLink, root: string): SourceAda
   }
 
   const search = async (query: string): Promise<Answer<SymbolHit>> => {
-    const answer = await link.call('search_graph', { project, query, limit: 20, format: 'json' })
+    const answer = await ask('search_graph', { query, limit: 20 })
     const rows = tableOf(answer).flatMap((row) => {
       const qn = text(row['qn'])
       const file = text(row['file'])

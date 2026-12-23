@@ -39,6 +39,8 @@ export interface Canned {
   /** Answer with the paths the call asked about, each `metadata_match` but the ones in `notFresh`. */
   readonly echoPaths?: boolean
   readonly notFresh?: Readonly<Record<string, string>>
+  /** False: answer a graph tool with its text as it is, whatever the format asked for. */
+  readonly treeFormat?: boolean
 }
 
 /** The canned results of one stub: the tool name to what it answers. */

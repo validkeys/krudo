@@ -433,7 +433,9 @@ export default defineConfig({
   approximated graph. Each is a `command` krudo starts in the krudo root and
   stops when it is done, or a `url` of a server krudo expects to be running
   (krudo adds the krudo root to its workspace and never stops it). A source
-  that names both, or neither, is refused.
+  that names both, or neither, is refused. krudo reads JSON: it starts agent-lsp
+  with `AGENT_LSP_OUTPUT_FORMAT=json`, and a server you start yourself must run
+  with it too, or its answers are refused as unreadable.
 - **Precedence (F3).** With both, every source is asked. When they name the
   same callers the list is one and `sources` names both. When they disagree,
   the language server's rows are the answer and `disagreements` records what
