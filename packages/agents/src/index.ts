@@ -76,7 +76,7 @@ export type {
   DesignReviewOutput
 } from './roles/planner.js'
 export { planner, designReviewer, renderPlannerInput, renderDesignReviewInput, isRootPath } from './roles/planner.js'
-export type { ChangeFile, SummarizerInput } from './roles/summarizer.js'
+export type { ChangeFile, SummarizerInput, SummarizerOutput } from './roles/summarizer.js'
 export { summarizer, renderSummarizerInput, renderChangeFiles, citedPaths, isCitedPath } from './roles/summarizer.js'
 export type { ChangedLines, ReviewerInput, ReviewerOutput } from './roles/reviewer.js'
 export { reviewer, renderReviewerInput, renderRanges, lineChanged } from './roles/reviewer.js'

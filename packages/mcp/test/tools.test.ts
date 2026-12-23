@@ -162,7 +162,7 @@ describe('the thirteen legacy tools', () => {
 // ---------------------------------------------------------------------------
 
 describe('the vocabulary tools (P6–P9)', () => {
-  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; evidence imports, callers, implementations and search; recall search; design open, list, lint, agree, review and import', () => {
+  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; evidence imports, callers, implementations and search; recall search; design open, list, lint, agree, review and import; change open, list, lint, review, ask, agree and reject', () => {
     expect(vocabTools.map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_list',
@@ -178,16 +178,25 @@ describe('the vocabulary tools (P6–P9)', () => {
       'krudo_design_lint',
       'krudo_design_agree',
       'krudo_design_review',
-      'krudo_design_import'
+      'krudo_design_import',
+      'krudo_change_open',
+      'krudo_change_list',
+      'krudo_change_lint',
+      'krudo_change_review',
+      'krudo_change_ask',
+      'krudo_change_agree',
+      'krudo_change_reject'
     ])
-    expect(vocabTools).toHaveLength(15)
+    expect(vocabTools).toHaveLength(22)
   })
 
   it('the registry refuses a user-gated tool that gives no question, as the door could not elicit for it', () => {
-    const agree = vocabTools.find((t) => t.name === 'krudo_design_agree')!
-    const reasons = checkTool({ ...agree, userQuestion: undefined })
-    expect(reasons.join('\n')).toContain('gives no question to put to the user')
-    expect(checkTool(agree)).toEqual([])
+    for (const name of ['krudo_design_agree', 'krudo_change_agree', 'krudo_change_reject']) {
+      const gated = vocabTools.find((t) => t.name === name)!
+      const reasons = checkTool({ ...gated, userQuestion: undefined })
+      expect(reasons.join('\n'), name).toContain('gives no question to put to the user')
+      expect(checkTool(gated), name).toEqual([])
+    }
   })
 
   it('every new tool passes the registry check', () => {
@@ -243,12 +252,13 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(reasons.join('\n')).toContain('next')
   })
 
-  it('two new tools may share a verb when their nouns differ: rule lint and skill lint', () => {
+  it('several new tools may share a verb when their nouns differ: rule lint, skill lint, design lint and change lint', () => {
     expect(checkRegistry(vocabTools)).toEqual([])
     expect(vocabTools.filter((t) => t.verb === 'lint').map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_lint',
-      'krudo_design_lint'
+      'krudo_design_lint',
+      'krudo_change_lint'
     ])
   })
 
@@ -977,5 +987,294 @@ describe('the design tools', () => {
     expect(
       review.outputSchema.safeParse({ ...reviewed, implementations: [{ interface: 'S', status: 'maybe' }] }).success
     ).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The change tools (C1–C13, P2, P3)
+// ---------------------------------------------------------------------------
+
+describe('the change tools', () => {
+  const open = vocabTools.find((t) => t.name === 'krudo_change_open')!
+  const list = vocabTools.find((t) => t.name === 'krudo_change_list')!
+  const lint = vocabTools.find((t) => t.name === 'krudo_change_lint')!
+  const review = vocabTools.find((t) => t.name === 'krudo_change_review')!
+  const ask = vocabTools.find((t) => t.name === 'krudo_change_ask')!
+  const agree = vocabTools.find((t) => t.name === 'krudo_change_agree')!
+  const reject = vocabTools.find((t) => t.name === 'krudo_change_reject')!
+  const item = {
+    n: 1,
+    kind: 'unverified' as const,
+    gate: 'contract' as const,
+    key: 'contract:Save:unverified',
+    path: 'internal/domain/order.go',
+    severity: 'error' as const,
+    text: 'whether interface "Save" is implemented could not be asked: no source is configured',
+    verifiedBy: 'a source in designs.sources',
+    passed: { reason: 'No source here', at: '2026-12-23T11:00:00.000Z', by: 'Kay' }
+  }
+  const basis = {
+    target: {
+      given: 'pr:12',
+      kind: 'pr',
+      base: 'a'.repeat(40),
+      head: 'b'.repeat(40),
+      baseLabel: 'main',
+      headLabel: 'feat',
+      files: [{ path: 'internal/domain/order.go', status: 'M' }],
+      pullRequest: { number: 12, title: 'Save', url: 'https://x/12', state: 'OPEN', baseRef: 'main', headRef: 'feat' }
+    },
+    links: { design: 'd_0123456789ab', brief: 'b_0123456789ab' },
+    gates: [
+      { gate: 'rules', status: 'clean' },
+      { gate: 'guard', status: 'finding' },
+      { gate: 'scope', status: 'not-linked' },
+      { gate: 'contract', status: 'unverified' },
+      { gate: 'claims', status: 'clean' },
+      { gate: 'review', status: 'unverified' }
+    ],
+    items: [item],
+    contract: [{ interface: 'Save', status: 'unverified', where: '', detail: 'no source is configured' }],
+    claims: {
+      brief: 'b_0123456789ab',
+      done: false,
+      claimsBeforeCode: 'unknown',
+      reasons: ['there is no evidence yet']
+    },
+    coverage: [{ language: 'go', files: 1, imports: 0, resolved: 0, unresolved: 0, unverified: 0, parseErrors: 0 }],
+    sources: [{ source: 'tree-sitter', query: 'imports', revision: 'b'.repeat(40), digest: 'f'.repeat(64) }]
+  }
+
+  it("each reads only, calls a model or is the user's decision as its verb says, and its first line is the derived one", () => {
+    expect([open.verb, list.verb, lint.verb, review.verb, ask.verb, agree.verb, reject.verb]).toEqual([
+      'open',
+      'list',
+      'lint',
+      'review',
+      'ask',
+      'agree',
+      'reject'
+    ])
+    // Opening a change never calls a model (C13): its derived line says so, unlike a design's.
+    expect(open.annotations.readOnlyHint).toBe(false)
+    expect(open.description.split('\n')[0]).toBe('Never calls a model.')
+    for (const tool of [list, lint, ask]) expect(tool.annotations.readOnlyHint, tool.name).toBe(true)
+    expect(list.description.split('\n')[0]).toBe('Reads. Never calls a model.')
+    expect(lint.description.split('\n')[0]).toBe('Deterministic checks, re-runnable at head. Never calls a model.')
+    expect(ask.description.split('\n')[0]).toBe('Calls the model for a grounded answer with citations.')
+    expect(review.annotations.readOnlyHint).toBe(false)
+    expect(review.description.split('\n')[0]).toBe(
+      'Calls the model: advisory roles say what it does and where the risks are.'
+    )
+    for (const gated of [agree, reject]) {
+      expect(gated.userGate, gated.name).toBe(true)
+      expect(gated.annotations.readOnlyHint, gated.name).toBe(false)
+      expect(gated.description.split('\n')[0], gated.name).toBe(
+        "The user's decision. Only the user can run it. Never calls a model."
+      )
+    }
+    for (const tool of [open, list, lint, review, ask]) expect(tool.userGate, tool.name).toBe(false)
+  })
+
+  it('they say what they answer: the checks, unverified never clean, and that only the user decides', () => {
+    for (const tool of [open, lint]) {
+      expect(tool.description, tool.name).toContain('unverified')
+      expect(tool.description, tool.name).toContain('krudo change agree')
+    }
+    expect(open.description).toContain('krudo/changes/<id>/')
+    expect(ask.description).toContain('--at')
+    expect(agree.description).toContain('--pass')
+    expect(agree.description).toContain('gh pr review --approve')
+    expect(reject.description).toContain('--request-changes')
+  })
+
+  it('their arguments are spelled as the command line takes them', () => {
+    expect(open.toArgs({ target: 'branch:feat' })).toEqual(['branch:feat'])
+    expect(open.toArgs({ root: 'svc', target: 'pr:12', design: 'd_1', brief: 'b_1' })).toEqual([
+      '--root',
+      'svc',
+      '--design',
+      'd_1',
+      '--brief',
+      'b_1',
+      'pr:12'
+    ])
+    for (const target of ['pr:12', 'branch:feat/x', 'main..feat', 'abc123..def456']) {
+      expect(open.inputSchema.safeParse({ target }).success, target).toBe(true)
+    }
+    for (const target of ['feat', 'main...feat', 'pr:twelve', 'pr:12; rm -rf /']) {
+      expect(open.inputSchema.safeParse({ target }).success, target).toBe(false)
+    }
+    expect(open.inputSchema.safeParse({ target: 'pr:12', nope: 1 }).success).toBe(false)
+    expect(list.toArgs({})).toEqual([])
+    expect(lint.toArgs({ change: 'c_0123456789ab', root: 'svc' })).toEqual(['--root', 'svc', 'c_0123456789ab'])
+    expect(review.toArgs({ change: 'c_0123456789ab' })).toEqual(['c_0123456789ab'])
+    expect(ask.toArgs({ change: 'c_0123456789ab', question: 'Does it save?', at: 'a/b.go:3-9' })).toEqual([
+      'c_0123456789ab',
+      'Does it save?',
+      '--at',
+      'a/b.go:3-9'
+    ])
+    expect(ask.inputSchema.safeParse({ change: 'c_0123456789ab', question: 'q', at: 'a/b.go' }).success).toBe(false)
+    expect(ask.inputSchema.safeParse({ change: 'c_0123456789ab', question: 'q', at: 'a/b.go:three' }).success).toBe(
+      false
+    )
+    expect(agree.toArgs({ change: 'c_0123456789ab' })).toEqual(['c_0123456789ab'])
+    expect(agree.toArgs({ change: 'c_0123456789ab', pass: 2, reason: 'Known', post: true })).toEqual([
+      'c_0123456789ab',
+      '--pass',
+      '2',
+      '--reason',
+      'Known',
+      '--post'
+    ])
+    expect(agree.inputSchema.safeParse({ change: 'c_0123456789ab', pass: 1 }).success).toBe(false)
+    expect(agree.inputSchema.safeParse({ change: 'd_0123456789ab' }).success).toBe(false)
+    expect(reject.toArgs({ change: 'c_0123456789ab', reason: 'Still nil', post: true })).toEqual([
+      'c_0123456789ab',
+      '--reason',
+      'Still nil',
+      '--post'
+    ])
+    expect(agree.toArgs({ change: 'c_0123456789ab', pass: 2, reason: 'Known' })).toEqual([
+      'c_0123456789ab',
+      '--pass',
+      '2',
+      '--reason',
+      'Known'
+    ])
+    expect(reject.inputSchema.safeParse({ change: 'c_0123456789ab' }).success).toBe(false)
+    expect(reject.inputSchema.safeParse({ change: 'c_0123456789ab', reason: '' }).success).toBe(false)
+  })
+
+  it('the two gated tools put the decision to the user in one question naming the change, the pass and the post', () => {
+    expect(agree.userQuestion!({ change: 'c_0123456789ab' })).toBe(
+      'Do you, the user, agree change c_0123456789ab? Only the user agrees.'
+    )
+    expect(agree.userQuestion!({ change: 'c_0123456789ab', pass: 1, post: true })).toBe(
+      'Do you, the user, agree change c_0123456789ab, passing item 1 over, and posting the approval to its pull request? Only the user agrees.'
+    )
+    expect(reject.userQuestion!({ change: 'c_0123456789ab', post: true })).toBe(
+      'Do you, the user, reject change c_0123456789ab, and posting the rejection to its pull request? Only the user decides.'
+    )
+  })
+
+  it('the outputs accept what the verbs answer, with a pass, the basis of the gates and the links, and refuse what they never say', () => {
+    const run = {
+      change: 'c_0123456789ab',
+      state: 'opened',
+      revision: 'b'.repeat(40),
+      next: 'krudo change review c_0123456789ab',
+      report: 'krudo/changes/c_0123456789ab/',
+      ...basis
+    }
+    for (const tool of [open, lint]) {
+      expect(tool.outputSchema.safeParse(run).success, tool.name).toBe(true)
+      expect(tool.outputSchema.safeParse({ ...run, items: [{ ...item, gate: 'nowhere' }] }).success, tool.name).toBe(
+        false
+      )
+      expect(
+        tool.outputSchema.safeParse({ ...run, gates: [{ gate: 'rules', status: 'maybe' }] }).success,
+        tool.name
+      ).toBe(false)
+      // A branch target has no pull request, and the answer carries none.
+      const plain = {
+        ...run,
+        target: { ...basis.target, given: 'branch:feat', kind: 'branch', pullRequest: undefined }
+      }
+      expect(tool.outputSchema.safeParse(plain).success, tool.name).toBe(true)
+      expect(
+        tool.outputSchema.safeParse({
+          ...run,
+          claims: { brief: 'b', done: 'maybe', claimsBeforeCode: true, reasons: [] }
+        }).success,
+        tool.name
+      ).toBe(false)
+    }
+    expect(
+      list.outputSchema.safeParse({
+        next: 'x',
+        report: '',
+        changes: [
+          {
+            id: 'c_0123456789ab',
+            target: 'pr:12',
+            state: 'rejected',
+            design: 'd_0123456789ab',
+            brief: 'b_0123456789ab',
+            openedAt: '2026-12-23T10:00:00.000Z',
+            head: 'b'.repeat(40),
+            next: 'Address what the rejection named, then run krudo change review c_0123456789ab.'
+          }
+        ],
+        invalid: [{ path: 'krudo/changes/x', reason: '"x" is not a change id' }]
+      }).success
+    ).toBe(true)
+    expect(
+      list.outputSchema.safeParse({ next: 'x', report: '', changes: [{ id: 'c_1', state: 'decided' }] }).success
+    ).toBe(false)
+    const reviewed = {
+      ...run,
+      summary: 'The domain learns to save.',
+      digest: [{ path: 'internal/domain/order.go', digest: 'Declares Save.' }],
+      findings: [{ path: 'internal/domain/order.go', line: 4, severity: 'warning', text: 'Nil for now.' }],
+      report: 'krudo/changes/c_0123456789ab/summary.md'
+    }
+    expect(review.outputSchema.safeParse(reviewed).success).toBe(true)
+    expect(review.outputSchema.safeParse({ ...reviewed, findings: [{ path: 'x', text: 't' }] }).success).toBe(false)
+    const answered = {
+      next: 'krudo change agree c_0123456789ab',
+      report: '',
+      change: 'c_0123456789ab',
+      state: 'opened',
+      revision: 'b'.repeat(40),
+      question: 'Does Save reject an empty key?',
+      at: { path: 'internal/domain/order.go', from: 3, to: 5 },
+      quote: 'func Save(key string) error {\n\treturn nil\n}',
+      relation: 'conflicts',
+      answer: 'No.',
+      citations: [{ path: 'internal/domain/order.go', line: 3 }],
+      contract: { design: 'd_0123456789ab' },
+      sources: [
+        {
+          source: 'git',
+          query: 'lines 3-5 of internal/domain/order.go',
+          revision: 'b'.repeat(40),
+          digest: 'c'.repeat(64)
+        }
+      ]
+    }
+    expect(ask.outputSchema.safeParse(answered).success).toBe(true)
+    expect(ask.outputSchema.safeParse({ ...answered, relation: 'beside' }).success).toBe(false)
+    expect(ask.outputSchema.safeParse({ ...answered, citations: [{ path: 'x' }] }).success).toBe(false)
+    const agreed = {
+      change: 'c_0123456789ab',
+      agreed: true,
+      state: 'agreed',
+      next: 'The change is agreed; nothing further. The approval is on pr:12.',
+      report: 'krudo/changes/c_0123456789ab/decisions.jsonl',
+      passed: { n: 1, reason: 'No source here' },
+      review: { at: '2026-12-23T11:05:00.000Z', revision: 'b'.repeat(40), findings: 0 },
+      posted: true,
+      items: [item],
+      gates: basis.gates,
+      target: basis.target,
+      links: basis.links,
+      coverage: basis.coverage,
+      sources: basis.sources
+    }
+    expect(agree.outputSchema.safeParse(agreed).success).toBe(true)
+    expect(agree.outputSchema.safeParse({ ...agreed, state: 'decided' }).success).toBe(false)
+    const rejected = {
+      next: 'Address what the rejection named, then run krudo change review c_0123456789ab.',
+      report: 'krudo/changes/c_0123456789ab/decisions.jsonl',
+      change: 'c_0123456789ab',
+      state: 'rejected',
+      reason: 'Still nil.',
+      posted: false,
+      postError: 'gh: no login'
+    }
+    expect(reject.outputSchema.safeParse(rejected).success).toBe(true)
+    expect(reject.outputSchema.safeParse({ ...rejected, state: 'agreed' }).success).toBe(false)
   })
 })

@@ -1,6 +1,15 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
-import { existsSync, mkdirSync, realpathSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
@@ -570,7 +579,7 @@ const polyglot = (): string => {
 }
 
 describe('one verb, three doors (P1): krudo rule lint over five languages', () => {
-  it('every door gives the same findings, in the five languages, and twenty-eight tools are served', async () => {
+  it('every door gives the same findings, in the five languages, and thirty-five tools are served', async () => {
     const root = polyglot()
     const reference = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(reference.exit).toBe(1)
@@ -607,7 +616,7 @@ describe('one verb, three doors (P1): krudo rule lint over five languages', () =
     await client.connect(transport)
     try {
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(28)
+      expect(tools).toHaveLength(35)
       expect(tools.slice(13, 22).map((t) => t.name)).toEqual([
         'krudo_rule_lint',
         'krudo_skill_list',
@@ -1003,8 +1012,8 @@ describe('one verb, three doors (P1): krudo design open, list, lint, agree, revi
         expect(answer.structuredContent, tool).toEqual(reference.result)
       }
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(28)
-      expect(tools.slice(22).map((t) => t.name)).toEqual([
+      expect(tools).toHaveLength(35)
+      expect(tools.slice(22, 28).map((t) => t.name)).toEqual([
         'krudo_design_open',
         'krudo_design_list',
         'krudo_design_lint',
@@ -1084,3 +1093,326 @@ describe('one verb, three doors (P1): krudo design open, list, lint, agree, revi
     }
   }, 90_000)
 })
+
+// ---------------------------------------------------------------------------
+// The change noun: a git fixture with one commit on a branch, and no model at all
+// ---------------------------------------------------------------------------
+
+import { changeVerbs } from '../src/change.js'
+import { SAVES, change as commitOn, repo as changeRepo } from './changefixture.js'
+
+/** Writes a replay file with one answer per model call, in order; the cursor beside it is shared by every process that reads it. */
+const replayList = (answers: ReadonlyArray<unknown>): void => {
+  const file = join(scratch(), 'replay.json')
+  writeFileSync(file, JSON.stringify({ answers }))
+  vi.stubEnv('KRUDO_MODEL_REPLAY', file)
+}
+
+const changeRoot = (): { root: string; head: string } => {
+  const { root } = changeRepo()
+  const head = commitOn(root, { 'internal/domain/order.go': SAVES })
+  return { root, head }
+}
+
+/** A `gh` that stands in for the GitHub CLI on `PATH`: it answers `pr view` for pull request 12 and records every call. */
+const fakeGh = (): { dir: string; calls: () => ReadonlyArray<string> } => {
+  const dir = scratch()
+  const log = join(dir, 'gh-calls.log')
+  const script = join(dir, 'gh')
+  writeTextFile(
+    script,
+    `#!/usr/bin/env node
+const fs = require('node:fs')
+fs.appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n')
+if (process.argv[2] === 'pr' && process.argv[3] === 'view') {
+  const main = require('node:child_process').execFileSync('git', ['rev-parse', 'main'], { encoding: 'utf8' }).trim()
+  const feat = require('node:child_process').execFileSync('git', ['rev-parse', 'feat'], { encoding: 'utf8' }).trim()
+  process.stdout.write(JSON.stringify({ number: 12, title: 'Add a save port', url: 'https://github.com/x/mod/pull/12', state: 'OPEN', baseRefName: 'main', headRefName: 'feat', baseRefOid: main, headRefOid: feat }))
+}
+`
+  )
+  chmodSync(script, 0o755)
+  return {
+    dir,
+    calls: () =>
+      existsSync(log)
+        ? readFileSync(log, 'utf8')
+            .split('\n')
+            .filter((l) => l !== '')
+        : []
+  }
+}
+
+const writeTextFile = (file: string, text: string): void => writeFileSync(file, text)
+
+describe('one verb, three doors (P1): krudo change open, list, lint, review, ask, agree and reject', () => {
+  it('open answers the same change on the verb, the CLI and MCP with no model at all, modulo the id; lint and list are the same on every door', async () => {
+    const { root } = changeRoot()
+    const verb = await changeVerbs.open.run(['--json', '--root', root, 'branch:feat'], root)
+    // No source is configured and nothing is linked: every gate that ran is clean.
+    expect(verb.exit).toBe(0)
+    const id = verb.result.change
+    expect(id).toMatch(/^c_[0-9a-f]{12}$/)
+
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['change', 'open', '--json', '--root', root, 'branch:feat'], root)
+    expect(cli.exit).toBe(0)
+    expect(moduloChange(cli.stdout.trimEnd())).toBe(moduloChange(JSON.stringify(verb.result, null, 2)))
+
+    const own = ['--root', root]
+    const calls = [
+      { tool: 'krudo_change_list', verb: 'change_list', command: ['change', 'list'], args: [...own], input: { root } },
+      {
+        tool: 'krudo_change_lint',
+        verb: 'change_lint',
+        command: ['change', 'lint'],
+        args: [...own, id],
+        input: { root, change: id }
+      }
+    ]
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      for (const { verb: name, command, args } of calls) {
+        const reference = await verbs[name]!.run([...args, '--json'], root)
+        // A list is not a check: it exits 0. The lint meets a missing review and exits 1.
+        expect(reference.exit, name).toBe(name === 'change_list' ? 0 : 1)
+        vi.stubEnv('KRUDO_DAEMON', 'off')
+        vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+        const cli_ = await throughCli([...command, '--json', ...args], root)
+        expect(cli_.exit, name).toBe(reference.exit)
+        expect(JSON.parse(cli_.stdout), name).toEqual(reference.result)
+        const called = await call({ id: 1, verb: name, args: [...args, '--json'], cwd: root }, { socket })
+        expect(called.result, name).toEqual(reference.result)
+        const json = await throughDaemon(socket, [...command, '--json', ...args], root)
+        expect(json.status, `${name}: ${json.stderr}`).toBe(reference.exit)
+        expect(JSON.parse(json.stdout), name).toEqual(reference.result)
+        const text = await throughDaemon(socket, [...command, ...args], root)
+        expect(text.status, name).toBe(reference.exit)
+        expect(text.stdout, name).toBe(`\n${reference.text}\n`)
+      }
+      // A usage error on the daemon door: nothing on stdout, the diagnostic on stderr.
+      const usage = await throughDaemon(socket, ['change', 'lint', '--root', root], root)
+      expect(usage.status).toBe(2)
+      expect(usage.stdout).toBe('')
+      expect(usage.stderr).toContain('change lint takes one change id')
+    } finally {
+      await daemon.close()
+    }
+
+    // MCP, through the real binary.
+    const client = await mcpClient(root)
+    try {
+      for (const { tool, input, verb: name, args } of calls) {
+        const reference = await verbs[name]!.run([...args, '--json'], root)
+        const answer = await client.callTool({ name: tool, arguments: input })
+        expect(answer.isError, tool).toBeFalsy()
+        expect(answer.structuredContent, tool).toEqual(reference.result)
+      }
+      const opened = await client.callTool({
+        name: 'krudo_change_open',
+        arguments: { root, target: 'branch:feat' }
+      })
+      expect(opened.isError).toBeFalsy()
+      expect(moduloChange(JSON.stringify(opened.structuredContent, null, 2))).toBe(
+        moduloChange(JSON.stringify(verb.result, null, 2))
+      )
+      const listed = (await client.listTools()).tools
+      expect(listed).toHaveLength(35)
+      expect(listed.slice(28).map((t) => t.name)).toEqual([
+        'krudo_change_open',
+        'krudo_change_list',
+        'krudo_change_lint',
+        'krudo_change_review',
+        'krudo_change_ask',
+        'krudo_change_agree',
+        'krudo_change_reject'
+      ])
+      expect(listed.find((t) => t.name === 'krudo_change_open')?.annotations?.readOnlyHint).toBe(false)
+      expect(listed.find((t) => t.name === 'krudo_change_open')?.description?.split('\n')[0]).toBe(
+        'Never calls a model.'
+      )
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 240_000)
+
+  it('a refused agree and a reject are the same on the verb, the CLI, the daemon and the real binary through it; through MCP the two decisions never run without the user', async () => {
+    const { root } = changeRoot()
+    const opened = await changeVerbs.open.run(['--json', '--root', root, 'branch:feat'], root)
+    const id = opened.result.change
+    const own = ['--root', root, id]
+    const refused = await changeVerbs.agree.run([...own, '--json'], root)
+    expect(refused.exit).toBe(1)
+    expect((refused.result as { agreed: boolean }).agreed).toBe(false)
+
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      const called = await call({ id: 1, verb: 'change_agree', args: [...own, '--json'], cwd: root }, { socket })
+      expect(called.exit).toBe(1)
+      expect(called.result).toEqual(refused.result)
+      const binary = await throughDaemon(socket, ['change', 'agree', '--json', ...own], root)
+      expect(binary.status, binary.stderr).toBe(1)
+      expect(JSON.parse(binary.stdout)).toEqual(refused.result)
+      const text = await throughDaemon(socket, ['change', 'agree', ...own], root)
+      expect(text.stdout).toBe(`\n${refused.text}\n`)
+    } finally {
+      await daemon.close()
+    }
+
+    const client = await mcpClient(root)
+    try {
+      for (const [tool, command] of [
+        [{ name: 'krudo_change_agree', arguments: { root, change: id } }, 'krudo change agree'],
+        [
+          { name: 'krudo_change_reject', arguments: { root, change: id, reason: 'Not yet.', post: true } },
+          'krudo change reject'
+        ]
+      ] as const) {
+        const gated = await client.callTool(tool)
+        expect(gated.isError).toBe(true)
+        const told = JSON.parse((gated.content as Array<{ text?: string }>)[0]!.text!) as {
+          blocked?: boolean
+          next?: string
+        }
+        expect(told).toMatchObject({ blocked: true })
+        expect(told.next).toContain(command)
+        expect(told.next).toContain(id)
+      }
+      expect(toolNames(await client.listTools()).filter((n) => n.startsWith('krudo_change_'))).toEqual([
+        'krudo_change_open',
+        'krudo_change_list',
+        'krudo_change_lint',
+        'krudo_change_review',
+        'krudo_change_ask',
+        'krudo_change_agree',
+        'krudo_change_reject'
+      ])
+    } finally {
+      await client.close().catch(() => {})
+    }
+    // Nothing was decided: every refusal through the daemon is on the record, and no agreement or rejection is.
+    const decided = readFileSync(join(root, 'krudo', 'changes', id, 'decisions.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => (JSON.parse(line) as { decision: string }).decision)
+    expect(decided[0]).toBe('opened')
+    expect(decided.slice(1).every((decision) => decision === 'agree refused')).toBe(true)
+  }, 180_000)
+
+  it('pr:12 resolves through gh on every door: a gh on the PATH answers the verb, the CLI, the daemon, the real binary and MCP alike', async () => {
+    const { root } = changeRoot()
+    const gh = fakeGh()
+    vi.stubEnv('PATH', `${gh.dir}:${process.env['PATH'] ?? ''}`)
+    const verb = await changeVerbs.open.run(['--json', '--root', root, 'pr:12'], root)
+    expect(verb.exit).toBe(0)
+    expect(verb.result.target).toMatchObject({ given: 'pr:12', kind: 'pr', pullRequest: { number: 12 } })
+
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['change', 'open', '--json', '--root', root, 'pr:12'], root)
+    expect(cli.exit).toBe(0)
+    expect(moduloChange(cli.stdout.trimEnd())).toBe(moduloChange(JSON.stringify(verb.result, null, 2)))
+
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      const binary = await throughDaemon(socket, ['change', 'open', '--json', '--root', root, 'pr:12'], root)
+      expect(binary.status, binary.stderr).toBe(0)
+      expect(moduloChange(binary.stdout.trimEnd())).toBe(moduloChange(JSON.stringify(verb.result, null, 2)))
+    } finally {
+      await daemon.close()
+    }
+    const client = await mcpClient(root)
+    try {
+      const answer = await client.callTool({ name: 'krudo_change_open', arguments: { root, target: 'pr:12' } })
+      expect(answer.isError).toBeFalsy()
+      expect(moduloChange(JSON.stringify(answer.structuredContent, null, 2))).toBe(
+        moduloChange(JSON.stringify(verb.result, null, 2))
+      )
+    } finally {
+      await client.close().catch(() => {})
+    }
+    // Every door asked gh for the pull request, once per call.
+    expect(gh.calls().filter((call) => call.startsWith('pr view 12'))).toHaveLength(4)
+  }, 180_000)
+
+  it('review and ask, with the roles scripted through the replay file, answer the same on the verb, the CLI and MCP', async () => {
+    const { root, head } = changeRoot()
+    const id = (await changeVerbs.open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
+    const summary = {
+      summary: 'The domain learns to save.',
+      files: [{ path: 'internal/domain/order.go', digest: 'Declares Save.' }]
+    }
+    const findings = { findings: [] }
+    // Three reviews run (the verb, the CLI and MCP), two model calls each.
+    replayList([summary, findings, summary, findings, summary, findings])
+    const reviewed = await changeVerbs.review.run(['--json', '--root', root, id], root)
+    expect(reviewed.exit).toBe(0)
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['change', 'review', '--json', '--root', root, id], root)
+    expect(cli.exit).toBe(0)
+    expect(JSON.parse(cli.stdout)).toEqual(reviewed.result)
+    const client = await mcpClient(root)
+    try {
+      const answer = await client.callTool({ name: 'krudo_change_review', arguments: { root, change: id } })
+      expect(answer.isError).toBeFalsy()
+      // A review carries the time it ran: everything else is the same on every door.
+      expect(withoutReviewAt(answer.structuredContent)).toEqual(withoutReviewAt(reviewed.result))
+    } finally {
+      await client.close().catch(() => {})
+    }
+    expect(reviewed.result.revision).toBe(head)
+    expect(existsSync(join(root, 'krudo', 'changes', id, 'summary.md'))).toBe(true)
+
+    const say = { relation: 'outside', answer: 'The contract says nothing of empty keys.', citations: [] }
+    replayList([say])
+    const asked = await changeVerbs.ask.run(
+      ['--json', '--root', root, id, 'Does Save reject an empty key?', '--at', 'internal/domain/order.go:3'],
+      root
+    )
+    // The change links no design and no brief: there is no contract to ask about, on every door alike.
+    expect(asked.exit).toBe(2)
+    expect(asked.diagnostics.join('\n')).toContain('links no design and no brief')
+    const cliAsk = await throughCli(
+      [
+        'change',
+        'ask',
+        '--json',
+        '--root',
+        root,
+        id,
+        'Does Save reject an empty key?',
+        '--at',
+        'internal/domain/order.go:3'
+      ],
+      root
+    )
+    expect(cliAsk.exit).toBe(2)
+    const clientAsk = await mcpClient(root)
+    try {
+      const refused = await clientAsk.callTool({
+        name: 'krudo_change_ask',
+        arguments: { root, change: id, question: 'Does Save reject an empty key?', at: 'internal/domain/order.go:3' }
+      })
+      expect(refused.isError).toBe(true)
+      expect((refused.content as Array<{ text?: string }>)[0]!.text).toContain('links no design and no brief')
+    } finally {
+      await clientAsk.close().catch(() => {})
+    }
+  }, 180_000)
+})
+
+/** A change id and the folder it lives in differ from one run to the next; everything else must be the same on every door. */
+const moduloChange = (json: string): string => json.replace(/c_[0-9a-f]{12}/g, 'c_X')
+
+/** A review says when it ran; that is the one thing that differs between two runs of the same review. */
+const withoutReviewAt = (result: unknown): unknown => {
+  const text = JSON.stringify(result)
+  return JSON.parse(text.replace(/"openedAt": ?"[^"]*"/g, '"openedAt": "X"'))
+}
+
+const toolNames = (listed: { tools: Array<{ name: string }> }): ReadonlyArray<string> => listed.tools.map((t) => t.name)

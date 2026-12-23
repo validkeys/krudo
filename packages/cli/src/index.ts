@@ -27,6 +27,16 @@ import { evidenceImports, evidenceImportsVerb } from './evidenceimports.js'
 import { recallSearch, recallSearchVerb } from './recall.js'
 import { designAgree, designImport, designList, designLint, designOpen, designReview, designVerbs } from './design.js'
 import {
+  changeAgree,
+  changeAsk,
+  changeLint,
+  changeList,
+  changeOpen,
+  changeReject,
+  changeReview,
+  changeVerbs
+} from './change.js'
+import {
   evidenceCallers,
   evidenceCallersVerb,
   evidenceImplementations,
@@ -88,7 +98,14 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [designVerbs.lint.name]: designVerbs.lint,
   [designVerbs.agree.name]: designVerbs.agree,
   [designVerbs.review.name]: designVerbs.review,
-  [designVerbs.import.name]: designVerbs.import
+  [designVerbs.import.name]: designVerbs.import,
+  [changeVerbs.open.name]: changeVerbs.open,
+  [changeVerbs.list.name]: changeVerbs.list,
+  [changeVerbs.lint.name]: changeVerbs.lint,
+  [changeVerbs.review.name]: changeVerbs.review,
+  [changeVerbs.ask.name]: changeVerbs.ask,
+  [changeVerbs.agree.name]: changeVerbs.agree,
+  [changeVerbs.reject.name]: changeVerbs.reject
 }
 
 /**
@@ -183,7 +200,15 @@ export const commands: ReadonlyArray<Command> = [
   designLint,
   designAgree,
   designReview,
-  designImport
+  designImport,
+  // change group
+  changeOpen,
+  changeList,
+  changeLint,
+  changeReview,
+  changeAsk,
+  changeAgree,
+  changeReject
 ]
 
 // ---------------------------------------------------------------------------
@@ -266,6 +291,15 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('design review', { verb: 'design_review', cmd: designReview })
   map.set('design import', { verb: 'design_import', cmd: designImport })
 
+  // change group
+  map.set('change open', { verb: 'change_open', cmd: changeOpen })
+  map.set('change list', { verb: 'change_list', cmd: changeList })
+  map.set('change lint', { verb: 'change_lint', cmd: changeLint })
+  map.set('change review', { verb: 'change_review', cmd: changeReview })
+  map.set('change ask', { verb: 'change_ask', cmd: changeAsk })
+  map.set('change agree', { verb: 'change_agree', cmd: changeAgree })
+  map.set('change reject', { verb: 'change_reject', cmd: changeReject })
+
   return map
 }
 
@@ -344,6 +378,15 @@ krudo design — how the work should be shaped
   krudo design agree <id> shape|tasks   the user agrees (user only)
   krudo design review <id>        the tasks against the agreed shape at the head
   krudo design import <folder>    bring an OpenSpec change in; no model
+
+krudo change — what changed, and whether it may be agreed
+  krudo change open <target>     gather a diff and run the blocking checks; no model
+  krudo change list              every change, with its state and its next step
+  krudo change lint <id>         the blocking checks again at the head; no model
+  krudo change review <id>       what the change does, and where the risks are
+  krudo change ask <id> "<q>"    a question about a passage, answered with citations
+  krudo change agree <id>        the user agrees the change (user only)
+  krudo change reject <id>       the user rejects the change, with a reason (user only)
 
 Flat shortcuts:
   krudo run                   run the tests with evidence on
@@ -425,7 +468,18 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo design lint <id>                      the code gates again at the head; no model, nothing written
   krudo design agree <id> shape|tasks         the user agrees the shape, or the tasks; Only the user agrees
   krudo design review <id>                    the tasks against the agreed shape at the head
-  krudo design import <folder>                bring an OpenSpec change in as a design; no model`
+  krudo design import <folder>                bring an OpenSpec change in as a design; no model`,
+
+  change: `krudo change — what changed, and whether it may be agreed
+
+  krudo change open <target>                 gather a diff and run the blocking checks; no model
+  krudo change list                          every change, with its state and its next step; no model
+  krudo change lint <id>                     the blocking checks again at the head; no model, nothing written
+  krudo change review <id>                   what the change does, and where the risks are
+  krudo change ask <id> "<question>" --at <path>:<lines>
+                                            a question about a passage of the change, answered with citations
+  krudo change agree <id>                    the user agrees the change; Only the user agrees
+  krudo change reject <id> --reason "<why>"  the user rejects the change, saying why`
 }
 
 // ---------------------------------------------------------------------------

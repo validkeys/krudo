@@ -15,6 +15,15 @@ import { evidenceCallers, evidenceImplementations, evidenceSearch } from '../src
 import { recallSearch } from '../src/recall.js'
 import { ruleLint } from '../src/rulelint.js'
 import { designAgree, designImport, designLint, designList, designOpen, designReview } from '../src/design.js'
+import {
+  changeAgree,
+  changeAsk,
+  changeLint,
+  changeList,
+  changeOpen,
+  changeReject,
+  changeReview
+} from '../src/change.js'
 import { skillSlots } from '../src/skillfiles.js'
 
 const repo = join(import.meta.dirname, '../../..')
@@ -317,7 +326,7 @@ describe('the sources, the evidence verbs and recall search are documented where
   })
 
   it('the command table counts the tools the daemon mcp row says it serves', () => {
-    expect(read('packages/cli/README.md')).toContain('twenty-eight tools')
+    expect(read('packages/cli/README.md')).toContain('thirty-five tools')
   })
 
   it('CONTRIBUTING names where the sources, the evidence verbs and the recall live', () => {
@@ -407,7 +416,7 @@ describe('the design noun is documented where it ships', () => {
     ]) {
       expect(mcp, name).toContain(name)
     }
-    expect(mcp).toContain('twenty-eight')
+    expect(mcp).toContain('thirty-five')
     for (const file of ['designstore.ts', 'designgates.ts', 'design.ts', 'planner.ts']) {
       expect(read('CONTRIBUTING.md'), file).toContain(file)
     }
@@ -424,5 +433,94 @@ describe('the design noun is documented where it ships', () => {
 
   it('.gitignore keeps krudo/designs/ out of the repository, like the briefs', () => {
     expect(read('.gitignore')).toContain('**/krudo/designs/')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The change noun (C1–C13, P2, P3, L1, S8)
+// ---------------------------------------------------------------------------
+
+describe('the change noun is documented where it ships', () => {
+  it("the CLI README's krudo change section names the verbs, the gates, the files, the target forms, the pass, the post and the doors", () => {
+    const section = read('packages/cli/README.md').split('## krudo change')[1]!.split('\n## ')[0]!
+    for (const word of [
+      'krudo change open',
+      'krudo change list',
+      'krudo change lint',
+      'krudo change review',
+      'krudo change ask',
+      'krudo change agree',
+      'krudo change reject',
+      '`rules`',
+      '`guard`',
+      '`scope`',
+      '`contract`',
+      '`claims`',
+      'pr:<n>',
+      'branch:<name>',
+      '<a>..<b>',
+      'unverified',
+      'not-linked',
+      'krudo/changes/',
+      'target.json',
+      'findings.json',
+      'decisions.jsonl',
+      'summary.md',
+      '--pass',
+      '--post',
+      '--at',
+      'krudo_change_agree',
+      'krudo_change_reject',
+      'gh pr review',
+      'Exit codes',
+      'Only the user decides'
+    ]) {
+      expect(section, word).toContain(word)
+    }
+  })
+
+  it('the MCP README names the seven change tools and the gate that elicits for the decisions; AGENTS.md and CONTRIBUTING name where the change lives', () => {
+    const mcp = read('packages/mcp/README.md')
+    for (const name of [
+      'krudo_change_open',
+      'krudo_change_list',
+      'krudo_change_lint',
+      'krudo_change_review',
+      'krudo_change_ask',
+      'krudo_change_agree',
+      'krudo_change_reject'
+    ]) {
+      expect(mcp, name).toContain(name)
+    }
+    expect(mcp).toContain('thirty-five')
+    for (const file of ['changestore.ts', 'changegates.ts', 'change.ts', 'github.ts']) {
+      expect(read('CONTRIBUTING.md'), file).toContain(file)
+    }
+    for (const file of ['summarizer.ts', 'reviewer.ts', 'explainer.ts']) {
+      expect(read('CONTRIBUTING.md'), file).toContain(file)
+    }
+    expect(read('AGENTS.md')).toContain('changegates.ts')
+  })
+
+  it('the help of every change verb says a path is relative to the current directory where it names --root, and says whether a model is called', () => {
+    for (const command of [changeOpen, changeList, changeLint, changeReview, changeAsk, changeAgree, changeReject]) {
+      expect(command.help, command.name).toMatch(/relative to the current/i)
+    }
+    for (const command of [changeOpen, changeList, changeLint, changeAgree, changeReject]) {
+      expect(command.help, command.name).toContain('No model is called')
+    }
+    expect(changeOpen.help).toContain('pr:<n>')
+    expect(changeOpen.help).toContain('branch:<name>')
+    expect(changeOpen.help).toContain('<a>..<b>')
+    expect(changeOpen.help).toContain('--design')
+    expect(changeOpen.help).toContain('--brief')
+    expect(changeAsk.help).toContain('--at <path>:<line>[-<line>]')
+    expect(changeAgree.help).toContain('--pass <n>')
+    expect(changeAgree.help).toContain('--post')
+    expect(changeReject.help).toContain('--reason')
+    expect(changeReject.help).toContain('--post')
+    for (const command of [changeOpen, changeList, changeLint, changeReview, changeAsk, changeAgree, changeReject]) {
+      expect(command.help, command.name).toContain('Exit codes')
+    }
   })
 })

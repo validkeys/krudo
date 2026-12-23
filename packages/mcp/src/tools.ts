@@ -1578,6 +1578,379 @@ const krudo_design_import: Tool = vocabTool({
   }
 })
 
+// ---------------------------------------------------------------------------
+// The change tools (C1–C13, P2, P3)
+// ---------------------------------------------------------------------------
+
+const changeGate = z.enum(['rules', 'guard', 'scope', 'contract', 'claims', 'review'])
+const changeGateStatus = z.enum(['clean', 'finding', 'unverified', 'not-linked'])
+const changeState = z.enum(['opened', 'agreed', 'rejected'])
+const changeId = z
+  .string()
+  .regex(/^c_[0-9a-f]{12}$/)
+  .describe('The change id, as krudo change list names it.')
+const changeRoot = z
+  .string()
+  .optional()
+  .describe('The krudo root, relative to the current directory. Default: found upward.')
+
+/** A target as it resolved: how it was given, its two revisions, and the files that differ. */
+const changeTarget = z.object({
+  given: z.string().describe('The target as it was given: pr:<n>, branch:<name> or <a>..<b>.'),
+  kind: z.enum(['pr', 'branch', 'range']),
+  base: z.string().describe('The commit the change is measured from.'),
+  head: z.string().describe("The commit the change's tree was read at."),
+  baseLabel: z.string().describe('The base as it was named: a branch, a revision, a sha.'),
+  headLabel: z.string().describe('The head as it was named.'),
+  files: z
+    .array(
+      z.object({ path: z.string(), status: z.string().describe('A added, M modified, D deleted, T type changed.') })
+    )
+    .describe('Every file that differs between the two revisions.'),
+  pullRequest: z
+    .object({
+      number: z.number(),
+      title: z.string(),
+      url: z.string(),
+      state: z.string().describe('OPEN, MERGED or CLOSED, as gh spells it.'),
+      baseRef: z.string(),
+      headRef: z.string()
+    })
+    .optional()
+})
+
+const changeLinks = z.object({
+  design: designId.optional().describe('The design the change is linked to.'),
+  brief: z.string().optional().describe('The brief the change is linked to, by id.')
+})
+
+/** One item of a change's gate run: a finding, or a check that could not run (decision 71). */
+const changeItem = z.object({
+  n: z.number().describe('The number --pass <n> names.'),
+  kind: z.enum(['finding', 'unverified']),
+  gate: changeGate,
+  key: z.string().describe('Recognised across runs, so a pass-over is remembered.'),
+  path: z.string().optional(),
+  line: z.number().optional(),
+  rule: z.string().optional().describe('The rule a rules or guard finding names.'),
+  severity: z.enum(['error', 'warning']),
+  text: z.string(),
+  verifiedBy: z.string().optional().describe('For an unverified check: what would have verified it.'),
+  passed: z
+    .object({ reason: z.string(), at: z.string(), by: z.string() })
+    .optional()
+    .describe('Set when the user passed this item over, with the reason.')
+})
+
+/** What every change answer that ran the gates rests on (P2). */
+const changeBasis = {
+  target: changeTarget.optional(),
+  links: changeLinks.optional(),
+  gates: z
+    .array(z.object({ gate: changeGate, status: changeGateStatus }))
+    .optional()
+    .describe(
+      'C1 rules, C2 guard, C3 scope, C4 contract, C5 claims and C9 review: what each came to. not-linked: the design or brief the gate needs is absent, so it did not run.'
+    ),
+  items: z.array(changeItem).optional().describe('The findings, then the checks that could not run, numbered.'),
+  contract: z
+    .array(
+      z.object({
+        interface: z.string(),
+        status: z.enum(['implemented', 'elsewhere', 'missing', 'new', 'unverified']),
+        where: z.string().optional().describe('Where the interface is declared at the head.'),
+        detail: z.string().optional()
+      })
+    )
+    .optional()
+    .describe('Whether each interface of the linked design is implemented at the head, per the sources (C4).'),
+  claims: z
+    .object({
+      brief: z.string(),
+      done: z.boolean().describe('Whether krudo done passes over the working tree.'),
+      claimsBeforeCode: z
+        .union([z.boolean(), z.literal('unknown')])
+        .describe("The report card's: whether the claims failed when first run."),
+      reasons: z.array(z.string()).describe('Why krudo done does not pass; empty when it does.')
+    })
+    .optional()
+    .describe('What krudo done says of the linked brief (C5).'),
+  ...factOutput
+}
+
+/** One advisory finding of the review, anchored where it applies. */
+const changeFinding = z.object({
+  path: z.string(),
+  line: z.number(),
+  severity: z.enum(['error', 'warning']),
+  text: z.string()
+})
+
+/** What a change's target may be: pr:<n>, branch:<name>, or <a>..<b> with two revisions and nothing more between them. */
+const isChangeTarget = (given: string): boolean => {
+  if (/^pr:\d+$/.test(given)) return true
+  if (given.startsWith('branch:')) return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(given.slice(7))
+  const parts = given.split('..')
+  return parts.length === 2 && parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(part ?? ''))
+}
+
+/** The head of a change answer, before the basis. */
+const changeHead = {
+  change: changeId.optional(),
+  state: changeState.optional(),
+  revision: z.string().optional().describe('The head the gates ran at.')
+}
+
+const krudo_change_open: Tool = vocabTool({
+  noun: 'change',
+  verb: 'open',
+  proposal: false,
+  title: 'What does this change break?',
+  more:
+    'Gathers the diff of a pull request, a branch or a range and runs the five blocking checks — the architecture rules, the guard fouls, the scope of the linked design, ' +
+    'its interfaces at the head and krudo done for the linked brief — reading the tree at the head through git; a check that could not run is unverified, never clean. ' +
+    'The change is written under krudo/changes/<id>/. Only the user agrees it: krudo change agree.',
+  inputSchema: z.strictObject({
+    root: changeRoot,
+    target: z
+      .string()
+      .min(1)
+      .max(400)
+      .refine(isChangeTarget)
+      .describe('What to open: pr:<n>, branch:<name> or <a>..<b>.'),
+
+    design: designId
+      .optional()
+      .describe('The design the change delivers; its tasks scope the diff and its interfaces are checked.'),
+    brief: z.string().optional().describe('The brief the change delivers, by id; krudo done is judged.')
+  }),
+  outputSchema: z.object({ ...baseOutput, ...changeHead, ...changeBasis }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['design'] === 'string' && args['design']) a.push('--design', args['design'])
+    if (typeof args['brief'] === 'string' && args['brief']) a.push('--brief', args['brief'])
+    if (typeof args['target'] === 'string' && args['target']) a.push(args['target'])
+    return a
+  }
+})
+
+const krudo_change_list: Tool = vocabTool({
+  noun: 'change',
+  verb: 'list',
+  title: 'Which changes are there?',
+  more:
+    'Every change under krudo/changes/, newest first, with its state and the command that takes it further; ' +
+    'a folder that cannot be read is named with the reason.',
+  inputSchema: z.strictObject({ root: changeRoot }),
+  outputSchema: z.object({
+    ...baseOutput,
+    changes: z
+      .array(
+        z.object({
+          id: changeId,
+          target: z.string(),
+          state: changeState,
+          design: designId.optional(),
+          brief: z.string().optional(),
+          openedAt: z.string(),
+          head: z.string().describe('The head the target was last resolved to.'),
+          next: z.string()
+        })
+      )
+      .optional(),
+    invalid: z.array(z.object({ path: z.string(), reason: z.string() })).optional()
+  }),
+  toArgs: (args) => (typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : [])
+})
+
+const krudo_change_lint: Tool = vocabTool({
+  noun: 'change',
+  verb: 'lint',
+  title: 'Is the change ready to agree?',
+  more:
+    'The five blocking checks again at the head the target now has, with every pass-over the change remembers, and the review check of krudo change agree; ' +
+    'a check that could not run is unverified, never clean. Item n is what krudo change agree --pass <n> names. Nothing is written.',
+  inputSchema: z.strictObject({ root: changeRoot, change: changeId }),
+  outputSchema: z.object({ ...baseOutput, ...changeHead, ...changeBasis }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['change'] === 'string' && args['change']) a.push(args['change'])
+    return a
+  }
+})
+
+const krudo_change_review: Tool = vocabTool({
+  noun: 'change',
+  verb: 'review',
+  title: 'What does the change do, and where are the risks?',
+  more:
+    'The blocking checks run at the head; then the Summarizer says what the change does, one digest per file of the diff, and the Reviewer names every risk, ' +
+    'missing test and drift, each anchored at a line the diff changed. Written to krudo/changes/<id>/summary.md and findings.json.',
+  inputSchema: z.strictObject({ root: changeRoot, change: changeId }),
+  outputSchema: z.object({
+    ...baseOutput,
+    ...changeHead,
+    summary: z.string().optional().describe('What the change does, in business terms.'),
+    digest: z
+      .array(z.object({ path: z.string(), digest: z.string() }))
+      .optional()
+      .describe('One digest per file of the diff.'),
+    findings: z.array(changeFinding).optional().describe('The advisory findings, each anchored on a changed line.'),
+    ...changeBasis
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['change'] === 'string' && args['change']) a.push(args['change'])
+    return a
+  }
+})
+
+const krudo_change_ask: Tool = vocabTool({
+  noun: 'change',
+  verb: 'ask',
+  title: 'Is this passage within the contract?',
+  more:
+    'Answers a question about a passage of the change quoted with --at <path>:<line> or <path>:<line>-<line>, and says whether the passage matches the contract ' +
+    '(the interfaces of the linked design, the agreed requirements of the linked brief), conflicts with it, or is outside it. ' +
+    'Every claim rests on a citation that resolves at the head. Nothing is written.',
+  inputSchema: z.strictObject({
+    root: changeRoot,
+    change: changeId,
+    question: z.string().min(1).describe('What you want to know, in your words.'),
+    at: z
+      .string()
+      .min(1)
+      .regex(/^.+:\d+(-\d+)?$/)
+      .describe('The passage asked about: <path>:<line> or <path>:<line>-<line>, as it stands at the head.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    ...changeHead,
+    question: z.string().optional(),
+    at: z
+      .object({ path: z.string(), from: z.number(), to: z.number() })
+      .optional()
+      .describe('The passage asked about.'),
+    quote: z.string().optional().describe('The quoted lines at the head.'),
+    relation: z
+      .enum(['matches', 'conflicts', 'outside'])
+      .optional()
+      .describe('How the passage stands to the contract.'),
+    answer: z.string().optional(),
+    citations: z.array(z.object({ path: z.string(), line: z.number() })).optional(),
+    contract: changeLinks.optional(),
+    sources: factOutput.sources
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['change'] === 'string' && args['change']) a.push(args['change'])
+    if (typeof args['question'] === 'string' && args['question']) a.push(args['question'])
+    if (typeof args['at'] === 'string' && args['at']) a.push('--at', args['at'])
+    return a
+  }
+})
+
+/** The question krudo_change_agree puts to the user: the change, any item passed over, and whether it will be posted. */
+const changeAgreeQuestion = (args: Record<string, unknown>): string => {
+  const change = typeof args['change'] === 'string' ? args['change'] : 'this change'
+  const pass = typeof args['pass'] === 'number' ? `, passing item ${args['pass']} over` : ''
+  const post = args['post'] === true ? ', and posting the approval to its pull request' : ''
+  return `Do you, the user, agree change ${change}${pass}${post}? Only the user agrees.`
+}
+
+/** The question krudo_change_reject puts to the user. */
+const changeRejectQuestion = (args: Record<string, unknown>): string => {
+  const change = typeof args['change'] === 'string' ? args['change'] : 'this change'
+  const post = args['post'] === true ? ', and posting the rejection to its pull request' : ''
+  return `Do you, the user, reject change ${change}${post}? Only the user decides.`
+}
+
+const krudo_change_agree: Tool = {
+  ...vocabTool({
+    noun: 'change',
+    verb: 'agree',
+    title: 'The user agrees the change',
+    more:
+      'Only the user. The blocking checks and the review check run first; the agreement is refused, and recorded as refused, while an item is open, a check could not run ' +
+      'or no review exists at the head, unless an item is passed over with --pass <n> and --reason, as in krudo change agree <id> --pass 2 --reason "why". ' +
+      'With post, the approval is posted to the pull request (gh pr review --approve). Every decision is appended to krudo/changes/<id>/decisions.jsonl.',
+    inputSchema: z
+      .strictObject({
+        root: changeRoot,
+        change: changeId,
+        pass: z.number().int().min(1).optional().describe('Pass this item over, as krudo change lint numbered it.'),
+        reason: z.string().optional().describe('Why it is passed over; required with pass.'),
+        post: z.boolean().optional().describe('Post the approval to the pull request (gh pr review --approve).')
+      })
+      .refine((value) => value.pass === undefined || (typeof value.reason === 'string' && value.reason !== ''), {
+        message: 'reason is required with pass',
+        path: ['reason']
+      }),
+    outputSchema: z.object({
+      ...baseOutput,
+      change: changeId.optional(),
+      agreed: z.boolean().optional(),
+      state: changeState.optional(),
+      passed: z.object({ n: z.number(), reason: z.string() }).optional(),
+      review: z
+        .object({ at: z.string(), revision: z.string(), findings: z.number() })
+        .optional()
+        .describe('The review the agreement rests on.'),
+      posted: z.boolean().optional().describe('With post: whether the approval reached the pull request.'),
+      postError: z.string().optional().describe('Why it did not, when it did not.'),
+      ...changeBasis
+    }),
+    toArgs: (args) => {
+      const a: string[] = []
+      if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+      if (typeof args['change'] === 'string' && args['change']) a.push(args['change'])
+      if (typeof args['pass'] === 'number') a.push('--pass', String(args['pass']))
+      if (typeof args['reason'] === 'string' && args['reason']) a.push('--reason', args['reason'])
+      if (args['post'] === true) a.push('--post')
+      return a
+    }
+  }),
+  userQuestion: changeAgreeQuestion
+}
+
+const krudo_change_reject: Tool = {
+  ...vocabTool({
+    noun: 'change',
+    verb: 'reject',
+    title: 'The user rejects the change',
+    more:
+      'Only the user, and a rejection says why: reason is required. The change becomes rejected and the decision is appended to krudo/changes/<id>/decisions.jsonl; ' +
+      'no check runs and no model is called. With post, the rejection is posted to the pull request (gh pr review --request-changes).',
+    inputSchema: z.strictObject({
+      root: changeRoot,
+      change: changeId,
+      reason: z.string().min(1).describe('Why it is rejected; required.'),
+      post: z.boolean().optional().describe('Post the rejection to the pull request.')
+    }),
+    outputSchema: z.object({
+      ...baseOutput,
+      change: changeId.optional(),
+      state: z.literal('rejected').optional(),
+      reason: z.string().optional(),
+      posted: z.boolean().optional(),
+      postError: z.string().optional()
+    }),
+    toArgs: (args) => {
+      const a: string[] = []
+      if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+      if (typeof args['change'] === 'string' && args['change']) a.push(args['change'])
+      if (typeof args['reason'] === 'string' && args['reason']) a.push('--reason', args['reason'])
+      if (args['post'] === true) a.push('--post')
+      return a
+    }
+  }),
+  userQuestion: changeRejectQuestion
+}
+
 /** The vocabulary tools, one per verb of a noun. Grows by slice; 26 in total at the end. */
 export const vocabTools: ReadonlyArray<Tool> = [
   krudo_rule_lint,
@@ -1594,7 +1967,14 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_design_lint,
   krudo_design_agree,
   krudo_design_review,
-  krudo_design_import
+  krudo_design_import,
+  krudo_change_open,
+  krudo_change_list,
+  krudo_change_lint,
+  krudo_change_review,
+  krudo_change_ask,
+  krudo_change_agree,
+  krudo_change_reject
 ]
 
 /** The thirteen tools that predate the vocabulary. They keep their names for now. */

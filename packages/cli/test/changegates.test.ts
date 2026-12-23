@@ -1,204 +1,29 @@
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
 import type { PlannerInterface } from '@krudo/agents'
+import type { Evidence, Row } from '../src/evidencefacts.js'
 import { runEffect } from '../src/command.js'
 import { type ChangeRawItem, type Target } from '../src/changestore.js'
 import { resolveTarget, runChangeGates, type ChangeGateFacts } from '../src/changegates.js'
-import { type Design, readDesign, saveDesign } from '../src/designstore.js'
 import { doneVerb, toObject, verdictOf } from '../src/done.js'
-import type { Evidence, Row } from '../src/evidencefacts.js'
-import { fingerprint, LOCK_VERSION, type LockFile } from '../src/lock.js'
-import { readClaimSource } from '../src/source.js'
 import { resolveWorkspace } from '../src/workspace.js'
-
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
-const dirs: string[] = []
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
-const scratch = (): string => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-changegates-')))
-  dirs.push(dir)
-  return dir
-}
-
-const write = (root: string, path: string, text: string): void => {
-  mkdirSync(dirname(join(root, path)), { recursive: true })
-  writeFileSync(join(root, path), text)
-}
-
-const git = (cwd: string, ...args: string[]): string =>
-  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-
-const RULES = `version: v1alpha1
-layers:
-  - name: domain
-    include:
-      paths: ["internal/domain/**"]
-    forbid_import:
-      - targets: ["internal/storage"]
-        rationale: The domain depends only on its own ports.
-        remediation: Declare a port and wire it in internal/app
-`
-
-const STORAGE_IMPORT = 'package domain\n\nimport "github.com/x/mod/internal/storage"\n\nvar _ = storage.X\n'
-const CLEAN = 'package domain\n\nvar _ = 1\n'
-const SKIPPED = 'package domain\n\nimport "testing"\n\nfunc TestA(t *testing.T) {\n\tt.Skip("nope")\n}\n'
-
-const CLAIM = `import { Effect } from 'effect'
-import { executor, requirement } from '@krudo/core'
-import { F, App } from './f.js'
-export const r = requirement('I can do it', F).pipe(
-  executor(App, {
-    act: Effect.void,
-    observe: (result) =>
-      Effect.gen(function* () {
-        yield* assert.deepEqual(result, { ok: true })
-      })
-  })
-)
-`
-
-const CLAIM_NOTHING = `import { Effect } from 'effect'
-import { executor, requirement } from '@krudo/core'
-import { F, App } from './f.js'
-export const r2 = requirement('I can do it too', F).pipe(
-  executor(App, {
-    act: Effect.void,
-    observe: () => Effect.void
-  })
-)
-`
-
-/** A lock that holds the one claim of a file, as agreed. */
-const lockOf = (claimText: string, id: string, file: string): string => {
-  const read = readClaimSource(`/nowhere/${file}`, claimText)
-  if ('error' in read) throw new Error(read.error)
-  const src = read.claims[0]!
-  const fp = fingerprint({ id, name: src.name, givens: src.givens, executors: src.executors.map((e) => e.tag) }, src)
-  const lock: LockFile = {
-    version: LOCK_VERSION,
-    claims: {
-      [id]: {
-        id,
-        file,
-        hash: fp.hash,
-        name: fp.name,
-        givens: fp.givens,
-        registrations: fp.registrations,
-        observes: fp.observes,
-        agreed: { by: 'Kay', at: '2026-12-23T09:00:00.000Z', through: 'terminal' },
-        history: [],
-        notProven: []
-      }
-    }
-  }
-  return `${JSON.stringify(lock, null, 2)}\n`
-}
-
-/** A git repository on `main`, checked out on `feat`: a Go module with the rules file, a package that uses krudo, and a skipped test outside the diff. */
-const repo = (
-  files: Record<string, string> = {},
-  options: { claims?: boolean } = {}
-): { root: string; base: string } => {
-  const root = scratch()
-  git(root, 'init', '-q', '-b', 'main')
-  git(root, 'config', 'user.name', 'Kay')
-  git(root, 'config', 'user.email', 'kay@x')
-  write(root, 'go.mod', 'module github.com/x/mod\n\ngo 1.25\n')
-  write(root, 'krudo/architecture/rules.yaml', RULES)
-  write(root, 'tsconfig.json', '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }\n')
-  write(root, 'package.json', '{"name":"@x/mod","type":"module"}\n')
-  write(root, 'krudo/index.ts', 'export {}\n')
-  write(root, 'internal/storage/store.go', 'package storage\n\nvar X = 1\n')
-  write(root, 'internal/app/app.go', 'package app\n\nvar X = 1\n')
-  write(root, 'internal/app/app_test.go', SKIPPED)
-  write(root, 'internal/domain/order.go', CLEAN)
-  write(root, 'internal/domain/old.go', STORAGE_IMPORT)
-  if (options.claims !== false) {
-    write(root, 'krudo/r.ts', CLAIM)
-    write(root, 'krudo/lock.json', lockOf(CLAIM, 'r', 'krudo/r.ts'))
-  }
-  for (const [path, text] of Object.entries(files)) write(root, path, text)
-  git(root, 'add', '-A')
-  git(root, '-c', 'user.name=Kay', '-c', 'user.email=kay@x', 'commit', '-q', '-m', 'init')
-  const base = git(root, 'rev-parse', 'HEAD')
-  git(root, 'checkout', '-q', '-b', 'feat')
-  return { root, base }
-}
-
-/** Changes files on the current branch and commits; `null` deletes. Returns the head. */
-const change = (root: string, files: Record<string, string | null>, message = 'feat'): string => {
-  for (const [path, text] of Object.entries(files)) {
-    if (text === null) rmSync(join(root, path))
-    else write(root, path, text)
-  }
-  git(root, 'add', '-A')
-  git(root, '-c', 'user.name=Kay', '-c', 'user.email=kay@x', 'commit', '-q', '-m', message)
-  return git(root, 'rev-parse', 'HEAD')
-}
-
-const noGh = async (): Promise<{ readonly ok: false; readonly message: string }> => ({
-  ok: false,
-  message: 'gh is not asked here'
-})
-
-/** The branch target of a repository, resolved. */
-const targetOf = async (root: string): Promise<Target> => {
-  const resolved = await resolveTarget(root, 'branch:feat', noGh)
-  if (!resolved.ok) throw new Error(resolved.message)
-  return resolved.target
-}
-
-/** A design saved under the root, with the one interface and the one task the tests need. */
-const saveTheDesign = (
-  root: string,
-  options: { state?: Design['state']; iface?: Partial<PlannerInterface>; taskPaths?: ReadonlyArray<string> } = {}
-): Design => {
-  const design: Design = {
-    id: 'd_0123456789ab',
-    goal: 'Let the domain save',
-    openedAt: '2026-12-23T10:00:00.000Z',
-    baseCommit: 'none',
-    source: 'planner',
-    state: options.state ?? 'agreed',
-    summary: 'The domain saves.',
-    decisions: [],
-    interfaces: [
-      {
-        name: 'Save',
-        signature: 'Save(key string): Promise<void>',
-        path: 'internal/domain/order.go',
-        new: false,
-        callers: 0,
-        rules: [],
-        ...options.iface
-      }
-    ],
-    phases: [
-      {
-        name: 'One',
-        goal: '',
-        tasks: [
-          {
-            id: 'T1',
-            title: 'Save',
-            paths: (options.taskPaths ?? ['internal/domain/order.go']).map((path) => ({ path, new: false }))
-          }
-        ]
-      }
-    ]
-  }
-  saveDesign(root, design)
-  return design
-}
+import {
+  BRIEF,
+  CLAIM_NOTHING,
+  CLEAN,
+  SKIPPED,
+  STORAGE_IMPORT,
+  change,
+  git,
+  noGh,
+  repo,
+  saveTheDesign,
+  scriptedAsk,
+  scratch,
+  targetOf,
+  theDesign,
+  write
+} from './changefixture.js'
 
 type Answer = Partial<Evidence<Row>>
 
@@ -211,11 +36,6 @@ const NONE: Answer = {
   failed: [],
   coverage: [],
   sources: []
-}
-
-const STALE: Answer = {
-  ...NONE,
-  unverified: [{ reason: 'stale: the sources answer for another revision', verifiedBy: 'the head checked out' }]
 }
 
 const located = (path: string, line: number): Answer => ({
@@ -235,22 +55,6 @@ const NOT_KNOWN: Answer = {
   failed: [{ source: 'agent-lsp', reason: 'found no symbol named Save' }]
 }
 
-/** A scripted `ask`: answers by `<question> <target>` and, as the real one does, refuses a revision other than the working tree's before it answers. */
-const scriptedAsk = (table: Readonly<Record<string, Answer>> = {}) => {
-  const asked: Array<{ question: string; target: string; revision: string; wanted: string }> = []
-  const ask: ChangeGateFacts['ask'] = async (options) => {
-    asked.push({
-      question: options.question,
-      target: options.target,
-      revision: options.revision,
-      wanted: options.wanted
-    })
-    if (options.wanted !== options.revision) return STALE as Awaited<ReturnType<ChangeGateFacts['ask']>>
-    return (table[`${options.question} ${options.target}`] ?? NONE) as Awaited<ReturnType<ChangeGateFacts['ask']>>
-  }
-  return { ask, asked }
-}
-
 const gates = (overrides: Partial<ChangeGateFacts> & Pick<ChangeGateFacts, 'root' | 'target'>) =>
   runChangeGates({
     changeId: 'c_0123456789ab',
@@ -266,23 +70,6 @@ const gates = (overrides: Partial<ChangeGateFacts> & Pick<ChangeGateFacts, 'root
 
 const ofGate = (run: Awaited<ReturnType<typeof runChangeGates>>, gate: string): ReadonlyArray<ChangeRawItem> =>
   run.ok ? run.items.filter((item) => item.gate === gate) : []
-
-const BRIEF = {
-  id: 'b_0123456789ab',
-  package: '@x/mod',
-  openedAt: '2026-12-23T09:00:00.000Z',
-  state: 'frozen',
-  text: 'Save an order',
-  rounds: [],
-  questions: [],
-  requirements: [],
-  overlapping: [],
-  proposals: [],
-  changeRequests: [],
-  applied: [],
-  ruleOverrides: [],
-  runs: [{ at: '2026-12-23T09:30:00.000Z', showed: 'failed' as const }]
-}
 
 // ---------------------------------------------------------------------------
 // The target (decision 64)
@@ -534,13 +321,6 @@ describe('the rules, guard and scope gates', () => {
   })
 })
 
-/** The design the tests saved, as `readDesign` gives it. */
-const theDesign = (root: string): Design => {
-  const read = readDesign(root, 'd_0123456789ab')
-  if (!read.ok) throw new Error(read.message)
-  return read.design
-}
-
 // ---------------------------------------------------------------------------
 // C4, C5 and the review check
 // ---------------------------------------------------------------------------
@@ -729,10 +509,6 @@ describe('the contract and claims gates, and the review check', () => {
     expect(opened.ok && opened.gates.map((g) => g.gate)).not.toContain('review')
   })
 })
-
-// ---------------------------------------------------------------------------
-// verdictOf: krudo done's own judgement, changing nothing
-// ---------------------------------------------------------------------------
 
 describe('verdictOf', () => {
   it('gives the verdict krudo done reports, and nothing of what the verb does beside', async () => {

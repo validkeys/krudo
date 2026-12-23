@@ -117,7 +117,7 @@ const startServer = async (
 // ---------------------------------------------------------------------------
 
 describe('the MCP server', () => {
-  it('listTools gives the thirteen legacy names in order, then the fifteen vocabulary tools: twenty-eight', async () => {
+  it('listTools gives the thirteen legacy names in order, then the twenty-two vocabulary tools: thirty-five', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -149,7 +149,14 @@ describe('the MCP server', () => {
         'krudo_design_lint',
         'krudo_design_agree',
         'krudo_design_review',
-        'krudo_design_import'
+        'krudo_design_import',
+        'krudo_change_open',
+        'krudo_change_list',
+        'krudo_change_lint',
+        'krudo_change_review',
+        'krudo_change_ask',
+        'krudo_change_agree',
+        'krudo_change_reject'
       ])
     } finally {
       await stop()
@@ -246,7 +253,7 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
-  it('the sixteen read-only tools are listed with readOnlyHint true', async () => {
+  it('the nineteen read-only tools are listed with readOnlyHint true', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -255,6 +262,9 @@ describe('the MCP server', () => {
       expect(readOnlyNames).toEqual([
         'krudo_ai_check',
         'krudo_briefs',
+        'krudo_change_ask',
+        'krudo_change_lint',
+        'krudo_change_list',
         'krudo_claims',
         'krudo_design_lint',
         'krudo_design_list',
@@ -556,6 +566,90 @@ describe('the user gate of any tool marked userGate (P3)', () => {
       expect(JSON.parse(content[0]!.text!)).toMatchObject({
         blocked: true,
         next: 'krudo design agree d_0123456789ab shape'
+      })
+      expect(calls()).toEqual([])
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('krudo_change_agree and krudo_change_reject are gated too: they elicit with their own question, name the pass and the post, and run only on the user’s word', async () => {
+    const decided = {
+      exit: 0,
+      result: {
+        change: 'c_0123456789ab',
+        agreed: true,
+        state: 'agreed',
+        items: [],
+        gates: [],
+        next: 'The change is agreed; nothing further.',
+        report: 'krudo/changes/c_0123456789ab/decisions.jsonl'
+      },
+      text: 'agreed',
+      diagnostics: []
+    }
+    const rejected = {
+      exit: 0,
+      result: {
+        change: 'c_0123456789ab',
+        state: 'rejected',
+        reason: 'Still nil.',
+        next: 'Address it.',
+        report: 'krudo/changes/c_0123456789ab/decisions.jsonl'
+      },
+      text: 'rejected',
+      diagnostics: []
+    }
+    const { client, stop, calls, asked } = await startServer(
+      { krudo_change_agree: decided, krudo_change_reject: rejected },
+      [],
+      () => ({ action: 'accept', content: { confirmed: true } })
+    )
+    try {
+      const approved = await client.callTool({
+        name: 'krudo_change_agree',
+        arguments: { change: 'c_0123456789ab', pass: 1, reason: 'Known', post: true }
+      })
+      expect(approved.isError).toBeFalsy()
+      expect(approved.structuredContent).toMatchObject({ agreed: true })
+      expect(asked()[0]).toBe(
+        'Do you, the user, agree change c_0123456789ab, passing item 1 over, and posting the approval to its pull request? Only the user agrees.'
+      )
+      expect(calls()[0]).toEqual({
+        name: 'krudo_change_agree',
+        context: { channel: 'agent', agreedBy: 'elicitation' }
+      })
+      const declined = await client.callTool({
+        name: 'krudo_change_reject',
+        arguments: { change: 'c_0123456789ab', reason: 'Still nil.' }
+      })
+      expect(declined.isError).toBeFalsy()
+      expect(asked()[1]).toBe('Do you, the user, reject change c_0123456789ab? Only the user decides.')
+      expect(calls()[1]).toEqual({
+        name: 'krudo_change_reject',
+        context: { channel: 'agent', agreedBy: 'elicitation' }
+      })
+      await client.callTool({ name: 'krudo_change_list', arguments: {} })
+      expect(asked()).toHaveLength(2)
+      expect(calls()[2]).toEqual({ name: 'krudo_change_list', context: { channel: 'agent' } })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('when the user declines a change decision the verb is never called, and the answer is needsTheUser naming the command', async () => {
+    const { client, stop, calls } = await startServer({}, [], () => ({ action: 'decline' }))
+    try {
+      const answer = await client.callTool({
+        name: 'krudo_change_reject',
+        arguments: { change: 'c_0123456789ab', reason: 'No.', post: true }
+      })
+      expect(answer.isError).toBe(true)
+      const content = answer.content as Array<{ text?: string }>
+      expect(JSON.parse(content[0]!.text!)).toMatchObject({
+        error: true,
+        blocked: true,
+        next: 'krudo change reject c_0123456789ab --reason No. --post'
       })
       expect(calls()).toEqual([])
     } finally {

@@ -53,47 +53,54 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 
 ## Commands
 
-| Command                    | What it does                                                                                                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run`                      | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                                                        |
-| `done`                     | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open                                                                          |
-| `brief`                    | Opens a brief and runs the Analyst to propose requirements, questions and placements                                                                                      |
-| `brief list`               | Lists the briefs, most recent first, each with its state and the command that resumes it                                                                                  |
-| `brief answer`             | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                                                              |
-| `brief agree`              | Agrees requirements, proposals, or tests for a brief                                                                                                                      |
-| `brief generate`           | Runs the gap check and writes the claims and their executors for a brief                                                                                                  |
-| `brief review`             | Answers "am I on course?" with the fouls, the guard rails and the report card                                                                                             |
-| `claim list`               | Lists every claim: the feature, its givens and its file                                                                                                                   |
-| `claim lint`               | Checks the claims for completeness: outcomes, context, executors, duplicates                                                                                              |
-| `claim guard`              | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                                                                          |
-| `claim gaps`               | Finds the business situations not claimed yet in a feature, a brief or the whole product                                                                                  |
-| `claim heal`               | Changes act in one failing test, checked against the original observe                                                                                                     |
-| `claim brief`              | Shows the goalpost for one claim: failing boundaries, observe blocks, and a model example to follow                                                                       |
-| `claim next`               | Finds the next uncovered claim (from existing evidence, no test run) and shows its full brief                                                                             |
-| `claim codes`              | Assigns frozen codes to requirements and features that have none                                                                                                          |
-| `claim agree`              | Writes the agreed state for all claims in scope; `--not-proven` for a known gap                                                                                           |
-| `setup init`               | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host                                                                  |
-| `setup scaffold`           | Generates the krudo folder structure at the repository root                                                                                                               |
-| `setup config`             | Manages krudo configuration and AI provider credentials (keychain + models)                                                                                               |
-| `setup ai`                 | Checks the testing-rules page for missing sections, or fills them through a guided interview                                                                              |
-| `setup examples`           | Lists, searches, and reads built-in and project-local example claims                                                                                                      |
-| `daemon up`                | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                                                    |
-| `daemon mcp`               | Starts the MCP server over stdio for a harness; twenty-eight tools and one prompt per skill, with instructions that say what krudo is, where to start, and the five rules |
-| `rule lint`                | Evaluates imports against `krudo/architecture/rules.yaml`; only violations new since the baseline fail, with a coverage line per language                                 |
-| `skill list`               | Lists every skill with the copy that resolves and every other copy, across the four skill roots                                                                           |
-| `skill show`               | Reads one skill: its body, with the frontmatter stripped                                                                                                                  |
-| `skill lint`               | Checks every skill file against the Agent Skills format and every `skills.<slot>` binding; a bad file never hides another skill                                           |
-| `evidence imports`         | Gives the imports of one file and where each resolves, read in process; an import krudo could not place is unverified with what would place it                            |
-| `evidence callers`         | Who calls a symbol, per the sources `designs.sources` names; unverified, never clean, without one                                                                         |
-| `evidence implementations` | What implements an interface, per the sources; unverified without one                                                                                                     |
-| `evidence search`          | Symbols by name from the sources, and the files of the krudo root by path, keyword and fuzzy                                                                              |
-| `recall search`            | What was decided before, and why: decisions, findings, report cards and lessons; no model                                                                                 |
-| `design open`              | The Planner proposes the shape of the work: interfaces, phases and tasks; four code gates check it                                                                        |
-| `design list`              | Every design, with its state and its next step                                                                                                                            |
-| `design lint`              | The four code gates again at the head; no model, nothing written                                                                                                          |
-| `design agree`             | The user agrees the shape, or the tasks, passing an item over with a reason when one is named (user only)                                                                 |
-| `design review`            | The tasks against the agreed shape at the head; calls the model once                                                                                                      |
-| `design import`            | Bring an OpenSpec change in as a design; the same code gates; no model                                                                                                    |
+| Command                    | What it does                                                                                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `run`                      | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                                                       |
+| `done`                     | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open                                                                         |
+| `brief`                    | Opens a brief and runs the Analyst to propose requirements, questions and placements                                                                                     |
+| `brief list`               | Lists the briefs, most recent first, each with its state and the command that resumes it                                                                                 |
+| `brief answer`             | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                                                             |
+| `brief agree`              | Agrees requirements, proposals, or tests for a brief                                                                                                                     |
+| `brief generate`           | Runs the gap check and writes the claims and their executors for a brief                                                                                                 |
+| `brief review`             | Answers "am I on course?" with the fouls, the guard rails and the report card                                                                                            |
+| `claim list`               | Lists every claim: the feature, its givens and its file                                                                                                                  |
+| `claim lint`               | Checks the claims for completeness: outcomes, context, executors, duplicates                                                                                             |
+| `claim guard`              | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                                                                         |
+| `claim gaps`               | Finds the business situations not claimed yet in a feature, a brief or the whole product                                                                                 |
+| `claim heal`               | Changes act in one failing test, checked against the original observe                                                                                                    |
+| `claim brief`              | Shows the goalpost for one claim: failing boundaries, observe blocks, and a model example to follow                                                                      |
+| `claim next`               | Finds the next uncovered claim (from existing evidence, no test run) and shows its full brief                                                                            |
+| `claim codes`              | Assigns frozen codes to requirements and features that have none                                                                                                         |
+| `claim agree`              | Writes the agreed state for all claims in scope; `--not-proven` for a known gap                                                                                          |
+| `setup init`               | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host                                                                 |
+| `setup scaffold`           | Generates the krudo folder structure at the repository root                                                                                                              |
+| `setup config`             | Manages krudo configuration and AI provider credentials (keychain + models)                                                                                              |
+| `setup ai`                 | Checks the testing-rules page for missing sections, or fills them through a guided interview                                                                             |
+| `setup examples`           | Lists, searches, and reads built-in and project-local example claims                                                                                                     |
+| `daemon up`                | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                                                   |
+| `daemon mcp`               | Starts the MCP server over stdio for a harness; thirty-five tools and one prompt per skill, with instructions that say what krudo is, where to start, and the five rules |
+| `rule lint`                | Evaluates imports against `krudo/architecture/rules.yaml`; only violations new since the baseline fail, with a coverage line per language                                |
+| `skill list`               | Lists every skill with the copy that resolves and every other copy, across the four skill roots                                                                          |
+| `skill show`               | Reads one skill: its body, with the frontmatter stripped                                                                                                                 |
+| `skill lint`               | Checks every skill file against the Agent Skills format and every `skills.<slot>` binding; a bad file never hides another skill                                          |
+| `evidence imports`         | Gives the imports of one file and where each resolves, read in process; an import krudo could not place is unverified with what would place it                           |
+| `evidence callers`         | Who calls a symbol, per the sources `designs.sources` names; unverified, never clean, without one                                                                        |
+| `evidence implementations` | What implements an interface, per the sources; unverified without one                                                                                                    |
+| `evidence search`          | Symbols by name from the sources, and the files of the krudo root by path, keyword and fuzzy                                                                             |
+| `recall search`            | What was decided before, and why: decisions, findings, report cards and lessons; no model                                                                                |
+| `design open`              | The Planner proposes the shape of the work: interfaces, phases and tasks; four code gates check it                                                                       |
+| `design list`              | Every design, with its state and its next step                                                                                                                           |
+| `design lint`              | The four code gates again at the head; no model, nothing written                                                                                                         |
+| `design agree`             | The user agrees the shape, or the tasks, passing an item over with a reason when one is named (user only)                                                                |
+| `design review`            | The tasks against the agreed shape at the head; calls the model once                                                                                                     |
+| `design import`            | Bring an OpenSpec change in as a design; the same code gates; no model                                                                                                   |
+| `change open`              | Gathers the diff of a pull request, a branch or a range and runs the five blocking checks; no model                                                                      |
+| `change list`              | Every change, with its state and its next step                                                                                                                           |
+| `change lint`              | The blocking checks again at the head the target now has, and the review check; no model, nothing written                                                                |
+| `change review`            | What the change does, and where the risks are; calls the model twice, findings anchored on lines the diff changed                                                        |
+| `change ask`               | A question about a passage of the change, answered with citations and its relation to the contract                                                                       |
+| `change agree`             | The user agrees the change, passing an item over with a reason when one is named; `--post` approves the pull request (user only)                                         |
+| `change reject`            | The user rejects the change, saying why; `--post` requests changes on the pull request (user only)                                                                       |
 
 ```text
 $ pnpm krudo done
@@ -671,6 +678,91 @@ including a shape not yet agreed.
 Through MCP the same verbs are `krudo_design_open`, `krudo_design_list`,
 `krudo_design_lint`, `krudo_design_agree`, `krudo_design_review` and
 `krudo_design_import`; `krudo_design_agree` is gated like `krudo_agree`.
+
+## krudo change
+
+`krudo change open <target>` gathers a diff and runs the **blocking checks**
+that decide whether it may be agreed — and no model is in any of it. A target
+is `pr:<n>` (a pull request, read through the `gh` command), `branch:<name>`
+(measured from its merge-base with the default branch) or `<a>..<b>`. It
+resolves to two commits and the files that differ, again on every verb: a
+branch and a pull request move, and a review counts only at the head it ran
+against.
+
+**The gates read the tree at the change's head**, as its head committed it,
+through git — the same range gives the same answer wherever the working tree
+stands — and through the same functions `krudo rule lint`, `krudo claim
+guard` and the `krudo evidence` verbs use:
+
+- `rules` (C1): the changed files against `krudo/architecture/rules.yaml`,
+  measured from the base; a violation also at the base is grandfathered.
+- `guard` (C2): the fouls of `krudo claim guard` over the diff — a skipped
+  test, a stub, a sleep, an unagreed claim, an observe that checks nothing —
+  in every language krudo reads.
+- `scope` (C3): with a linked design (`--design <id>`), every changed path is
+  one its agreed tasks touch; anything else is drift.
+- `contract` (C4): with a linked design, every interface is implemented at
+  the head, asked of the sources of `designs.sources`: the symbol is located
+  in the file the design names.
+- `claims` (C5): with a linked brief (`--brief <id>`), `krudo done` passes
+  over the working tree; `claimsBeforeCode` is reported beside it.
+
+A gate whose design or brief is absent is `not-linked`: not a check that ran.
+A check that could not run is **`unverified`**, never clean — no source
+configured, a head the repository does not hold, a working tree at another
+commit than the change's head (the sources answer for the working tree). The
+items are numbered, and that is the number `--pass <n>` names.
+
+**The files.** `krudo/changes/<id>/` holds `target.json` (the target and its
+files), `findings.json` (the last gate run, the pass-overs and the last
+review), `decisions.jsonl` (append-only: the time, who, through which
+channel, what was decided and why) and, once reviewed, `summary.md`. A
+target's record is written by the verbs that write; `krudo change lint`
+writes nothing. `krudo setup init` keeps the folder out of git, and `krudo
+recall search` finds a change's decisions.
+
+**The review** (`krudo change review <id>`) calls the model twice, after the
+gates: the **Summarizer** says what the change does, one digest per file of
+the diff (its gate: exactly the files of the diff, no path outside it cited),
+and the **Reviewer** names every risk, missing test and drift, each anchored
+at a line the diff changed and none where a blocking check already found one.
+**A question** (`krudo change ask <id> "<question>" --at <path>:<line>[-<line>]`)
+quotes a passage and gets an answer with citations that resolve at the head,
+and whether the passage matches the contract, conflicts with it or is outside
+it.
+
+**Only the user decides.** `krudo change agree <id>` is refused, and recorded
+as refused, while a blocking finding is open, a check is `unverified` or no
+review exists at the head — unless you pass an item over with
+`--pass <n> --reason "<why>"`. `krudo change reject <id> --reason "<why>"`
+always says why. With `--post` the decision reaches the pull request
+(`gh pr review --approve`, or `--request-changes`); it is recorded first,
+and when `gh` fails the answer says so. On MCP the door puts the question to you
+through elicitation, as it does for `krudo_agree`.
+
+```sh
+pnpm krudo change open branch:feat/save --design d_1a2b3c4d5e6f --brief b_1a2b3c4d5e6f
+pnpm krudo change list
+pnpm krudo change lint c_1a2b3c4d5e6f
+pnpm krudo change review c_1a2b3c4d5e6f
+pnpm krudo change ask c_1a2b3c4d5e6f "Does Save reject an empty key?" --at internal/domain/order.go:3-5
+pnpm krudo change agree c_1a2b3c4d5e6f --pass 1 --reason "No source on this machine"
+pnpm krudo change agree c_1a2b3c4d5e6f --post
+pnpm krudo change reject c_1a2b3c4d5e6f --reason "Save returns nil." --post
+```
+
+**Exit codes:** `change open`: 0 every gate clean · 1 a finding or an
+unverified check (the change is written) · 2 usage, including a target that
+does not resolve. `change lint`: 0 · 1 · 2. `change review`: 0 nothing to
+report · 1 an advisory finding, an open item, a check that could not run, or
+the review refused · 2 usage. `change ask`: 0 answered · 1 refused · 2 usage.
+`change agree`: 0 agreed · 1 refused, or agreed and not posted · 2 usage.
+`change reject`: 0 rejected · 1 rejected and not posted · 2 usage.
+
+Through MCP the same verbs are `krudo_change_open`, `krudo_change_list`,
+`krudo_change_lint`, `krudo_change_review`, `krudo_change_ask`,
+`krudo_change_agree` and `krudo_change_reject`; `krudo_change_open` never
+calls a model, and the two decisions are gated like `krudo_agree`.
 
 ## krudo skill
 

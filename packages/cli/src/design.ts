@@ -252,8 +252,8 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
   }
 }
 
-/** What every verb needs before it reads a design: the krudo root, its config, and what the gates may ask. */
-interface Prepared {
+/** What every verb needs before it reads a design or a change: the krudo root, its config, and what the gates may ask. */
+export interface Prepared {
   readonly root: string
   readonly config: KrudoConfig | undefined
   readonly languages: ReadonlyArray<Language> | undefined
@@ -261,7 +261,7 @@ interface Prepared {
 }
 
 /** Finds the krudo root and reads what the gates need from its config; a message stops the verb before anything else (decision 27). */
-const prepare = async (
+export const prepareRoot = async (
   cwd: string,
   rootArg: string | undefined
 ): Promise<({ readonly ok: true } & Prepared) | { readonly ok: false; readonly message: string }> => {
@@ -277,7 +277,7 @@ const prepare = async (
 }
 
 /** The git identity, else the OS username: who made a decision. */
-const actorOf = (root: string): string => {
+export const actorOf = (root: string): string => {
   try {
     return (
       execFileSync('git', ['config', 'user.name'], {
@@ -292,6 +292,24 @@ const actorOf = (root: string): string => {
 }
 
 const short = (revision: string): string => (revision === 'none' ? 'none' : revision.slice(0, 7))
+
+/** The brief a design or a change is for, looked for in every package of the workspace and in the krudo root. */
+export const briefOf = async (
+  root: string,
+  id: string
+): Promise<{ readonly ok: true; readonly brief: Brief } | { readonly ok: false; readonly message: string }> => {
+  try {
+    const workspace = await runEffect(resolveWorkspace({ start: root }))
+    const packages = [...new Set([...workspace.packages.map((pkg) => pkg.path), root])]
+    for (const pkg of packages) {
+      const brief = readBrief(pkg, id)
+      if (brief !== undefined) return { ok: true, brief }
+    }
+  } catch {
+    // A root with no workspace has no briefs.
+  }
+  return { ok: false, message: `no brief ${id} under the krudo root` }
+}
 
 // ---------------------------------------------------------------------------
 // The gates, numbered and remembered
@@ -374,24 +392,6 @@ const AGREE_NEXT = 'Fix what the gates named, or pass an item over with --pass <
 /** Builds the six `design` verbs over a role runner, its port and the gates' question; a test scripts all three. */
 export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   const { runRole, modelPort, ask } = deps
-
-  /** The brief a design is for, looked for in every package of the workspace and in the krudo root. */
-  const briefOf = async (
-    root: string,
-    id: string
-  ): Promise<{ readonly ok: true; readonly brief: Brief } | { readonly ok: false; readonly message: string }> => {
-    try {
-      const workspace = await runEffect(resolveWorkspace({ start: root }))
-      const packages = [...new Set([...workspace.packages.map((pkg) => pkg.path), root])]
-      for (const pkg of packages) {
-        const brief = readBrief(pkg, id)
-        if (brief !== undefined) return { ok: true, brief }
-      }
-    } catch {
-      // A root with no workspace has no briefs.
-    }
-    return { ok: false, message: `no brief ${id} under the krudo root` }
-  }
 
   /** What was decided before that bears on the goal: the documents `recall search` reads, asked word by word. */
   const recallFor = async (root: string, goal: string): Promise<ReadonlyArray<string>> => {
@@ -521,7 +521,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (parsed.positionals.length > 1) return usage(emptyGates(), 'design open takes one goal: quote the text')
       const goal = parsed.positionals[0]!
       if (!goal.trim()) return usage(emptyGates(), 'design open takes one goal: the text of what is to be built')
-      const prepared = await prepare(cwd, parsed.root)
+      const prepared = await prepareRoot(cwd, parsed.root)
       if (!prepared.ok) return usage(emptyGates(), prepared.message)
       const rules = loadRules(prepared.root)
       if (!rules.ok) return usage(emptyGates(), rules.message)
@@ -607,7 +607,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       }
       if (parsed.help) return { exit: 0, result: emptyList, text: listHelp, diagnostics: [] }
       if (parsed.positionals.length > 0) return usage(emptyList, 'design list takes no argument')
-      const prepared = await prepare(cwd, parsed.root)
+      const prepared = await prepareRoot(cwd, parsed.root)
       if (!prepared.ok) return usage(emptyList, prepared.message)
       const listed = listDesigns(prepared.root)
       const result: DesignListResult = {
@@ -632,7 +632,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       }
       if (parsed.help) return { exit: 0, result: emptyGates(), text: lintHelp, diagnostics: [] }
       if (parsed.positionals.length !== 1) return usage(emptyGates(), 'design lint takes one design id')
-      const prepared = await prepare(cwd, parsed.root)
+      const prepared = await prepareRoot(cwd, parsed.root)
       if (!prepared.ok) return usage(emptyGates(), prepared.message)
       const read = readDesign(prepared.root, parsed.positionals[0]!)
       if (!read.ok) return usage(emptyGates(), read.message)
@@ -678,7 +678,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if ((parsed.pass === undefined) !== (parsed.reason === undefined)) {
         return usage(emptyAgree(), '--pass <n> and --reason "<why>" go together')
       }
-      const prepared = await prepare(cwd, parsed.root)
+      const prepared = await prepareRoot(cwd, parsed.root)
       if (!prepared.ok) return usage(emptyAgree(), prepared.message)
       const read = readDesign(prepared.root, id)
       if (!read.ok) return usage(emptyAgree(), read.message)
@@ -796,7 +796,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       }
       if (parsed.help) return { exit: 0, result: emptyReview(), text: reviewHelp, diagnostics: [] }
       if (parsed.positionals.length !== 1) return usage(emptyReview(), 'design review takes one design id')
-      const prepared = await prepare(cwd, parsed.root)
+      const prepared = await prepareRoot(cwd, parsed.root)
       if (!prepared.ok) return usage(emptyReview(), prepared.message)
       const read = readDesign(prepared.root, parsed.positionals[0]!)
       if (!read.ok) return usage(emptyReview(), read.message)
@@ -999,7 +999,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (parsed.help) return { exit: 0, result: emptyGates(), text: importHelp, diagnostics: [] }
       if (parsed.positionals.length !== 1)
         return usage(emptyGates(), 'design import takes one folder: the OpenSpec change to bring in')
-      const prepared = await prepare(cwd, parsed.root)
+      const prepared = await prepareRoot(cwd, parsed.root)
       if (!prepared.ok) return usage(emptyGates(), prepared.message)
       const rules = loadRules(prepared.root)
       if (!rules.ok) return usage(emptyGates(), rules.message)
