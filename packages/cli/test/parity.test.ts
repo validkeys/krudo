@@ -1,0 +1,362 @@
+// Three doors serve every verb: the command line, the daemon socket, and the
+// compiled binary. This suite pins the first two to byte-for-byte equality, so
+// a change behind one door cannot quietly change what the other prints. The
+// third door — spawning bin/krudo.mjs against a live socket with real stdio —
+// is tracked in validkeys/krudo#33 and deliberately out of scope here.
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { call, serve, type ServeHandle } from '../src/daemon.js'
+import { route, verbs } from '../src/index.js'
+
+const here = import.meta.dirname
+const workspace = join(here, 'fixtures/workspace')
+const krudoBin = join(here, '../bin/krudo.mjs')
+
+// The tiers, keyed by the verbs registry names. Tier A verbs are deterministic
+// on the frozen fixture copies and asserted on all four doors below. Tier B
+// needs a live session (briefs, answers, agreed state); Tier C needs model
+// credentials. A verb that lands in no tier — or in two — fails the meta-test,
+// so a registry rename is a test failure, not a silent coverage gap.
+const tierA = ['claims', 'lint', 'done', 'guard', 'examples', 'claim-brief', 'claim_next']
+const tierB = ['brief', 'briefs', 'answer', 'agree', 'generate', 'gaps', 'heal', 'review', 'from-code']
+const tierC = ['ai_check', 'ai_setup_rules']
+
+// ---------------------------------------------------------------------------
+// Frozen fixture copies
+//
+// Every Tier A verb gets its own copy of fixtures/workspace, written once
+// before any door runs, so both doors read the same bytes and the session
+// signature check sees no drift. The copies live under packages/cli/test (not
+// the OS temp dir) so the feature files resolve effect and @krudo/core by
+// walking up to packages/cli/node_modules, exactly like the real fixture does.
+// ---------------------------------------------------------------------------
+
+const copiesRoot = mkdtempSync(join(here, '.parity-'))
+
+const claimFiles = {
+  // Every claim carries a registered executor and a matching passed evidence
+  // record, because `done` judges the whole workspace: a claim without an
+  // executor is "never run" and keeps the verdict false. The observes contain
+  // a real assertion shape but never execute — the claim files are only
+  // indexed, not run — and they avoid the tautology pattern the cheat scan
+  // rejects (assert.deepEqual(result, result)).
+  cart: `import { Context, Effect } from 'effect'
+import { contextFromFile, executor, feature, given, requirement } from '@krudo/core'
+
+export const shopper = given(Effect.succeed({ user: 'Sam' }))
+
+const assert = { deepEqual: (actual: unknown, expected: unknown): void => undefined }
+
+class Domain extends Context.Service<Domain, { readonly cart: unknown }>()('domain') {}
+
+export const Cart = feature('Shopping cart').pipe(contextFromFile('./context/cart.md'))
+
+export const addToCart = requirement('I can add a product to my shopping cart', Cart, shopper).pipe(
+  executor(Domain, {
+    act: Effect.gen(function* () {
+      return yield* Domain
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        assert.deepEqual(result, { ok: true })
+      })
+  })
+)
+
+export const cannotAddOutOfStock = requirement('I cannot add an out-of-stock product', Cart, shopper).pipe(
+  executor(Domain, {
+    act: Effect.gen(function* () {
+      return yield* Domain
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        assert.deepEqual(result, { ok: true })
+      })
+  })
+)
+`,
+  stock: `import { Context, Effect } from 'effect'
+import { context, executor, feature, given, requirement } from '@krudo/core'
+import { shopper } from './cart.feature.js'
+
+const assert = { deepEqual: (actual: unknown, expected: unknown): void => undefined }
+
+const product = given(Effect.succeed({ slug: 'coffee' }))
+
+class Domain extends Context.Service<Domain, { readonly stock: unknown }>()('domain') {}
+
+export const Stock = feature('Stock').pipe(context('Whether a product can be bought.'))
+
+export const showsStock = requirement('I can see whether a product is in stock', Stock, shopper, product).pipe(
+  executor(Domain, {
+    act: Effect.gen(function* () {
+      return yield* Domain
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        assert.deepEqual(result, { ok: true })
+      })
+  })
+)
+`,
+  // One executor-bearing claim with passed evidence, so claim-brief renders a
+  // fully proven goalpost (exit 0) instead of a failing one (exit 1).
+  probed: `import { Context, Effect } from 'effect'
+import { context, executor, feature, given, requirement } from '@krudo/core'
+
+export const shopper = given(Effect.succeed({ user: 'Sam' }))
+
+const assert = { deepEqual: (actual: unknown, expected: unknown): void => undefined }
+
+class Domain extends Context.Service<Domain, { readonly probed: unknown }>()('domain') {}
+
+export const Probed = feature('Probed').pipe(context('One claim proven at the domain boundary.'))
+
+export const probeClaim = requirement('I am proven at the domain boundary', Probed, shopper).pipe(
+  executor(Domain, {
+    act: Effect.gen(function* () {
+      return yield* Domain
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        assert.deepEqual(result, { ok: true })
+      })
+  })
+)
+`
+}
+
+const evidenceAt = '2026-12-23T00:00:00.000Z'
+
+const writeEvidence = (copy: string, records: ReadonlyArray<Record<string, unknown>>): void => {
+  mkdirSync(join(copy, 'krudo/evidence'), { recursive: true })
+  writeFileSync(
+    join(copy, 'krudo/evidence/latest.json'),
+    JSON.stringify({ at: evidenceAt, root: copy, records, known: {} }, null, 2) + '\n'
+  )
+}
+
+// The staleness check compares file mtimes against the evidence timestamp, so
+// every file in a copy is frozen to a moment before the evidence was recorded.
+const FREEZE_MTIME = new Date('2026-12-22T00:00:00.000Z')
+
+const freeze = (dir: string): void => {
+  const walk = (d: string): void => {
+    for (const entry of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, entry.name)
+      if (entry.isDirectory()) walk(p)
+      else utimesSync(p, FREEZE_MTIME, FREEZE_MTIME)
+    }
+  }
+  walk(dir)
+}
+
+const makeCopy = (name: string): string => {
+  const copy = join(copiesRoot, name)
+  cpSync(workspace, copy, { recursive: true })
+  return copy
+}
+
+// The fixture argv, one row per Tier A verb, as data. Each verb answers from
+// its own frozen copy; examples takes no positional (any non-flag argument is
+// a search query) and needs only a directory that resolves.
+const argv = {
+  claims: (copy: string) => ['--root', copy],
+  lint: (copy: string) => ['--root', copy],
+  done: (copy: string) => ['--root', copy],
+  guard: (copy: string) => ['--root', copy],
+  examples: (): ReadonlyArray<string> => [],
+  'claim-brief': (copy: string) => ['--root', copy, 'i-am-proven-at-the-domain-boundary'],
+  claim_next: (copy: string) => ['--root', copy]
+}
+
+const copies = {
+  claims: makeCopy('claims'),
+  lint: makeCopy('lint'),
+  done: makeCopy('done'),
+  guard: makeCopy('guard'),
+  examples: makeCopy('examples'),
+  'claim-brief': makeCopy('claim-brief'),
+  claim_next: makeCopy('claim_next')
+}
+
+// claims and lint must not see the deliberately broken feature file: a feature
+// that fails to load is an indexed error, and both verbs exit 1 on errors.
+rmSync(join(copies['claims'], 'packages/shop/features/broken.feature.ts'), { force: true })
+rmSync(join(copies['lint'], 'packages/shop/features/broken.feature.ts'), { force: true })
+
+// done judges every claim in the workspace, so every claim needs a registered
+// executor and a passed, non-vacuous record, and no claim file may look stale.
+const doneCopy = copies['done']
+rmSync(join(doneCopy, 'packages/shop/features/broken.feature.ts'), { force: true })
+writeFileSync(join(doneCopy, 'packages/shop/features/cart.feature.ts'), claimFiles.cart)
+writeFileSync(join(doneCopy, 'packages/shop/features/stock.feature.ts'), claimFiles.stock)
+writeEvidence(doneCopy, [
+  { id: 'shopping-cart.i-can-add-a-product-to-my-shopping-cart', boundary: 'Domain', vacuous: false, status: 'passed' },
+  { id: 'shopping-cart.i-cannot-add-an-out-of-stock-product', boundary: 'Domain', vacuous: false, status: 'passed' },
+  { id: 'stock.i-can-see-whether-a-product-is-in-stock', boundary: 'Domain', vacuous: false, status: 'passed' }
+])
+
+// claim-brief needs one claim slug that exists, with evidence marking it proven.
+const briefCopy = copies['claim-brief']
+rmSync(join(briefCopy, 'packages/shop/features/broken.feature.ts'), { force: true })
+writeFileSync(join(briefCopy, 'packages/shop/features/probed.feature.ts'), claimFiles.probed)
+writeEvidence(briefCopy, [
+  { id: 'probed.i-am-proven-at-the-domain-boundary', boundary: 'Domain', vacuous: false, status: 'passed' }
+])
+
+for (const copy of Object.values(copies)) freeze(copy)
+
+// ---------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------
+
+const socketDir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-parity-')))
+const socketPath = join(socketDir, 'daemon.sock')
+
+let handle: ServeHandle
+
+beforeAll(async () => {
+  vi.stubEnv('KRUDO_SOCKET', socketPath)
+  // Empty, not unset: route() treats unset the same, but stubbing keeps
+  // a developer's own KRUDO_DAEMON=off from silently skipping the daemon door.
+  vi.stubEnv('KRUDO_DAEMON', '')
+  handle = await serve({ socket: socketPath, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+}, 30_000)
+
+afterAll(async () => {
+  try {
+    await handle.close()
+  } finally {
+    // No daemon process, socket file or fixture copy survives the run.
+    rmSync(copiesRoot, { recursive: true, force: true })
+    rmSync(socketDir, { recursive: true, force: true })
+    vi.unstubAllEnvs()
+  }
+})
+
+/**
+ * Runs one verb through one door and captures what it prints.
+ *
+ * Vitest sets VITEST, and daemonOff() honours it, so route() would run in
+ * process even with a daemon listening. The daemon door drops VITEST for the
+ * call only — the same trick sufficiency.test.ts uses — so both doors run the
+ * same route() with the same argv and differ in nothing but the door.
+ */
+const runDoor = async (
+  verb: string,
+  args: ReadonlyArray<string>,
+  cwd: string,
+  daemon: boolean
+): Promise<{ exit: number; out: string; errOut: string }> => {
+  const captured = { out: '', errOut: '' }
+  const spyOut = vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+    captured.out += String(t)
+    return true
+  })
+  const spyErr = vi.spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+    captured.errOut += String(t)
+    return true
+  })
+  const vitest = process.env.VITEST
+  try {
+    if (daemon) delete process.env.VITEST
+    const exit = await route(verb, args, cwd)
+    return { exit, ...captured }
+  } finally {
+    if (vitest === undefined) delete process.env.VITEST
+    else process.env.VITEST = vitest
+    spyOut.mockRestore()
+    spyErr.mockRestore()
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Coverage
+// ---------------------------------------------------------------------------
+
+describe('parity', () => {
+  it('every verb in the registry sits in exactly one tier', () => {
+    const registry = Object.keys(verbs)
+    const classified = [...tierA, ...tierB, ...tierC]
+    // Sorted deep-equal catches both a verb missing from every tier and one
+    // listed twice, and a registry rename breaks the list instead of passing.
+    expect([...classified].sort()).toEqual([...registry].sort())
+    expect(new Set(classified).size).toBe(classified.length)
+  })
+
+  // Tier B — brief, briefs, answer, agree, generate, gaps, heal, review,
+  // from-code — drives or reads a live session: briefs write brief folders,
+  // answers and agrees mutate brief state, generate and heal write claim
+  // files. Fixture-driven parity needs a frozen session contract first.
+  it.todo('requires a live session; fixture-driven parity not yet implemented')
+
+  // Tier C — ai_check, ai_setup_rules — calls a model and reads OS keychain
+  // credentials; neither exists in CI.
+  it.todo('requires model credentials; not testable in CI')
+
+  describe('tier A: byte-for-byte across both doors', () => {
+    it.each(tierA)(
+      '%s answers byte-for-byte identically through the daemon and in process',
+      async (verb) => {
+        // The meta-test above proves the tables cover the registry, so the
+        // cast cannot miss; the guard keeps a drift a loud error, not an
+        // undefined dereference.
+        const copy = copies[verb as keyof typeof copies]
+        if (copy === undefined) throw new Error(`no frozen fixture copy for verb "${verb}"`)
+        const args = argv[verb as keyof typeof argv](copy)
+
+        const daemonJson = await runDoor(verb, ['--json', ...args], copy, true)
+        const inProcessJson = await runDoor(verb, ['--json', ...args], copy, false)
+        const daemonText = await runDoor(verb, args, copy, true)
+        const inProcessText = await runDoor(verb, args, copy, false)
+
+        // A non-zero exit or an empty stdout on either door fails the row: no
+        // vacuous passes.
+        expect(daemonJson.exit).toBe(0)
+        expect(inProcessJson.exit).toBe(0)
+        expect(daemonText.exit).toBe(0)
+        expect(inProcessText.exit).toBe(0)
+        expect(daemonJson.out.length).toBeGreaterThan(0)
+        expect(inProcessJson.out.length).toBeGreaterThan(0)
+        expect(daemonText.out.length).toBeGreaterThan(0)
+        expect(inProcessText.out.length).toBeGreaterThan(0)
+
+        // Raw string equality — no parse, no deep-equal.
+        expect(daemonJson.out).toBe(inProcessJson.out)
+        expect(daemonText.out).toBe(inProcessText.out)
+        expect(daemonJson.errOut).toBe(inProcessJson.errOut)
+        expect(daemonText.errOut).toBe(inProcessText.errOut)
+      },
+      120_000
+    )
+
+    it('a failed verb answered through the daemon with --json prints the wrapped error, not null', async () => {
+      // Two positionals is a usage error for claims: the session answers
+      // exit 2 with an empty result, and emitResponse must print
+      // { error: ... } rather than a bare null or {}.
+      const copy = copies['claims']
+      const door = await runDoor('claims', ['--json', '--root', copy, 'one', 'two'], copy, true)
+
+      expect(door.exit).toBe(2)
+      expect(door.out.length).toBeGreaterThan(0)
+      const printed = JSON.parse(door.out) as { error?: unknown }
+      expect(typeof printed.error).toBe('string')
+      expect(printed.error).toBe('claims takes at most one package')
+    }, 60_000)
+
+    it('an unknown verb is answered by the session with an empty result and a diagnostic', async () => {
+      const response = await call(
+        { id: 1, verb: 'no-such-verb', args: ['--json'], cwd: copies['claims'] },
+        {
+          socket: socketPath
+        }
+      )
+      expect(response.exit).toBe(2)
+      expect(Object.keys(response.result ?? {})).toHaveLength(0)
+      expect(response.diagnostics.join(' ')).toContain('no-such-verb')
+    }, 60_000)
+  })
+})
