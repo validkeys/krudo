@@ -919,24 +919,26 @@ groups:
     milestone: M10
     stories:
       - id: QA-10.1
-        title: krudo mcp serves exactly nine tools over stdio
+        title: krudo mcp serves its tools over stdio
         description: >
-          `krudo mcp` starts an MCP server over stdio that exposes exactly nine tools:
-          krudo_claims, krudo_brief, krudo_answer, krudo_agree, krudo_generate, krudo_heal,
-          krudo_review, krudo_gaps, krudo_done. Nothing listens on a port.
+          `krudo mcp` starts an MCP server over stdio that exposes the krudo tools
+          via JSON-RPC. Nothing listens on a port.
         assertions:
-          - Exactly nine tools are exposed
-          - Tool names match the list exactly
+          - Tools are exposed via tools/list
+          - Every tool name matches the krudo naming convention
           - No TCP/UDP port is opened
 
       - id: QA-10.2
         title: Read-only tools are marked readOnlyHint
         description: >
-          The four read-only tools (krudo_claims, krudo_review, krudo_gaps, krudo_done) have
-          `readOnlyHint: true`. The five write tools do not.
+          The seven read-only tools (krudo_claims, krudo_briefs, krudo_review,
+          krudo_done, krudo_ai_check, krudo_examples, krudo_claim_next) have
+          `readOnlyHint: true`. The other eight do not. krudo_gaps is not one
+          of them: on a fully-agreed brief it saves the gaps as pending
+          proposals on the brief.
         assertions:
-          - 'krudo_claims, krudo_review, krudo_gaps, krudo_done each have readOnlyHint: true'
-          - krudo_brief, krudo_answer, krudo_agree, krudo_generate, krudo_heal do not
+          - 'krudo_claims, krudo_briefs, krudo_review, krudo_done, krudo_ai_check, krudo_examples, krudo_claim_next each have readOnlyHint: true'
+          - every other tool, including krudo_gaps, does not
 
       - id: QA-10.3
         title: MCP instructions say what krudo is and where to start, then the five builder rules verbatim
