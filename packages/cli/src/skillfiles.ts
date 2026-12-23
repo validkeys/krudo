@@ -271,8 +271,14 @@ export const skillsHomeTooHigh = (): SkillsHomeTooHigh | undefined => {
 /** Every slot a skill can be bound to, in the order of the spec. */
 export const skillSlots: ReadonlyArray<SkillSlot> = ['review', 'design', 'planner', 'summarize', 'explain']
 
-/** The slot each role answers. A role with no entry is sent no skill, whatever is bound. */
-const slotsOf: Readonly<Partial<Record<string, SkillSlot>>> = { referee: 'review', planner: 'planner' }
+/** The slot each role answers. A role with no entry is sent no skill, whatever is bound. The Referee and the change Reviewer share `review`: one skill for both kinds of review. */
+const slotsOf: Readonly<Partial<Record<string, SkillSlot>>> = {
+  referee: 'review',
+  reviewer: 'review',
+  planner: 'planner',
+  summarizer: 'summarize',
+  explainer: 'explain'
+}
 
 /** The slot a role answers, or undefined when it answers none. */
 export const skillSlotOf = (role: string): SkillSlot | undefined => slotsOf[role]

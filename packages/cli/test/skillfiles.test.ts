@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SkillBindings } from '@krudo/core'
-import { referee } from '@krudo/agents'
+import { explainer, planner, referee, reviewer, summarizer } from '@krudo/agents'
 import {
   boundSkill,
   readSkill,
@@ -348,6 +348,13 @@ describe('skillSlotOf', () => {
   it('the Referee answers the review slot; a role with no slot gets none', () => {
     expect(skillSlotOf(referee.name)).toBe('review')
     expect(skillSlotOf('analyst')).toBeUndefined()
+  })
+
+  it('the change roles answer their slots: the change Reviewer shares review with the Referee, the Summarizer takes summarize and the Explainer explain (decision 83)', () => {
+    expect(skillSlotOf(reviewer.name)).toBe('review')
+    expect(skillSlotOf(summarizer.name)).toBe('summarize')
+    expect(skillSlotOf(explainer.name)).toBe('explain')
+    expect(skillSlotOf(planner.name)).toBe('planner')
   })
 })
 

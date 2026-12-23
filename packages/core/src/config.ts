@@ -51,10 +51,11 @@ export interface ServiceBinding<A> {
 
 /**
  * The agent names. Used to key the agents field of KrudoConfig.
- * Analyst, Critic and the Planner are judgment roles; Author, Healer and
- * Referee are routine.
+ * Analyst, Critic, the Planner, the Reviewer and the Explainer are judgment
+ * roles; Author, Healer, Referee and the Summarizer are routine.
  */
-export type AgentName = 'analyst' | 'critic' | 'author' | 'healer' | 'referee' | 'planner'
+export type AgentName =
+  'analyst' | 'critic' | 'author' | 'healer' | 'referee' | 'planner' | 'summarizer' | 'reviewer' | 'explainer'
 
 /**
  * When an agent trigger fires: on save, commit, stop (Claude Code hooks), or

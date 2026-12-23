@@ -17,6 +17,9 @@ export type RoleName =
   | 'reviser'
   | 'verifier'
   | 'planner'
+  | 'summarizer'
+  | 'reviewer'
+  | 'explainer'
 
 /**
  * Whether the role produces a judgment (high-stakes decision: Analyst, Critic,

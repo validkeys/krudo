@@ -166,6 +166,15 @@ it.effect('defineConfig accepts designs.sources: agent-lsp and codebase-memory, 
 const _agentName: AgentName = 'critic'
 // The Planner (Architect Command Center slice 5): `agents.planner` routes it to a model or a headless agent.
 const _plannerName: AgentName = 'planner'
+// The change roles (slice 6): each can be routed to a headless agent the same way.
+const _summarizerName: AgentName = 'summarizer'
+const _reviewerName: AgentName = 'reviewer'
+const _explainerName: AgentName = 'explainer'
+const _changeAgents: Partial<Record<AgentName, AgentTriggers>> = {
+  summarizer: { on: [], runner: 'headless-agent' },
+  reviewer: { on: ['commit'] },
+  explainer: { on: [], runner: 'model' }
+}
 const _trigger: Trigger = 'save'
 const _agentTriggers: AgentTriggers = { on: ['save', 'commit'] }
 const _ruleOverride: RuleOverride = { rule: 't2', reason: 'justified' }
