@@ -68,6 +68,20 @@ describe('emit', () => {
     expect(stdout).toBe('')
   })
 
+  it('with json true and exit 2, nothing is written to stdout', () => {
+    run(
+      {
+        exit: 2,
+        result: { findings: [], unverified: [] },
+        text: '',
+        diagnostics: ['krudo: not a scope: "nope"']
+      },
+      true
+    )
+    expect(stdout).toBe('')
+    expect(stderr).toBe('krudo: not a scope: "nope"\n')
+  })
+
   it('returns the exit code 0', () => {
     expect(run({ exit: 0, result: {}, text: '', diagnostics: [] }, false)).toBe(0)
   })
