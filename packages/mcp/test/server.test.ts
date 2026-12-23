@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { z } from 'zod'
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -22,7 +23,14 @@ const scratch = (): string => {
 
 // Use the tsx binary from the mcp package's node_modules.
 // The tsx cli can run .ts files directly without module resolution issues.
-const tsxBin = join(import.meta.dirname, '../node_modules/.bin/tsx')
+// pnpm only links tsx for packages that declare it, so fall back to the copy
+// in the cli package when this package does not have its own link.
+const tsxBinCandidates = [
+  join(import.meta.dirname, '../node_modules/.bin/tsx'),
+  join(import.meta.dirname, '../../cli/node_modules/.bin/tsx')
+]
+const tsxBin = tsxBinCandidates.find((path) => existsSync(path))
+if (tsxBin === undefined) throw new Error(`tsx binary not found; looked in: ${tsxBinCandidates.join(', ')}`)
 // Absolute path to packages/mcp/src/index.ts
 const mcpSrc = join(import.meta.dirname, '../src/index.ts')
 
@@ -78,13 +86,15 @@ const startServer = async (
 // ---------------------------------------------------------------------------
 
 describe('the MCP server', () => {
-  it('listTools gives the thirteen names in order', async () => {
+  it('listTools gives the fifteen names in order', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
       expect(tools.map((t) => t.name)).toEqual([
+        'krudo_claim_next',
         'krudo_claims',
         'krudo_brief',
+        'krudo_brief_from_code',
         'krudo_briefs',
         'krudo_answer',
         'krudo_agree',
@@ -192,7 +202,7 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
-  it('the six read-only tools are listed with readOnlyHint true', async () => {
+  it('the seven read-only tools are listed with readOnlyHint true', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -201,6 +211,7 @@ describe('the MCP server', () => {
       expect(readOnlyNames).toEqual([
         'krudo_ai_check',
         'krudo_briefs',
+        'krudo_claim_next',
         'krudo_claims',
         'krudo_done',
         'krudo_examples',
@@ -216,5 +227,29 @@ describe('the MCP server', () => {
     await stop()
     await new Promise((resolve) => setTimeout(resolve, 500))
     expect(true).toBe(true)
+  }, 30_000)
+
+  it('skills/list returns the four built-in skills', async () => {
+    const { client, stop } = await startServer()
+    try {
+      // The client has no named skills/list method yet, so call it raw and
+      // parse only what the assertion needs. A skill entry carries its
+      // frontmatter verbatim: the name and description live inside it.
+      const result = await client.request(
+        { method: 'skills/list' as const, params: {} },
+        z.object({
+          skills: z.array(
+            z.object({
+              uri: z.string(),
+              frontmatter: z.object({ name: z.string(), description: z.string() })
+            })
+          )
+        })
+      )
+      const names = result.skills.map((s) => s.frontmatter.name).sort()
+      expect(names).toEqual(['krudo-brief', 'krudo-build', 'krudo-done', 'krudo-goalposts'])
+    } finally {
+      await stop()
+    }
   }, 30_000)
 })
