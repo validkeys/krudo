@@ -9,11 +9,7 @@ export type { RuleOverride, BriefRound, ContextLayers } from './context.js'
 export { buildContext } from './context.js'
 export type { AnalystInput, AnalystRequirement, AnalystQuestion, AnalystOutput } from './roles/analyst.js'
 export { analyst } from './roles/analyst.js'
-export type {
-  ArchaeologistInput,
-  ArchaeologistRequirement,
-  ArchaeologistOutput
-} from './roles/archaeologist.js'
+export type { ArchaeologistInput, ArchaeologistRequirement, ArchaeologistOutput } from './roles/archaeologist.js'
 export { archaeologist, renderArchaeologistInput } from './roles/archaeologist.js'
 export type {
   CriticRequirement,
@@ -50,7 +46,7 @@ export type {
 } from './roles/reviser.js'
 export { reviser, renderReviserInput } from './roles/reviser.js'
 export type { RefereeInput, Rail, OutsideWork, ApprovalRequest, RefereeOutput } from './roles/referee.js'
-export { referee } from './roles/referee.js'
+export { referee, renderRefereeInput } from './roles/referee.js'
 export type {
   GatekeeperGap,
   GatekeeperRequirement,

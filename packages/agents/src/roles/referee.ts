@@ -23,6 +23,34 @@ export interface RefereeInput {
   readonly foulsAsText: ReadonlyArray<string>
 }
 
+/**
+ * The Referee's input as text, for its prompt. A role must see what its gate
+ * checks.
+ *
+ * agreedRequirements is deliberately omitted: the Referee's instructions text
+ * does not tell the model how to use that field, and rendering it without
+ * instructions could cause confabulation.
+ */
+export const renderRefereeInput = (input: RefereeInput): string => {
+  const lines: Array<string> = ['<!-- DATA: drift facts -->']
+  if (input.driftFacts.length === 0) lines.push('(none)')
+  for (const fact of input.driftFacts) {
+    lines.push(`${fact.id} [${fact.kind}]: ${fact.sentence}`)
+  }
+  lines.push('<!-- /DATA -->', '', '<!-- DATA: changed files since the brief was opened -->')
+  if (input.changedFiles.length === 0) lines.push('(none)')
+  for (const file of input.changedFiles) {
+    lines.push(file)
+  }
+  lines.push('<!-- /DATA -->', '', '<!-- DATA: fouls found by the kernel -->')
+  if (input.foulsAsText.length === 0) lines.push('(none)')
+  for (const foul of input.foulsAsText) {
+    lines.push(`- ${foul}`)
+  }
+  lines.push('<!-- /DATA -->')
+  return lines.join('\n')
+}
+
 // ---------------------------------------------------------------------------
 // Output schemas
 // ---------------------------------------------------------------------------

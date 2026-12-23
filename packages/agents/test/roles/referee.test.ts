@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 import { expect, it } from '@effect/vitest'
 import { runRole, type ModelPort } from '../../src/index.js'
-import { referee, type RefereeInput, type RefereeOutput } from '../../src/roles/referee.js'
+import { referee, renderRefereeInput, type RefereeInput, type RefereeOutput } from '../../src/roles/referee.js'
 
 // ---------------------------------------------------------------------------
 // Test infrastructure
@@ -194,3 +194,36 @@ it.effect('runRole with a scripted port proposes on the first answer', () =>
     expect((proposal.output as any)?.onCourse).toBe(true)
   })
 )
+
+// ---------------------------------------------------------------------------
+// Renderer tests
+// ---------------------------------------------------------------------------
+
+it('renderRefereeInput names the drift facts, the changed files and the fouls', () => {
+  const text = renderRefereeInput(
+    makeInput({
+      driftFacts: [
+        { id: 'd1', kind: 'against', sentence: 'The removal failed against the evidence' },
+        { id: 'd2', kind: 'untouched', sentence: 'The removal claim never ran' }
+      ],
+      agreedRequirements: ['A shopper removes an item'],
+      changedFiles: ['src/app.ts'],
+      foulsAsText: ['evidence claims a pass the kernel never saw']
+    })
+  )
+  expect(text).toContain('<!-- DATA: drift facts -->')
+  expect(text).toContain('d1 [against]: The removal failed against the evidence')
+  expect(text).toContain('d2 [untouched]: The removal claim never ran')
+  expect(text).toContain('<!-- DATA: changed files since the brief was opened -->')
+  expect(text).toContain('src/app.ts')
+  expect(text).toContain('<!-- DATA: fouls found by the kernel -->')
+  expect(text).toContain('- evidence claims a pass the kernel never saw')
+  expect(text).not.toContain('A shopper removes an item')
+})
+
+it('renderRefereeInput says (none) for empty sections', () => {
+  const text = renderRefereeInput(makeInput({ driftFacts: [], changedFiles: [], foulsAsText: [] }))
+  expect(text).toContain('<!-- DATA: drift facts -->\n(none)')
+  expect(text).toContain('<!-- DATA: changed files since the brief was opened -->\n(none)')
+  expect(text).toContain('<!-- DATA: fouls found by the kernel -->\n(none)')
+})

@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
-import { runRole, referee, type RefereeInput } from '@krudo/agents'
+import { runRole, referee, type RefereeInput, renderRefereeInput } from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
@@ -333,7 +333,9 @@ Example:
           changedFiles: [...changedFiles],
           foulsAsText: foulsResult.fouls.map((f) => f.message)
         }
-        const proposal = await Effect.runPromise(roleRunner(referee, refereeInput, ctx.context, modelPort))
+        const proposal = await Effect.runPromise(
+          roleRunner(referee, refereeInput, `${ctx.context}\n\n${renderRefereeInput(refereeInput)}`, modelPort)
+        )
 
         if (proposal.status === 'proposed' && proposal.output) {
           const output = proposal.output
