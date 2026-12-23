@@ -473,18 +473,23 @@ coverage: ts 6 files (agent-lsp)
 next: The callers are the blast radius of total: change what it promises with them in mind.
 ```
 
-`callers` gives one row per call site: its `path`, `line` and `column`, the
+The shape of a `callers` row depends on the source that answers. A language
+server gives one row per call site: its `path`, `line` and `column`, the
 `name` of the function that makes it, whether a test makes it (`test`), and
-its `source`. A server with no call hierarchy for the item answers from
-references instead, and those rows say `kind: 'reference'`. A symbol is a
+its `source`. The graph gives one row per caller symbol: its `path`, the
+`line` where that caller is declared, its `name` and `source`, and no column.
+A server with no call hierarchy for the item answers from references instead,
+and those rows say `kind: 'reference'`. A symbol is a
 name, or a dotted path as agent-lsp takes it (`Order.total`). `search` asks
 the sources for symbols and reads the krudo root in process for the files
 whose path matches, by keyword and fuzzily: a symbol needs a source, a file
 does not. No model is called; the verbs write nothing.
 
 **Exit codes:** 0 a source answered · 1 unverified or stale, or no source
-knows the symbol · 2 usage: no symbol, an unknown `--rev`, or a
-`designs.sources` that does not read.
+knows the symbol · 2 usage: no symbol, an unknown `--rev`, a
+`designs.sources` that does not read, or `designs.languages` that leaves
+nothing to ask (no file of the tree in a language it names, or a target in
+another language).
 
 The verbs ask through one function (`ask` in `evidencefacts.ts`), which is
 the one a gate asks through when it needs who calls a symbol (F13): an

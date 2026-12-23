@@ -544,6 +544,9 @@ describe('the source tools and the recall tool', () => {
       expect(tool.description, tool.name).toContain('coverage')
     }
     expect(callers.description).toContain('the language server wins')
+    // The row shape depends on the source that answers (UAT finding 2).
+    expect(callers.description).toContain('call site')
+    expect(callers.description).toContain('caller')
     expect(search.description).toContain('files')
     expect(recall.description).toContain('decisions')
     expect(recall.description).toContain('lessons')

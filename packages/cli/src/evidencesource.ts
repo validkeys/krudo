@@ -14,7 +14,7 @@ import { codeRoot, revParse } from './gitrev.js'
 import { designConfig, krudoConfigFile, languagesOf, workingTree } from './rulelint.js'
 import type { Caller, Implementation, Located, SymbolHit } from './sourceadapters.js'
 import { type ConfiguredSource, sourcesOf, type SourceName } from './sources.js'
-import { type Language, languageOf } from './syntax.js'
+import { type Language, languageOf, sourceFiles } from './syntax.js'
 import { caution, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 
@@ -434,7 +434,7 @@ type Prepared =
 const prepare = async (
   args: ReadonlyArray<string>,
   cwd: string,
-  options: { readonly takesRev: boolean; readonly takesOne: string }
+  options: { readonly takesRev: boolean; readonly takesOne: string; readonly askingSources: boolean }
 ): Promise<Prepared> => {
   let parsed: Parsed
   try {
@@ -458,6 +458,19 @@ const prepare = async (
   if (!sources.ok) return { ok: false, message: sources.message }
 
   const tree = workingTree(root)
+  // A language allowlist that names no language of the tree leaves nothing a source could be asked about:
+  // refused here, before any source is started. A search also reads files, which have no language to scope.
+  const allowed = languages.languages
+  if (
+    options.askingSources &&
+    allowed !== undefined &&
+    !sourceFiles(tree.files).some((file) => allowed.includes(languageOf(file)!))
+  ) {
+    return {
+      ok: false,
+      message: `designs.languages in ${krudoConfigFile} names ${allowed.join(', ')}, and no file under the krudo root is written in ${allowed.length > 1 ? 'any of them' : 'it'}: nothing could be asked`
+    }
+  }
   const revision = parsed.rev === undefined ? tree.revision : revParse(root, parsed.rev)
   if (revision === undefined) return { ok: false, message: `unknown revision "${parsed.rev}"` }
   return {
@@ -487,7 +500,11 @@ const outside = <R>(result: R, language: Language, languages: ReadonlyArray<Lang
 export const evidenceCallersVerb: Verb<CallersResult> = {
   name: 'evidence_callers',
   run: async (args, cwd) => {
-    const prepared = await prepare(args, cwd, { takesRev: true, takesOne: 'evidence callers takes one symbol' })
+    const prepared = await prepare(args, cwd, {
+      takesRev: true,
+      takesOne: 'evidence callers takes one symbol',
+      askingSources: true
+    })
     if ('help' in prepared) return { exit: 0, result: emptyCallers, text: callersHelp, diagnostics: [] }
     if (!prepared.ok) return usage(emptyCallers, prepared.message)
     const { target, root, tree, wanted, configured, languages } = prepared.ready
@@ -527,7 +544,8 @@ export const evidenceImplementationsVerb: Verb<ImplementationsResult> = {
   run: async (args, cwd) => {
     const prepared = await prepare(args, cwd, {
       takesRev: false,
-      takesOne: 'evidence implementations takes one interface'
+      takesOne: 'evidence implementations takes one interface',
+      askingSources: true
     })
     if ('help' in prepared) return { exit: 0, result: emptyImplementations, text: implementationsHelp, diagnostics: [] }
     if (!prepared.ok) return usage(emptyImplementations, prepared.message)
@@ -586,7 +604,11 @@ export const fileHits = (files: ReadonlyArray<string>, query: string): ReadonlyA
 export const evidenceSearchVerb: Verb<SearchResult> = {
   name: 'evidence_search',
   run: async (args, cwd) => {
-    const prepared = await prepare(args, cwd, { takesRev: false, takesOne: 'evidence search takes one query' })
+    const prepared = await prepare(args, cwd, {
+      takesRev: false,
+      takesOne: 'evidence search takes one query',
+      askingSources: false
+    })
     if ('help' in prepared) return { exit: 0, result: emptySearch, text: searchHelp, diagnostics: [] }
     if (!prepared.ok) return usage(emptySearch, prepared.message)
     const { target, root, tree, wanted, configured, languages } = prepared.ready

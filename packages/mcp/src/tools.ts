@@ -984,9 +984,11 @@ const krudo_evidence_callers: Tool = vocabTool({
   verb: 'callers',
   title: 'Who calls this symbol?',
   more:
-    'Asks the sources of designs.sources who calls a symbol: each call site with its file, line and the function that ' +
-    'makes it. The answer carries coverage and the record of who answered; a stale or missing source is unverified, ' +
-    'never clean, and when the sources disagree the language server wins and the disagreement is recorded.',
+    'Asks the sources of designs.sources who calls a symbol. A language server answers with each call site: its ' +
+    'file, line, column and the function that makes it. The graph answers with each caller symbol: its file and ' +
+    'the line where it is declared, and no column. The answer carries coverage and the record of who answered; a ' +
+    'stale or missing source is unverified, never clean, and when the sources disagree the language server wins ' +
+    'and the disagreement is recorded.',
   inputSchema: z.strictObject({
     symbol: z.string().min(1).describe('The symbol: a name, or a dotted path such as Order.total.'),
     rev: revision

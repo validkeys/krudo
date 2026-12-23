@@ -407,8 +407,41 @@ describe('krudo evidence callers: the answer', () => {
     await usage(['a', 'b'], 'evidence callers takes one symbol')
     await usage(['total', '--nope'], '--nope')
 
+    // The tree is TypeScript only: an allowlist without it is refused before any source is started.
+    configure({ graph: false, languages: ['go'] })
+    await usage(
+      ['total'],
+      'designs.languages in krudo.config.ts names go, and no file under the krudo root is written in it: nothing could be asked'
+    )
+
+    // With a file of the allowlisted language in the tree, the question is asked; a target in another language is then refused.
+    write(root, 'cmd/main.go', 'package main\n\nfunc main() {}\n')
     configure({ graph: false, languages: ['go'] })
     await usage(['total'], 'ts is outside designs.languages in krudo.config.ts (go)')
+  })
+
+  it('designs.languages that names no language of the tree is a usage error before any source is started (UAT finding 1)', async () => {
+    // The tree is TypeScript only: with designs.languages: ['go'] there is nothing a source could be asked,
+    // so the verb refuses before it starts one. The source here is a command that does not exist: starting it
+    // would be a failure to report, and none is.
+    const { root } = project()
+    write(
+      root,
+      'krudo.config.ts',
+      "export default { runners: [], designs: { languages: ['go'], sources: { agentLsp: { command: 'no-such-source-binary' } } } }\n"
+    )
+    for (const verb of [evidenceCallersVerb, evidenceImplementationsVerb]) {
+      const answer = await verb.run(['--json', '--root', root, 'total'], root)
+      expect(answer.exit, verb.name).toBe(2)
+      expect(answer.diagnostics.join('\n'), verb.name).toBe(
+        'krudo: designs.languages in krudo.config.ts names go, and no file under the krudo root is written in it: nothing could be asked'
+      )
+      expect(answer.result.failed, verb.name).toEqual([])
+    }
+    // A search still reads the files of the krudo root, which have no language to scope.
+    const search = await evidenceSearchVerb.run(['--json', '--root', root, 'cart'], root)
+    expect(search.exit).toBe(1)
+    expect((search.result as SearchResult).files.map((file) => file.path)).toContain('src/app/cart.ts')
   })
 
   it('a config that cannot be loaded is a usage error before any source is started', async () => {
