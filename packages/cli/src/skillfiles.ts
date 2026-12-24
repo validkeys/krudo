@@ -277,7 +277,9 @@ const slotsOf: Readonly<Partial<Record<string, SkillSlot>>> = {
   reviewer: 'review',
   planner: 'planner',
   summarizer: 'summarize',
-  explainer: 'explain'
+  explainer: 'explain',
+  // The orchestrator answers the design slot (S6): its assignment is a design verb's work.
+  orchestrator: 'design'
 }
 
 /** The slot a role answers, or undefined when it answers none. */

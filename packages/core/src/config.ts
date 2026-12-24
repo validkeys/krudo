@@ -55,7 +55,16 @@ export interface ServiceBinding<A> {
  * roles; Author, Healer, Referee and the Summarizer are routine.
  */
 export type AgentName =
-  'analyst' | 'critic' | 'author' | 'healer' | 'referee' | 'planner' | 'summarizer' | 'reviewer' | 'explainer'
+  | 'analyst'
+  | 'critic'
+  | 'author'
+  | 'healer'
+  | 'referee'
+  | 'planner'
+  | 'summarizer'
+  | 'reviewer'
+  | 'explainer'
+  | 'orchestrator'
 
 /**
  * When an agent trigger fires: on save, commit, stop (Claude Code hooks), or
