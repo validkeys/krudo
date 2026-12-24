@@ -992,6 +992,42 @@ describe('krudo design assign', () => {
     expect(answer.result.next).toContain('krudo change open')
   })
 
+  it('a proposal that rewords a task title or a phase changes no agreed word: the design keeps its own and gains the assignment', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const reworded = {
+      phases: [
+        {
+          name: 'Basket',
+          goal: 'A goal the user never agreed.',
+          tasks: [
+            { ...ASSIGNMENT.phases[0]!.tasks[0]!, title: 'Do something else entirely' },
+            ASSIGNMENT.phases[0]!.tasks[1]!
+          ]
+        }
+      ]
+    }
+    const assigning = makeDesign({ runRole, modelPort: port([reworded]), ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(answer.result.tasks.map((task) => [task.phase, task.name, task.assignee])).toEqual([
+      ['Port', 'T1 Declare the port', 'shipper'],
+      ['Port', 'T2 Write the test', 'shipper']
+    ])
+    const read = readDesign(root, id)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      expect(read.design.phases.map((phase) => [phase.name, phase.goal])).toEqual([
+        ['Port', 'The domain saves through a port.']
+      ])
+      expect(read.design.phases[0]!.tasks.map((task) => [task.id, task.title])).toEqual([
+        ['T1', 'Declare the port'],
+        ['T2', 'Write the test']
+      ])
+    }
+    expect(readFileSync(designDir(root, id) + '/tasks.md', 'utf8')).toContain('T1 Declare the port — shipper')
+  })
+
   it('the prompt carries the tasks, the roster and the edit globs', async () => {
     const { root, id } = await agreedDesign()
     write(root, 'krudo/agents/shipper.md', SHIPPER)

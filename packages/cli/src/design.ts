@@ -19,6 +19,7 @@ import {
   type ModelPort,
   type OrchestratorAgent,
   type OrchestratorInput,
+  type OrchestratorPhase,
   type PlannerDecision,
   type PlannerInterface,
   type PlannerPhase,
@@ -51,7 +52,8 @@ import {
   type GateStatus,
   type InterfaceCallers,
   type InvalidDesign,
-  type PassOver
+  type PassOver,
+  type PhaseRow
 } from './designstore.js'
 import { type ChangeRawItem, type ContractStatus } from './changestore.js'
 import { contractOf } from './changegates.js'
@@ -1081,6 +1083,33 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
     }
   }
 
+  /**
+   * The agreed phase with each task's assignment taken from the proposal by
+   * task id: its assignee, dependencies and claims. Nothing else of the
+   * proposal is kept, so a model that rewords a title or a phase changes no
+   * agreed word (decision 105: the Planner's phases stay the spine). The gate
+   * has seen that every task is assigned exactly once.
+   */
+  const enrichedBy =
+    (assignment: ReadonlyArray<OrchestratorPhase>) =>
+    (phase: PhaseRow): PhaseRow => {
+      const byId = new Map(assignment.flatMap((assigned) => assigned.tasks).map((task) => [task.id, task]))
+      return {
+        ...phase,
+        tasks: phase.tasks.map((task) => {
+          const proposed = byId.get(task.id)
+          return proposed === undefined
+            ? task
+            : {
+                ...task,
+                assignee: proposed.assignee,
+                ...(proposed.dependsOn === undefined ? {} : { dependsOn: proposed.dependsOn }),
+                ...(proposed.claims === undefined ? {} : { claims: proposed.claims })
+              }
+        })
+      }
+    }
+
   const assignVerb: Verb<DesignAssignResult> = {
     name: 'design_assign',
     run: async (args, cwd) => {
@@ -1154,16 +1183,17 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           ]
         }
       }
-      const assigned = { ...design, phases: proposal.output!.phases }
+      const assigned = { ...design, phases: design.phases.map(enrichedBy(proposal.output!.phases)) }
       saveDesign(prepared.root, assigned)
       const tasksFile = designFile(id, 'tasks.md')
       const checklist = readFileSync(join(prepared.root, tasksFile), 'utf8').split('\n')
       const lineOf = (taskId: string): number => checklist.findIndex((line) => line.startsWith(`- [ ] ${taskId} `)) + 1
-      const tasks: ReadonlyArray<DesignAssignTask> = proposal.output!.phases.flatMap((phase) =>
+      // The answer is read off the design as it was written, never off the proposal.
+      const tasks: ReadonlyArray<DesignAssignTask> = assigned.phases.flatMap((phase) =>
         phase.tasks.map((task) => ({
           phase: phase.name,
           name: `${task.id} ${task.title}`,
-          assignee: task.assignee,
+          assignee: task.assignee!,
           ...(task.dependsOn === undefined || task.dependsOn.length === 0 ? {} : { dependsOn: task.dependsOn }),
           ...(task.claims === undefined || task.claims.length === 0 ? {} : { claims: task.claims }),
           path: tasksFile,
