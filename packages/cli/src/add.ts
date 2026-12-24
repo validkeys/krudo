@@ -2,7 +2,8 @@
  * The `krudo add` commands: generate one complete claim file per invocation.
  * Never mutate existing TypeScript files (triage decision D1).
  */
-import { readdirSync } from 'node:fs'
+import { readdirSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { UsageError } from './command.js'
 import { parseCode } from './codes.js'
 
@@ -21,8 +22,7 @@ export interface AddResult {
 }
 
 /** Splits a name into words on any run of non-alphanumeric characters. */
-const words = (name: string): ReadonlyArray<string> =>
-  name.split(/[^a-zA-Z0-9]+/).filter((word) => word.length > 0)
+const words = (name: string): ReadonlyArray<string> => name.split(/[^a-zA-Z0-9]+/).filter((word) => word.length > 0)
 
 /**
  * The PascalCase export name for a domain or feature.
@@ -90,9 +90,45 @@ export const resolveNamespace = (explicit: string | undefined, krudoDir: string)
   const inferred = inferNamespace(krudoDir)
   if (inferred === undefined) {
     throw new UsageError({
-      message:
-        'could not infer the namespace from the krudo folder — pass --namespace <NS> (e.g. --namespace CART)'
+      message: 'could not infer the namespace from the krudo folder — pass --namespace <NS> (e.g. --namespace CART)'
     })
   }
   return inferred
+}
+
+/** Collapses a barrel line to its comparison form: trimmed, internal whitespace runs to one space. */
+const normalizeLine = (line: string): string => line.trim().replace(/\s+/g, ' ')
+
+/**
+ * The barrel re-export line for one generated file. `fileBasename` is the file
+ * name without the `.ts` extension — the `.js` extension is added here.
+ */
+export const barrelLine = (exportName: string, fileBasename: string): string =>
+  `export { ${exportName} } from './${fileBasename}.js'`
+
+/**
+ * Appends one export line to the krudo barrel (triage decision D3). A missing
+ * barrel is created with exactly the one line. An existing barrel is never
+ * rewritten or reordered: each line is compared in normalized form and the
+ * wanted line is appended only when absent.
+ *
+ * Limitation: the match is exact-string after whitespace normalization, not an
+ * AST parse. An unusually formatted barrel — a multi-line re-export, or an
+ * aliased one — may not match and will get a duplicated-looking extra line;
+ * removing it by hand is acceptable.
+ */
+export const appendToBarrel = (barrelPath: string, line: string): 'appended' | 'present' | 'created' => {
+  const wanted = normalizeLine(line)
+  if (!existsSync(barrelPath)) {
+    mkdirSync(dirname(barrelPath), { recursive: true })
+    writeFileSync(barrelPath, line + '\n', 'utf8')
+    return 'created'
+  }
+  const content = readFileSync(barrelPath, 'utf8')
+  const present = content.split('\n').some((existing) => normalizeLine(existing) === wanted)
+  if (present) return 'present'
+  // Keep the existing bytes intact; only ensure one newline before the new line.
+  const separator = content === '' || content.endsWith('\n') ? '' : '\n'
+  writeFileSync(barrelPath, content + separator + line + '\n', 'utf8')
+  return 'appended'
 }
