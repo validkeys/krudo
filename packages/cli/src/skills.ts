@@ -236,7 +236,7 @@ A check that could not run is unverified and is never clean: it counts against t
       'Use when a change is ready to be judged — a branch, a range or a pull request. Opens it with `krudo change open`, reads what the blocking gates found, reviews it, and leaves agreeing and rejecting to the user.',
       `## When a change is ready
 
-Run \`krudo change open <target>\` on what is to be judged: \`pr:<n>\`, \`branch:<name>\` or \`<a>..<b>\`. Name the design it delivers with \`--design <id>\` and the brief with \`--brief <id>\` when there are any. No model is called: five blocking gates read the change at its head — rules (the architecture rules), guard (the fouls over the diff), scope (the tasks of the design), contract (its interfaces at the head) and claims (krudo done for the brief).
+Run \`krudo change open <target>\` on what is to be judged: \`pr:<n>\`, \`branch:<name>\` or \`<a>..<b>\`. Name the design it delivers with \`--design <id>\` and the brief with \`--brief <id>\` when there are any. No model is called: five blocking gates read the change at its head — rules (the architecture rules), guard (the fouls over the diff's test files, its claims and krudo's own wiring), scope (the tasks of the design), contract (its interfaces at the head) and claims (krudo done for the brief).
 
 ## How to read it
 
