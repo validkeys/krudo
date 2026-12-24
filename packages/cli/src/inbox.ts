@@ -106,7 +106,21 @@ const openOf = <T extends { passed?: { readonly reason: string } | undefined }>(
   items: ReadonlyArray<T>
 ): ReadonlyArray<T> => items.filter((item) => item.passed === undefined)
 
-/** The design rows: the pass-overs while an item is open, else the agreement itself. */
+/**
+ * The next step for an open item of a design's or a change's last run
+ * (decision 112). An unverified check is made verifiable by the step it
+ * names, which an agent may run; one that names no step is left to the user,
+ * as a finding is: the user fixes it or passes it over.
+ */
+const itemStep = <G extends string>(
+  item: GateItem<G>,
+  passOver: string
+): { readonly next: string; readonly blocked: boolean } =>
+  item.kind === 'unverified' && item.verifiedBy !== undefined
+    ? { next: item.verifiedBy, blocked: false }
+    : { next: `Fix what item ${item.n} names, or ${passOver}`, blocked: true }
+
+/** The design rows: one per open item of the last run, else the agreement itself. */
 const designRows = (summary: DesignSummary, run: GateRun | undefined): ReadonlyArray<InboxRow> => {
   if (summary.state === 'agreed') return []
   const open = openOf(run?.items ?? [])
@@ -117,8 +131,7 @@ const designRows = (summary: DesignSummary, run: GateRun | undefined): ReadonlyA
       id: summary.id,
       title: summary.goal,
       openedAt: summary.openedAt,
-      next: `krudo design agree ${summary.id} ${part} --pass ${item.n} --reason "<why>"`,
-      blocked: true,
+      ...itemStep(item, `krudo design agree ${summary.id} ${part} --pass ${item.n} --reason "<why>"`),
       item: { number: item.n, kind: item.kind, gate: item.gate, text: item.text }
     }))
   }
@@ -134,7 +147,7 @@ const designRows = (summary: DesignSummary, run: GateRun | undefined): ReadonlyA
   ]
 }
 
-/** The change rows: the pass-overs while an item is open, else the review (an agent may run it) or the agreement. */
+/** The change rows: one per open item of the last run, else the review (an agent may run it) or the agreement. */
 const changeRows = (summary: ChangeSummary, run: ChangeRun | undefined): ReadonlyArray<InboxRow> => {
   if (summary.state !== 'opened') return []
   const open = openOf(run?.items ?? [])
@@ -144,8 +157,7 @@ const changeRows = (summary: ChangeSummary, run: ChangeRun | undefined): Readonl
       id: summary.id,
       title: summary.target,
       openedAt: summary.openedAt,
-      next: `krudo change agree ${summary.id} --pass ${item.n} --reason "<why>"`,
-      blocked: true,
+      ...itemStep(item, `krudo change agree ${summary.id} --pass ${item.n} --reason "<why>"`),
       item: { number: item.n, kind: item.kind, gate: item.gate, text: item.text }
     }))
   }
@@ -228,9 +240,10 @@ const help = `krudo inbox list: one screen of everything waiting on the user
 
 One row per thing that waits for a decision or an answer: a brief to agree
 or to answer, a design to agree, a change to review or to decide — and one
-row for every finding or unverified check a design or a change still holds,
-because the pass-over of each is a decision of its own. The user's own
-decisions come first, then the oldest.
+row for every finding or unverified check a design or a change still holds.
+A finding waits on the user, who fixes it or passes it over with a reason. An
+unverified check names the step that verifies it, which an agent may run.
+The user's own decisions come first, then the oldest.
 
 Below the rows, the first-pass approval rate per noun: the designs and the
 changes agreed with no pass-over and no refusal or rejection on their
@@ -290,7 +303,7 @@ const parse = (args: ReadonlyArray<string>): { root?: string; help: boolean } =>
 
 const rowLines = (rows: ReadonlyArray<InboxRow>): ReadonlyArray<string> =>
   rows.flatMap((row) => [
-    `  [${row.noun}] ${row.id}  ${row.title}${row.item !== undefined ? ` — item ${row.item.number} (${row.item.kind}, ${row.item.gate})` : ''}`,
+    `  [${row.noun}] ${row.id}  ${row.title}${row.item !== undefined ? ` — item ${row.item.number} (${row.item.kind}, ${row.item.gate}): ${row.item.text}` : ''}`,
     `      next: ${row.next}${row.blocked ? ' (only you)' : ''}`
   ])
 
@@ -350,7 +363,7 @@ export const makeInbox = (): Command & { run: Verb<InboxResult>['run'] } => {
       rateOf(
         'change',
         listedChanges.changes.map((c) => ({ agreed: c.state === 'agreed', decisions: changeDecisions(rootDir, c.id) })),
-        ['passed over', 'rejected']
+        ['passed over', 'agree refused', 'rejected']
       )
     ]
 

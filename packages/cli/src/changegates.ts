@@ -19,7 +19,7 @@ import { fouls, type FoulsInput } from './guard.js'
 import { defaultBranch, diffNames, headSha, mergeBaseOf, revParse } from './gitrev.js'
 import { gh, type GhPort } from './github.js'
 import { parseLock, type LockFile } from './lock.js'
-import { lint, treeAt, type Tree } from './rulelint.js'
+import { isTestFile, lint, treeAt, type Tree } from './rulelint.js'
 import { reportCard } from './reportcard.js'
 import { readClaimSource, type ClaimSource } from './source.js'
 import type { ConfiguredSource } from './sources.js'
@@ -66,6 +66,7 @@ export interface ChangeRawRun {
   readonly sources: ReadonlyArray<Source>
 }
 
+/** What the blocking gates came to: the run at the head, or the message that stopped them. */
 export type ChangeGateResult = ({ readonly ok: true } & ChangeRawRun) | { readonly ok: false; readonly message: string }
 
 const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
@@ -449,7 +450,9 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
     push(...linted.result.sources)
   }
 
-  // C2: guard's fouls over the diff.
+  // C2: guard's fouls over the diff's tests: krudo's own wiring, the files a framework
+  // collects as tests, and the claims of the diff. The fouls describe tests, so in
+  // application code a timer, a retry setting and a query string are the code itself.
   if (tree === undefined) {
     unreadable('guard')
   } else {
@@ -459,11 +462,13 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
     for (const path of present) {
       const text = tree.read(path)
       if (text === undefined) continue
+      const read = isClaimFile(path) ? readClaimSource(join(root, path), text) : undefined
+      // A TypeScript file that declares no requirement is not a claim, whatever it imports.
+      const claim = read !== undefined && !('error' in read) && read.claims.length > 0 ? read : undefined
+      if (!isKrudoOwn(path) && !isTestFile(path) && claim === undefined) continue
       texts.set(join(root, path), { text, mtimeMs: 0 })
-      if (!isClaimFile(path)) continue
-      const read = readClaimSource(join(root, path), text)
-      if ('error' in read) continue
-      for (const src of read.claims) {
+      if (claim === undefined) continue
+      for (const src of claim.claims) {
         claimSources.set(join(root, path), src)
         claims.push({
           id: src.export,

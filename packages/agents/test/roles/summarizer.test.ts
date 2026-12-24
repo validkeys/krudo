@@ -1,6 +1,8 @@
 import { expect, it } from '@effect/vitest'
 import { Schema } from 'effect'
 import {
+  citedPaths,
+  isCitedPath,
   renderSummarizerInput,
   SummarizerOutput,
   summarizer,
@@ -93,6 +95,36 @@ it('a path cited in the summary or in a digest that is not in the diff is refuse
   expect(notAPath).toEqual([])
   const citedFromTheDiff = summarizer.gate(summary({ summary: 'It changes `internal/domain/order.go` only.' }), input)
   expect(citedFromTheDiff).toEqual([])
+})
+
+it('a name in code, a package and a url in backticks cite no file: only a path krudo can see is a citation', () => {
+  for (const text of [
+    'Doubles `cart.total` in `internal/domain/order.go`.',
+    'Adds `Effect.gen` and calls `page.goto`.',
+    'Moves the test to `@effect/vitest`; the design is at `https://example.dev/design`.'
+  ]) {
+    expect(summarizer.gate(summary({ summary: text }), input), text).toEqual([])
+  }
+  const inDigest = summarizer.gate(
+    summary({
+      files: [{ path: 'internal/domain/order.go', digest: 'Doubles `cart.total` here.' }, ...good.files.slice(1)]
+    }),
+    input
+  )
+  expect(inDigest).toEqual([])
+})
+
+it('a bare name is a citation only where a file of that name is found', () => {
+  expect(isCitedPath('src/app/cart.ts')).toBe(true)
+  expect(isCitedPath('cart.total')).toBe(false)
+  expect(isCitedPath('@krudo/core')).toBe(false)
+  expect(isCitedPath('https://example.dev/x')).toBe(false)
+  expect(isCitedPath('domain.ts')).toBe(false)
+  expect(isCitedPath('domain.ts', (word) => word === 'domain.ts')).toBe(true)
+  expect(citedPaths('See `domain.ts`, `cart.total` and `a/b.ts`.', (word) => word === 'domain.ts')).toEqual([
+    'domain.ts',
+    'a/b.ts'
+  ])
 })
 
 it('the render names the target, every file with its hunks, the design and the brief', () => {

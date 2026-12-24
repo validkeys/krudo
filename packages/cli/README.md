@@ -654,6 +654,16 @@ open or a check could not run — unless you pass it over:
 sees it. On MCP the door puts the question to you through elicitation; a
 client that cannot ask gets `needsTheUser` and the command to type.
 
+**How krudo tells an agent's call from yours.** Every agree verb is for the
+user: `brief agree`, the `claim agree` freeze, `design agree`, `change agree`
+and `change reject`. A call that came through the agent channel, or that runs
+in a shell carrying an agent host's marker (`CLAUDECODE`, `OPENCODE`,
+`PI_CODING_AGENT`), is refused with `blocked: true` and nothing is written.
+So the terminal inside Claude Code, opencode or Pi cannot agree, even when a
+person types the command there. Agree from your own terminal, outside the
+agent host, or answer the question `krudo_agree` puts to you through the
+client.
+
 ```sh
 pnpm krudo design open "Let a shopper remove an item from the cart"
 pnpm krudo design list
@@ -717,9 +727,11 @@ guard` and the `krudo evidence` verbs use:
 
 - `rules` (C1): the changed files against `krudo/architecture/rules.yaml`,
   measured from the base; a violation also at the base is grandfathered.
-- `guard` (C2): the fouls of `krudo claim guard` over the diff — a skipped
-  test, a stub, a sleep, an unagreed claim, an observe that checks nothing —
-  in every language krudo reads.
+- `guard` (C2): the fouls of `krudo claim guard` over the diff's tests —
+  krudo's own wiring, the files a framework collects as tests and the diff's
+  claims — a skipped test, a stub, a sleep, an unagreed claim, an observe that
+  checks nothing, in every language krudo reads. An application file is not
+  read: a timer, a retry setting or a query string there is the code itself.
 - `scope` (C3): with a linked design (`--design <id>`), every changed path is
   one its agreed tasks touch; anything else is drift. krudo's own records
   (`krudo/briefs`, `designs`, `changes`, `evidence`, `proposals`) are never
@@ -797,13 +809,14 @@ briefs of the workspace and the designs and changes of the krudo root, and
 gives one row per thing that waits for a decision or an answer: a brief to
 agree or to answer, a design to agree, a change to review or to decide — and
 one row for every finding or unverified check a design or a change still
-holds, the pass-over of each being a decision of its own. The user's own
-decisions come first, then what an agent may run; each oldest first. A row
-carries `blocked` when only the user may act on it. Below the rows it gives
-the first-pass approval rate per noun: how many of the agreed designs and
-changes were agreed with no pass-over and no refusal or rejection on the
-ledger. It reads and resolves nothing — no git, no gh — and never calls a
-model.
+holds. A finding waits on the user, who fixes it or passes it over with a
+reason; an unverified check names the step that verifies it, which an agent
+may run. The user's own decisions come first, then what an agent may run;
+each oldest first. A row carries `blocked` when only the user may act on it.
+Below the rows it gives the first-pass approval rate per noun: how many of
+the agreed designs and changes were agreed with no pass-over and no refusal
+or rejection on the ledger. It reads and resolves nothing — no git, no gh —
+and never calls a model.
 
 ```sh
 pnpm krudo inbox list

@@ -137,6 +137,7 @@ export interface ChangeDecision {
   readonly targets: ReadonlyArray<string>
 }
 
+/** A change read from its folder: the record, or the message that it could not be read. */
 export type ChangeRead =
   { readonly ok: true; readonly change: ChangeRecord } | { readonly ok: false; readonly message: string }
 
@@ -167,6 +168,7 @@ export interface InvalidChange {
 /** A change id: `c_` and twelve hex characters, as a design's is `d_` and a brief's `b_`. */
 export const CHANGE_ID = /^c_[0-9a-f]{12}$/
 
+/** A change id nobody has yet: six random bytes in hex, behind `c_`. */
 export const newChangeId = (): string => {
   const bytes = randomBytes(6)
   return `c_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`

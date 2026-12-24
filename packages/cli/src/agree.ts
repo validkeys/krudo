@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import { userInfo } from 'node:os'
 import { parseArgs } from 'node:util'
-import { runningHost } from './hosts.js'
+import { hosts, runningHost } from './hosts.js'
 import { type Command, err, parse, runEffect, UsageError } from './command.js'
 import { head, quiet, good, caution, cmd } from './style.js'
 import { claimFiles, relativeTo, resolveWorkspace } from './workspace.js'
@@ -59,9 +59,17 @@ export const forTheUser = (context?: VerbContext): boolean => howSent(context) !
  */
 export const daemonContext = (): VerbContext | undefined => (howSent() === 'agent' ? { channel: 'agent' } : undefined)
 
-/** What a blocked agree says instead (R9). */
+/** The markers of every host krudo knows, as the blocked answer names them. */
+const HOST_MARKERS: string = hosts.flatMap((host) => host.env).join(', ')
+
+/**
+ * What a blocked agree says instead (R9). It holds on every blocked path —
+ * the call came through the agent channel, or the shell carries a host's
+ * marker — and tells a person where their own word is heard.
+ */
 export const AGENT_AGREE_NEXT =
-  'Only the user agrees. Put the question to them and let their answer come through the door that speaks for them.'
+  `Only the user agrees. krudo took this call for an agent's: it came through the agent channel, or this shell carries an agent host's marker (${HOST_MARKERS}). ` +
+  'Put the question to the user. A person agrees from their own terminal, outside the agent host, or by answering the question the MCP server puts to them.'
 
 /** What a blocked agree says on stderr at every door (F3): the text door is not silent either. */
 export const agentAgreeDiagnostics = (): ReadonlyArray<string> => [AGENT_AGREE_NEXT]

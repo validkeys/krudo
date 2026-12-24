@@ -269,7 +269,7 @@ describe('the rules, guard and scope gates', () => {
     expect(run.revision).toBe(head)
   })
 
-  it('C2: the fouls over the diff, in Go and in a claim file, with their file and line; the same foul outside the diff is none', async () => {
+  it("C2: the fouls over the diff's tests, in Go and in a claim file, with their file and line; the same foul outside the diff is none", async () => {
     const { root } = repo()
     change(root, {
       'internal/domain/order_test.go': SKIPPED,
@@ -292,6 +292,35 @@ describe('the rules, guard and scope gates', () => {
     // internal/app/app_test.go is skipped too, and untouched by the diff: not this change's business.
     expect(run.items.some((item) => item.path === 'internal/app/app_test.go')).toBe(false)
     expect(run.gates.find((g) => g.gate === 'guard')?.status).toBe('finding')
+  })
+
+  it('C2 reads tests only: a timer, a retry setting and SQL strings in application code are no finding; a timer in a test file still is', async () => {
+    const { root } = repo()
+    change(root, {
+      'src/app/search.ts':
+        'export const debounce = (fn: () => void): void => {\n  setTimeout(fn, 250)\n}\nexport const http = { retries: 3, timeout: 250 }\n',
+      'src/db/users.ts': "export const listUsers = 'SELECT id, name FROM users ORDER BY name'\n",
+      'src/wait.test.ts': "import { it } from 'vitest'\n\nit('waits', () => {\n  setTimeout(() => {}, 5)\n})\n"
+    })
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(run.ok).toBe(true)
+    if (!run.ok) return
+    // The fouls describe tests: in application code a timer, a retry setting and a query string are the code itself.
+    expect(ofGate(run, 'guard').map((item) => [item.rule, item.path, item.line])).toEqual([
+      ['sleep', 'src/wait.test.ts', 4]
+    ])
+  })
+
+  it("C2 still reads a claim that lives outside krudo/: its fouls are the change's, as they are under krudo/", async () => {
+    const { root } = repo()
+    change(root, { 'src/features/r9.ts': CLAIM_NOTHING })
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(run.ok).toBe(true)
+    if (!run.ok) return
+    expect(ofGate(run, 'guard').map((item) => [item.rule, item.path])).toEqual([
+      ['observe-asserts-nothing', 'src/features/r9.ts'],
+      ['unagreed-claim', 'src/features/r9.ts']
+    ])
   })
 
   it('C3: with an agreed design, a path of the diff that no task touches is drift; a design not agreed is one finding; no design is not-linked', async () => {

@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
 import {
   buildContext,
+  citedPaths,
   designReviewer,
   orchestrator,
   planner,
@@ -18,6 +19,7 @@ import {
   type ModelPort,
   type OrchestratorAgent,
   type OrchestratorInput,
+  type OrchestratorPhase,
   type PlannerDecision,
   type PlannerInterface,
   type PlannerPhase,
@@ -50,7 +52,8 @@ import {
   type GateStatus,
   type InterfaceCallers,
   type InvalidDesign,
-  type PassOver
+  type PassOver,
+  type PhaseRow
 } from './designstore.js'
 import { type ChangeRawItem, type ContractStatus } from './changestore.js'
 import { contractOf } from './changegates.js'
@@ -1045,7 +1048,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         state: 'proposed',
         summary: summaryOf(proposal!),
         decisions: [],
-        interfaces: interfacesOf(designMd!),
+        interfaces: interfacesOf(designMd!, prepared.root),
         phases: tasksOf(tasksMd!, prepared.root)
       }
       return establish(design, prepared, 'imported', howSent(context))
@@ -1078,6 +1081,34 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
     } catch {
       return []
     }
+  }
+
+  /**
+   * The agreed phases with each task's assignment taken from the proposal by
+   * task id: its assignee, dependencies and claims. Nothing else of the
+   * proposal is kept, so a model that rewords a title or a phase changes no
+   * agreed word (decision 105: the Planner's phases stay the spine). The gate
+   * has seen that every task is assigned exactly once.
+   */
+  const withAssignment = (
+    phases: ReadonlyArray<PhaseRow>,
+    assignment: ReadonlyArray<OrchestratorPhase>
+  ): ReadonlyArray<PhaseRow> => {
+    const byId = new Map(assignment.flatMap((phase) => phase.tasks).map((task) => [task.id, task]))
+    return phases.map((phase) => ({
+      ...phase,
+      tasks: phase.tasks.map((task) => {
+        const proposed = byId.get(task.id)
+        return proposed === undefined
+          ? task
+          : {
+              ...task,
+              assignee: proposed.assignee,
+              ...(proposed.dependsOn === undefined ? {} : { dependsOn: proposed.dependsOn }),
+              ...(proposed.claims === undefined ? {} : { claims: proposed.claims })
+            }
+      })
+    }))
   }
 
   const assignVerb: Verb<DesignAssignResult> = {
@@ -1153,16 +1184,20 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           ]
         }
       }
-      const assigned = { ...design, phases: proposal.output!.phases }
+      const assigned = {
+        ...design,
+        phases: withAssignment(design.phases, proposal.output!.phases)
+      }
       saveDesign(prepared.root, assigned)
       const tasksFile = designFile(id, 'tasks.md')
       const checklist = readFileSync(join(prepared.root, tasksFile), 'utf8').split('\n')
       const lineOf = (taskId: string): number => checklist.findIndex((line) => line.startsWith(`- [ ] ${taskId} `)) + 1
-      const tasks: ReadonlyArray<DesignAssignTask> = proposal.output!.phases.flatMap((phase) =>
+      // The answer is read off the design as it was written, never off the proposal.
+      const tasks: ReadonlyArray<DesignAssignTask> = assigned.phases.flatMap((phase) =>
         phase.tasks.map((task) => ({
           phase: phase.name,
           name: `${task.id} ${task.title}`,
-          assignee: task.assignee,
+          assignee: task.assignee!,
           ...(task.dependsOn === undefined || task.dependsOn.length === 0 ? {} : { dependsOn: task.dependsOn }),
           ...(task.claims === undefined || task.claims.length === 0 ? {} : { claims: task.claims }),
           path: tasksFile,
@@ -1198,12 +1233,9 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
 // Reading an OpenSpec change (decision 57)
 // ---------------------------------------------------------------------------
 
-/** Whether a word cites a file: it has a slash, or ends in an extension, and no space. */
-const isCitedPath = (word: string): boolean => !/\s/.test(word) && /\/|\.[a-z][a-z0-9]{0,5}$/i.test(word)
-
-/** Every path a text cites in backticks. */
-const citedPaths = (text: string): ReadonlyArray<string> =>
-  [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).filter(isCitedPath)
+/** The paths a text cites in backticks: one with a path separator, or a bare name the tree holds a file by. */
+const citedPathsOf = (text: string, root: string): ReadonlyArray<string> =>
+  citedPaths(text, (word) => statSync(join(root, word), { throwIfNoEntry: false })?.isFile() === true)
 
 /** The goal: the proposal's first heading, else its first paragraph. */
 const goalOf = (proposal: string): string => {
@@ -1250,7 +1282,7 @@ const nameInSignature = (signature: string): string | undefined => {
 }
 
 /** The interfaces of a `design.md`: one per fenced block, named by its signature when it declares one and else by the heading above it, filed at the first path cited since that heading. */
-const interfacesOf = (designMd: string): ReadonlyArray<PlannerInterface> => {
+const interfacesOf = (designMd: string, root: string): ReadonlyArray<PlannerInterface> => {
   const interfaces: Array<PlannerInterface> = []
   const lines = designMd.split('\n')
   let heading = ''
@@ -1261,7 +1293,7 @@ const interfacesOf = (designMd: string): ReadonlyArray<PlannerInterface> => {
       const body: Array<string> = []
       for (i = i + 1; i < lines.length && !lines[i]!.startsWith('```'); i++) body.push(lines[i]!)
       const signature = body.join('\n').trim()
-      const path = citedPaths(since.join('\n'))[0] ?? ''
+      const path = citedPathsOf(since.join('\n'), root)[0] ?? ''
       interfaces.push({
         name:
           (nameInSignature(signature) ?? heading.replace(/^#+\s*/, '').trim()) || `Interface ${interfaces.length + 1}`,
@@ -1325,7 +1357,7 @@ const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => 
     const rest = item[1]!.trim()
     const first = rest.split(/\s+/)[0]!
     const id = /^\d+(\.\d+)*[.)]?$/.test(first) ? first.replace(/[.)]$/, '') : `T${count}`
-    const paths = citedPaths(rest).map((path) => ({ path, new: !existsSync(join(root, path)) }))
+    const paths = citedPathsOf(rest, root).map((path) => ({ path, new: !existsSync(join(root, path)) }))
     const tail = /\s+—\s+([a-z0-9-]+)\s*$/.exec(rest)
     const withoutTail = tail === null ? rest : rest.slice(0, tail.index)
     const numbered = withoutTail.replace(/`[^`]+`/g, '').replace(/^\d+(\.\d+)*[.)]?\s+/, '')

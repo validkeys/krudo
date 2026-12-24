@@ -1367,7 +1367,8 @@ const GATES = `Five blocking gates read the tree at the change's head, as its he
 it, through the same functions krudo rule lint, krudo claim guard and the
 krudo evidence verbs use, and none calls a model: rules (the changed files
 against krudo/architecture/rules.yaml, measured from the base), guard (the
-fouls of krudo claim guard over the diff), scope (with a linked design, every
+fouls of krudo claim guard over the diff's test files, its claims and krudo's
+own wiring), scope (with a linked design, every
 changed path is one its tasks touch), contract (with a linked design, every
 interface is implemented at the head, asked of the sources of
 designs.sources) and claims (with a linked brief, krudo done passes). krudo's

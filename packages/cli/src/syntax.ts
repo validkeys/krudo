@@ -77,6 +77,7 @@ const require = createRequire(import.meta.url)
 const TreeSitter: typeof import('tree-sitter') = require('tree-sitter')
 type Query = InstanceType<typeof TreeSitter.Query>
 type QueryMatch = ReturnType<Query['matches']>[number]
+/** A node of a syntax tree, as tree-sitter gives it. */
 export type SyntaxNode = ReturnType<InstanceType<typeof TreeSitter>['parse']>['rootNode']
 
 let parser: InstanceType<typeof TreeSitter> | undefined

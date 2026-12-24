@@ -772,6 +772,82 @@ describe('krudo design import', () => {
     }
   })
 
+  it('a name in code in backticks is no path: an interface is filed at the path its prose cites', async () => {
+    const root = repo()
+    const change = scratch()
+    write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
+    write(
+      change,
+      'design.md',
+      [
+        '# Design',
+        '',
+        '## The port',
+        '',
+        'Calls `order.save` to persist it. Declared in `internal/domain/order.go`:',
+        '',
+        '```ts',
+        'save(key: string): Promise<void>',
+        '```',
+        '',
+        '## The store',
+        '',
+        'Calls `repo.save` to persist it:',
+        '',
+        '```ts',
+        'store(key: string): Promise<void>',
+        '```',
+        ''
+      ].join('\n')
+    )
+    write(change, 'tasks.md', '## Phase 1\n\n- [ ] 1.1 Declare the port in `internal/domain/order.go`\n')
+    const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await bring.run(['--json', '--root', root, change], root)
+    const read = readDesign(root, answer.result.design)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      expect(read.design.interfaces.map((i) => [i.name, i.path])).toEqual([
+        ['save', 'internal/domain/order.go'],
+        ['store', '']
+      ])
+    }
+  })
+
+  it('a task touches the paths it cites: a name in code is no path, and a bare name counts only where the tree holds a file of that name', async () => {
+    const root = repo()
+    const change = scratch()
+    write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
+    write(
+      change,
+      'design.md',
+      '# Design\n\n## The port\n\nIn `internal/domain/order.go` the domain declares:\n\n```ts\nsave(key: string): Promise<void>\n```\n'
+    )
+    write(
+      change,
+      'tasks.md',
+      [
+        '## Phase 1',
+        '',
+        '- [ ] 1.1 Call `cart.total` after `internal/domain/order.go` changes',
+        '- [ ] 1.2 Read `go.mod`',
+        // A folder of that name is in the tree; it is no file.
+        '- [ ] 1.3 Touch `internal`',
+        ''
+      ].join('\n')
+    )
+    const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await bring.run(['--json', '--root', root, change], root)
+    const read = readDesign(root, answer.result.design)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      expect(read.design.phases[0]!.tasks).toEqual([
+        { id: '1.1', title: 'Call after changes', paths: [{ path: 'internal/domain/order.go', new: false }] },
+        { id: '1.2', title: 'Read', paths: [{ path: 'go.mod', new: false }] },
+        { id: '1.3', title: 'Touch', paths: [] }
+      ])
+    }
+  })
+
   it('a folder without the three files is usage', async () => {
     const root = repo()
     const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
@@ -940,6 +1016,42 @@ describe('krudo design assign', () => {
     expect(tasksMd).toContain('assignee: shipper')
     expect(tasksMd).toContain('T1 Declare the port — shipper')
     expect(answer.result.next).toContain('krudo change open')
+  })
+
+  it('a proposal that rewords a task title or a phase changes no agreed word: the design keeps its own and gains the assignment', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const reworded = {
+      phases: [
+        {
+          name: 'Basket',
+          goal: 'A goal the user never agreed.',
+          tasks: [
+            { ...ASSIGNMENT.phases[0]!.tasks[0]!, title: 'Do something else entirely' },
+            ASSIGNMENT.phases[0]!.tasks[1]!
+          ]
+        }
+      ]
+    }
+    const assigning = makeDesign({ runRole, modelPort: port([reworded]), ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(answer.result.tasks.map((task) => [task.phase, task.name, task.assignee])).toEqual([
+      ['Port', 'T1 Declare the port', 'shipper'],
+      ['Port', 'T2 Write the test', 'shipper']
+    ])
+    const read = readDesign(root, id)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      expect(read.design.phases.map((phase) => [phase.name, phase.goal])).toEqual([
+        ['Port', 'The domain saves through a port.']
+      ])
+      expect(read.design.phases[0]!.tasks.map((task) => [task.id, task.title])).toEqual([
+        ['T1', 'Declare the port'],
+        ['T2', 'Write the test']
+      ])
+    }
+    expect(readFileSync(designDir(root, id) + '/tasks.md', 'utf8')).toContain('T1 Declare the port — shipper')
   })
 
   it('the prompt carries the tasks, the roster and the edit globs', async () => {
