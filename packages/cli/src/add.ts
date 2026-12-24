@@ -565,3 +565,124 @@ Example:
     return emit(parsed, plan, krudoDir, pkgPath)
   }
 }
+
+/** The `krudo add requirement` command — generates one complete requirement file. */
+export const addRequirement: Command = {
+  name: 'requirement',
+  summary: 'Generate a complete requirement file in the krudo folder',
+  help: `krudo add requirement: generate one complete requirement file
+
+Writes krudo/<NS>-R.<slug>.ts declaring the requirement under its feature,
+with the outcome piped on as meta({ outcome }). The generated file has no
+executor yet — add one by hand, or run krudo brief generate, before the
+claim can run. Re-running with the same sentence is safe: an existing file
+is skipped, not edited.
+
+The feature is found by exact name through the claim index; --feature-file
+names the file when several features share the name. The namespace follows
+the feature's file, and --namespace must agree with it.
+
+Usage:
+  krudo add requirement "<sentence>" --feature "<feature>" [--feature-file <path>]
+                       [--outcome fulfilled|constrained] [--context "<text>"]
+                       [--namespace <NS>] [--dry-run] [--json] [--root <dir>]
+
+Options:
+  --feature <name>       The parent feature, found by exact name in the claim index (required)
+  --feature-file <path>  Link that exact file when the name is ambiguous
+  --outcome <value>      fulfilled (default) or constrained, piped on as meta({ outcome })
+  --context <text>       One sentence of business background, piped on as context(...)
+  --namespace <NS>       Must match the feature file's namespace when given
+  --dry-run              Print what would be written; touch nothing
+  --json                 Print { action, kind, name, file, export } instead of text
+  --root <dir>           The krudo root: a path relative to the current directory.
+                        Default: found upward from the current directory
+
+Exit codes: 0 created, skipped, or dry-run; 1 when the feature is missing or ambiguous;
+2 for a usage error.
+
+Example:
+  $ krudo add requirement "I can pay with a credit card" --feature "Checkout"
+  created   krudo/CART-R.i-can-pay-with-a-credit-card.ts
+  appended  krudo/index.ts`,
+
+  main: async (args, cwd) => {
+    const parsed = parseAdd(args, requirementOptions)
+    if (parsed.positionals.length !== 1) {
+      throw new UsageError({ message: 'add requirement takes exactly one requirement sentence' })
+    }
+    if (parsed.feature === undefined) {
+      throw new UsageError({ message: 'add requirement needs --feature <name> to name the parent feature' })
+    }
+    const outcome = parsed.outcome ?? 'fulfilled'
+    if (outcome !== 'fulfilled' && outcome !== 'constrained') {
+      throw new UsageError({ message: `invalid --outcome '${outcome}' - use fulfilled or constrained` })
+    }
+
+    const name = parsed.positionals[0]!
+    const { workspace, pkgPath, krudoDir } = await workspaceOf(parsed.root, cwd)
+    const indexed = await runEffect(index(workspace))
+    const feature = requireFeatureFile(indexed, parsed.feature, parsed.featureFile)
+
+    if (parsed.namespace !== undefined && parsed.namespace !== feature.namespace) {
+      throw new UsageError({
+        message: `--namespace ${parsed.namespace} does not match ${feature.namespace}, the namespace of the feature file ${codeBasename(feature.file)}`
+      })
+    }
+
+    const ns = feature.namespace
+    const basename = `${ns}-R.${slug(name)}.ts`
+    const plan: Plan = {
+      kind: 'requirement',
+      name,
+      exportName: toCamelCase(name),
+      abs: join(krudoDir, basename),
+      rel: relativeTo(pkgPath, join(krudoDir, basename)),
+      content: requirementContent(name, feature, parsed.context, outcome),
+      barrel: barrelLine(toCamelCase(name), `${ns}-R.${slug(name)}`)
+    }
+    return emit(parsed, plan, krudoDir, pkgPath)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// krudo add requirement
+// ---------------------------------------------------------------------------
+
+const requirementOptions = {
+  root: { type: 'string' },
+  json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+  feature: { type: 'string' },
+  'feature-file': { type: 'string' },
+  namespace: { type: 'string' },
+  context: { type: 'string' },
+  outcome: { type: 'string' },
+  'dry-run': { type: 'boolean' }
+} as const
+
+/**
+ * The complete `<NS>-R.<slug>.ts` content for a requirement, per the verified
+ * core signatures. The generated file has no executor yet — one is added by
+ * hand or through `brief generate` before the claim can run.
+ */
+const requirementContent = (
+  name: string,
+  feature: FeatureTarget,
+  contextText: string | undefined,
+  outcome: 'fulfilled' | 'constrained'
+): string => {
+  const core = contextText === undefined ? ['meta', 'requirement'] : ['context', 'meta', 'requirement']
+  const pipe = contextText === undefined ? '' : `, context('${tsString(contextText)}')`
+  const lines: Array<string> = [
+    coreImport(core),
+    `import { ${feature.exportName} } from './${codeBasename(feature.file)}.js'`,
+    '',
+    `/** ${name}. */`,
+    `export const ${toCamelCase(name)} = requirement(`,
+    `  '${tsString(name)}',`,
+    `  ${feature.exportName}`,
+    `).pipe(meta({ outcome: '${outcome}' })${pipe})`
+  ]
+  return lines.join('\n') + '\n'
+}

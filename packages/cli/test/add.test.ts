@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   addDomain,
   addFeature,
+  addRequirement,
   appendToBarrel,
   barrelLine,
   inferNamespace,
@@ -515,5 +516,162 @@ describe('requireFeatureFile', () => {
     }
     expect(error).toBeInstanceOf(CliError)
     expect((error as CliError).message).toBe('feature \'Checkout\' not found - run: krudo add feature "Checkout"')
+  })
+})
+
+describe('add requirement', () => {
+  /** A package with domain -> feature -> requirement chain up to the feature. */
+  const withFeature = async (): Promise<string> => {
+    const pkg = makePackage()
+    await runAdd(addDomain, ['Payments', '--namespace', 'CART'], pkg)
+    await runAdd(addFeature, ['Checkout', '--domain', 'Payments'], pkg)
+    return pkg
+  }
+
+  it('creates the requirement file with the exact template content', async () => {
+    const pkg = await withFeature()
+    expect(await runAdd(addRequirement, ['I can pay with a credit card', '--feature', 'Checkout'], pkg)).toBe(0)
+    expect(readFileSync(join(pkg, 'krudo', 'CART-R.i-can-pay-with-a-credit-card.ts'), 'utf8')).toBe(
+      [
+        "import { meta, requirement } from '@krudo/core'",
+        "import { Checkout } from './CART-F.checkout.feature.js'",
+        '',
+        '/** I can pay with a credit card. */',
+        'export const iCanPayWithACreditCard = requirement(',
+        "  'I can pay with a credit card',",
+        '  Checkout',
+        ").pipe(meta({ outcome: 'fulfilled' }))",
+        ''
+      ].join('\n')
+    )
+    expect(readFileSync(join(pkg, 'krudo', 'index.ts'), 'utf8')).toContain(
+      "export { iCanPayWithACreditCard } from './CART-R.i-can-pay-with-a-credit-card.js'"
+    )
+  })
+
+  it('--outcome constrained lands in the meta pipe', async () => {
+    const pkg = await withFeature()
+    expect(
+      await runAdd(
+        addRequirement,
+        ['I cannot pay with an expired card', '--feature', 'Checkout', '--outcome', 'constrained'],
+        pkg
+      )
+    ).toBe(0)
+    expect(readFileSync(join(pkg, 'krudo', 'CART-R.i-cannot-pay-with-an-expired-card.ts'), 'utf8')).toContain(
+      ").pipe(meta({ outcome: 'constrained' }))"
+    )
+  })
+
+  it('--context joins the pipe after the meta', async () => {
+    const pkg = await withFeature()
+    expect(
+      await runAdd(
+        addRequirement,
+        ['I can pay with a credit card', '--feature', 'Checkout', '--context', 'Cards only.'],
+        pkg
+      )
+    ).toBe(0)
+    expect(readFileSync(join(pkg, 'krudo', 'CART-R.i-can-pay-with-a-credit-card.ts'), 'utf8')).toContain(
+      ").pipe(meta({ outcome: 'fulfilled' }), context('Cards only.'))"
+    )
+    expect(readFileSync(join(pkg, 'krudo', 'CART-R.i-can-pay-with-a-credit-card.ts'), 'utf8')).toMatch(
+      /^import \{ context, meta, requirement \}/m
+    )
+  })
+
+  it('is idempotent: the second run skips and leaves the barrel untouched', async () => {
+    const pkg = await withFeature()
+    await runAdd(addRequirement, ['I can pay with a credit card', '--feature', 'Checkout'], pkg)
+    const barrel = readFileSync(join(pkg, 'krudo', 'index.ts'), 'utf8')
+    expect(await runAdd(addRequirement, ['I can pay with a credit card', '--feature', 'Checkout'], pkg)).toBe(0)
+    expect(stdout).toContain('skipped')
+    expect(readFileSync(join(pkg, 'krudo', 'index.ts'), 'utf8')).toBe(barrel)
+  })
+
+  it('--json prints exactly the five stable keys with the camelCase export', async () => {
+    const pkg = await withFeature()
+    expect(await runAdd(addRequirement, ['I can pay with a credit card', '--feature', 'Checkout', '--json'], pkg)).toBe(
+      0
+    )
+    const result = JSON.parse(stdout) as Record<string, string>
+    expect(Object.keys(result)).toEqual(['action', 'kind', 'name', 'file', 'export'])
+    expect(result['action']).toBe('created')
+    expect(result['kind']).toBe('requirement')
+    expect(result['file']).toBe('krudo/CART-R.i-can-pay-with-a-credit-card.ts')
+    expect(result['export']).toBe('iCanPayWithACreditCard')
+  })
+
+  it('--dry-run prints the content and writes nothing', async () => {
+    const pkg = await withFeature()
+    expect(
+      await runAdd(addRequirement, ['I can pay with a credit card', '--feature', 'Checkout', '--dry-run'], pkg)
+    ).toBe(0)
+    expect(stdout).toContain('export const iCanPayWithACreditCard = requirement(')
+    expect(existsSync(join(pkg, 'krudo', 'CART-R.i-can-pay-with-a-credit-card.ts'))).toBe(false)
+  })
+
+  it('missing --feature is a usage error', async () => {
+    const pkg = await withFeature()
+    await expect(runAdd(addRequirement, ['I can pay with a credit card'], pkg)).rejects.toThrow(UsageError)
+  })
+
+  it('a bad --outcome is a usage error', async () => {
+    const pkg = await withFeature()
+    await expect(
+      runAdd(addRequirement, ['I can pay with a credit card', '--feature', 'Checkout', '--outcome', 'maybe'], pkg)
+    ).rejects.toThrow(UsageError)
+  })
+
+  it('a missing feature is a lookup failure that writes nothing', async () => {
+    const pkg = await withFeature()
+    const error = (await runAdd(addRequirement, ['I can pay with a credit card', '--feature', 'Refunds'], pkg).catch(
+      (e: unknown) => e
+    )) as CliError
+    expect(error).toBeInstanceOf(CliError)
+    expect(error.message).toContain('not found')
+    expect(existsSync(join(pkg, 'krudo', 'CART-R.i-can-pay-with-a-credit-card.ts'))).toBe(false)
+  })
+
+  it('an ambiguous feature is a lookup failure listing every file', async () => {
+    const pkg = await withFeature()
+    await runAdd(addFeature, ['Checkout', '--namespace', 'SHOP'], pkg)
+    const error = (await runAdd(addRequirement, ['I can pay with a credit card', '--feature', 'Checkout'], pkg).catch(
+      (e: unknown) => e
+    )) as CliError
+    expect(error).toBeInstanceOf(CliError)
+    expect(error.message).toContain('CART-F.checkout.feature.ts')
+    expect(error.message).toContain('SHOP-F.checkout.feature.ts')
+    expect(error.message).toContain('--feature-file')
+    expect(existsSync(join(pkg, 'krudo', 'CART-R.i-can-pay-with-a-credit-card.ts'))).toBe(false)
+  })
+
+  it('--feature-file resolves the ambiguity', async () => {
+    const pkg = await withFeature()
+    await runAdd(addFeature, ['Checkout', '--namespace', 'SHOP'], pkg)
+    expect(
+      await runAdd(
+        addRequirement,
+        [
+          'I can pay with a credit card',
+          '--feature',
+          'Checkout',
+          '--feature-file',
+          join(pkg, 'krudo', 'SHOP-F.checkout.feature.ts')
+        ],
+        pkg
+      )
+    ).toBe(0)
+    expect(existsSync(join(pkg, 'krudo', 'SHOP-R.i-can-pay-with-a-credit-card.ts'))).toBe(true)
+    expect(readFileSync(join(pkg, 'krudo', 'SHOP-R.i-can-pay-with-a-credit-card.ts'), 'utf8')).toContain(
+      "import { Checkout } from './SHOP-F.checkout.feature.js'"
+    )
+  })
+
+  it('a namespace that disagrees with the feature file is a usage error', async () => {
+    const pkg = await withFeature()
+    await expect(
+      runAdd(addRequirement, ['I can pay with a credit card', '--feature', 'Checkout', '--namespace', 'SHOP'], pkg)
+    ).rejects.toThrow(UsageError)
   })
 })
