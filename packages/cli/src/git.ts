@@ -12,8 +12,9 @@ import { realpathSync } from 'node:fs'
 export const gitTopLevel = (cwd: string): string | undefined => {
   try {
     // The 2000 ms timeout keeps a stalled git from blocking workspace
-    // resolution, which happens at startup of every command.
-    const top = execSync('git rev-parse --show-toplevel', { cwd, encoding: 'utf8', timeout: 2000 }).trim()
+    // resolution, which happens at startup of every command. Git's stderr is
+    // deliberately discarded: the failure path returns undefined.
+    const top = execSync('git rev-parse --show-toplevel', { cwd, encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
     try {
       return realpathSync(top)
     } catch {

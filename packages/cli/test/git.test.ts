@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process'
+import { execSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -43,4 +43,26 @@ describe('gitTopLevel', () => {
       expect(top).toBeUndefined()
     })
   )
+})
+
+describe('gitTopLevel stderr suppression (real child process)', () => {
+  it('a directory outside any repository returns undefined and prints nothing on stderr', () => {
+    const dir = scratch()
+    const src = join(import.meta.dirname, '../src/git.ts')
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+          const { gitTopLevel } = await import(${JSON.stringify(src)})
+          console.log(JSON.stringify(gitTopLevel(${JSON.stringify(dir)}) ?? null))
+        `
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(JSON.parse(child.stdout)).toBeNull()
+    expect(child.stderr).not.toContain('fatal')
+    expect(child.stderr).toBe('')
+  })
 })
