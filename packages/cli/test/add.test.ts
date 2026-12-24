@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   addDomain,
@@ -674,4 +676,86 @@ describe('add requirement', () => {
       runAdd(addRequirement, ['I can pay with a credit card', '--feature', 'Checkout', '--namespace', 'SHOP'], pkg)
     ).rejects.toThrow(UsageError)
   })
+})
+
+describe('generated files typecheck', () => {
+  const testDir = dirname(fileURLToPath(import.meta.url))
+  // packages/core/src/index.ts, resolved from this test file so the mapping
+  // works from any checkout.
+  const coreIndex = join(testDir, '../../core/src/index.ts')
+  const cliNodeModules = join(testDir, '../node_modules')
+
+  it('all three add commands produce files that pass tsc --noEmit', async () => {
+    const pkg = makePackage()
+    // The three commands fire in order, as an agent would chain them.
+    expect(
+      await runAdd(
+        addDomain,
+        ['Payments', '--system', 'Ecommerce Platform', '--context', 'Card payments.', '--namespace', 'CART', '--json'],
+        pkg
+      )
+    ).toBe(0)
+    expect(
+      await runAdd(
+        addFeature,
+        ['Checkout', '--domain', 'Payments', '--context', 'The checkout flow.', '--namespace', 'CART', '--json'],
+        pkg
+      )
+    ).toBe(0)
+    expect(
+      await runAdd(
+        addRequirement,
+        [
+          'I can pay with a credit card',
+          '--feature',
+          'Checkout',
+          '--context',
+          'Cards only.',
+          '--namespace',
+          'CART',
+          '--json'
+        ],
+        pkg
+      )
+    ).toBe(0)
+
+    // A strict tsconfig next to the package, with @krudo/core mapped to its
+    // source so the generated imports resolve without a build step. Core's
+    // own source needs the node types, so they come from the CLI's @types.
+    writeFileSync(
+      join(pkg, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          target: 'es2022',
+          module: 'nodenext',
+          moduleResolution: 'nodenext',
+          noEmit: true,
+          skipLibCheck: true,
+          typeRoots: [join(cliNodeModules, '@types')],
+          types: ['node'],
+          paths: { '@krudo/core': [coreIndex] }
+        },
+        include: ['krudo/**/*.ts']
+      })
+    )
+
+    // The real compiler from the typescript devDependency proves the files.
+    // TypeScript 7 has no createProgram API (the classic object was dropped),
+    // so the verification runs its binary — the same compiler, the same
+    // --noEmit check, and flattened diagnostics on failure for free.
+    const result = spawnSync(join(cliNodeModules, 'typescript', 'bin', 'tsc'), ['--noEmit', '-p', pkg], {
+      encoding: 'utf8',
+      timeout: 60_000
+    })
+    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
+    expect(result.status, output).toBe(0)
+
+    // The barrel carries one export line per generated file (the system lives
+    // inside the domain file and gets no line of its own).
+    const barrel = readFileSync(join(pkg, 'krudo', 'index.ts'), 'utf8')
+    expect(barrel).toContain("export { Payments } from './CART-F.payments.feature.js'")
+    expect(barrel).toContain("export { Checkout } from './CART-F.checkout.feature.js'")
+    expect(barrel).toContain("export { iCanPayWithACreditCard } from './CART-R.i-can-pay-with-a-credit-card.js'")
+  }, 120_000)
 })
