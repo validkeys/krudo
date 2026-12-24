@@ -389,7 +389,7 @@ export const open = (pkgPath: string, text: string, now: Date): Brief => {
   // find what changed since the work started.
   let baseCommit: string | undefined
   try {
-    baseCommit = execSync('git rev-parse HEAD', { cwd: pkgPath, encoding: 'utf8' }).trim() || undefined
+    baseCommit = execSync('git rev-parse HEAD', { cwd: pkgPath, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || undefined
   } catch {
     baseCommit = undefined
   }
