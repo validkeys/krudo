@@ -1121,6 +1121,12 @@ The agent's reply is read back as JSON and treated the same way a model's
 answer is: a proposal, checked against the agent's schema and its gate, retried
 or refused like any other answer. The kernel still decides.
 
+**Where the model choice lives:** `~/.config/krudo/config.json`, written by
+`krudo setup config ai:model` (credentials stay in the OS keychain). Beside
+`KRUDO_SKILLS_HOME` and `KRUDO_MEMORY_HOME`, `KRUDO_CONFIG_HOME` names another
+folder for it; tests set it to an empty folder so a suite never reads a real
+model choice or spends tokens.
+
 ### krudo briefs
 
 `krudo briefs` lists the briefs of the project, most recent first, so a restarted session — or a new day — finds the brief that was in flight without digging through `krudo/briefs/`. Each brief shows its id, its state, its opening text, how many of its requirements are agreed, how many gaps are still pending, and the command that resumes it:

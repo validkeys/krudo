@@ -963,6 +963,9 @@ describe('one verb, three doors (P1): krudo design open, list, lint, agree, revi
   }, 90_000)
 
   it('with no model behind it, open is refused the same way in process and through the daemon, and nothing is written', async () => {
+    // Hermetic: an empty config home, so a model registered on this machine
+    // cannot turn the refusal into a live Planner call.
+    vi.stubEnv('KRUDO_CONFIG_HOME', join(scratch(), 'no-model-config'))
     const root = designRoot()
     const verb = await designVerbs.open.run(['--json', '--root', root, DESIGN_GOAL], root)
     expect(verb.exit).toBe(1)
