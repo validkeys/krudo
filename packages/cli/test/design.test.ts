@@ -459,17 +459,25 @@ describe('krudo design agree', () => {
     expect(decisionsOf(root, answer.result.design).map((d) => [d.decision, d.channel])).toEqual([['opened', 'agent']])
   })
 
-  it('through an agent channel the decision says so', async () => {
+  it('through an agent channel the agree is blocked (R9); the word of the user records as elicitation', async () => {
     const { root, id } = await opened()
     const { agree } = agreeing()
-    const answer = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'r'], root, {
+    const agent = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'r'], root, {
       channel: 'agent'
     })
+    expect(agent.exit).toBe(1)
+    expect(agent.result).toMatchObject({ blocked: true })
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+    const answer = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'r'],
+      root,
+      { channel: 'agent', agreedBy: 'elicitation' }
+    )
     expect(answer.exit).toBe(0)
     expect(decisionsOf(root, id).map((d) => [d.decision, d.channel])).toEqual([
       ['opened', 'terminal'],
-      ['passed over', 'agent'],
-      ['shape agreed', 'agent']
+      ['passed over', 'elicitation'],
+      ['shape agreed', 'elicitation']
     ])
   })
 

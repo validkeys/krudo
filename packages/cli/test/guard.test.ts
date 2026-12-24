@@ -934,12 +934,15 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
     })
     vi.stubEnv('KRUDO_AGREE_AT', '2026-12-11T10:00:00.000Z')
 
-    // Driven through the agent door (a host marker in the environment): fouls.
+    // Driven through the agent door (a host marker in the environment): blocked (R9),
+    // nothing is agreed, so no foul can arise from what was never written.
     let briefId = await makeBrief()
     vi.stubEnv('CLAUDECODE', '1')
-    const agentExit = (await agreeVerb.run([briefId, 'requirements', '--json'], dir)).exit
-    expect(agentExit, errText + outText).toBe(0)
-    expect(fouls(buildInput(briefId)).fouls.some((f) => f.rule === 'agreed-by-builder')).toBe(true)
+    const agentAnswer = await agreeVerb.run([briefId, 'requirements', '--json'], dir)
+    expect(agentAnswer.exit, errText + outText).toBe(1)
+    expect(agentAnswer.result).toMatchObject({ blocked: true })
+    expect(fouls(buildInput(briefId)).fouls.some((f) => f.rule === 'agreed-by-builder')).toBe(false)
+    vi.unstubAllEnvs()
 
     // Driven through an elicitation (the harness put the question to the user): silent.
     briefId = await makeBrief()

@@ -614,7 +614,7 @@ describe('krudo change agree and krudo change reject', () => {
     const passed = await agree.run(
       ['--json', '--root', root, id, '--pass', '1', '--reason', 'No source on this machine', '--root', root],
       root,
-      { channel: 'agent' }
+      { channel: 'agent', agreedBy: 'elicitation' }
     )
     expect(passed.exit).toBe(0)
     expect(passed.result.passed).toEqual({ n: 1, reason: 'No source on this machine' })
@@ -628,8 +628,8 @@ describe('krudo change agree and krudo change reject', () => {
         expect.stringContaining('no source is configured'),
         ['branch:feat', 'contract:Save:unverified']
       ],
-      ['passed over', 'agent', 'No source on this machine', ['contract:Save:unverified']],
-      ['agreed', 'agent', undefined, ['branch:feat']]
+      ['passed over', 'elicitation', 'No source on this machine', ['contract:Save:unverified']],
+      ['agreed', 'elicitation', undefined, ['branch:feat']]
     ])
     const later = await lint.run(['--json', '--root', root, id], root)
     expect(later.exit).toBe(0)

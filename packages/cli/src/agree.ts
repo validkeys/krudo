@@ -59,6 +59,17 @@ export const howSent = (context?: VerbContext): AgreeRecord['through'] => {
   return 'terminal'
 }
 
+/**
+ * Whether the call is the user's own word (R9, decision 108): a human at the
+ * terminal, or an elicitation the harness put to them. An agent's agree is
+ * blocked: the orchestrator never approves, whatever it was asked to agree.
+ */
+export const forTheUser = (context?: VerbContext): boolean => howSent(context) !== 'agent'
+
+/** What a blocked agree says instead (R9). */
+export const AGENT_AGREE_NEXT =
+  'Only the user agrees. Put the question to them and let their answer come through the door that speaks for them.'
+
 // ---------------------------------------------------------------------------
 // Who agreed
 // ---------------------------------------------------------------------------
@@ -100,6 +111,10 @@ export interface AgreeResult {
   readonly files: ReadonlyArray<string>
   /** How the agreement was sent. */
   readonly through: AgreeRecord['through']
+  /** Set when the call was an agent's: the agreement is refused (R9), nothing is written. */
+  readonly blocked?: true | undefined
+  /** What to do instead, when blocked. */
+  readonly next?: string | undefined
 }
 
 /** The result of `krudo brief agree <brief> requirements`. */
@@ -1466,6 +1481,17 @@ export const agreeVerb: Verb<AgreeResult> = {
   name: 'agree',
   daemon: 'start',
   run: async (args, cwd, context?: VerbContext) => {
+    // R9: the agree verb is the user's word. An agent's call is refused here,
+    // before anything reads or writes, whatever form it took.
+    if (!forTheUser(context)) {
+      return {
+        exit: 1,
+        result: { agreed: [], files: [], through: 'agent', blocked: true, next: AGENT_AGREE_NEXT },
+        text: '',
+        diagnostics: []
+      }
+    }
+
     // Handle --not-proven form BEFORE the shared parse(), which rejects unknown options.
     const notProvenIdx = args.indexOf('--not-proven')
     if (notProvenIdx !== -1) {

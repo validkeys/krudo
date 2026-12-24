@@ -24,7 +24,7 @@ import {
   type RuleOverride
 } from '@krudo/agents'
 import type { KrudoConfig } from '@krudo/core'
-import { howSent } from './agree.js'
+import { howSent, forTheUser, AGENT_AGREE_NEXT } from './agree.js'
 import { type Rules, defaultRulesPath } from './archrules.js'
 import { type Brief, read as readBrief } from './briefstore.js'
 import { type Coverage, type Source, coverageLine } from './codefacts.js'
@@ -121,6 +121,8 @@ export interface DesignAgreeResult {
   readonly sources: ReadonlyArray<Source>
   /** The item passed over in this call, when one was. */
   readonly passed?: { readonly n: number; readonly reason: string } | undefined
+  /** Set when the call was an agent's: the agreement is refused (R9), nothing is written. */
+  readonly blocked?: true | undefined
   readonly next: string
   readonly report: string
 }
@@ -688,6 +690,15 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   const agreeVerb: Verb<DesignAgreeResult> = {
     name: 'design_agree',
     run: async (args, cwd, context) => {
+      // R9: only the user agrees. An agent's call is refused before anything reads.
+      if (!forTheUser(context)) {
+        return {
+          exit: 1,
+          result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
+          text: '',
+          diagnostics: []
+        }
+      }
       let parsed: Parsed
       try {
         parsed = parse(args)

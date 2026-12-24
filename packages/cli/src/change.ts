@@ -21,7 +21,7 @@ import {
   type RuleOverride,
   type SummarizerInput
 } from '@krudo/agents'
-import { howSent } from './agree.js'
+import { howSent, forTheUser, AGENT_AGREE_NEXT } from './agree.js'
 import { type Brief } from './briefstore.js'
 import {
   type ChangeGateName,
@@ -156,6 +156,8 @@ export interface ChangeAgreeResult {
   readonly postError: string | undefined
   readonly coverage: ReadonlyArray<Coverage>
   readonly sources: ReadonlyArray<Source>
+  /** Set when the call was an agent's: the agreement is refused (R9), nothing is written. */
+  readonly blocked?: true | undefined
   readonly next: string
   readonly report: string
 }
@@ -167,6 +169,8 @@ export interface ChangeRejectResult {
   readonly reason: string
   readonly posted: boolean | undefined
   readonly postError: string | undefined
+  /** Set when the call was an agent's: the rejection is refused (R9), nothing is written. */
+  readonly blocked?: true | undefined
   readonly next: string
   readonly report: string
 }
@@ -964,6 +968,15 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
   const agreeVerb: Verb<ChangeAgreeResult> = {
     name: 'change_agree',
     run: async (args, cwd, context) => {
+      // R9: only the user agrees. An agent's call is refused before anything reads.
+      if (!forTheUser(context)) {
+        return {
+          exit: 1,
+          result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
+          text: '',
+          diagnostics: []
+        }
+      }
       let parsed: Parsed
       try {
         parsed = parse(args)
@@ -1091,6 +1104,15 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
   const rejectVerb: Verb<ChangeRejectResult> = {
     name: 'change_reject',
     run: async (args, cwd, context) => {
+      // R9: only the user rejects. An agent's call is refused before anything reads.
+      if (!forTheUser(context)) {
+        return {
+          exit: 1,
+          result: { ...emptyReject(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
+          text: '',
+          diagnostics: []
+        }
+      }
       let parsed: Parsed
       try {
         parsed = parse(args)

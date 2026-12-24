@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1337,10 +1337,10 @@ describe('brief agreements recorded by the four formal agreement paths', () => {
     saveBrief(pkg, brief)
 
     vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
-    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, { channel: 'agent' })
+    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, { channel: 'agent', agreedBy: 'elicitation' })
     expect(result.exit, stderr + _stdout).toBe(0)
 
-    expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'agent')
+    expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'elicitation')
   })
 
   it('the rule narrowing agree appends one entry to the brief on disk', async () => {
@@ -1353,11 +1353,11 @@ describe('brief agreements recorded by the four formal agreement paths', () => {
     const result = await agreeVerb.run(
       [brief.id, 'rule', 'Every claim is proven at the browser', '--reason', 'No browser here yet', '--json'],
       pkg,
-      { channel: 'agent' }
+      { channel: 'agent', agreedBy: 'elicitation' }
     )
     expect(result.exit, stderr + _stdout).toBe(0)
 
-    expectOneAgreement(readBriefJson(pkg, brief.id), 'rule', 'agent')
+    expectOneAgreement(readBriefJson(pkg, brief.id), 'rule', 'elicitation')
   })
 
   /** Creates a brief in proposed state with one placed claim file, ready to freeze. */
@@ -1394,10 +1394,10 @@ describe('brief agreements recorded by the four formal agreement paths', () => {
     const briefId = await makeProposedBrief(pkg)
 
     vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
-    const result = await agreeVerb.run([briefId, 'tests', '--json'], pkg, { channel: 'agent' })
+    const result = await agreeVerb.run([briefId, 'tests', '--json'], pkg, { channel: 'agent', agreedBy: 'elicitation' })
     expect(result.exit, stderr + _stdout).toBe(0)
 
-    expectOneAgreement(readBriefJson(pkg, briefId), 'tests', 'agent')
+    expectOneAgreement(readBriefJson(pkg, briefId), 'tests', 'elicitation')
   })
 
   /** Creates a frozen brief with a lock entry and one pending change request. */
@@ -1458,10 +1458,10 @@ describe('brief agreements recorded by the four formal agreement paths', () => {
     const briefId = await makeFrozenBriefWithChange(pkg)
 
     vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
-    const result = await agreeVerb.run([briefId, 'change', '1', '--json'], pkg, { channel: 'agent' })
+    const result = await agreeVerb.run([briefId, 'change', '1', '--json'], pkg, { channel: 'agent', agreedBy: 'elicitation' })
     expect(result.exit, stderr + _stdout).toBe(0)
 
-    expectOneAgreement(readBriefJson(pkg, briefId), 'change', 'agent')
+    expectOneAgreement(readBriefJson(pkg, briefId), 'change', 'elicitation')
   })
 
   it('a brief saved before the field existed gets exactly one entry appended', async () => {
@@ -1488,13 +1488,13 @@ describe('brief agreements recorded by the four formal agreement paths', () => {
     expect('agreements' in brief).toBe(false)
 
     vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
-    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, { channel: 'agent' })
+    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, { channel: 'agent', agreedBy: 'elicitation' })
     expect(result.exit, stderr + _stdout).toBe(0)
 
-    expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'agent')
+    expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'elicitation')
   })
 
-  it('an agreement driven by a host marker env key is recorded through agent', async () => {
+  it('an agreement driven by a host marker env key is blocked (R9)', async () => {
     const pkg = makePackageForBrief()
     const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
     let brief = openBrief(pkg, 'A brief', new Date())
@@ -1517,10 +1517,10 @@ describe('brief agreements recorded by the four formal agreement paths', () => {
 
     vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
     vi.stubEnv('CLAUDECODE', '1')
-    const exit = await run([brief.id, 'requirements', '--json'], pkg)
-    expect(exit, stderr + _stdout).toBe(0)
-
-    expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'agent')
+    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg)
+    expect(result.exit).toBe(1)
+    expect(result.result).toMatchObject({ blocked: true })
+    vi.unstubAllEnvs()
   })
 
   it('an agreement made through an elicitation is recorded through elicitation', async () => {
@@ -1580,19 +1580,12 @@ describe('howSent (m10-008)', () => {
 })
 
 describe('agreeVerb with channel context (m10-008)', () => {
-  it('a root agree with channel agent records through agent', async () => {
+  it('a root agree with channel agent is blocked (R9), and writes no lock', async () => {
     const dir = scratch2()
     const result = await agreeVerb.run(['--root', dir], dir, { channel: 'agent' })
-    expect(result.exit).toBe(0)
-    const lock = readLock(dir)
-    // Check the lock was written and the entry has through 'agent'
-    expect(lock).toBeDefined()
-    // The agreed record in the lock should have through 'agent'
-    const claims = Object.values(lock!.claims)
-    expect(claims.length).toBeGreaterThan(0)
-    // The agreed field has 'through'
-    const agreed = claims[0]?.agreed as { through?: string } | undefined
-    expect(agreed?.through).toBe('agent')
+    expect(result.exit).toBe(1)
+    expect(result.result).toMatchObject({ blocked: true })
+    expect(existsSync(lockFile(dir))).toBe(false)
   })
 
   it('an unknown brief error is printed once on stderr and nothing goes to stdout in text mode', async () => {
@@ -1611,5 +1604,65 @@ describe('agreeVerb with channel context (m10-008)', () => {
     expect(exit).toBe(1)
     expect(outText).toBe('')
     expect(errText.match(/no brief b_000000000000/g)).toHaveLength(1)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// R9 (decision 108): an agent's agree is blocked
+// ---------------------------------------------------------------------------
+
+describe('krudo agree as an agent (R9)', () => {
+  it('the claim freeze answers blocked to an agent, and writes no lock', async () => {
+    const dir = scratch2()
+    const answer = await agreeVerb.run(['--root', dir, '--json'], dir, { channel: 'agent' })
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    expect(existsSync(lockFile(dir))).toBe(false)
+    expect(answer.result.next).toContain('Only the user agrees')
+  })
+
+  it('the claim freeze runs on an elicitation: the word of the user travelled with the call', async () => {
+    const dir = scratch2()
+    const answer = await agreeVerb.run(['--root', dir, '--json'], dir, { channel: 'agent', agreedBy: 'elicitation' })
+    expect(answer.exit).toBe(0)
+    expect(answer.result).not.toMatchObject({ blocked: true })
+    expect(readLock(dir)).toBeDefined()
+  })
+
+  it('a host marker makes the call one of an agent: the freeze is blocked', async () => {
+    const dir = scratch2()
+    vi.stubEnv('CLAUDECODE', '1')
+    const answer = await agreeVerb.run(['--root', dir, '--json'], dir)
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    vi.unstubAllEnvs()
+    expect(existsSync(lockFile(dir))).toBe(false)
+  })
+
+  it('the brief agree answers blocked to an agent, and the brief stays as it was', async () => {
+    const pkg = scratch2()
+    const { open: openBrief, save: saveBrief, read: readBriefFn } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'Let a shopper remove an item', new Date())
+    brief = {
+      ...brief,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can remove an item',
+          outcome: 'Item is gone',
+          givens: [],
+          placement: { feature: 'Cart', existing: false, reason: 'Not built' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: false
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+    const answer = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, { channel: 'agent' })
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    const after = readBriefFn(pkg, brief.id)
+    expect(after!.state).not.toBe('agreed')
   })
 })
