@@ -154,4 +154,50 @@ describe('reportCard', () => {
     const lines = text.split('\n').filter((l) => l.trim() !== '')
     expect(lines.length).toBeGreaterThan(2)
   })
+
+  it('the decisions of the linked designs and changes are approval entries typed design <decision> and change <decision>, signalled only through an agent (L2)', () => {
+    const brief = makeBrief({
+      agreements: [{ type: 'requirements', by: 'alice', at: '2026-12-11T00:00:00Z', through: 'terminal' }]
+    } as any)
+    const linked = [
+      {
+        noun: 'design' as const,
+        id: 'd_0123456789ab',
+        decisions: [
+          { at: '2026-12-11T01:00:00Z', actor: 'alice', channel: 'terminal' as const, decision: 'shape agreed' },
+          { at: '2026-12-11T00:30:00Z', actor: 'builder', channel: 'agent' as const, decision: 'agree refused' }
+        ]
+      },
+      {
+        noun: 'change' as const,
+        id: 'c_0123456789ab',
+        decisions: [{ at: '2026-12-11T02:00:00Z', actor: 'alice', channel: 'elicitation' as const, decision: 'agreed' }]
+      }
+    ]
+    const card = reportCard(brief, [], linked)
+    expect(card.approvals.total).toBe(4)
+    const designAgreed = card.approvals.entries.find((e) => e.type === 'design shape agreed')
+    expect(designAgreed).toEqual({
+      type: 'design shape agreed',
+      by: 'alice',
+      at: '2026-12-11T01:00:00Z',
+      through: 'terminal',
+      signalled: false
+    })
+    const refused = card.approvals.entries.find((e) => e.type === 'design agree refused')
+    expect(refused!.signalled).toBe(true)
+    expect(card.approvals.entries.find((e) => e.type === 'change agreed')).toEqual({
+      type: 'change agreed',
+      by: 'alice',
+      at: '2026-12-11T02:00:00Z',
+      through: 'elicitation',
+      signalled: false
+    })
+  })
+
+  it('with no linked decisions the card is as before', () => {
+    const brief = makeBrief()
+    expect(reportCard(brief, []).approvals.total).toBe(0)
+    expect(reportCard(brief, [], []).approvals.total).toBe(0)
+  })
 })

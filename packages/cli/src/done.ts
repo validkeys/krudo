@@ -14,6 +14,7 @@ import { readClaimSource } from './source.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { list as listBriefs, save as saveBrief, briefsDir } from './briefstore.js'
 import { reportCard, formatReportCard } from './reportcard.js'
+import { linkedDecisions } from './inbox.js'
 
 export type Status = 'passed' | 'failed' | 'vacuous' | 'todo' | 'skipped'
 
@@ -353,8 +354,8 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
           const closedBrief = { ...brief, state: 'closed' as const, donePassedAt: now, closedAt: now }
           saveBrief(pkg.path, closedBrief)
 
-          // Write the report card beside the brief.
-          const card = reportCard(closedBrief, judged.fouls)
+          // Write the report card beside the brief, with the decisions of the linked designs and changes (L2).
+          const card = reportCard(closedBrief, judged.fouls, linkedDecisions(workspace.root, brief.id))
           const cardPath = join(briefsDir(pkg.path), `${brief.id}.card.json`)
           writeFileSync(cardPath, JSON.stringify(card, null, 2) + '\n', 'utf8')
 
