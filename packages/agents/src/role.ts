@@ -21,6 +21,7 @@ export type RoleName =
   | 'summarizer'
   | 'reviewer'
   | 'explainer'
+  | 'orchestrator'
 
 /**
  * Whether the role produces a judgment (high-stakes decision: Analyst, Critic,
