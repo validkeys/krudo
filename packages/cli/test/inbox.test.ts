@@ -346,6 +346,22 @@ describe('krudo inbox list — the rows', () => {
     ])
   })
 
+  it('an unverified check that names no verifying step waits on the user, as a finding does', async () => {
+    const dir = root()
+    saveTarget(dir, change('c_aaaaaaaaaaaa'))
+    const { verifiedBy: _named, ...unnamed } = changeItem(1, 'unverified', 'the head is not in this repository')
+    saveRun(dir, 'c_aaaaaaaaaaaa', changeRun([unnamed]))
+    const { result } = await run(['--json', '--root', dir], dir)
+    expect(rowsOf(result)).toEqual([
+      [
+        'change',
+        'c_aaaaaaaaaaaa',
+        true,
+        'Fix what item 1 names, or krudo change agree c_aaaaaaaaaaaa --pass 1 --reason "<why>"'
+      ]
+    ])
+  })
+
   it('the text of an item row says what the item says', async () => {
     const dir = root()
     saveTarget(dir, change('c_aaaaaaaaaaaa'))

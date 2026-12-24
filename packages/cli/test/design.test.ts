@@ -772,7 +772,7 @@ describe('krudo design import', () => {
     }
   })
 
-  it('a name in code in backticks is no path: an interface is filed at the path its prose cites, and a task touches the paths it cites', async () => {
+  it('a name in code in backticks is no path: an interface is filed at the path its prose cites', async () => {
     const root = repo()
     const change = scratch()
     write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
@@ -800,11 +800,7 @@ describe('krudo design import', () => {
         ''
       ].join('\n')
     )
-    write(
-      change,
-      'tasks.md',
-      '## Phase 1\n\n- [ ] 1.1 Call `cart.total` after `internal/domain/order.go` changes\n- [ ] 1.2 Read `go.mod`\n'
-    )
+    write(change, 'tasks.md', '## Phase 1\n\n- [ ] 1.1 Declare the port in `internal/domain/order.go`\n')
     const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
     const answer = await bring.run(['--json', '--root', root, change], root)
     const read = readDesign(root, answer.result.design)
@@ -814,10 +810,40 @@ describe('krudo design import', () => {
         ['save', 'internal/domain/order.go'],
         ['store', '']
       ])
+    }
+  })
+
+  it('a task touches the paths it cites: a name in code is no path, and a bare name counts only where the tree holds a file of that name', async () => {
+    const root = repo()
+    const change = scratch()
+    write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
+    write(
+      change,
+      'design.md',
+      '# Design\n\n## The port\n\nIn `internal/domain/order.go` the domain declares:\n\n```ts\nsave(key: string): Promise<void>\n```\n'
+    )
+    write(
+      change,
+      'tasks.md',
+      [
+        '## Phase 1',
+        '',
+        '- [ ] 1.1 Call `cart.total` after `internal/domain/order.go` changes',
+        '- [ ] 1.2 Read `go.mod`',
+        // A folder of that name is in the tree; it is no file.
+        '- [ ] 1.3 Touch `internal`',
+        ''
+      ].join('\n')
+    )
+    const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await bring.run(['--json', '--root', root, change], root)
+    const read = readDesign(root, answer.result.design)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
       expect(read.design.phases[0]!.tasks).toEqual([
         { id: '1.1', title: 'Call after changes', paths: [{ path: 'internal/domain/order.go', new: false }] },
-        // A bare name is a path where the tree holds a file of that name.
-        { id: '1.2', title: 'Read', paths: [{ path: 'go.mod', new: false }] }
+        { id: '1.2', title: 'Read', paths: [{ path: 'go.mod', new: false }] },
+        { id: '1.3', title: 'Touch', paths: [] }
       ])
     }
   })

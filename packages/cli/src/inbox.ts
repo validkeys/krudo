@@ -109,15 +109,15 @@ const openOf = <T extends { passed?: { readonly reason: string } | undefined }>(
 /**
  * The next step for an open item of a design's or a change's last run
  * (decision 112). An unverified check is made verifiable by the step it
- * names, which an agent may run. A finding waits on the user, who fixes it
- * or passes it over.
+ * names, which an agent may run; one that names no step is left to the user,
+ * as a finding is: the user fixes it or passes it over.
  */
 const itemStep = <G extends string>(
   item: GateItem<G>,
   passOver: string
 ): { readonly next: string; readonly blocked: boolean } =>
-  item.kind === 'unverified'
-    ? { next: item.verifiedBy ?? passOver, blocked: false }
+  item.kind === 'unverified' && item.verifiedBy !== undefined
+    ? { next: item.verifiedBy, blocked: false }
     : { next: `Fix what item ${item.n} names, or ${passOver}`, blocked: true }
 
 /** The design rows: one per open item of the last run, else the agreement itself. */

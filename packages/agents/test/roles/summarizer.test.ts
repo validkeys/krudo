@@ -105,6 +105,13 @@ it('a name in code, a package and a url in backticks cite no file: only a path k
   ]) {
     expect(summarizer.gate(summary({ summary: text }), input), text).toEqual([])
   }
+  const inDigest = summarizer.gate(
+    summary({
+      files: [{ path: 'internal/domain/order.go', digest: 'Doubles `cart.total` here.' }, ...good.files.slice(1)]
+    }),
+    input
+  )
+  expect(inDigest).toEqual([])
 })
 
 it('a bare name is a citation only where a file of that name is found', () => {

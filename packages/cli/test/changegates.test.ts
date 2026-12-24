@@ -269,7 +269,7 @@ describe('the rules, guard and scope gates', () => {
     expect(run.revision).toBe(head)
   })
 
-  it('C2: the fouls over the diff, in Go and in a claim file, with their file and line; the same foul outside the diff is none', async () => {
+  it("C2: the fouls over the diff's tests, in Go and in a claim file, with their file and line; the same foul outside the diff is none", async () => {
     const { root } = repo()
     change(root, {
       'internal/domain/order_test.go': SKIPPED,

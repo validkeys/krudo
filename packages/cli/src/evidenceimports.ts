@@ -125,6 +125,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
   }
 }
 
+/** The help of `krudo evidence imports`. */
 export const evidenceImportsHelp = `krudo evidence imports: the imports of one file, and where each resolves
 
 Reads one file in process and gives every import with the line it is on and

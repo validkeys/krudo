@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -1084,31 +1084,32 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   }
 
   /**
-   * The agreed phase with each task's assignment taken from the proposal by
+   * The agreed phases with each task's assignment taken from the proposal by
    * task id: its assignee, dependencies and claims. Nothing else of the
    * proposal is kept, so a model that rewords a title or a phase changes no
    * agreed word (decision 105: the Planner's phases stay the spine). The gate
    * has seen that every task is assigned exactly once.
    */
-  const enrichedBy =
-    (assignment: ReadonlyArray<OrchestratorPhase>) =>
-    (phase: PhaseRow): PhaseRow => {
-      const byId = new Map(assignment.flatMap((assigned) => assigned.tasks).map((task) => [task.id, task]))
-      return {
-        ...phase,
-        tasks: phase.tasks.map((task) => {
-          const proposed = byId.get(task.id)
-          return proposed === undefined
-            ? task
-            : {
-                ...task,
-                assignee: proposed.assignee,
-                ...(proposed.dependsOn === undefined ? {} : { dependsOn: proposed.dependsOn }),
-                ...(proposed.claims === undefined ? {} : { claims: proposed.claims })
-              }
-        })
-      }
-    }
+  const withAssignment = (
+    phases: ReadonlyArray<PhaseRow>,
+    assignment: ReadonlyArray<OrchestratorPhase>
+  ): ReadonlyArray<PhaseRow> => {
+    const byId = new Map(assignment.flatMap((phase) => phase.tasks).map((task) => [task.id, task]))
+    return phases.map((phase) => ({
+      ...phase,
+      tasks: phase.tasks.map((task) => {
+        const proposed = byId.get(task.id)
+        return proposed === undefined
+          ? task
+          : {
+              ...task,
+              assignee: proposed.assignee,
+              ...(proposed.dependsOn === undefined ? {} : { dependsOn: proposed.dependsOn }),
+              ...(proposed.claims === undefined ? {} : { claims: proposed.claims })
+            }
+      })
+    }))
+  }
 
   const assignVerb: Verb<DesignAssignResult> = {
     name: 'design_assign',
@@ -1183,7 +1184,10 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           ]
         }
       }
-      const assigned = { ...design, phases: design.phases.map(enrichedBy(proposal.output!.phases)) }
+      const assigned = {
+        ...design,
+        phases: withAssignment(design.phases, proposal.output!.phases)
+      }
       saveDesign(prepared.root, assigned)
       const tasksFile = designFile(id, 'tasks.md')
       const checklist = readFileSync(join(prepared.root, tasksFile), 'utf8').split('\n')
@@ -1229,9 +1233,9 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
 // Reading an OpenSpec change (decision 57)
 // ---------------------------------------------------------------------------
 
-/** The paths a text cites in backticks: one with a path separator, or a bare name the tree holds. */
+/** The paths a text cites in backticks: one with a path separator, or a bare name the tree holds a file by. */
 const citedPathsOf = (text: string, root: string): ReadonlyArray<string> =>
-  citedPaths(text, (word) => existsSync(join(root, word)))
+  citedPaths(text, (word) => statSync(join(root, word), { throwIfNoEntry: false })?.isFile() === true)
 
 /** The goal: the proposal's first heading, else its first paragraph. */
 const goalOf = (proposal: string): string => {

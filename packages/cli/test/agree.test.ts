@@ -1752,18 +1752,14 @@ describe('a blocked agree is not silent at the text door (F3)', () => {
 
   it("the answer says why krudo took the call for an agent's, and where a person agrees from", async () => {
     // The markers are read from the hosts table, so the text stays true when a host gains one.
-    vi.stubEnv('OPENCODE', '1')
+    const { hosts } = await import('../src/hosts.js')
+    const markers = hosts.flatMap((host) => host.env)
+    expect(markers.length).toBeGreaterThan(0)
+    vi.stubEnv(markers[0]!, '1')
     const dir = scratch2()
     const answer = await agreeVerb.run(['--root', dir], dir)
     expect(answer.exit).toBe(1)
-    for (const word of [
-      'Only the user agrees',
-      'CLAUDECODE',
-      'OPENCODE',
-      'PI_CODING_AGENT',
-      'terminal',
-      'agent host'
-    ]) {
+    for (const word of ['Only the user agrees', ...markers, 'terminal', 'agent host']) {
       expect(answer.result.next, word).toContain(word)
       expect(answer.diagnostics.join('\n'), word).toContain(word)
     }
