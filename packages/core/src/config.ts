@@ -233,6 +233,11 @@ export interface KrudoConfig {
      * question that needs a source is `unverified`, never clean.
      */
     readonly sources?: EvidenceSources
+    /**
+     * Where the roster's agent files live, relative to the krudo root
+     * (absolute also taken). Unset: `krudo/agents`.
+     */
+    readonly roster?: string
   }
 }
 
