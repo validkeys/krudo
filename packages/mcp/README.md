@@ -73,6 +73,8 @@ so an agent can tell what a call costs from its name:
 | `krudo_skill_list`               | Which skills can I use? Every copy, and the one that resolves                                      | ✓          |
 | `krudo_skill_show`               | Read one skill: its body, with the frontmatter stripped                                            | ✓          |
 | `krudo_skill_lint`               | Are the skill files and their bindings sound?                                                      | ✓          |
+| `krudo_roster_list`              | Who is on the roster? Every agent file under `krudo/agents/`, and every one it cannot read          | ✓          |
+| `krudo_roster_lint`              | Does every agent say what it is for? Description, edit glob, skill                                  | ✓          |
 | `krudo_evidence_imports`         | What does this file import? Each import with where it resolves, read in process                    | ✓          |
 | `krudo_evidence_callers`         | Who calls this symbol? Each call site, per the sources of `designs.sources`                        | ✓          |
 | `krudo_evidence_implementations` | What implements this interface? Each type, per the sources                                         | ✓          |
@@ -84,6 +86,7 @@ so an agent can tell what a call costs from its name:
 | `krudo_design_agree`             | The user agrees the design: the shape, or the tasks; gated like `krudo_agree`                      |            |
 | `krudo_design_review`            | Do the tasks still deliver the agreed shape? Calls the model; findings anchored in touched files   |            |
 | `krudo_design_import`            | Bring an OpenSpec change in as a design; the same code gates; no model                             |            |
+| `krudo_design_assign`            | Who builds each slice? The orchestrator assigns the agreed tasks to the roster; writes tasks.md    |            |
 | `krudo_change_open`              | What does this change break? The five blocking checks over the diff; never a model                 |            |
 | `krudo_change_list`              | Which changes are there? Every change with its state and next step                                 | ✓          |
 | `krudo_change_lint`              | Is the change ready to agree? The checks again at the head; nothing written                        | ✓          |

@@ -1590,6 +1590,115 @@ const krudo_design_import: Tool = vocabTool({
   }
 })
 
+/** The question the orchestrator answers: assign the agreed tasks of one design. */
+const krudo_design_assign: Tool = vocabTool({
+  noun: 'design',
+  verb: 'assign',
+  title: 'Who builds each slice?',
+  more:
+    'Calls the orchestrator to assign the agreed tasks to the roster (R1, R6): it returns the task tree with an ' +
+    'assignee and dependsOn per task, and writes it to krudo/designs/<id>/tasks.md (R4). The orchestrator may not ' +
+    'redesign: every agreed task must be assigned, none invented, no path changed, and the R6 gate in code refuses ' +
+    'a drifted answer. It needs agents under krudo/agents/ — see krudo_roster_list.',
+  inputSchema: z.strictObject({ root: designRoot, design: designId }),
+  outputSchema: z.object({
+    ...baseOutput,
+    design: designId.optional(),
+    state: designState.optional(),
+    goal: z.string().optional(),
+    agents: z.array(z.string()).optional().describe('The agents the tasks were assigned to, roster order.'),
+    tasks: z
+      .array(
+        z.object({
+          phase: z.string().describe('The phase the task is in, as the shape file orders it.'),
+          name: z.string().describe('The task, as the shape file names it.'),
+          assignee: z.string().describe('The agent that builds the task.'),
+          dependsOn: z.array(z.string()).optional().describe('The tasks to finish first.'),
+          claims: z.array(z.string()).optional().describe('The claim codes the task serves.'),
+          path: z.string().describe('The tasks file, relative to the krudo root.'),
+          line: z.number().describe('The line the task sits on in that file.')
+        })
+      )
+      .optional()
+  }),
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+    if (typeof args['design'] === 'string' && args['design']) a.push(args['design'])
+    return a
+  }
+})
+
+// ---------------------------------------------------------------------------
+// The roster tools (R1–R5, P2, P3)
+// ---------------------------------------------------------------------------
+
+const rosterAgentRunner = z.enum(['command', 'opencode', 'claude'])
+
+const rosterAgent = z.object({
+  name: z.string().describe('The agent file name, without .md; a lower-case word with digits and dashes.'),
+  description: z.string().describe('What the agent is for; the one field lint requires.'),
+  runner: rosterAgentRunner,
+  permissions: z
+    .object({
+      command: z.array(z.string()).optional().describe('Commands the agent may run, under the command runner.')
+    })
+    .optional(),
+  skills: z.array(z.string()).describe('The skills the agent is bound to, under the agent skill slot.')
+})
+
+const rosterInvalid = z.object({
+  path: z.string().describe('The file, relative to the krudo root.'),
+  reason: z.string().describe('Why the file is not an agent krudo can read.')
+})
+
+const rosterRoot = z
+  .string()
+  .optional()
+  .describe('The krudo root, relative to the current directory. Default: found upward.')
+
+const krudo_roster_list: Tool = vocabTool({
+  noun: 'roster',
+  verb: 'list',
+  title: 'Who is on the roster?',
+  more:
+    'Every agent file under krudo/agents/ (R1): one entry per agent krudo can read — its name, its description, ' +
+    'its runner and permissions, the skills it is bound to — and every file it cannot read, with the reason, ' +
+    'never fatal to another agent (R2). No model is called; it is the answer `design assign` assigns the agreed tasks to.',
+  inputSchema: z.strictObject({ root: rosterRoot }),
+  outputSchema: z.object({
+    ...baseOutput,
+    agents: z.array(rosterAgent).optional(),
+    invalid: z.array(rosterInvalid).optional()
+  }),
+  toArgs: (args) => (typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : [])
+})
+
+const krudo_roster_lint: Tool = vocabTool({
+  noun: 'roster',
+  verb: 'lint',
+  title: 'Does every agent say what it is for?',
+  more:
+    'The one gate of the roster (R2, R3): every agent file needs a description, an edit glob the path matches read, ' +
+    'and a skill that resolves through the agent slot (R6). It names the check of every finding — description, glob ' +
+    'or skill — and every file it cannot read, with the reason. Nothing is written.',
+  inputSchema: z.strictObject({ root: rosterRoot }),
+  outputSchema: z.object({
+    ...baseOutput,
+    findings: z
+      .array(
+        z.object({
+          file: z.string().describe('The agent file, relative to the krudo root.'),
+          check: z.enum(['description', 'glob', 'skill']).describe('The check the finding came from.'),
+          text: z.string().describe('What the check found.')
+        })
+      )
+      .optional(),
+    invalid: z.array(rosterInvalid).optional()
+  }),
+  toArgs: (args) => (typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : [])
+})
+
 // ---------------------------------------------------------------------------
 // The change tools (C1–C13, P2, P3)
 // ---------------------------------------------------------------------------
@@ -2018,6 +2127,8 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_skill_list,
   krudo_skill_show,
   krudo_skill_lint,
+  krudo_roster_list,
+  krudo_roster_lint,
   krudo_evidence_imports,
   krudo_evidence_callers,
   krudo_evidence_implementations,
@@ -2029,6 +2140,7 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_design_agree,
   krudo_design_review,
   krudo_design_import,
+  krudo_design_assign,
   krudo_change_open,
   krudo_change_list,
   krudo_change_lint,

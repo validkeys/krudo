@@ -171,12 +171,14 @@ describe('the tools', () => {
 // ---------------------------------------------------------------------------
 
 describe('the vocabulary tools (P6–P9)', () => {
-  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; evidence imports, callers, implementations and search; recall search; design open, list, lint, agree, review and import; change open, list, lint, review, ask, agree and reject', () => {
+  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; roster list and lint; evidence imports, callers, implementations and search; recall search; design open, list, lint, agree, review, import and assign; change open, list, lint, review, ask, agree and reject', () => {
     expect(vocabTools.map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_list',
       'krudo_skill_show',
       'krudo_skill_lint',
+      'krudo_roster_list',
+      'krudo_roster_lint',
       'krudo_evidence_imports',
       'krudo_evidence_callers',
       'krudo_evidence_implementations',
@@ -188,6 +190,7 @@ describe('the vocabulary tools (P6–P9)', () => {
       'krudo_design_agree',
       'krudo_design_review',
       'krudo_design_import',
+      'krudo_design_assign',
       'krudo_change_open',
       'krudo_change_list',
       'krudo_change_lint',
@@ -197,7 +200,7 @@ describe('the vocabulary tools (P6–P9)', () => {
       'krudo_change_reject',
       'krudo_inbox_list'
     ])
-    expect(vocabTools).toHaveLength(23)
+    expect(vocabTools).toHaveLength(26)
   })
 
   it('the registry refuses a user-gated tool that gives no question, as the door could not elicit for it', () => {
@@ -262,11 +265,12 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(reasons.join('\n')).toContain('next')
   })
 
-  it('several new tools may share a verb when their nouns differ: rule lint, skill lint, design lint and change lint', () => {
+  it('several new tools may share a verb when their nouns differ: rule lint, skill lint, roster lint, design lint and change lint', () => {
     expect(checkRegistry(vocabTools)).toEqual([])
     expect(vocabTools.filter((t) => t.verb === 'lint').map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_lint',
+      'krudo_roster_lint',
       'krudo_design_lint',
       'krudo_change_lint'
     ])
@@ -823,6 +827,7 @@ describe('the design tools', () => {
   const agree = vocabTools.find((t) => t.name === 'krudo_design_agree')!
   const review = vocabTools.find((t) => t.name === 'krudo_design_review')!
   const bring = vocabTools.find((t) => t.name === 'krudo_design_import')!
+  const assign = vocabTools.find((t) => t.name === 'krudo_design_assign')!
   const item = {
     n: 1,
     kind: 'unverified' as const,
@@ -1010,6 +1015,103 @@ describe('the design tools', () => {
     expect(review.outputSchema.safeParse({ ...reviewed, findings: [{ path: 'x', text: 't' }] }).success).toBe(false)
     expect(
       review.outputSchema.safeParse({ ...reviewed, implementations: [{ interface: 'S', status: 'maybe' }] }).success
+    ).toBe(false)
+  })
+
+  it('krudo_design_assign says it calls the model and writes the tasks, and takes the design only', () => {
+    expect(assign.description.split('\n')[0]).toBe('Calls the model to build the task tree.')
+    expect(assign.annotations.readOnlyHint).toBe(false)
+    expect(assign.userGate).toBe(false)
+    expect(assign.description).toContain('agreed tasks')
+    expect(assign.description).toContain('krudo/designs/')
+    expect(assign.toArgs({ design: 'd_0123456789ab' })).toEqual(['d_0123456789ab'])
+    expect(assign.toArgs({ design: 'd_0123456789ab', root: 'svc' })).toEqual(['--root', 'svc', 'd_0123456789ab'])
+    expect(assign.inputSchema.safeParse({}).success).toBe(false)
+    const run = {
+      design: 'd_0123456789ab',
+      state: 'agreed',
+      goal: 'Keep the domain clean',
+      agents: ['builder'],
+      tasks: [
+        {
+          phase: 'slice',
+          name: 'the store',
+          assignee: 'builder',
+          dependsOn: ['the type'],
+          claims: ['P1', 'P2'],
+          path: 'krudo/designs/d_0123456789ab/tasks.md',
+          line: 5
+        }
+      ],
+      next: 'krudo design review d_0123456789ab',
+      report: 'krudo/designs/d_0123456789ab/tasks.md'
+    }
+    expect(assign.outputSchema.safeParse(run).success).toBe(true)
+    expect(assign.outputSchema.safeParse({ ...run, tasks: [{ phase: 'x' }] }).success).toBe(false)
+    expect(assign.outputSchema.safeParse({ ...run, agents: [42] }).success).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The roster tools (R1–R5, P2, P3)
+// ---------------------------------------------------------------------------
+
+describe('the roster tools', () => {
+  const list = vocabTools.find((t) => t.name === 'krudo_roster_list')!
+  const lint = vocabTools.find((t) => t.name === 'krudo_roster_lint')!
+
+  it('they read only, never call a model, and say what the roster is', () => {
+    expect(list.description.split('\n')[0]).toBe('Reads. Never calls a model.')
+    expect(lint.description.split('\n')[0]).toBe('Deterministic checks, re-runnable at head. Never calls a model.')
+    for (const tool of [list, lint]) {
+      expect(tool.annotations.readOnlyHint).toBe(true)
+      expect(tool.userGate).toBe(false)
+    }
+    expect(list.description).toContain('krudo/agents/')
+    expect(list.description).toContain('No model is called')
+    expect(lint.description).toContain('description')
+    expect(lint.description).toContain('glob')
+    expect(lint.description).toContain('skill')
+    expect(lint.description).toContain('R6')
+  })
+
+  it('their arguments are spelled as the command line takes them', () => {
+    expect(list.toArgs({})).toEqual([])
+    expect(list.toArgs({ root: 'svc' })).toEqual(['--root', 'svc'])
+    expect(list.inputSchema.safeParse({ nope: 1 }).success).toBe(false)
+    expect(lint.toArgs({ root: 'svc' })).toEqual(['--root', 'svc'])
+  })
+
+  it('the outputs accept what the verbs answer and refuse what they never say', () => {
+    const agent = {
+      name: 'builder',
+      description: 'Implements the slices.',
+      runner: 'command' as const,
+      permissions: { command: ['pnpm'] },
+      skills: ['implement']
+    }
+    expect(
+      list.outputSchema.safeParse({
+        agents: [agent],
+        invalid: [{ path: 'krudo/agents/x.md', reason: 'no frontmatter' }],
+        next: 'x',
+        report: ''
+      }).success
+    ).toBe(true)
+    expect(list.outputSchema.safeParse({ agents: [{ ...agent, runner: 'maybe' }], next: 'x', report: '' }).success).toBe(
+      false
+    )
+    expect(
+      lint.outputSchema.safeParse({
+        findings: [{ file: 'krudo/agents/builder.md', check: 'glob', text: 'the edit glob is empty' }],
+        invalid: [],
+        next: 'x',
+        report: ''
+      }).success
+    ).toBe(true)
+    expect(
+      lint.outputSchema.safeParse({ findings: [{ file: 'x', check: 'bogus', text: 't' }], next: 'x', report: '' })
+        .success
     ).toBe(false)
   })
 })
