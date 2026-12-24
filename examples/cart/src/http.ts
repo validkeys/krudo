@@ -237,7 +237,13 @@ const send = (res: ServerResponse) => (reply: Reply) => {
   res.end(reply.body)
 }
 
-const listen = (handle: (req: IncomingMessage, res: ServerResponse) => void, port = 0) =>
+/**
+ * Starts the server on `port` and stops it when the scope closes: no new
+ * connection is accepted, the idle ones close, every request still being
+ * answered finishes, and then the rest are closed. `drained` settles once
+ * nothing is being answered.
+ */
+const listen = (handle: (req: IncomingMessage, res: ServerResponse) => void, drained: () => Promise<void>, port = 0) =>
   Effect.acquireRelease(
     Effect.callback<ReturnType<typeof createServer>>((resume) => {
       const server = createServer(handle)
@@ -245,9 +251,15 @@ const listen = (handle: (req: IncomingMessage, res: ServerResponse) => void, por
       server.listen(port, '127.0.0.1')
     }),
     (server) =>
-      Effect.callback<void>((resume) => {
-        server.close(() => resume(Effect.void))
+      Effect.promise(async () => {
+        const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+        server.closeIdleConnections()
+        // The database closes right after this release, and pg ends its connection under a query that is still running.
+        await drained()
+        // The last responses are written by then; one turn of the event loop lets them leave.
+        await new Promise<void>((resolve) => setImmediate(resolve))
         server.closeAllConnections()
+        await closed
       })
   ).pipe(
     Effect.flatMap((server) => {
@@ -276,17 +288,35 @@ export const serverLiveOnPort = (port = 0): Layer.Layer<Server, never, Db | Cart
         sessions: yield* Sessions,
         users: yield* Users
       }
-      const boundPort = yield* listen((req, res) => {
+      // The requests the server accepted and has not finished answering. The
+      // release waits for them.
+      const answering = new Set<Promise<void>>()
+      const handle = (req: IncomingMessage, res: ServerResponse): void => {
+        let finished = (): void => {}
+        const pending = new Promise<void>((resolve) => {
+          finished = resolve
+        })
+        answering.add(pending)
         void Effect.runPromise(
           route(req, deps).pipe(
             Effect.provideService(Db, db),
             Effect.catchTag('CartError', (error) =>
               Effect.succeed(json(statusFor[error.reason], { reason: error.reason }))
             ),
-            Effect.map(send(res))
+            Effect.map(send(res)),
+            // Tells the release the request is answered, however it ended. The
+            // promise runPromise returns is left as it was, so a failure is
+            // still reported as one.
+            Effect.ensuring(
+              Effect.sync(() => {
+                finished()
+                answering.delete(pending)
+              })
+            )
           )
         )
-      }, port)
+      }
+      const boundPort = yield* listen(handle, () => Promise.all([...answering]).then(() => undefined), port)
       return Layer.succeed(Server, { origin: `http://127.0.0.1:${boundPort}` })
     })
   )
