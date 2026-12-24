@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { readRoster } from '../src/roster.js'
+import { readRoster, rosterLintVerb, rosterListVerb } from '../src/roster.js'
+import type { VerbResult } from '../src/verb.js'
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -174,5 +175,135 @@ describe('readRoster', () => {
     const roster = readRoster(root)
     expect(roster.agents.map((a) => a.name)).toEqual(['alpha', 'zebra'])
     expect(roster.invalid.map((i) => i.file)).toEqual(['krudo/agents/Bad.md'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// roster list — the roster on one screen (R3, decision 104)
+// ---------------------------------------------------------------------------
+
+const runVerb = async <R>(
+  verb: { readonly run: (args: ReadonlyArray<string>, cwd: string) => Promise<VerbResult<R>> },
+  root: string,
+  args: ReadonlyArray<string> = []
+): Promise<VerbResult<R>> => verb.run(args, root)
+
+describe('roster list', () => {
+  it('answers every agent with its fields, and the invalid files', async () => {
+    const root = scratch()
+    write(root, 'krudo/agents/shipper.md', agentFile('shipper'))
+    write(root, 'krudo/agents/pilot.md', agentFile('pilot', ['description: Flies the releases.', 'runner: headless-agent']))
+    write(root, 'krudo/agents/Bad.md', agentFile('Bad'))
+    const answer = await runVerb(rosterListVerb, root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.agents.map((a: { name: string }) => a.name)).toEqual(['pilot', 'shipper'])
+    expect(answer.result.agents[0]).toMatchObject({ runner: 'headless-agent' })
+    expect(answer.result.invalid.map((i: { file: string }) => i.file)).toEqual(['krudo/agents/Bad.md'])
+    expect(answer.result.next).toContain('roster lint')
+    expect(answer.result.report).toBe('')
+  })
+
+  it('answers an empty roster with exit 0 and how to add an agent without code', async () => {
+    const root = scratch()
+    const answer = await runVerb(rosterListVerb, root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.agents).toEqual([])
+    expect(answer.result.next).toContain('krudo/agents')
+  })
+
+  it('takes --root and refuses a missing one with exit 2', async () => {
+    const root = scratch()
+    write(root, 'krudo/agents/shipper.md', agentFile('shipper'))
+    const answer = await runVerb(rosterListVerb, root, ['--root', root])
+    expect(answer.exit).toBe(0)
+    expect(answer.result.agents).toHaveLength(1)
+    const bad = await runVerb(rosterListVerb, root, ['--root', join(root, 'nowhere')])
+    expect(bad.exit).toBe(2)
+    const help = await runVerb(rosterListVerb, root, ['--help'])
+    expect(help.exit).toBe(0)
+    expect(String(help.text)).toContain('No model is called')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// roster lint — the only gate (R2, decision 103)
+// ---------------------------------------------------------------------------
+
+describe('roster lint', () => {
+  it('refuses a missing description', async () => {
+    const root = scratch()
+    write(root, 'krudo/agents/shipper.md', agentFile('shipper', ['model: claude-sonnet-4-5']))
+    const answer = await runVerb(rosterLintVerb, root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.findings).toEqual([
+      { file: 'krudo/agents/shipper.md', check: 'description', text: 'the frontmatter has no description' }
+    ])
+  })
+
+  it('refuses a bad glob: blank, or one no path can ever match', async () => {
+    const root = scratch()
+    write(
+      root,
+      'krudo/agents/shipper.md',
+      agentFile('shipper', ['description: Ships.', 'permissions:', '  edit:', '    - ""', '  read:', '    - "src/**"'])
+    )
+    const answer = await runVerb(rosterLintVerb, root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.findings).toEqual([
+      { file: 'krudo/agents/shipper.md', check: 'glob', text: 'the edit glob "" is empty' }
+    ])
+  })
+
+  it('refuses an unresolved skill, naming the roots it was sought in', async () => {
+    const root = scratch()
+    write(root, 'krudo/agents/shipper.md', agentFile('shipper', ['description: Ships.', 'skills:', '  - nowhere']))
+    const answer = await runVerb(rosterLintVerb, root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.findings).toHaveLength(1)
+    expect(answer.result.findings[0]!.check).toBe('skill')
+    expect(answer.result.findings[0]!.text).toContain('nowhere')
+  })
+
+  it('accepts a skill that resolves in any root, and a permissions shape it can read', async () => {
+    const root = scratch()
+    write(root, 'krudo/skills/ship-it/SKILL.md', ['---', 'name: ship-it', 'description: Ship it well.', '---', '', 'Do it.'].join('\n'))
+    write(
+      root,
+      'krudo/agents/shipper.md',
+      agentFile('shipper', [
+        'description: Ships.',
+        'permissions:',
+        '  read:',
+        '    - "src/**"',
+        '  edit:',
+        '    - "src/cart/**"',
+        'skills:',
+        '  - ship-it'
+      ])
+    )
+    const answer = await runVerb(rosterLintVerb, root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.findings).toEqual([])
+    expect(answer.result.next).toContain('clean')
+  })
+
+  it('reports an invalid file and exits 1, and still reports the valid agents findings', async () => {
+    const root = scratch()
+    write(root, 'krudo/agents/broken.md', 'not an agent\n')
+    write(root, 'krudo/agents/shipper.md', agentFile('shipper', ['model: claude-sonnet-4-5']))
+    const answer = await runVerb(rosterLintVerb, root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.invalid.map((i: { file: string }) => i.file)).toEqual(['krudo/agents/broken.md'])
+    expect(answer.result.findings).toEqual([
+      { file: 'krudo/agents/shipper.md', check: 'description', text: 'the frontmatter has no description' }
+    ])
+  })
+
+  it('exits 0 on an empty roster and 2 on a usage error', async () => {
+    const root = scratch()
+    const clean = await runVerb(rosterLintVerb, root)
+    expect(clean.exit).toBe(0)
+    const bad = await runVerb(rosterLintVerb, root, ['--root', join(root, 'nowhere')])
+    expect(bad.exit).toBe(2)
   })
 })

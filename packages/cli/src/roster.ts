@@ -1,6 +1,14 @@
-import { readdirSync, readFileSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { isAbsolute, join, matchesGlob, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { Effect } from 'effect'
 import { parse as parseYaml } from 'yaml'
+import type { Command } from './command.js'
+import { codeRoot } from './gitrev.js'
+import { loadKrudoConfig } from './krudoconfig.js'
+import { resolveSkills } from './skillfiles.js'
+import { resolveWorkspace } from './workspace.js'
+import { emit, type Verb, type VerbResult } from './verb.js'
 
 // ---------------------------------------------------------------------------
 // The agent file (R1, decision 102)
@@ -193,3 +201,333 @@ export const readRoster = (root: string, options?: { readonly roster?: string | 
   invalid.sort((a, b) => a.file.localeCompare(b.file))
   return { agents, invalid }
 }
+
+// ---------------------------------------------------------------------------
+// The verbs (R3, decision 104)
+// ---------------------------------------------------------------------------
+
+/** One agent as `roster list` answers it. */
+export interface RosterListAgent {
+  readonly name: string
+  readonly description: string
+  readonly runner: AgentRunner
+  readonly permissions: AgentPermissions | undefined
+  readonly skills: ReadonlyArray<string>
+}
+
+/** What `roster list` answers. */
+export interface RosterListResult {
+  readonly agents: ReadonlyArray<RosterListAgent>
+  readonly invalid: ReadonlyArray<InvalidAgentFile>
+  readonly next: string
+  readonly report: string
+}
+
+/** One refusal of `roster lint` (R2). */
+export interface RosterFinding {
+  readonly file: string
+  readonly check: 'description' | 'glob' | 'skill'
+  readonly text: string
+}
+
+/** What `roster lint` answers. */
+export interface RosterLintResult {
+  readonly findings: ReadonlyArray<RosterFinding>
+  readonly invalid: ReadonlyArray<InvalidAgentFile>
+  readonly next: string
+  readonly report: string
+}
+
+/** The root as the two verbs take it: `--root`, found upward, else the git top. */
+const parseRootArgs = (
+  args: ReadonlyArray<string>
+): { root?: string; help: boolean } | { error: string } => {
+  try {
+    const { values } = parseArgs({
+      args: [...args],
+      allowPositionals: false,
+      options: { root: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }
+    })
+    return { ...(values.root === undefined ? {} : { root: values.root }), help: values.help ?? false }
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/**
+ * The krudo root, the roster folder and the skills of the project, as both
+ * verbs read them. A workspace that does not resolve leaves the config out:
+ * the default folder and the roots as they are are still read.
+ */
+const readRosterRoot = async (
+  cwd: string,
+  rootArg: string | undefined
+): Promise<{ root: string; roster?: string | undefined }> => {
+  const root = codeRoot(cwd, rootArg)
+  try {
+    const workspace = await Effect.runPromise(resolveWorkspace({ start: cwd, root: rootArg }))
+    const pkg = workspace.packages[0]
+    if (pkg === undefined) return { root }
+    const config = await loadKrudoConfig(pkg.path, workspace.root).catch(() => ({ absent: true as const }))
+    if ('absent' in config) return { root }
+    return { root, roster: config.config.designs?.roster }
+  } catch {
+    return { root }
+  }
+}
+
+const listHelp = `krudo roster list: the agents of the roster
+
+One row per agent file under krudo/agents (designs.roster when the config
+names one): its name, what it is for, how it runs, what it may edit and
+which skills it uses. A file that does not read is listed under invalid and
+never hides the others.
+
+An agent is a file, not code: krudo/agents/<name>.md, the name lower-case
+letters, digits and hyphens, the frontmatter's description the one required
+field. roster lint is the only gate.
+
+No model is called. Nothing is written.
+
+The krudo root is --root, else the nearest directory upward that uses krudo,
+else the git repository's top; --root is a path relative to the current directory.
+
+Usage:
+  krudo roster list [--root <dir>] [--json]
+  krudo roster list --help
+
+Options:
+  --root <dir>   The krudo root. Default: found upward from the current directory
+  --json         Print JSON instead of text
+  -h, --help     Show what this command does
+
+Exit codes:
+  0  The roster, empty or not
+  2  Usage error
+
+Example:
+  $ krudo roster list
+  The roster, krudo/agents — 2 agents:
+
+    shipper  Ships the cart changes.
+        runner model, edits src/cart/**
+    pilot    Flies the releases.
+        runner headless-agent, skills ship-it`
+
+const lintHelp = `krudo roster lint: the only gate of the roster
+
+Refuses, one finding each: a frontmatter with no description; a permission
+glob that is empty or that no path can match; a skill no root resolves.
+A file that does not read is reported under invalid — it is refused too.
+
+Clean, the roster is ready for design assign to name its agents. No model
+is called. Nothing is written.
+
+The krudo root is --root, else the nearest directory upward that uses krudo,
+else the git repository's top; --root is a path relative to the current directory.
+
+Usage:
+  krudo roster lint [--root <dir>] [--json]
+  krudo roster lint --help
+
+Options:
+  --root <dir>   The krudo root. Default: found upward from the current directory
+  --json         Print JSON instead of text
+  -h, --help     Show what this command does
+
+Exit codes:
+  0  The roster is clean
+  1  Findings
+  2  Usage error
+
+Example:
+  $ krudo roster lint
+  The roster, krudo/agents:
+
+    shipper.md — the frontmatter has no description
+
+  1 finding. Fix the file; roster lint is the only gate.`
+
+const emptyList = (): RosterListResult => ({ agents: [], invalid: [], next: '', report: '' })
+const emptyLint = (): RosterLintResult => ({ findings: [], invalid: [], next: '', report: '' })
+
+const usageList = (message: string): VerbResult<RosterListResult> => ({
+  exit: 2,
+  result: emptyList(),
+  text: '',
+  diagnostics: [`krudo: ${message}`]
+})
+
+const usageLint = (message: string): VerbResult<RosterLintResult> => ({
+  exit: 2,
+  result: emptyLint(),
+  text: '',
+  diagnostics: [`krudo: ${message}`]
+})
+
+const agentLine = (a: RosterListAgent): string => {
+  const parts: Array<string> = [`runner ${a.runner}`]
+  if (a.permissions?.read.length) parts.push(`reads ${a.permissions.read.join(', ')}`)
+  if (a.permissions?.edit.length) parts.push(`edits ${a.permissions.edit.join(', ')}`)
+  if (a.skills.length > 0) parts.push(`skills ${a.skills.join(', ')}`)
+  return parts.join(', ')
+}
+
+const listText = (result: RosterListResult, folder: string): string => {
+  if (result.agents.length === 0 && result.invalid.length === 0) {
+    return 'The roster is empty.\n\nAdd krudo/agents/<name>.md — no code, description required.'
+  }
+  const lines: Array<string> = [`The roster, ${folder} — ${result.agents.length} agents:`, '']
+  for (const a of result.agents) {
+    lines.push(`  ${a.name}  ${a.description || '(no description)'}`, `      ${agentLine(a)}`)
+  }
+  if (result.invalid.length > 0) {
+    lines.push('', 'Invalid:')
+    for (const i of result.invalid) lines.push(`  ${i.file} — ${i.reason}`)
+  }
+  return lines.join('\n')
+}
+
+const lintText = (result: RosterLintResult, folder: string): string => {
+  if (result.findings.length === 0 && result.invalid.length === 0) {
+    return 'The roster is clean: every agent reads.'
+  }
+  const lines: Array<string> = [`The roster, ${folder}:`, '']
+  for (const f of result.findings) lines.push(`  ${f.file} — ${f.text}`)
+  for (const i of result.invalid) lines.push(`  ${i.file} — ${i.reason}`)
+  const count = result.findings.length + result.invalid.length
+  lines.push('', `${count} finding${count === 1 ? '' : 's'}. Fix the file; roster lint is the only gate.`)
+  return lines.join('\n')
+}
+
+/** The glob check: an empty or blank glob, or one `matchesGlob` cannot take (decision 103). */
+const globFinding = (field: 'read' | 'edit' | 'tools', glob: string): string | undefined => {
+  if (glob.trim() === '') return `the ${field} glob "${glob}" is empty`
+  try {
+    matchesGlob('probe.ts', glob)
+  } catch {
+    return `the ${field} glob "${glob}" is not a glob a path can match`
+  }
+  return undefined
+}
+
+/** The checks of one agent that reads: description, globs, skills (R2). */
+const findingsOf = (agent: AgentFile, skillNames: ReadonlySet<string>): ReadonlyArray<RosterFinding> => {
+  const findings: Array<RosterFinding> = []
+  if (agent.description === '') {
+    findings.push({ file: agent.file, check: 'description', text: 'the frontmatter has no description' })
+  }
+  for (const field of ['read', 'edit', 'tools'] as const) {
+    for (const glob of agent.permissions?.[field] ?? []) {
+      const why = globFinding(field, glob)
+      if (why !== undefined) findings.push({ file: agent.file, check: 'glob', text: why })
+    }
+  }
+  for (const skill of agent.skills) {
+    if (!skillNames.has(skill)) {
+      findings.push({
+        file: agent.file,
+        check: 'skill',
+        text: `the skill "${skill}" resolves in no root (krudo/skills, .agents/skills, .claude/skills, the built-ins, the user's)`
+      })
+    }
+  }
+  return findings
+}
+
+const makeList = (): Command & { run: Verb<RosterListResult>['run'] } => {
+  const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<RosterListResult>> => {
+    const parsed = parseRootArgs(args)
+    if ('error' in parsed) return usageList(parsed.error)
+    if (parsed.help) return { exit: 0, result: emptyList(), text: listHelp, diagnostics: [] }
+    if (parsed.root !== undefined && !existsSync(resolve(cwd, parsed.root))) {
+      return usageList(`no directory ${parsed.root}`)
+    }
+    const where = await readRosterRoot(cwd, parsed.root)
+    const roster = readRoster(where.root, { roster: where.roster })
+    const folder = rosterFolder(where.root, where.roster)
+    const result: RosterListResult = {
+      agents: roster.agents.map(({ name, description, runner, permissions, skills }) => ({
+        name,
+        description,
+        runner,
+        permissions,
+        skills
+      })),
+      invalid: roster.invalid,
+      next:
+        roster.agents.length === 0 && roster.invalid.length === 0
+          ? 'Add krudo/agents/<name>.md — no code is needed.'
+          : 'krudo roster lint',
+      report: ''
+    }
+    return { exit: 0, result, text: listText(result, folder), diagnostics: [] }
+  }
+  const cmd: Command = {
+    name: 'roster list',
+    summary: 'The agents of the roster, read from the files',
+    help: listHelp,
+    main: async (args, cwd) => {
+      const answer = await run(args, cwd)
+      emit(answer, args.includes('--json'))
+      return answer.exit
+    }
+  }
+  return { ...cmd, run }
+}
+
+const makeLint = (): Command & { run: Verb<RosterLintResult>['run'] } => {
+  const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<RosterLintResult>> => {
+    const parsed = parseRootArgs(args)
+    if ('error' in parsed) return usageLint(parsed.error)
+    if (parsed.help) return { exit: 0, result: emptyLint(), text: lintHelp, diagnostics: [] }
+    if (parsed.root !== undefined && !existsSync(resolve(cwd, parsed.root))) {
+      return usageLint(`no directory ${parsed.root}`)
+    }
+    const where = await readRosterRoot(cwd, parsed.root)
+    const roster = readRoster(where.root, { roster: where.roster })
+    const folder = rosterFolder(where.root, where.roster)
+    const skillNames = new Set(resolveSkills({ root: where.root }).skills.map((s) => s.name))
+    const findings = roster.agents.flatMap((agent) => findingsOf(agent, skillNames))
+    const count = findings.length + roster.invalid.length
+    const result: RosterLintResult = {
+      findings,
+      invalid: roster.invalid,
+      next:
+        count === 0
+          ? 'The roster is clean — design assign can name these agents.'
+          : `Fix the first: ${findings[0]?.text ?? roster.invalid[0]?.reason ?? ''}`,
+      report: ''
+    }
+    return { exit: count === 0 ? 0 : 1, result, text: lintText(result, folder), diagnostics: [] }
+  }
+  const cmd: Command = {
+    name: 'roster lint',
+    summary: 'The only gate of the roster: description, globs, skills',
+    help: lintHelp,
+    main: async (args, cwd) => {
+      const answer = await run(args, cwd)
+      emit(answer, args.includes('--json'))
+      return answer.exit
+    }
+  }
+  return { ...cmd, run }
+}
+
+/** The real `roster list` verb, as the daemon and the MCP door call it. */
+export const rosterListVerb: Verb<RosterListResult> = {
+  name: 'roster_list',
+  run: async (args, cwd) => makeList().run(args, cwd)
+}
+
+/** The real `roster lint` verb, as the daemon and the MCP door call it. */
+export const rosterLintVerb: Verb<RosterLintResult> = {
+  name: 'roster_lint',
+  run: async (args, cwd) => makeLint().run(args, cwd)
+}
+
+/** The `krudo roster list` command, on the real verb. */
+export const rosterList: Command = makeList()
+
+/** The `krudo roster lint` command, on the real verb. */
+export const rosterLint: Command = makeLint()
