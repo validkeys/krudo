@@ -1,11 +1,10 @@
 // Three doors serve every verb: the command line, the daemon socket, and the
-// compiled binary. This suite pins the first two to byte-for-byte equality, so
-// a change behind one door cannot quietly change what the other prints. The
-// third door — spawning bin/krudo.mjs against a live socket with real stdio —
-// is tracked in validkeys/krudo#33 and deliberately out of scope here. One
-// refusal test (validkeys/krudo#18) borrows the binary door anyway: proving
-// that the loader refuses an unparseable config needs the door where the
-// loader really runs, and nowhere else.
+// compiled binary. This suite pins all three to byte-for-byte equality, so a
+// change behind one door cannot quietly change what the others print — the
+// third door, bin/krudo.mjs spawned against a live socket with real stdio,
+// landed in validkeys/krudo#33. One refusal test (validkeys/krudo#18) borrows
+// the binary door anyway: proving that the loader refuses an unparseable config
+// needs the door where the loader really runs, and nowhere else.
 import { spawn, spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
