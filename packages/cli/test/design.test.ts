@@ -772,6 +772,56 @@ describe('krudo design import', () => {
     }
   })
 
+  it('a name in code in backticks is no path: an interface is filed at the path its prose cites, and a task touches the paths it cites', async () => {
+    const root = repo()
+    const change = scratch()
+    write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
+    write(
+      change,
+      'design.md',
+      [
+        '# Design',
+        '',
+        '## The port',
+        '',
+        'Calls `order.save` to persist it. Declared in `internal/domain/order.go`:',
+        '',
+        '```ts',
+        'save(key: string): Promise<void>',
+        '```',
+        '',
+        '## The store',
+        '',
+        'Calls `repo.save` to persist it:',
+        '',
+        '```ts',
+        'store(key: string): Promise<void>',
+        '```',
+        ''
+      ].join('\n')
+    )
+    write(
+      change,
+      'tasks.md',
+      '## Phase 1\n\n- [ ] 1.1 Call `cart.total` after `internal/domain/order.go` changes\n- [ ] 1.2 Read `go.mod`\n'
+    )
+    const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await bring.run(['--json', '--root', root, change], root)
+    const read = readDesign(root, answer.result.design)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      expect(read.design.interfaces.map((i) => [i.name, i.path])).toEqual([
+        ['save', 'internal/domain/order.go'],
+        ['store', '']
+      ])
+      expect(read.design.phases[0]!.tasks).toEqual([
+        { id: '1.1', title: 'Call after changes', paths: [{ path: 'internal/domain/order.go', new: false }] },
+        // A bare name is a path where the tree holds a file of that name.
+        { id: '1.2', title: 'Read', paths: [{ path: 'go.mod', new: false }] }
+      ])
+    }
+  })
+
   it('a folder without the three files is usage', async () => {
     const root = repo()
     const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })

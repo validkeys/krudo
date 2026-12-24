@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
 import {
   buildContext,
+  citedPaths,
   designReviewer,
   orchestrator,
   planner,
@@ -1045,7 +1046,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         state: 'proposed',
         summary: summaryOf(proposal!),
         decisions: [],
-        interfaces: interfacesOf(designMd!),
+        interfaces: interfacesOf(designMd!, prepared.root),
         phases: tasksOf(tasksMd!, prepared.root)
       }
       return establish(design, prepared, 'imported', howSent(context))
@@ -1198,12 +1199,9 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
 // Reading an OpenSpec change (decision 57)
 // ---------------------------------------------------------------------------
 
-/** Whether a word cites a file: it has a slash, or ends in an extension, and no space. */
-const isCitedPath = (word: string): boolean => !/\s/.test(word) && /\/|\.[a-z][a-z0-9]{0,5}$/i.test(word)
-
-/** Every path a text cites in backticks. */
-const citedPaths = (text: string): ReadonlyArray<string> =>
-  [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).filter(isCitedPath)
+/** The paths a text cites in backticks: one with a path separator, or a bare name the tree holds. */
+const citedPathsOf = (text: string, root: string): ReadonlyArray<string> =>
+  citedPaths(text, (word) => existsSync(join(root, word)))
 
 /** The goal: the proposal's first heading, else its first paragraph. */
 const goalOf = (proposal: string): string => {
@@ -1250,7 +1248,7 @@ const nameInSignature = (signature: string): string | undefined => {
 }
 
 /** The interfaces of a `design.md`: one per fenced block, named by its signature when it declares one and else by the heading above it, filed at the first path cited since that heading. */
-const interfacesOf = (designMd: string): ReadonlyArray<PlannerInterface> => {
+const interfacesOf = (designMd: string, root: string): ReadonlyArray<PlannerInterface> => {
   const interfaces: Array<PlannerInterface> = []
   const lines = designMd.split('\n')
   let heading = ''
@@ -1261,7 +1259,7 @@ const interfacesOf = (designMd: string): ReadonlyArray<PlannerInterface> => {
       const body: Array<string> = []
       for (i = i + 1; i < lines.length && !lines[i]!.startsWith('```'); i++) body.push(lines[i]!)
       const signature = body.join('\n').trim()
-      const path = citedPaths(since.join('\n'))[0] ?? ''
+      const path = citedPathsOf(since.join('\n'), root)[0] ?? ''
       interfaces.push({
         name:
           (nameInSignature(signature) ?? heading.replace(/^#+\s*/, '').trim()) || `Interface ${interfaces.length + 1}`,
@@ -1325,7 +1323,7 @@ const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => 
     const rest = item[1]!.trim()
     const first = rest.split(/\s+/)[0]!
     const id = /^\d+(\.\d+)*[.)]?$/.test(first) ? first.replace(/[.)]$/, '') : `T${count}`
-    const paths = citedPaths(rest).map((path) => ({ path, new: !existsSync(join(root, path)) }))
+    const paths = citedPathsOf(rest, root).map((path) => ({ path, new: !existsSync(join(root, path)) }))
     const tail = /\s+—\s+([a-z0-9-]+)\s*$/.exec(rest)
     const withoutTail = tail === null ? rest : rest.slice(0, tail.index)
     const numbered = withoutTail.replace(/`[^`]+`/g, '').replace(/^\d+(\.\d+)*[.)]?\s+/, '')

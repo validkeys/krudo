@@ -55,12 +55,19 @@ export const SummarizerOutput = Schema.Struct({
 })
 export type SummarizerOutput = typeof SummarizerOutput.Type
 
-/** Whether a word in backticks cites a file: it has a slash, or ends in an extension, and no space. */
-export const isCitedPath = (word: string): boolean => !/\s/.test(word) && /\/|\.[a-z][a-z0-9]{0,5}$/i.test(word)
+/**
+ * Whether a word in backticks cites a file. It has no space in it, it is not
+ * a package name (`@scope/name`) and not a url, and krudo can see it is a
+ * path: it holds a path separator, or `exists` finds a file of that name. A
+ * bare word krudo cannot find — `cart.total`, `Effect.gen` — is a name in
+ * code, and cites nothing.
+ */
+export const isCitedPath = (word: string, exists?: (word: string) => boolean): boolean =>
+  !/\s/.test(word) && !word.startsWith('@') && !word.includes('://') && (word.includes('/') || exists?.(word) === true)
 
-/** Every path a text cites in backticks. */
-export const citedPaths = (text: string): ReadonlyArray<string> =>
-  [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).filter(isCitedPath)
+/** Every path a text cites in backticks. `exists` is what tells a bare file name from a name in code. */
+export const citedPaths = (text: string, exists?: (word: string) => boolean): ReadonlyArray<string> =>
+  [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!).filter((word) => isCitedPath(word, exists))
 
 // ---------------------------------------------------------------------------
 // summarizer — the Role
