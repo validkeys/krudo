@@ -66,6 +66,14 @@ export const howSent = (context?: VerbContext): AgreeRecord['through'] => {
  */
 export const forTheUser = (context?: VerbContext): boolean => howSent(context) !== 'agent'
 
+/**
+ * The context the CLI sends the daemon for this process (F1): the daemon runs
+ * the verb in its own process, so the caller's host marker never reaches
+ * `howSent` there — the client declares the channel it knows, and the session
+ * applies it. Undefined when this process is the user's own word.
+ */
+export const daemonContext = (): VerbContext | undefined => (howSent() === 'agent' ? { channel: 'agent' } : undefined)
+
 /** What a blocked agree says instead (R9). */
 export const AGENT_AGREE_NEXT =
   'Only the user agrees. Put the question to them and let their answer come through the door that speaks for them.'

@@ -5,7 +5,7 @@ import { codes } from './codes.js'
 import { config } from './config.js'
 import { done, doneVerb } from './done.js'
 import { guard, guardVerb } from './guard.js'
-import { agree, agreeVerb } from './agree.js'
+import { agree, agreeVerb, daemonContext } from './agree.js'
 import { init } from './init.js'
 import { lint, lintVerb } from './lint.js'
 import { run } from './run.js'
@@ -584,7 +584,7 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
   if (policy === 'prefer') {
     try {
       const response = await call(
-        { id: Date.now(), verb: name, args: [...args], cwd },
+        { id: Date.now(), verb: name, args: [...args], cwd, context: daemonContext() },
         { socket, connectTimeoutMs: 300 }
       )
       const isJson = args.includes('--json')
@@ -602,7 +602,10 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
     }
     if (ready) {
       try {
-        const response = await call({ id: Date.now(), verb: name, args: [...args], cwd }, { socket })
+        const response = await call(
+          { id: Date.now(), verb: name, args: [...args], cwd, context: daemonContext() },
+          { socket }
+        )
         const isJson = args.includes('--json')
         return emitResponse(response, isJson)
       } catch (error) {

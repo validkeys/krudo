@@ -1633,7 +1633,9 @@ const krudo_design_assign: Tool = vocabTool({
 // The roster tools (R1–R5, P2, P3)
 // ---------------------------------------------------------------------------
 
-const rosterAgentRunner = z.enum(['command', 'opencode', 'claude'])
+// The runner values are R1's (decision 102): the CLI answers `model` and
+// `headless-agent` — not the hosts of `setup init`.
+const rosterAgentRunner = z.enum(['model', 'headless-agent'])
 
 const rosterAgent = z.object({
   name: z.string().describe('The agent file name, without .md; a lower-case word with digits and dashes.'),

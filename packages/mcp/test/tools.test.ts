@@ -1083,10 +1083,11 @@ describe('the roster tools', () => {
   })
 
   it('the outputs accept what the verbs answer and refuse what they never say', () => {
+    // The runner values are R1's: the CLI answers `model` and `headless-agent` (F2).
     const agent = {
       name: 'builder',
       description: 'Implements the slices.',
-      runner: 'command' as const,
+      runner: 'model' as const,
       permissions: { command: ['pnpm'] },
       skills: ['implement']
     }
@@ -1099,7 +1100,10 @@ describe('the roster tools', () => {
       }).success
     ).toBe(true)
     expect(
-      list.outputSchema.safeParse({ agents: [{ ...agent, runner: 'maybe' }], next: 'x', report: '' }).success
+      list.outputSchema.safeParse({ agents: [{ ...agent, runner: 'headless-agent' }], next: 'x', report: '' }).success
+    ).toBe(true)
+    expect(
+      list.outputSchema.safeParse({ agents: [{ ...agent, runner: 'command' }], next: 'x', report: '' }).success
     ).toBe(false)
     expect(
       lint.outputSchema.safeParse({

@@ -1684,3 +1684,49 @@ describe('krudo agree as an agent (R9)', () => {
     expect(after!.state).not.toBe('agreed')
   })
 })
+
+// ---------------------------------------------------------------------------
+// R9 through the daemon (F1): the caller's host marker must reach the verb
+// the session executes, and the CLI's route must send it.
+// ---------------------------------------------------------------------------
+
+describe('R9 through the daemon (F1)', () => {
+  it('the client sends the agent channel when a host marker is set, nothing otherwise', async () => {
+    const { daemonContext } = await import('../src/agree.js')
+    vi.stubEnv('CLAUDECODE', '1')
+    expect(daemonContext()).toEqual({ channel: 'agent' })
+    vi.unstubAllEnvs()
+    expect(daemonContext()).toBeUndefined()
+  })
+
+  it('an agree with the agent channel through a real daemon is blocked, and without it runs', async () => {
+    const { serve } = await import('../src/daemon.js')
+    const { call } = await import('../src/daemon.js')
+    const dir = scratch2()
+    const socketPath = join(dir, 'd.sock')
+    const { close } = await serve({
+      socket: socketPath,
+      krudoBin: join(import.meta.dirname, '../bin/krudo.mjs'),
+      sessionIdleMs: 60_000,
+      idleMs: 60_000
+    })
+    try {
+      const agent = await call(
+        { id: 1, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir, context: { channel: 'agent' } },
+        { socket: socketPath, connectTimeoutMs: 5000, timeoutMs: 30_000 }
+      )
+      expect(agent.exit).toBe(1)
+      expect(agent.result).toMatchObject({ blocked: true })
+      expect(existsSync(lockFile(dir))).toBe(false)
+
+      const human = await call(
+        { id: 2, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir },
+        { socket: socketPath, connectTimeoutMs: 5000, timeoutMs: 30_000 }
+      )
+      expect(human.exit).toBe(0)
+      expect(readLock(dir)).toBeDefined()
+    } finally {
+      await close()
+    }
+  }, 30_000)
+})
