@@ -654,6 +654,16 @@ open or a check could not run — unless you pass it over:
 sees it. On MCP the door puts the question to you through elicitation; a
 client that cannot ask gets `needsTheUser` and the command to type.
 
+**How krudo tells an agent's call from yours.** Every agree verb is for the
+user: `brief agree`, the `claim agree` freeze, `design agree`, `change agree`
+and `change reject`. A call that came through the agent channel, or that runs
+in a shell carrying an agent host's marker (`CLAUDECODE`, `OPENCODE`,
+`PI_CODING_AGENT`), is refused with `blocked: true` and nothing is written.
+So the terminal inside Claude Code, opencode or Pi cannot agree, even when a
+person types the command there. Agree from your own terminal, outside the
+agent host, or answer the question `krudo_agree` puts to you through the
+client.
+
 ```sh
 pnpm krudo design open "Let a shopper remove an item from the cart"
 pnpm krudo design list

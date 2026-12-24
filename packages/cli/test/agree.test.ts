@@ -1749,6 +1749,25 @@ describe('a blocked agree is not silent at the text door (F3)', () => {
     expect(reject.result).toMatchObject({ blocked: true })
     expect(reject.diagnostics.join('\n')).toContain('Only the user agrees')
   })
+
+  it("the answer says why krudo took the call for an agent's, and where a person agrees from", async () => {
+    // The markers are read from the hosts table, so the text stays true when a host gains one.
+    vi.stubEnv('OPENCODE', '1')
+    const dir = scratch2()
+    const answer = await agreeVerb.run(['--root', dir], dir)
+    expect(answer.exit).toBe(1)
+    for (const word of [
+      'Only the user agrees',
+      'CLAUDECODE',
+      'OPENCODE',
+      'PI_CODING_AGENT',
+      'terminal',
+      'agent host'
+    ]) {
+      expect(answer.result.next, word).toContain(word)
+      expect(answer.diagnostics.join('\n'), word).toContain(word)
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------
