@@ -72,6 +72,8 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `claim next`     | Finds the next uncovered claim (from existing evidence, no test run) and shows its full brief                                                 |
 | `claim codes`    | Assigns frozen codes to requirements and features that have none                                                                              |
 | `claim agree`    | Writes the agreed state for all claims in scope; `--not-proven` for a known gap                                                               |
+| `add domain`     | Generates one complete domain file in the krudo folder and appends the barrel line                                                            |
+| `add feature`    | Generates one complete feature file, linked to its domain through the claim index                                                             |
 | `setup init`     | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host                                      |
 | `setup scaffold` | Generates the krudo folder structure at the repository root                                                                                   |
 | `setup config`   | Manages krudo configuration and AI provider credentials (keychain + models)                                                                   |

@@ -339,7 +339,8 @@ Options:
   --namespace <NS>     The claim-code namespace, e.g. CART. Default: inferred from the krudo folder
   --dry-run            Print what would be written; touch nothing
   --json               Print { action, kind, name, file, export } instead of text
-  --root <dir>         The krudo root. Default: found upward from the current directory
+  --root <dir>         The krudo root: a path relative to the current directory.
+                      Default: found upward from the current directory
 
 Exit codes: 0 created, skipped, or dry-run; 2 for a usage error (bad namespace, wrong arguments).
 
@@ -468,7 +469,8 @@ Options:
   --namespace <NS>       The claim-code namespace, e.g. CART. Default: the domain file's, else inferred
   --dry-run              Print what would be written; touch nothing
   --json                 Print { action, kind, name, file, export } instead of text
-  --root <dir>           The krudo root. Default: found upward from the current directory
+  --root <dir>           The krudo root: a path relative to the current directory.
+                        Default: found upward from the current directory
 
 Exit codes: 0 created, skipped, or dry-run; 1 when the domain is missing or ambiguous;
 2 for a usage error.

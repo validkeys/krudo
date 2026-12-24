@@ -1,4 +1,5 @@
 import { type Command, CliError, err, messageOf, out, splitAt, UsageError } from './command.js'
+import { addDomain, addFeature } from './add.js'
 import { claims, claimsVerb } from './claims.js'
 import { codes } from './codes.js'
 import { config } from './config.js'
@@ -132,6 +133,9 @@ export const commands: ReadonlyArray<Command> = [
   { ...claimNextCmd, name: 'claim next' },
   { ...codes, name: 'claim codes' },
   { ...agree, name: 'claim agree' },
+  // add group
+  { ...addDomain, name: 'add domain' },
+  { ...addFeature, name: 'add feature' },
   // setup group
   { ...init, name: 'setup init' },
   { ...scaffold, name: 'setup scaffold' },
@@ -188,6 +192,10 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('claim codes', { verb: 'codes', cmd: codes })
   map.set('claim agree', { verb: 'agree', cmd: agree })
 
+  // add group — no verbs: these run in process, never through the daemon
+  map.set('add domain', { verb: 'add-domain', cmd: addDomain })
+  map.set('add feature', { verb: 'add-feature', cmd: addFeature })
+
   // setup group
   map.set('setup init', { verb: 'init', cmd: init })
   map.set('setup scaffold', { verb: 'scaffold', cmd: scaffold })
@@ -241,6 +249,10 @@ krudo claim — the goalposts
   krudo claim codes           assign frozen codes to features and requirements
   krudo claim agree           freeze the agreed state for all claims in scope
 
+krudo add — grow the model
+  krudo add domain <name>     generate one complete domain file in the krudo folder
+  krudo add feature <name>    generate one complete feature file, linked to its domain
+
 krudo setup — once per project
   krudo setup init            install skills and scaffold project rules for each agent host
   krudo setup scaffold        generate the krudo/ folder structure
@@ -290,6 +302,11 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo claim heal <b> <c>    change act in one failing test
   krudo claim codes           assign frozen codes
   krudo claim agree           freeze the agreed state for all claims`,
+
+  add: `krudo add — grow the model
+
+  krudo add domain <name>     generate one complete domain file in the krudo folder
+  krudo add feature <name>    generate one complete feature file, linked to its domain`,
 
   setup: `krudo setup — once per project
 

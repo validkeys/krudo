@@ -130,6 +130,8 @@ pnpm krudo brief agree <brief> requirements # agree the requirements list (user 
 pnpm krudo claim agree examples/cart   # write the agreed state for the claims
 pnpm krudo brief agree <brief> tests   # freeze the goalposts (user only)
 pnpm krudo brief generate <brief>      # run the gap check and write the claims
+pnpm krudo add domain "Payments"       # generate one complete domain file in the krudo folder
+pnpm krudo add feature "Checkout" --domain "Payments" # generate one complete feature file
 pnpm krudo claim gaps                  # situations not claimed yet, for the whole product, a feature or a brief
 pnpm krudo claim heal <brief> <claim>  # change act in one failing test
 pnpm krudo claim brief <claim>         # show the goalpost for one claim before implementing
