@@ -252,7 +252,7 @@ describe('krudo inbox list — the rows', () => {
     expect(result.rows).toEqual([])
   })
 
-  it('an open item of the last run is one row each, with the pass-over of the part still unagreed, and the thing itself is not listed', async () => {
+  it('an open item of the last run is one row each: a finding waits on the user, an unverified check on the step that verifies it; the thing itself is not listed', async () => {
     const dir = root()
     saveDesign(dir, design({ id: 'd_aaaaaaaaaaaa', state: 'proposed', openedAt: '2026-12-23T10:00:00.000Z' }))
     saveGateRun(dir, 'd_aaaaaaaaaaaa', designRun([gateItem(1, 'finding', 'who calls removeItem could not be asked')]))
@@ -269,18 +269,94 @@ describe('krudo inbox list — the rows', () => {
     )
     const { result } = await run(['--json', '--root', dir], dir)
     expect(rowsOf(result)).toEqual([
-      ['design', 'd_bbbbbbbbbbbb', true, 'krudo design agree d_bbbbbbbbbbbb shape --pass 2 --reason "<why>"'],
-      ['design', 'd_aaaaaaaaaaaa', true, 'krudo design agree d_aaaaaaaaaaaa shape --pass 1 --reason "<why>"'],
-      ['change', 'c_aaaaaaaaaaaa', true, 'krudo change agree c_aaaaaaaaaaaa --pass 1 --reason "<why>"'],
-      ['change', 'c_aaaaaaaaaaaa', true, 'krudo change agree c_aaaaaaaaaaaa --pass 2 --reason "<why>"']
+      [
+        'design',
+        'd_aaaaaaaaaaaa',
+        true,
+        'Fix what item 1 names, or krudo design agree d_aaaaaaaaaaaa shape --pass 1 --reason "<why>"'
+      ],
+      [
+        'change',
+        'c_aaaaaaaaaaaa',
+        true,
+        'Fix what item 1 names, or krudo change agree c_aaaaaaaaaaaa --pass 1 --reason "<why>"'
+      ],
+      [
+        'change',
+        'c_aaaaaaaaaaaa',
+        true,
+        'Fix what item 2 names, or krudo change agree c_aaaaaaaaaaaa --pass 2 --reason "<why>"'
+      ],
+      // The unverified check is not the user's decision: it comes after theirs, with the step that verifies it.
+      ['design', 'd_bbbbbbbbbbbb', false, 'a source in designs.sources']
     ])
     expect(result.rows.map((r) => r.item)).toEqual([
-      { number: 2, kind: 'unverified', gate: 'blast-radius', text: 'no source is configured' },
       { number: 1, kind: 'finding', gate: 'blast-radius', text: 'who calls removeItem could not be asked' },
       { number: 1, kind: 'finding', gate: 'guard', text: 'a skipped test' },
-      { number: 2, kind: 'finding', gate: 'guard', text: 'a stub' }
+      { number: 2, kind: 'finding', gate: 'guard', text: 'a stub' },
+      { number: 2, kind: 'unverified', gate: 'blast-radius', text: 'no source is configured' }
     ])
     expect(result.rows.every((r) => r.item !== undefined)).toBe(true)
+  })
+
+  it('an unverified check is one row for the step that verifies it, which an agent may run: a change’s review item names the review', async () => {
+    const dir = root()
+    saveTarget(dir, change('c_aaaaaaaaaaaa'))
+    saveRun(
+      dir,
+      'c_aaaaaaaaaaaa',
+      changeRun([
+        {
+          ...changeItem(1, 'unverified', 'no review exists at the head'),
+          gate: 'review',
+          verifiedBy: 'krudo change review c_aaaaaaaaaaaa'
+        }
+      ])
+    )
+    saveDesign(dir, design({ id: 'd_aaaaaaaaaaaa' }))
+    saveGateRun(dir, 'd_aaaaaaaaaaaa', designRun([gateItem(1, 'unverified', 'no source is configured')]))
+    const { result } = await run(['--json', '--root', dir], dir)
+    expect(rowsOf(result)).toEqual([
+      ['change', 'c_aaaaaaaaaaaa', false, 'krudo change review c_aaaaaaaaaaaa'],
+      ['design', 'd_aaaaaaaaaaaa', false, 'a source in designs.sources']
+    ])
+  })
+
+  it('a finding waits on the user: its row says fix first, then the pass-over', async () => {
+    const dir = root()
+    saveTarget(dir, change('c_aaaaaaaaaaaa'))
+    saveRun(dir, 'c_aaaaaaaaaaaa', changeRun([changeItem(1, 'finding', 'a skipped test')]))
+    saveDesign(dir, design({ id: 'd_aaaaaaaaaaaa', state: 'shape-agreed' }))
+    saveGateRun(dir, 'd_aaaaaaaaaaaa', designRun([gateItem(1, 'finding', 'who calls removeItem could not be asked')]))
+    const { result } = await run(['--json', '--root', dir], dir)
+    // Both wait on the user and opened at the same minute: the order falls to the id.
+    expect(rowsOf(result)).toEqual([
+      [
+        'change',
+        'c_aaaaaaaaaaaa',
+        true,
+        'Fix what item 1 names, or krudo change agree c_aaaaaaaaaaaa --pass 1 --reason "<why>"'
+      ],
+      [
+        'design',
+        'd_aaaaaaaaaaaa',
+        true,
+        'Fix what item 1 names, or krudo design agree d_aaaaaaaaaaaa tasks --pass 1 --reason "<why>"'
+      ]
+    ])
+  })
+
+  it('the text of an item row says what the item says', async () => {
+    const dir = root()
+    saveTarget(dir, change('c_aaaaaaaaaaaa'))
+    saveRun(
+      dir,
+      'c_aaaaaaaaaaaa',
+      changeRun([changeItem(1, 'finding', 'sleep: timer = setTimeout(fn, 250) — sleep or wait found')])
+    )
+    const { run: verb } = makeInbox()
+    const answer = await verb(['--root', dir], dir)
+    expect(answer.text).toContain('— item 1 (finding, guard): sleep: timer = setTimeout(fn, 250) — sleep or wait found')
   })
 
   it('a passed-over item is not open; a run older than the pass-over is not read back', async () => {
@@ -409,6 +485,21 @@ describe('krudo inbox list — the rate', () => {
     expect(exit).toBe(0)
     expect(result.rates).toEqual([
       { noun: 'design', agreed: 2, firstPass: 1 },
+      { noun: 'change', agreed: 1, firstPass: 0 }
+    ])
+  })
+
+  it('a change agreed after a refused agree is not first-pass, as a design is not', async () => {
+    const dir = root()
+    saveDesign(dir, design({ id: 'd_aaaaaaaaaaaa', state: 'agreed', goal: 'Refused once' }))
+    recordDesign(dir, 'd_aaaaaaaaaaaa', decision('agree refused', ['1']))
+    recordDesign(dir, 'd_aaaaaaaaaaaa', decision('shape agreed', ['shape']))
+    saveTarget(dir, change('c_aaaaaaaaaaaa', { state: 'agreed' }))
+    recordChange(dir, 'c_aaaaaaaaaaaa', decision('agree refused', ['1']))
+    recordChange(dir, 'c_aaaaaaaaaaaa', decision('agreed'))
+    const { result } = await run(['--json', '--root', dir], dir)
+    expect(result.rates).toEqual([
+      { noun: 'design', agreed: 1, firstPass: 0 },
       { noun: 'change', agreed: 1, firstPass: 0 }
     ])
   })

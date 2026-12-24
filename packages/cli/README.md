@@ -807,7 +807,9 @@ briefs of the workspace and the designs and changes of the krudo root, and
 gives one row per thing that waits for a decision or an answer: a brief to
 agree or to answer, a design to agree, a change to review or to decide — and
 one row for every finding or unverified check a design or a change still
-holds, the pass-over of each being a decision of its own. The user's own
+holds. A finding waits on the user, who fixes it or passes it over with a
+reason; an unverified check names the step that verifies it, which an agent
+may run. The user's own
 decisions come first, then what an agent may run; each oldest first. A row
 carries `blocked` when only the user may act on it. Below the rows it gives
 the first-pass approval rate per noun: how many of the agreed designs and
