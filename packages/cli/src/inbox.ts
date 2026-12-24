@@ -24,6 +24,7 @@ import {
   type ChangeSummary
 } from './changestore.js'
 import { codeRoot } from './gitrev.js'
+import type { LinkedDecisions } from './reportcard.js'
 import { resolveWorkspace } from './workspace.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 
@@ -177,16 +178,19 @@ const byWait = (a: InboxRow, b: InboxRow): number => {
 
 const rateOf = (
   noun: 'design' | 'change',
-  ledgers: ReadonlyArray<ReadonlyArray<{ decision: string }>>,
-  isAgreed: (decisions: ReadonlyArray<{ decision: string }>) => boolean,
+  ledgers: ReadonlyArray<{
+    /** The record reached `agreed`: what the ledger holds is the pass-over and refusal history. */
+    agreed: boolean
+    decisions: ReadonlyArray<{ decision: string }>
+  }>,
   refused: ReadonlyArray<string>
 ): InboxRate => {
   let agreed = 0
   let firstPass = 0
-  for (const decisions of ledgers) {
-    if (!isAgreed(decisions)) continue
+  for (const ledger of ledgers) {
+    if (!ledger.agreed) continue
     agreed += 1
-    if (!decisions.some((d) => refused.includes(d.decision))) firstPass += 1
+    if (!ledger.decisions.some((d) => refused.includes(d.decision))) firstPass += 1
   }
   return { noun, agreed, firstPass }
 }
@@ -196,16 +200,7 @@ const rateOf = (
 // ---------------------------------------------------------------------------
 
 /** The decisions of one linked design or change, as the report card reads them. */
-export interface LinkedDecisions {
-  readonly noun: 'design' | 'change'
-  readonly id: string
-  readonly decisions: ReadonlyArray<{
-    readonly at: string
-    readonly actor: string
-    readonly channel: string
-    readonly decision: string
-  }>
-}
+export type { LinkedDecisions } from './reportcard.js'
 
 /**
  * The decisions of the designs and changes linked to a brief, gathered from
@@ -349,14 +344,12 @@ export const makeInbox = (): Command & { run: Verb<InboxResult>['run'] } => {
     const rates: Array<InboxRate> = [
       rateOf(
         'design',
-        listedDesigns.designs.map((d) => designDecisions(rootDir, d.id)),
-        (decisions) => decisions.some((d) => d.decision === 'shape agreed' || d.decision === 'tasks agreed'),
+        listedDesigns.designs.map((d) => ({ agreed: d.state === 'agreed', decisions: designDecisions(rootDir, d.id) })),
         ['passed over', 'agree refused']
       ),
       rateOf(
         'change',
-        listedChanges.changes.map((c) => changeDecisions(rootDir, c.id)),
-        (decisions) => decisions.some((d) => d.decision === 'agreed'),
+        listedChanges.changes.map((c) => ({ agreed: c.state === 'agreed', decisions: changeDecisions(rootDir, c.id) })),
         ['passed over', 'rejected']
       )
     ]

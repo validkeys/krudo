@@ -320,10 +320,15 @@ describe('krudo inbox list — the order', () => {
     }))
     saveTarget(dir, change('c_bbbbbbbbbbbb', { openedAt: '2026-12-23T08:00:00.000Z' }))
     saveTarget(dir, change('c_aaaaaaaaaaaa', { openedAt: '2026-12-23T09:00:00.000Z' }))
+    // The same openedAt breaks by id.
+    saveTarget(dir, change('c_dddddddddddd', { openedAt: '2026-12-23T08:00:00.000Z' }))
+    saveTarget(dir, change('c_cccccccccccc', { openedAt: '2026-12-23T08:00:00.000Z' }))
     const { result } = await run(['--json', '--root', dir], dir)
     expect(rowsOf(result)).toEqual([
       ['brief', proposed.id, true, `krudo brief agree ${proposed.id} tests`],
       ['change', 'c_bbbbbbbbbbbb', false, 'krudo change review c_bbbbbbbbbbbb'],
+      ['change', 'c_cccccccccccc', false, 'krudo change review c_cccccccccccc'],
+      ['change', 'c_dddddddddddd', false, 'krudo change review c_dddddddddddd'],
       ['change', 'c_aaaaaaaaaaaa', false, 'krudo change review c_aaaaaaaaaaaa']
     ])
     expect(result.next).toBe(`krudo brief agree ${proposed.id} tests`)
@@ -394,6 +399,9 @@ describe('krudo inbox list — the rate', () => {
     recordDesign(dir, 'd_bbbbbbbbbbbb', decision('passed over', ['1']))
     recordDesign(dir, 'd_bbbbbbbbbbbb', decision('shape agreed', ['shape']))
     saveDesign(dir, design({ id: 'd_cccccccccccc', state: 'proposed', goal: 'Not agreed' }))
+    // A design whose shape alone is agreed is not agreed, so it counts in neither.
+    saveDesign(dir, design({ id: 'd_dddddddddddd', state: 'shape-agreed', goal: 'Shape only' }))
+    recordDesign(dir, 'd_dddddddddddd', decision('shape agreed', ['shape']))
     saveTarget(dir, change('c_aaaaaaaaaaaa', { state: 'agreed' }))
     recordChange(dir, 'c_aaaaaaaaaaaa', decision('rejected'))
     recordChange(dir, 'c_aaaaaaaaaaaa', decision('agreed'))

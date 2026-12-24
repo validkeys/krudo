@@ -30,13 +30,13 @@ krudo/
 │   ├── playwright/  # @krudo/playwright — registers requirements as Playwright tests
 │   ├── mcp/         # @krudo/mcp — the tools over stdio, and one prompt per skill; transport,
 │   │                #              schemas and the verb vocabulary; no krudo dep
- │   ├── cli/         # @krudo/cli — the commands: claims, codes, scaffold, config, ai, lint, run,
- │                    #              done, init, guard, up, brief, briefs, answer, agree, generate,
- │                    #              gaps, heal, review, mcp, rule lint, skill list/show/lint, evidence
- │                    #              imports/callers/implementations/search, recall search,
- │                    #              design open/list/lint/agree/review/import,
- │                    #              change open/list/lint/review/ask/agree/reject,
- │                    #              inbox list
+│   ├── cli/         # @krudo/cli — the commands: claims, codes, scaffold, config, ai, lint, run,
+│   │                #              done, init, guard, up, brief, briefs, answer, agree, generate,
+│   │                #              gaps, heal, review, mcp, rule lint, skill list/show/lint, evidence
+│   │                #              imports/callers/implementations/search, recall search,
+│   │                #              design open/list/lint/agree/review/import,
+│   │                #              change open/list/lint/review/ask/agree/reject,
+│   │                #              inbox list
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
 └── scripts/         # Dev tooling

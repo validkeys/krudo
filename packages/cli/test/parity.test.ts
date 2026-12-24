@@ -20,11 +20,14 @@ import { main, verbs } from '../src/index.js'
 import { evidenceImportsVerb } from '../src/evidenceimports.js'
 import { evidenceCallersVerb, evidenceImplementationsVerb, evidenceSearchVerb } from '../src/evidencesource.js'
 import { recallSearchVerb } from '../src/recall.js'
+import type { InboxResult } from '../src/inbox.js'
 import { agentLspAnswers, answersFile, stdioCommand } from './sourcestub.js'
 import { designVerbs } from '../src/design.js'
 import { saveDesign } from '../src/designstore.js'
 import { type RuleLintResult, ruleLintVerb } from '../src/rulelint.js'
 import { skillLintVerb, skillListVerb, skillShowVerb } from '../src/skill.js'
+import { saveTarget } from '../src/changestore.js'
+import { open as openBrief, save as saveBrief } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
 // A fixture repository with one uncommitted violation
@@ -1416,3 +1419,77 @@ const withoutReviewAt = (result: unknown): unknown => {
 }
 
 const toolNames = (listed: { tools: Array<{ name: string }> }): ReadonlyArray<string> => listed.tools.map((t) => t.name)
+
+// ---------------------------------------------------------------------------
+// The inbox on every door (I3, task 9)
+// ---------------------------------------------------------------------------
+
+describe('one verb, three doors (P1): krudo inbox list', () => {
+  it('the screen reads the same on the verb, the CLI, the daemon and MCP', async () => {
+    const root = scratch()
+    write(root, 'package.json', '{"name":"@test/pkg","type":"module"}\n')
+    mkdirSync(join(root, 'krudo'), { recursive: true })
+    saveDesign(root, {
+      id: 'd_0123456789ab',
+      goal: DESIGN_GOAL,
+      openedAt: '2026-12-22T10:00:00.000Z',
+      baseCommit: 'none',
+      source: 'planner',
+      state: 'proposed',
+      summary: PROPOSAL.summary,
+      decisions: [],
+      interfaces: [],
+      phases: []
+    })
+    saveTarget(root, {
+      id: 'c_0123456789ab',
+      openedAt: '2026-12-22T11:00:00.000Z',
+      state: 'opened',
+      target: {
+        given: 'branch:feat/save',
+        kind: 'branch',
+        base: 'a'.repeat(40),
+        head: 'b'.repeat(40),
+        baseLabel: 'main',
+        headLabel: 'feat/save',
+        files: []
+      }
+    })
+    const brief = openBrief(root, DESIGN_GOAL, new Date('2026-12-22T09:00:00.000Z'))
+    saveBrief(root, brief)
+
+    const reference = await verbs['inbox_list']!.run(['--json', '--root', root], root)
+    expect(reference.exit).toBe(0)
+    expect((reference.result as InboxResult).rows).toHaveLength(3)
+
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['inbox', 'list', '--json', '--root', root], root)
+    expect(cli.exit).toBe(0)
+    expect(JSON.parse(cli.stdout)).toEqual(reference.result)
+
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      const called = await call({ id: 1, verb: 'inbox_list', args: ['--json', '--root', root], cwd: root }, { socket })
+      expect(called.result).toEqual(reference.result)
+      const json = await throughDaemon(socket, ['inbox', 'list', '--json', '--root', root], root)
+      expect(json.status).toBe(0)
+      expect(JSON.parse(json.stdout)).toEqual(reference.result)
+      const text = await throughDaemon(socket, ['inbox', 'list', '--root', root], root)
+      expect(text.status).toBe(0)
+      expect(text.stdout).toBe(`\n${reference.text}\n`)
+    } finally {
+      await daemon.close()
+    }
+
+    const client = await mcpClient(root)
+    try {
+      const answer = await client.callTool({ name: 'krudo_inbox_list', arguments: { root } })
+      expect(answer.isError).toBeFalsy()
+      expect(answer.structuredContent).toEqual(reference.result)
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 90_000)
+})

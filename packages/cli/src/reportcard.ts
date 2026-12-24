@@ -167,7 +167,7 @@ export const reportCard = (
     for (const d of group.decisions) {
       const through = (['terminal', 'agent', 'elicitation'] as const).includes(d.channel as ApprovalThrough)
         ? (d.channel as ApprovalThrough)
-        : 'agent'
+        : 'terminal'
       approvalEntries.push({
         type: `${group.noun} ${d.decision}`,
         by: d.actor,
