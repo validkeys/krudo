@@ -1285,7 +1285,8 @@ const interfacesOf = (designMd: string): ReadonlyArray<PlannerInterface> => {
 
 /** The tasks of a `tasks.md`: every checklist item under its heading; a cited path that is not in the tree is new. */
 const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => {
-  type ImportedTask = PlannerPhase['tasks'][number] & {
+  type ImportedTask = Omit<PlannerPhase['tasks'][number], 'paths'> & {
+    paths: Array<PlannerPhase['tasks'][number]['paths'][number]>
     assignee?: string
     dependsOn?: Array<string>
     claims?: Array<string>
