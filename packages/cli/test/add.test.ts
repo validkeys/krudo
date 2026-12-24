@@ -1,8 +1,9 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { toCamelCase, toPascalCase } from '../src/add.js'
+import { inferNamespace, resolveNamespace, toCamelCase, toPascalCase } from '../src/add.js'
+import { UsageError } from '../src/command.js'
 
 const dirs: Array<string> = []
 afterEach(() => {
@@ -38,6 +39,63 @@ describe('toCamelCase', () => {
 
   it('maps empty to empty', () => {
     expect(toCamelCase('')).toBe('')
+  })
+})
+
+describe('inferNamespace', () => {
+  it('returns the namespace from a single claim file', () => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'CART-F.shopping-cart.feature.ts'), '')
+    expect(inferNamespace(dir)).toBe('CART')
+  })
+
+  it('reads both feature and requirement files', () => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'PAY-R.pay-by-card.ts'), '')
+    expect(inferNamespace(dir)).toBe('PAY')
+  })
+
+  it('returns undefined when two namespaces are present', () => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'CART-F.shopping-cart.feature.ts'), '')
+    writeFileSync(join(dir, 'SHOP-R.buy.ts'), '')
+    expect(inferNamespace(dir)).toBeUndefined()
+  })
+
+  it('returns undefined for an empty dir', () => {
+    expect(inferNamespace(scratch())).toBeUndefined()
+  })
+
+  it('ignores non-claim files', () => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'env.ts'), '')
+    writeFileSync(join(dir, 'index.ts'), '')
+    expect(inferNamespace(dir)).toBeUndefined()
+  })
+})
+
+describe('resolveNamespace', () => {
+  it('returns a valid explicit namespace', () => {
+    expect(resolveNamespace('PAY', scratch())).toBe('PAY')
+  })
+
+  it('accepts digits and underscores after the leading letter', () => {
+    expect(resolveNamespace('PAY_2', scratch())).toBe('PAY_2')
+  })
+
+  it('rejects a lowercase namespace', () => {
+    expect(() => resolveNamespace('pay', scratch())).toThrow(UsageError)
+  })
+
+  it('throws when the namespace cannot be inferred', () => {
+    expect(() => resolveNamespace(undefined, scratch())).toThrow(UsageError)
+  })
+
+  it('throws when two namespaces are present', () => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'CART-F.shopping-cart.feature.ts'), '')
+    writeFileSync(join(dir, 'SHOP-R.buy.ts'), '')
+    expect(() => resolveNamespace(undefined, dir)).toThrow(UsageError)
   })
 })
 

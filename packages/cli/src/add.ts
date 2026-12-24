@@ -2,6 +2,9 @@
  * The `krudo add` commands: generate one complete claim file per invocation.
  * Never mutate existing TypeScript files (triage decision D1).
  */
+import { readdirSync } from 'node:fs'
+import { UsageError } from './command.js'
+import { parseCode } from './codes.js'
 
 /** The stable JSON result every `add` command prints under `--json`. Agents parse these five keys. */
 export interface AddResult {
@@ -42,3 +45,54 @@ export const toCamelCase = (name: string): string =>
   words(name)
     .map((word, index) => (index === 0 ? word.toLowerCase() : word.charAt(0).toUpperCase() + word.slice(1)))
     .join('')
+
+/** The alphabet parseCode accepts for a namespace: uppercase, then letters, digits or underscores. */
+const NAMESPACE_PATTERN = /^[A-Z][A-Z0-9_]*$/
+
+/**
+ * The namespace shared by the claim files in a krudo folder, or undefined when
+ * it cannot be determined. Reads the folder's `.ts` filenames, strips the
+ * `.feature.ts` or `.ts` suffix, and runs parseCode() over the remainder; a
+ * non-claim file such as `env.ts` contributes nothing. One unique namespace is
+ * returned; zero or several give undefined.
+ */
+export const inferNamespace = (krudoDir: string): string | undefined => {
+  let entries: ReadonlyArray<string>
+  try {
+    entries = readdirSync(krudoDir)
+  } catch {
+    return undefined
+  }
+  const namespaces: Array<string> = []
+  for (const entry of entries) {
+    if (!entry.endsWith('.ts')) continue
+    const code = entry.endsWith('.feature.ts') ? entry.slice(0, -'.feature.ts'.length) : entry.slice(0, -'.ts'.length)
+    const parsed = parseCode(code)
+    if (parsed !== undefined && !namespaces.includes(parsed.namespace)) namespaces.push(parsed.namespace)
+  }
+  return namespaces.length === 1 ? namespaces[0] : undefined
+}
+
+/**
+ * The namespace for a generated file: an explicit `--namespace` wins (D2);
+ * otherwise it is inferred from the krudo folder's filenames. A malformed
+ * explicit namespace, or one that cannot be inferred, is a usage error.
+ */
+export const resolveNamespace = (explicit: string | undefined, krudoDir: string): string => {
+  if (explicit !== undefined) {
+    if (!NAMESPACE_PATTERN.test(explicit)) {
+      throw new UsageError({
+        message: `invalid namespace '${explicit}' — expected UPPERCASE letters, digits or underscores starting with a letter, e.g. --namespace CART`
+      })
+    }
+    return explicit
+  }
+  const inferred = inferNamespace(krudoDir)
+  if (inferred === undefined) {
+    throw new UsageError({
+      message:
+        'could not infer the namespace from the krudo folder — pass --namespace <NS> (e.g. --namespace CART)'
+    })
+  }
+  return inferred
+}
