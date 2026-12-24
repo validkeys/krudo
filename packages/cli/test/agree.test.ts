@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1337,7 +1346,10 @@ describe('brief agreements recorded by the four formal agreement paths', () => {
     saveBrief(pkg, brief)
 
     vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
-    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, { channel: 'agent', agreedBy: 'elicitation' })
+    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, {
+      channel: 'agent',
+      agreedBy: 'elicitation'
+    })
     expect(result.exit, stderr + _stdout).toBe(0)
 
     expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'elicitation')
@@ -1458,7 +1470,10 @@ describe('brief agreements recorded by the four formal agreement paths', () => {
     const briefId = await makeFrozenBriefWithChange(pkg)
 
     vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
-    const result = await agreeVerb.run([briefId, 'change', '1', '--json'], pkg, { channel: 'agent', agreedBy: 'elicitation' })
+    const result = await agreeVerb.run([briefId, 'change', '1', '--json'], pkg, {
+      channel: 'agent',
+      agreedBy: 'elicitation'
+    })
     expect(result.exit, stderr + _stdout).toBe(0)
 
     expectOneAgreement(readBriefJson(pkg, briefId), 'change', 'elicitation')
@@ -1488,7 +1503,10 @@ describe('brief agreements recorded by the four formal agreement paths', () => {
     expect('agreements' in brief).toBe(false)
 
     vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
-    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, { channel: 'agent', agreedBy: 'elicitation' })
+    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, {
+      channel: 'agent',
+      agreedBy: 'elicitation'
+    })
     expect(result.exit, stderr + _stdout).toBe(0)
 
     expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'elicitation')

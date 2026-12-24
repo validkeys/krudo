@@ -238,10 +238,10 @@ const phaseFrom = (value: Record<string, unknown>): PhaseRow => ({
     id: String(task['id'] ?? ''),
     title: String(task['title'] ?? ''),
     paths: records(task['paths']).map((p) => ({ path: String(p['path'] ?? ''), new: p['new'] === true })),
-    ...(typeof task['assignee'] === 'string' && task['assignee'] !== ''
-      ? { assignee: task['assignee'] }
-      : {}),
-    ...(Array.isArray(task['dependsOn']) && task['dependsOn'].every((d) => typeof d === 'string') && task['dependsOn'].length > 0
+    ...(typeof task['assignee'] === 'string' && task['assignee'] !== '' ? { assignee: task['assignee'] } : {}),
+    ...(Array.isArray(task['dependsOn']) &&
+    task['dependsOn'].every((d) => typeof d === 'string') &&
+    task['dependsOn'].length > 0
       ? { dependsOn: task['dependsOn'] as ReadonlyArray<string> }
       : {}),
     ...(Array.isArray(task['claims']) && task['claims'].every((c) => typeof c === 'string') && task['claims'].length > 0

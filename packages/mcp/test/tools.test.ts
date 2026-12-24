@@ -1098,9 +1098,9 @@ describe('the roster tools', () => {
         report: ''
       }).success
     ).toBe(true)
-    expect(list.outputSchema.safeParse({ agents: [{ ...agent, runner: 'maybe' }], next: 'x', report: '' }).success).toBe(
-      false
-    )
+    expect(
+      list.outputSchema.safeParse({ agents: [{ ...agent, runner: 'maybe' }], next: 'x', report: '' }).success
+    ).toBe(false)
     expect(
       lint.outputSchema.safeParse({
         findings: [{ file: 'krudo/agents/builder.md', check: 'glob', text: 'the edit glob is empty' }],

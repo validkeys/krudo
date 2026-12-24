@@ -192,7 +192,11 @@ describe('roster list', () => {
   it('answers every agent with its fields, and the invalid files', async () => {
     const root = scratch()
     write(root, 'krudo/agents/shipper.md', agentFile('shipper'))
-    write(root, 'krudo/agents/pilot.md', agentFile('pilot', ['description: Flies the releases.', 'runner: headless-agent']))
+    write(
+      root,
+      'krudo/agents/pilot.md',
+      agentFile('pilot', ['description: Flies the releases.', 'runner: headless-agent'])
+    )
     write(root, 'krudo/agents/Bad.md', agentFile('Bad'))
     const answer = await runVerb(rosterListVerb, root)
     expect(answer.exit).toBe(0)
@@ -266,7 +270,11 @@ describe('roster lint', () => {
 
   it('accepts a skill that resolves in any root, and a permissions shape it can read', async () => {
     const root = scratch()
-    write(root, 'krudo/skills/ship-it/SKILL.md', ['---', 'name: ship-it', 'description: Ship it well.', '---', '', 'Do it.'].join('\n'))
+    write(
+      root,
+      'krudo/skills/ship-it/SKILL.md',
+      ['---', 'name: ship-it', 'description: Ship it well.', '---', '', 'Do it.'].join('\n')
+    )
     write(
       root,
       'krudo/agents/shipper.md',

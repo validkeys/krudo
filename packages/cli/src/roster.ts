@@ -75,7 +75,10 @@ const frontmatterOf = (text: string): { readonly fields: string; readonly body: 
 }
 
 /** A string array the frontmatter holds; undefined when the field is absent, a reason when it is the wrong shape. */
-const stringsOf = (value: unknown, field: string): { ok: true; value?: ReadonlyArray<string> } | { ok: false; reason: string } => {
+const stringsOf = (
+  value: unknown,
+  field: string
+): { ok: true; value?: ReadonlyArray<string> } | { ok: false; reason: string } => {
   if (value === undefined) return { ok: true }
   if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) {
     return { ok: false, reason: `the frontmatter's ${field} is not a list of strings` }
@@ -112,7 +115,7 @@ const readAgent = (text: string, file: string): { ok: true; agent: AgentFile } |
   const description = typeof record['description'] === 'string' ? record['description'].trim() : ''
 
   const model = record['model']
-  if (model !== undefined && typeof model !== 'string') return refuse('the frontmatter\'s model is not a string')
+  if (model !== undefined && typeof model !== 'string') return refuse("the frontmatter's model is not a string")
 
   const runner = record['runner'] ?? 'model'
   if (runner !== 'model' && runner !== 'headless-agent') {
@@ -150,10 +153,7 @@ const readAgent = (text: string, file: string): { ok: true; agent: AgentFile } |
       description,
       model: typeof model === 'string' ? model : undefined,
       runner,
-      permissions:
-        permissions === undefined
-          ? undefined
-          : { read: read ?? [], edit: edit ?? [], tools: tools ?? [] },
+      permissions: permissions === undefined ? undefined : { read: read ?? [], edit: edit ?? [], tools: tools ?? [] },
       steps: steps.value ?? [],
       skills: skills.value ?? [],
       body: parts.body,
@@ -239,9 +239,7 @@ export interface RosterLintResult {
 }
 
 /** The root as the two verbs take it: `--root`, found upward, else the git top. */
-const parseRootArgs = (
-  args: ReadonlyArray<string>
-): { root?: string; help: boolean } | { error: string } => {
+const parseRootArgs = (args: ReadonlyArray<string>): { root?: string; help: boolean } | { error: string } => {
   try {
     const { values } = parseArgs({
       args: [...args],

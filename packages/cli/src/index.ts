@@ -27,7 +27,16 @@ import { examplesCmd, examplesVerb } from './examples.js'
 import { ruleLint, ruleLintVerb } from './rulelint.js'
 import { evidenceImports, evidenceImportsVerb } from './evidenceimports.js'
 import { recallSearch, recallSearchVerb } from './recall.js'
-import { designAgree, designAssign, designImport, designList, designLint, designOpen, designReview, designVerbs } from './design.js'
+import {
+  designAgree,
+  designAssign,
+  designImport,
+  designList,
+  designLint,
+  designOpen,
+  designReview,
+  designVerbs
+} from './design.js'
 import { rosterList, rosterLint, rosterListVerb, rosterLintVerb } from './roster.js'
 import {
   changeAgree,

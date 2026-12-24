@@ -63,13 +63,13 @@ export type OrchestratorOutput = typeof OrchestratorOutput.Type
 // ---------------------------------------------------------------------------
 
 /** Whether two lists of paths hold the same files in the same order. */
-const samePaths = (a: ReadonlyArray<{ path: string; new: boolean }>, b: ReadonlyArray<{ path: string; new: boolean }>): boolean =>
-  a.length === b.length && a.every((p, i) => p.path === b[i]!.path && p.new === b[i]!.new)
+const samePaths = (
+  a: ReadonlyArray<{ path: string; new: boolean }>,
+  b: ReadonlyArray<{ path: string; new: boolean }>
+): boolean => a.length === b.length && a.every((p, i) => p.path === b[i]!.path && p.new === b[i]!.new)
 
 /** Whether the dependsOn graph over the tasks has a cycle, by depth-first colouring. */
-const hasCycle = (
-  edges: ReadonlyMap<string, ReadonlyArray<string>>
-): string | undefined => {
+const hasCycle = (edges: ReadonlyMap<string, ReadonlyArray<string>>): string | undefined => {
   const state = new Map<string, 1 | 2>()
   const visit = (id: string, stack: ReadonlyArray<string>): string | undefined => {
     const mark = state.get(id)
@@ -123,9 +123,7 @@ export const gateAssignment = (proposed: OrchestratorOutput, given: Orchestrator
           for (const { path } of task.paths) {
             const inside = agent.edit.some((glob) => matchesGlob(path, glob))
             if (!inside) {
-              reasons.push(
-                `Task "${task.id}" touches "${path}", outside every edit glob of "${task.assignee}".`
-              )
+              reasons.push(`Task "${task.id}" touches "${path}", outside every edit glob of "${task.assignee}".`)
             }
           }
         }
@@ -228,9 +226,7 @@ export const renderOrchestratorInput = (input: OrchestratorInput): string => {
   for (const phase of input.phases) {
     lines.push(`### ${phase.name}: ${phase.goal}`)
     for (const task of phase.tasks) {
-      lines.push(
-        `- ${task.id} ${task.title}: ${task.paths.map((p) => `${p.new ? 'new: ' : ''}${p.path}`).join(', ')}`
-      )
+      lines.push(`- ${task.id} ${task.title}: ${task.paths.map((p) => `${p.new ? 'new: ' : ''}${p.path}`).join(', ')}`)
     }
     lines.push('')
   }
@@ -242,7 +238,9 @@ export const renderOrchestratorInput = (input: OrchestratorInput): string => {
   }
   lines.push(
     '',
-    input.claimIds.length > 0 ? `## The claims of the brief\n\n${input.claimIds.join(', ')}` : '## The claims of the brief\n\nNone.'
+    input.claimIds.length > 0
+      ? `## The claims of the brief\n\n${input.claimIds.join(', ')}`
+      : '## The claims of the brief\n\nNone.'
   )
   return lines.join('\n').trimEnd()
 }

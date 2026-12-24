@@ -66,14 +66,25 @@ const scriptedPort = (answer: unknown): ModelPort => ({
 describe('the orchestrator gate', () => {
   it('accepts a clean assignment: every task assigned to an agent whose edit globs cover its paths', () => {
     const reasons = orchestrator.gate(
-      output([assigned('modeler'), { ...assigned('shipper'), id: 'T2', title: 'Remove the row from the page', paths: paths('src/cart/page.ts') } as unknown as OrchestratorTask]),
+      output([
+        assigned('modeler'),
+        {
+          ...assigned('shipper'),
+          id: 'T2',
+          title: 'Remove the row from the page',
+          paths: paths('src/cart/page.ts')
+        } as unknown as OrchestratorTask
+      ]),
       input()
     )
     expect(reasons).toEqual([])
   })
 
   it('refuses a task with no assignee', () => {
-    const reasons = orchestrator.gate(output([{ ...assigned('modeler'), assignee: '' } as unknown as OrchestratorTask]), input())
+    const reasons = orchestrator.gate(
+      output([{ ...assigned('modeler'), assignee: '' } as unknown as OrchestratorTask]),
+      input()
+    )
     expect(reasons).toContain('Task "T1" has no assignee.')
   })
 
@@ -91,7 +102,15 @@ describe('the orchestrator gate', () => {
   })
   it('accepts a path a glob with a wildcard covers', () => {
     const reasons = orchestrator.gate(
-      output([assigned('shipper'), { ...assigned('shipper'), id: 'T2', title: 'Remove the row from the page', paths: paths('src/cart/page.ts') } as unknown as OrchestratorTask]),
+      output([
+        assigned('shipper'),
+        {
+          ...assigned('shipper'),
+          id: 'T2',
+          title: 'Remove the row from the page',
+          paths: paths('src/cart/page.ts')
+        } as unknown as OrchestratorTask
+      ]),
       input()
     )
     expect(reasons).toEqual([])
@@ -105,7 +124,12 @@ describe('the orchestrator gate', () => {
   it('refuses a cycle in dependsOn', () => {
     const tasks = [
       assigned('modeler', ['T2']),
-      { ...assigned('shipper', ['T1']), id: 'T2', title: 'Remove the row from the page', paths: paths('src/cart/page.ts') } as unknown as OrchestratorTask
+      {
+        ...assigned('shipper', ['T1']),
+        id: 'T2',
+        title: 'Remove the row from the page',
+        paths: paths('src/cart/page.ts')
+      } as unknown as OrchestratorTask
     ]
     const reasons = orchestrator.gate(output(tasks), input())
     expect(reasons.join('\n')).toContain('cycle')
@@ -120,8 +144,18 @@ describe('the orchestrator gate', () => {
     const invented = orchestrator.gate(
       output([
         assigned('modeler'),
-        { ...assigned('shipper'), id: 'T2', title: 'Remove the row from the page', paths: paths('src/cart/page.ts') } as unknown as OrchestratorTask,
-        { ...assigned('shipper'), id: 'T3', title: 'Extra', paths: paths('src/cart/extra.ts') } as unknown as OrchestratorTask
+        {
+          ...assigned('shipper'),
+          id: 'T2',
+          title: 'Remove the row from the page',
+          paths: paths('src/cart/page.ts')
+        } as unknown as OrchestratorTask,
+        {
+          ...assigned('shipper'),
+          id: 'T3',
+          title: 'Extra',
+          paths: paths('src/cart/extra.ts')
+        } as unknown as OrchestratorTask
       ]),
       input()
     )
@@ -147,7 +181,12 @@ describe('the orchestrator gate', () => {
 describe('the orchestrator role', () => {
   const out = output([
     assigned('modeler'),
-    { ...assigned('shipper'), id: 'T2', title: 'Remove the row from the page', paths: paths('src/cart/page.ts') } as unknown as OrchestratorTask
+    {
+      ...assigned('shipper'),
+      id: 'T2',
+      title: 'Remove the row from the page',
+      paths: paths('src/cart/page.ts')
+    } as unknown as OrchestratorTask
   ])
 
   it.effect('proposes a clean assignment and names the role orchestrator', () =>

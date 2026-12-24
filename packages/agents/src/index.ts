@@ -78,7 +78,13 @@ export type {
   DesignReviewOutput
 } from './roles/planner.js'
 export { planner, designReviewer, renderPlannerInput, renderDesignReviewInput, isRootPath } from './roles/planner.js'
-export type { OrchestratorAgent, OrchestratorInput, OrchestratorOutput, OrchestratorTask, OrchestratorPhase } from './roles/orchestrator.js'
+export type {
+  OrchestratorAgent,
+  OrchestratorInput,
+  OrchestratorOutput,
+  OrchestratorTask,
+  OrchestratorPhase
+} from './roles/orchestrator.js'
 export { orchestrator, gateAssignment, renderOrchestratorInput } from './roles/orchestrator.js'
 export type { ChangeFile, SummarizerInput, SummarizerOutput } from './roles/summarizer.js'
 export { summarizer, renderSummarizerInput, renderChangeFiles, citedPaths, isCitedPath } from './roles/summarizer.js'

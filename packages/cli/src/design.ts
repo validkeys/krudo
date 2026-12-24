@@ -1134,9 +1134,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         roster: agents,
         claimIds: await claimIdsOf(cwd, parsed.root)
       }
-      const proposal = await Effect.runPromise(
-        runRole(orchestrator, input, assignPrompt(prepared, input), modelPort)
-      )
+      const proposal = await Effect.runPromise(runRole(orchestrator, input, assignPrompt(prepared, input), modelPort))
       if (proposal.status === 'refused') {
         const attempts = `${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}`
         return {

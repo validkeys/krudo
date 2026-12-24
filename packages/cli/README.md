@@ -98,7 +98,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `design agree`             | The user agrees the shape, or the tasks, passing an item over with a reason when one is named (user only)                                                              |
 | `design review`            | The tasks against the agreed shape at the head; calls the model once                                                                                                   |
 | `design import`            | Bring an OpenSpec change in as a design; the same code gates; no model                                                                                                 |
-| `design assign`            | The orchestrator assigns the agreed tasks to the roster; the R6 gate refuses a redesign; writes tasks.md                                                              |
+| `design assign`            | The orchestrator assigns the agreed tasks to the roster; the R6 gate refuses a redesign; writes tasks.md                                                               |
 | `roster list`              | Every agent file under `krudo/agents/`, and every one krudo cannot read; no model                                                                                      |
 | `roster lint`              | The one gate of the roster: a description, an edit glob the path matches read, a skill that resolves; no model                                                         |
 | `change open`              | Gathers the diff of a pull request, a branch or a range and runs the five blocking checks; no model                                                                    |

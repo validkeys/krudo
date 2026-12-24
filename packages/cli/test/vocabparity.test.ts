@@ -655,12 +655,14 @@ describe('one verb, three doors (P1): krudo rule lint over five languages', () =
     await client.connect(transport)
     try {
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(38)
-      expect(tools.slice(15, 24).map((t) => t.name)).toEqual([
+      expect(tools).toHaveLength(41)
+      expect(tools.slice(15, 26).map((t) => t.name)).toEqual([
         'krudo_rule_lint',
         'krudo_skill_list',
         'krudo_skill_show',
         'krudo_skill_lint',
+        'krudo_roster_list',
+        'krudo_roster_lint',
         'krudo_evidence_imports',
         'krudo_evidence_callers',
         'krudo_evidence_implementations',
@@ -1051,14 +1053,15 @@ describe('one verb, three doors (P1): krudo design open, list, lint, agree, revi
         expect(answer.structuredContent, tool).toEqual(reference.result)
       }
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(38)
-      expect(tools.slice(24, 30).map((t) => t.name)).toEqual([
+      expect(tools).toHaveLength(41)
+      expect(tools.slice(26, 33).map((t) => t.name)).toEqual([
         'krudo_design_open',
         'krudo_design_list',
         'krudo_design_lint',
         'krudo_design_agree',
         'krudo_design_review',
-        'krudo_design_import'
+        'krudo_design_import',
+        'krudo_design_assign'
       ])
     } finally {
       await client.close().catch(() => {})
@@ -1258,8 +1261,8 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
         moduloChange(JSON.stringify(verb.result, null, 2))
       )
       const listed = (await client.listTools()).tools
-      expect(listed).toHaveLength(38)
-      expect(listed.slice(30, 37).map((t) => t.name)).toEqual([
+      expect(listed).toHaveLength(41)
+      expect(listed.slice(33, 40).map((t) => t.name)).toEqual([
         'krudo_change_open',
         'krudo_change_list',
         'krudo_change_lint',

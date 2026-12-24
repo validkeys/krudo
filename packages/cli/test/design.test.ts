@@ -468,11 +468,10 @@ describe('krudo design agree', () => {
     expect(agent.exit).toBe(1)
     expect(agent.result).toMatchObject({ blocked: true })
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
-    const answer = await agree.run(
-      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'r'],
-      root,
-      { channel: 'agent', agreedBy: 'elicitation' }
-    )
+    const answer = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'r'], root, {
+      channel: 'agent',
+      agreedBy: 'elicitation'
+    })
     expect(answer.exit).toBe(0)
     expect(decisionsOf(root, id).map((d) => [d.decision, d.channel])).toEqual([
       ['opened', 'terminal'],
@@ -808,7 +807,17 @@ describe('the design commands are registered', () => {
 // design assign (P8, decisions 105–107)
 // ---------------------------------------------------------------------------
 
-const SHIPPER = ['---', 'description: Ships the cart changes.', 'permissions:', '  edit:', '    - "internal/**"', '---', '', 'Edit the domain, hand back a diff.', ''].join('\n')
+const SHIPPER = [
+  '---',
+  'description: Ships the cart changes.',
+  'permissions:',
+  '  edit:',
+  '    - "internal/**"',
+  '---',
+  '',
+  'Edit the domain, hand back a diff.',
+  ''
+].join('\n')
 
 const ASSIGNMENT = {
   phases: [
