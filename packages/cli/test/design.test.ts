@@ -723,6 +723,55 @@ describe('krudo design import', () => {
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['imported'])
   })
 
+  it('reads the annotations design assign renders, so an exported tasks.md round-trips', async () => {
+    const root = repo()
+    const change = scratch()
+    write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
+    write(
+      change,
+      'design.md',
+      '# Design\n\n## The port\n\nIn `internal/domain/order.go` the domain declares:\n\n```ts\nsave(key: string): Promise<void>\n```\n'
+    )
+    write(
+      change,
+      'tasks.md',
+      [
+        '## Phase 1',
+        '',
+        '- [ ] T1 Declare the port — shipper',
+        '  - `internal/domain/order.go`',
+        '  - depends on: T2',
+        '  - serves: P1, P2',
+        '- [ ] T2 Write the test — shipper',
+        '  - new: `internal/domain/port_test.go`',
+        ''
+      ].join('\n')
+    )
+    const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await bring.run(['--json', '--root', root, change], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(1)
+    const read = readDesign(root, answer.result.design)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      expect(read.design.phases[0]!.tasks).toEqual([
+        {
+          id: 'T1',
+          title: 'Declare the port',
+          paths: [{ path: 'internal/domain/order.go', new: false }],
+          assignee: 'shipper',
+          dependsOn: ['T2'],
+          claims: ['P1', 'P2']
+        },
+        {
+          id: 'T2',
+          title: 'Write the test',
+          paths: [{ path: 'internal/domain/port_test.go', new: true }],
+          assignee: 'shipper'
+        }
+      ])
+    }
+  })
+
   it('a folder without the three files is usage', async () => {
     const root = repo()
     const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })

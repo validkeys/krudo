@@ -1285,27 +1285,62 @@ const interfacesOf = (designMd: string): ReadonlyArray<PlannerInterface> => {
 
 /** The tasks of a `tasks.md`: every checklist item under its heading; a cited path that is not in the tree is new. */
 const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => {
+  type ImportedTask = PlannerPhase['tasks'][number] & {
+    assignee?: string
+    dependsOn?: Array<string>
+    claims?: Array<string>
+  }
   const phases: Array<{ name: string; goal: string; tasks: Array<PlannerPhase['tasks'][number]> }> = []
   let count = 0
+  // The sub-items of the checklist row being read: the annotations `renderTasksMd` writes (F7).
+  let current: ImportedTask | undefined
   for (const line of tasksMd.split('\n')) {
     if (/^#{1,6}\s/.test(line)) {
       phases.push({ name: line.replace(/^#+\s*/, '').trim(), goal: '', tasks: [] })
+      current = undefined
+      continue
+    }
+    const sub = /^ {2}- (.+)$/.exec(line)
+    if (sub !== null && current !== undefined) {
+      const text = sub[1]!
+      const depends = /^depends on: (.+)$/.exec(text)
+      const serves = /^serves: (.+)$/.exec(text)
+      const pathItem = /^(new: )?`([^`]+)`$/.exec(text)
+      if (depends !== null) current.dependsOn = depends[1]!.split(/\s*,\s*/).filter((s) => s !== '')
+      else if (serves !== null) current.claims = serves[1]!.split(/\s*,\s*/).filter((s) => s !== '')
+      else if (pathItem !== null) {
+        const path = pathItem[2]!
+        current.paths = [
+          ...current.paths.filter((p) => p.path !== path),
+          { path, new: pathItem[1] !== undefined || !existsSync(join(root, path)) }
+        ]
+      }
       continue
     }
     const item = /^- \[[ xX]\] (.*)$/.exec(line)
     if (item === null) continue
     count += 1
+    current = undefined
     const rest = item[1]!.trim()
     const first = rest.split(/\s+/)[0]!
     const id = /^\d+(\.\d+)*[.)]?$/.test(first) ? first.replace(/[.)]$/, '') : `T${count}`
     const paths = citedPaths(rest).map((path) => ({ path, new: !existsSync(join(root, path)) }))
-    const title = rest
-      .replace(/`[^`]+`/g, '')
-      .replace(/^\d+(\.\d+)*[.)]?\s+/, '')
+    const tail = /\s+—\s+([a-z0-9-]+)\s*$/.exec(rest)
+    const withoutTail = tail === null ? rest : rest.slice(0, tail.index)
+    const numbered = withoutTail.replace(/`[^`]+`/g, '').replace(/^\d+(\.\d+)*[.)]?\s+/, '')
+    const title = (numbered.startsWith(`${id} `) ? numbered.slice(id.length + 1) : numbered)
       .replace(/\s{2,}/g, ' ')
       .trim()
     if (phases.length === 0) phases.push({ name: 'Tasks', goal: '', tasks: [] })
-    phases[phases.length - 1]!.tasks.push({ id, title, paths })
+    const task: ImportedTask = {
+      id,
+      title,
+      paths,
+      ...(tail === null ? {} : { assignee: tail[1]! })
+    }
+
+    current = task
+    phases[phases.length - 1]!.tasks.push(task)
   }
   return phases
 }
