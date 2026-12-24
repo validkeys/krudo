@@ -1657,6 +1657,26 @@ describe('krudo agree as an agent (R9)', () => {
     expect(existsSync(lockFile(dir))).toBe(false)
   })
 
+  it('every host marker the repository knows gates the agree (F9): opencode', async () => {
+    const dir = scratch2()
+    vi.stubEnv('OPENCODE', '1')
+    const answer = await agreeVerb.run(['--root', dir, '--json'], dir)
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    vi.unstubAllEnvs()
+    expect(existsSync(lockFile(dir))).toBe(false)
+  })
+
+  it('every host marker the repository knows gates the agree (F9): pi', async () => {
+    const dir = scratch2()
+    vi.stubEnv('PI_CODING_AGENT', '1')
+    const answer = await agreeVerb.run(['--root', dir, '--json'], dir)
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    vi.unstubAllEnvs()
+    expect(existsSync(lockFile(dir))).toBe(false)
+  })
+
   it('the brief agree answers blocked to an agent, and the brief stays as it was', async () => {
     const pkg = scratch2()
     const { open: openBrief, save: saveBrief, read: readBriefFn } = await import('../src/briefstore.js')
@@ -1683,4 +1703,96 @@ describe('krudo agree as an agent (R9)', () => {
     const after = readBriefFn(pkg, brief.id)
     expect(after!.state).not.toBe('agreed')
   })
+})
+
+// ---------------------------------------------------------------------------
+// F3: a blocked agree is not silent at the text door
+// ---------------------------------------------------------------------------
+
+describe('a blocked agree is not silent at the text door (F3)', () => {
+  it('the claim freeze says why on stderr', async () => {
+    const dir = scratch2()
+    const answer = await agreeVerb.run(['--root', dir], dir, { channel: 'agent' })
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    expect(answer.diagnostics.join('\n')).toContain('Only the user agrees')
+  })
+
+  it('the brief agree says why on stderr', async () => {
+    const dir = scratch2()
+    const answer = await agreeVerb.run(['--root', dir, 'b_0123456789ab', 'requirements'], dir, { channel: 'agent' })
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    expect(answer.diagnostics.join('\n')).toContain('Only the user agrees')
+  })
+
+  it('the design agree says why on stderr', async () => {
+    const { designVerbs } = await import('../src/design.js')
+    const dir = scratch2()
+    const answer = await designVerbs.agree.run(['--root', dir, 'd_0123456789ab'], dir, { channel: 'agent' })
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    expect(answer.diagnostics.join('\n')).toContain('Only the user agrees')
+  })
+
+  it('the change agree and the change reject say why on stderr', async () => {
+    const { changeVerbs } = await import('../src/change.js')
+    const dir = scratch2()
+    const agree = await changeVerbs.agree.run(['--root', dir, 'c_0123456789ab'], dir, { channel: 'agent' })
+    expect(agree.exit).toBe(1)
+    expect(agree.result).toMatchObject({ blocked: true })
+    expect(agree.diagnostics.join('\n')).toContain('Only the user agrees')
+    const reject = await changeVerbs.reject.run(['--root', dir, 'c_0123456789ab', '--reason', 'no'], dir, {
+      channel: 'agent'
+    })
+    expect(reject.exit).toBe(1)
+    expect(reject.result).toMatchObject({ blocked: true })
+    expect(reject.diagnostics.join('\n')).toContain('Only the user agrees')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// R9 through the daemon (F1): the caller's host marker must reach the verb
+// the session executes, and the CLI's route must send it.
+// ---------------------------------------------------------------------------
+
+describe('R9 through the daemon (F1)', () => {
+  it('the client sends the agent channel when a host marker is set, nothing otherwise', async () => {
+    const { daemonContext } = await import('../src/agree.js')
+    vi.stubEnv('CLAUDECODE', '1')
+    expect(daemonContext()).toEqual({ channel: 'agent' })
+    vi.unstubAllEnvs()
+    expect(daemonContext()).toBeUndefined()
+  })
+
+  it('an agree with the agent channel through a real daemon is blocked, and without it runs', async () => {
+    const { serve } = await import('../src/daemon.js')
+    const { call } = await import('../src/daemon.js')
+    const dir = scratch2()
+    const socketPath = join(dir, 'd.sock')
+    const { close } = await serve({
+      socket: socketPath,
+      krudoBin: join(import.meta.dirname, '../bin/krudo.mjs'),
+      sessionIdleMs: 60_000,
+      idleMs: 60_000
+    })
+    try {
+      const agent = await call(
+        { id: 1, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir, context: { channel: 'agent' } },
+        { socket: socketPath, connectTimeoutMs: 5000, timeoutMs: 30_000 }
+      )
+      expect(agent.exit).toBe(1)
+      expect(agent.result).toMatchObject({ blocked: true })
+      expect(existsSync(lockFile(dir))).toBe(false)
+
+      const human = await call(
+        { id: 2, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir },
+        { socket: socketPath, connectTimeoutMs: 5000, timeoutMs: 30_000 }
+      )
+      expect(human.exit).toBe(0)
+      expect(readLock(dir)).toBeDefined()
+    } finally {
+      await close()
+    }
+  }, 30_000)
 })

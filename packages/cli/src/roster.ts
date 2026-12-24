@@ -45,7 +45,7 @@ export interface AgentFile {
 
 /** A file that is not an agent krudo can read: which one, and why. Never fatal to another agent (R2). */
 export interface InvalidAgentFile {
-  readonly file: string
+  readonly path: string
   readonly reason: string
 }
 
@@ -190,15 +190,15 @@ export const readRoster = (root: string, options?: { readonly roster?: string | 
     try {
       text = readFileSync(file, 'utf8')
     } catch {
-      invalid.push({ file: rel, reason: 'the file could not be read' })
+      invalid.push({ path: rel, reason: 'the file could not be read' })
       continue
     }
     const read = readAgent(text, rel)
     if (read.ok) agents.push(read.agent)
-    else invalid.push({ file: rel, reason: read.reason })
+    else invalid.push({ path: rel, reason: read.reason })
   }
   agents.sort((a, b) => a.name.localeCompare(b.name))
-  invalid.sort((a, b) => a.file.localeCompare(b.file))
+  invalid.sort((a, b) => a.path.localeCompare(b.path))
   return { agents, invalid }
 }
 
@@ -381,7 +381,7 @@ const listText = (result: RosterListResult, folder: string): string => {
   }
   if (result.invalid.length > 0) {
     lines.push('', 'Invalid:')
-    for (const i of result.invalid) lines.push(`  ${i.file} — ${i.reason}`)
+    for (const i of result.invalid) lines.push(`  ${i.path} — ${i.reason}`)
   }
   return lines.join('\n')
 }
@@ -392,7 +392,7 @@ const lintText = (result: RosterLintResult, folder: string): string => {
   }
   const lines: Array<string> = [`The roster, ${folder}:`, '']
   for (const f of result.findings) lines.push(`  ${f.file} — ${f.text}`)
-  for (const i of result.invalid) lines.push(`  ${i.file} — ${i.reason}`)
+  for (const i of result.invalid) lines.push(`  ${i.path} — ${i.reason}`)
   const count = result.findings.length + result.invalid.length
   lines.push('', `${count} finding${count === 1 ? '' : 's'}. Fix the file; roster lint is the only gate.`)
   return lines.join('\n')

@@ -23,8 +23,18 @@ export const parseModelId = (value: string): { provider: string; modelId: string
   return { provider: value.slice(0, slash), modelId: value.slice(slash + 1) }
 }
 
+/**
+ * The folder the global krudo config lives in: `KRUDO_CONFIG_HOME`, else
+ * `~/.config/krudo`, beside krudo's skills and memory. Tests and daemons set
+ * it so the suite stays hermetic and never reads a real model choice.
+ */
+export const configHome = (): string => {
+  const given = process.env['KRUDO_CONFIG_HOME']
+  return given !== undefined && given !== '' ? given : join(homedir(), '.config', 'krudo')
+}
+
 /** The path to the global krudo config file. */
-export const configPath = (): string => join(homedir(), '.config', 'krudo', 'config.json')
+export const configPath = (): string => join(configHome(), 'config.json')
 
 /** Reads the global config. Returns {} when the file does not exist. */
 export const readConfig = (): KrudoConfig => {
@@ -40,6 +50,6 @@ export const readConfig = (): KrudoConfig => {
 /** Writes the global config, creating the directory if needed. */
 export const writeConfig = (config: KrudoConfig): void => {
   const path = configPath()
-  mkdirSync(join(homedir(), '.config', 'krudo'), { recursive: true })
+  mkdirSync(configHome(), { recursive: true })
   writeFileSync(path, JSON.stringify(config, null, 2) + '\n', 'utf8')
 }

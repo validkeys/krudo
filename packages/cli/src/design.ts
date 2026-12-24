@@ -24,7 +24,7 @@ import {
   type RuleOverride
 } from '@krudo/agents'
 import type { KrudoConfig } from '@krudo/core'
-import { howSent, forTheUser, AGENT_AGREE_NEXT } from './agree.js'
+import { howSent, forTheUser, AGENT_AGREE_NEXT, agentAgreeDiagnostics } from './agree.js'
 import { type Rules, defaultRulesPath } from './archrules.js'
 import { type Brief, read as readBrief } from './briefstore.js'
 import { type Coverage, type Source, coverageLine } from './codefacts.js'
@@ -212,18 +212,25 @@ const emptyReview = (): DesignReviewResult => ({
 
 /** One task of the assignment, as `design assign` answers it (decision 105). */
 export interface DesignAssignTask {
-  readonly id: string
-  readonly title: string
-  readonly paths: ReadonlyArray<{ readonly path: string; readonly new: boolean }>
+  /** The phase the task is in, as `tasks.md` orders it. */
+  readonly phase: string
+  /** The task, as the checklist line names it: the id and the title. */
+  readonly name: string
   readonly assignee: string
   readonly dependsOn?: ReadonlyArray<string> | undefined
   readonly claims?: ReadonlyArray<string> | undefined
+  /** The tasks file, relative to the krudo root. */
+  readonly path: string
+  /** The line the task sits on in that file. */
+  readonly line: number
 }
 
-/** What `design assign` answers (P8): the design, the tree it wrote to `tasks.md`, the next step. */
+/** What `design assign` answers (P8): the design, its goal, who builds what, the tree it wrote to `tasks.md`. */
 export interface DesignAssignResult {
   readonly design: string
   readonly state: DesignState
+  readonly goal?: string | undefined
+  readonly agents?: ReadonlyArray<string> | undefined
   readonly tasks: ReadonlyArray<DesignAssignTask>
   readonly next: string
   readonly report: string
@@ -696,7 +703,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           exit: 1,
           result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
           text: '',
-          diagnostics: []
+          diagnostics: agentAgreeDiagnostics()
         }
       }
       let parsed: Parsed
@@ -1148,22 +1155,29 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       }
       const assigned = { ...design, phases: proposal.output!.phases }
       saveDesign(prepared.root, assigned)
+      const tasksFile = designFile(id, 'tasks.md')
+      const checklist = readFileSync(join(prepared.root, tasksFile), 'utf8').split('\n')
+      const lineOf = (taskId: string): number => checklist.findIndex((line) => line.startsWith(`- [ ] ${taskId} `)) + 1
       const tasks: ReadonlyArray<DesignAssignTask> = proposal.output!.phases.flatMap((phase) =>
         phase.tasks.map((task) => ({
-          id: task.id,
-          title: task.title,
-          paths: task.paths,
+          phase: phase.name,
+          name: `${task.id} ${task.title}`,
           assignee: task.assignee,
           ...(task.dependsOn === undefined || task.dependsOn.length === 0 ? {} : { dependsOn: task.dependsOn }),
-          ...(task.claims === undefined || task.claims.length === 0 ? {} : { claims: task.claims })
+          ...(task.claims === undefined || task.claims.length === 0 ? {} : { claims: task.claims }),
+          path: tasksFile,
+          line: lineOf(task.id)
         }))
       )
+      const builders = new Set(tasks.map((task) => task.assignee))
       const result: DesignAssignResult = {
         design: id,
         state: design.state,
+        goal: design.goal,
+        agents: roster.agents.map((agent) => agent.name).filter((name) => builders.has(name)),
         tasks,
         next: "Hand the tasks to their agents; accept a worker's diff only through krudo change open.",
-        report: designFile(id, 'tasks.md')
+        report: tasksFile
       }
       return { exit: 0, result, text: assignText(result), diagnostics: [] }
     }
@@ -1271,27 +1285,63 @@ const interfacesOf = (designMd: string): ReadonlyArray<PlannerInterface> => {
 
 /** The tasks of a `tasks.md`: every checklist item under its heading; a cited path that is not in the tree is new. */
 const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => {
+  type ImportedTask = Omit<PlannerPhase['tasks'][number], 'paths'> & {
+    paths: Array<PlannerPhase['tasks'][number]['paths'][number]>
+    assignee?: string
+    dependsOn?: Array<string>
+    claims?: Array<string>
+  }
   const phases: Array<{ name: string; goal: string; tasks: Array<PlannerPhase['tasks'][number]> }> = []
   let count = 0
+  // The sub-items of the checklist row being read: the annotations `renderTasksMd` writes (F7).
+  let current: ImportedTask | undefined
   for (const line of tasksMd.split('\n')) {
     if (/^#{1,6}\s/.test(line)) {
       phases.push({ name: line.replace(/^#+\s*/, '').trim(), goal: '', tasks: [] })
+      current = undefined
+      continue
+    }
+    const sub = /^ {2}- (.+)$/.exec(line)
+    if (sub !== null && current !== undefined) {
+      const text = sub[1]!
+      const depends = /^depends on: (.+)$/.exec(text)
+      const serves = /^serves: (.+)$/.exec(text)
+      const pathItem = /^(new: )?`([^`]+)`$/.exec(text)
+      if (depends !== null) current.dependsOn = depends[1]!.split(/\s*,\s*/).filter((s) => s !== '')
+      else if (serves !== null) current.claims = serves[1]!.split(/\s*,\s*/).filter((s) => s !== '')
+      else if (pathItem !== null) {
+        const path = pathItem[2]!
+        current.paths = [
+          ...current.paths.filter((p) => p.path !== path),
+          { path, new: pathItem[1] !== undefined || !existsSync(join(root, path)) }
+        ]
+      }
       continue
     }
     const item = /^- \[[ xX]\] (.*)$/.exec(line)
     if (item === null) continue
     count += 1
+    current = undefined
     const rest = item[1]!.trim()
     const first = rest.split(/\s+/)[0]!
     const id = /^\d+(\.\d+)*[.)]?$/.test(first) ? first.replace(/[.)]$/, '') : `T${count}`
     const paths = citedPaths(rest).map((path) => ({ path, new: !existsSync(join(root, path)) }))
-    const title = rest
-      .replace(/`[^`]+`/g, '')
-      .replace(/^\d+(\.\d+)*[.)]?\s+/, '')
+    const tail = /\s+—\s+([a-z0-9-]+)\s*$/.exec(rest)
+    const withoutTail = tail === null ? rest : rest.slice(0, tail.index)
+    const numbered = withoutTail.replace(/`[^`]+`/g, '').replace(/^\d+(\.\d+)*[.)]?\s+/, '')
+    const title = (numbered.startsWith(`${id} `) ? numbered.slice(id.length + 1) : numbered)
       .replace(/\s{2,}/g, ' ')
       .trim()
     if (phases.length === 0) phases.push({ name: 'Tasks', goal: '', tasks: [] })
-    phases[phases.length - 1]!.tasks.push({ id, title, paths })
+    const task: ImportedTask = {
+      id,
+      title,
+      paths,
+      ...(tail === null ? {} : { assignee: tail[1]! })
+    }
+
+    current = task
+    phases[phases.length - 1]!.tasks.push(task)
   }
   return phases
 }
@@ -1350,11 +1400,10 @@ const assignText = (result: DesignAssignResult): string => {
   const lines: Array<string> = [head(`design ${result.design}: assigned`), '']
   for (const task of result.tasks) {
     lines.push(
-      `  ${quiet(task.id)}  ${task.title} — ${good(task.assignee)}${
+      `  ${quiet(task.name)} — ${good(task.assignee)}  ${task.path}:${task.line}${
         task.dependsOn !== undefined && task.dependsOn.length > 0 ? ` (after ${task.dependsOn.join(', ')})` : ''
       }`
     )
-    for (const p of task.paths) lines.push(`      ${p.new ? 'new: ' : ''}${p.path}`)
   }
   lines.push('', `  next: ${result.next}`)
   return lines.join('\n')
@@ -1630,9 +1679,10 @@ Exit codes:
 
 const assignHelp = `krudo design assign: the Orchestrator builds the task tree
 
-Takes an agreed design and the roster (krudo/agents, or designs.roster when
-the config names one) and assigns every task to one agent whose edit globs
-cover the task's paths, ordering the tasks with dependencies. The gates are
+Calls the model once (the Orchestrator role; KRUDO_MODEL_REPLAY answers it in
+tests). Takes an agreed design and the roster (krudo/agents, or designs.roster
+when the config names one) and assigns every task to one agent whose edit
+globs cover the task's paths, ordering the tasks with dependencies. The gates are
 code, not a model: a task with no assignee, an assignee off the roster, a
 path outside the assignee's edit globs, a cycle in the dependencies, or a
 claim the workspace does not hold refuses the assignment. The Orchestrator

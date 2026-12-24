@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import { userInfo } from 'node:os'
 import { parseArgs } from 'node:util'
+import { runningHost } from './hosts.js'
 import { type Command, err, parse, runEffect, UsageError } from './command.js'
 import { head, quiet, good, caution, cmd } from './style.js'
 import { claimFiles, relativeTo, resolveWorkspace } from './workspace.js'
@@ -31,31 +32,15 @@ import {
 // howSent: determine the channel the agreement came through
 // ---------------------------------------------------------------------------
 
-/** Known host markers. Each entry maps an env var key to a host name. */
-const HOST_MARKERS: ReadonlyArray<{ readonly envKey: string; readonly host: string }> = [
-  // Claude Code sets CLAUDE_CODE_ENTRYPOINT or similar env vars.
-  // We check TERM_PROGRAM for 'claude-code' or CLAUDECODE env var.
-  { envKey: 'CLAUDECODE', host: 'claude-code' }
-  // Other hosts (Cursor, Windsurf, etc.) go here.
-]
-
-/** Determines the host that is making the call, if any. */
-const detectHost = (): string | undefined => {
-  for (const { envKey, host } of HOST_MARKERS) {
-    if (process.env[envKey] !== undefined) return host
-  }
-  return undefined
-}
-
 /**
  * Determine how the agreement was made: terminal, agent, or elicitation.
- * The table of host markers was checked on 2026-12-11; the official reference
- * at code.claude.com/docs was not reachable from the planning machine.
+ * The agent test is the same table of host markers `setup init` writes for
+ * (hosts.ts), so every host krudo knows gates its own agrees (F9).
  */
 export const howSent = (context?: VerbContext): AgreeRecord['through'] => {
   if (context?.agreedBy === 'elicitation') return 'elicitation'
   if (context?.channel === 'agent') return 'agent'
-  if (detectHost() !== undefined) return 'agent'
+  if (runningHost() !== undefined) return 'agent'
   return 'terminal'
 }
 
@@ -66,9 +51,20 @@ export const howSent = (context?: VerbContext): AgreeRecord['through'] => {
  */
 export const forTheUser = (context?: VerbContext): boolean => howSent(context) !== 'agent'
 
+/**
+ * The context the CLI sends the daemon for this process (F1): the daemon runs
+ * the verb in its own process, so the caller's host marker never reaches
+ * `howSent` there — the client declares the channel it knows, and the session
+ * applies it. Undefined when this process is the user's own word.
+ */
+export const daemonContext = (): VerbContext | undefined => (howSent() === 'agent' ? { channel: 'agent' } : undefined)
+
 /** What a blocked agree says instead (R9). */
 export const AGENT_AGREE_NEXT =
   'Only the user agrees. Put the question to them and let their answer come through the door that speaks for them.'
+
+/** What a blocked agree says on stderr at every door (F3): the text door is not silent either. */
+export const agentAgreeDiagnostics = (): ReadonlyArray<string> => [AGENT_AGREE_NEXT]
 
 // ---------------------------------------------------------------------------
 // Who agreed
@@ -1488,7 +1484,7 @@ export const agreeVerb: Verb<AgreeResult> = {
         exit: 1,
         result: { agreed: [], files: [], through: 'agent', blocked: true, next: AGENT_AGREE_NEXT },
         text: '',
-        diagnostics: []
+        diagnostics: agentAgreeDiagnostics()
       }
     }
 

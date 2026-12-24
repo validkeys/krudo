@@ -245,9 +245,9 @@ it('when the replay answer fails the gate and nothing follows, exit is 1 and rea
 
 it('with no model set and no replay, exit is 1 and the result names krudo config ai:model', async () => {
   const pkg = makePackage()
-  // Point HOME at an empty folder so no model is configured, whatever this
-  // machine has in ~/.config/krudo/config.json. No network call is made.
-  vi.stubEnv('HOME', scratch())
+  // An empty config home so no model is configured, whatever this machine
+  // has in ~/.config/krudo/config.json. No network call is made.
+  vi.stubEnv('KRUDO_CONFIG_HOME', scratch())
   try {
     // No KRUDO_MODEL_REPLAY set, so it will try to load the model.
     // With no model configured, it should return exit 1.

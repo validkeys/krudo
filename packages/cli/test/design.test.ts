@@ -723,6 +723,55 @@ describe('krudo design import', () => {
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['imported'])
   })
 
+  it('reads the annotations design assign renders, so an exported tasks.md round-trips', async () => {
+    const root = repo()
+    const change = scratch()
+    write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
+    write(
+      change,
+      'design.md',
+      '# Design\n\n## The port\n\nIn `internal/domain/order.go` the domain declares:\n\n```ts\nsave(key: string): Promise<void>\n```\n'
+    )
+    write(
+      change,
+      'tasks.md',
+      [
+        '## Phase 1',
+        '',
+        '- [ ] T1 Declare the port — shipper',
+        '  - `internal/domain/order.go`',
+        '  - depends on: T2',
+        '  - serves: P1, P2',
+        '- [ ] T2 Write the test — shipper',
+        '  - new: `internal/domain/port_test.go`',
+        ''
+      ].join('\n')
+    )
+    const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await bring.run(['--json', '--root', root, change], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(1)
+    const read = readDesign(root, answer.result.design)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      expect(read.design.phases[0]!.tasks).toEqual([
+        {
+          id: 'T1',
+          title: 'Declare the port',
+          paths: [{ path: 'internal/domain/order.go', new: false }],
+          assignee: 'shipper',
+          dependsOn: ['T2'],
+          claims: ['P1', 'P2']
+        },
+        {
+          id: 'T2',
+          title: 'Write the test',
+          paths: [{ path: 'internal/domain/port_test.go', new: true }],
+          assignee: 'shipper'
+        }
+      ])
+    }
+  })
+
   it('a folder without the three files is usage', async () => {
     const root = repo()
     const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
@@ -872,19 +921,15 @@ describe('krudo design assign', () => {
     const answer = await assigning.assign.run(['--json', '--root', root, id], root)
     expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
     expect(answer.result.design).toBe(id)
+    expect(answer.result.goal).toBe('Keep the domain clean')
+    expect(answer.result.agents).toEqual(['shipper'])
+    const tasksPath = `krudo/designs/${id}/tasks.md`
+    const tasksMd = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
+    const lineOf = (taskId: string): number =>
+      tasksMd.split('\n').findIndex((line) => line.startsWith(`- [ ] ${taskId} `)) + 1
     expect(answer.result.tasks).toEqual([
-      {
-        id: 'T1',
-        title: 'Declare the port',
-        paths: [{ path: 'internal/domain/order.go', new: false }],
-        assignee: 'shipper'
-      },
-      {
-        id: 'T2',
-        title: 'Write the test',
-        paths: [{ path: 'internal/domain/port_test.go', new: true }],
-        assignee: 'shipper'
-      }
+      { phase: 'Port', name: 'T1 Declare the port', assignee: 'shipper', path: tasksPath, line: lineOf('T1') },
+      { phase: 'Port', name: 'T2 Write the test', assignee: 'shipper', path: tasksPath, line: lineOf('T2') }
     ])
     const read = readDesign(root, id)
     expect(read.ok).toBe(true)
@@ -892,7 +937,6 @@ describe('krudo design assign', () => {
       expect(read.design.phases[0]!.tasks[0]).toMatchObject({ id: 'T1', assignee: 'shipper' })
       expect(read.design.phases[0]!.tasks[1]).toMatchObject({ id: 'T2', assignee: 'shipper' })
     }
-    const tasksMd = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
     expect(tasksMd).toContain('assignee: shipper')
     expect(tasksMd).toContain('T1 Declare the port — shipper')
     expect(answer.result.next).toContain('krudo change open')
