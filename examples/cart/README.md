@@ -15,20 +15,21 @@ The example expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to po
 
 ## Layout
 
-| Path                                      | What it holds                                                                                                                 |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `src/`                                    | The cart: `db`, `domain`, `http` and `pages`. It knows nothing about krudo                                                    |
-| `krudo/CART-F.shopping-cart.feature.ts`   | The feature, and the givens its requirements share                                                                            |
-| `krudo/CART-R.add-to-cart.ts`             | The requirement: I can add a product to my shopping cart                                                                      |
-| `krudo/CART-R.cannot-add-out-of-stock.ts` | The requirement: I cannot add an out-of-stock product                                                                         |
-| `krudo/CART-R.must-be-signed-in.ts`       | The requirement: I must be signed in to add a product                                                                         |
-| `krudo/applications.ts`                   | The `Postgres` application: started once per run, provides `KRUDO_DATABASE_URL`                                               |
-| `krudo/executors/`                        | The three executors: `app` drives the domain, `api` the HTTP API, `web` the pages                                             |
-| `krudo/env.ts`                            | Factories, and the layer graphs `apiEnv` and `webEnv`                                                                         |
-| `krudo/index.ts`                          | Re-exports the feature, its givens and the requirements                                                                       |
-| `krudo/teardown.test.ts`                  | Tests of the example's own code, run before the claims: the server waits for its requests, a failed query names its statement |
-| `krudo/architecture/rules.yaml`           | The architecture rules `krudo rule lint` and `krudo change open` hold the cart to                                             |
-| `krudo.config.ts`                         | Binds services and executors to runners                                                                                       |
+| Path                                      | What it holds                                                                                        |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `src/`                                    | The cart: `db`, `domain`, `http` and `pages`. It knows nothing about krudo                           |
+| `krudo/CART-F.shopping-cart.feature.ts`   | The feature, and the givens its requirements share                                                   |
+| `krudo/CART-R.add-to-cart.ts`             | The requirement: I can add a product to my shopping cart                                             |
+| `krudo/CART-R.cannot-add-out-of-stock.ts` | The requirement: I cannot add an out-of-stock product                                                |
+| `krudo/CART-R.must-be-signed-in.ts`       | The requirement: I must be signed in to add a product                                                |
+| `krudo/applications.ts`                   | The `Postgres` application: started once per run, provides `KRUDO_DATABASE_URL`                      |
+| `krudo/executors/`                        | The three executors: `app` drives the domain, `api` the HTTP API, `web` the pages                    |
+| `krudo/env.ts`                            | Factories, and the layer graphs `apiEnv` and `webEnv`                                                |
+| `krudo/index.ts`                          | Re-exports the feature, its givens and the requirements                                              |
+| `krudo/server.test.ts`                    | What the server does when it stops, tested before the claims: it waits for the requests it has taken |
+| `krudo/db.test.ts`                        | What a failed query says, tested before the claims: it names its statement                           |
+| `krudo/architecture/rules.yaml`           | The architecture rules `krudo rule lint` and `krudo change open` hold the cart to                    |
+| `krudo.config.ts`                         | Binds services and executors to runners                                                              |
 
 The codes of the example (`CART-F`, `CART-R`) are shortened by hand and differ from what
 `krudo codes` derives from the feature name.

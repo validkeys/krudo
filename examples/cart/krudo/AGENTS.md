@@ -30,6 +30,8 @@ Prove a claim at every boundary that can observe it. A pure domain rule (for exa
 
 Nothing is stubbed. The domain runs against real Postgres, the API executor speaks to the app's real HTTP server on a random local port, and the browser executor drives real Chromium. Never stub the domain, the database or the server; if a claim seems to need a stub, it is a claim about the wrong thing.
 
+The example's own unit tests, `krudo/*.test.ts`, are not claims, and `krudo run` does not run them. They test `src/` itself, and one of them holds the database still, because what it tests is the server's waiting when it stops: a database that answered at once would leave nothing to wait for. That is the one place a stand-in is allowed.
+
 ## Driving the app
 
 - Factories live in `krudo/env.ts`: `createUser(name)` and `createProduct(attrs)` seed real rows.
@@ -148,6 +150,7 @@ If a claim needs a different price or stock status, declare a new `given` that s
 ## House rules
 
 - One requirement per file at the `krudo/` root, named `<NAMESPACE>-R.<slug>.ts`, exporting the requirement under a short camelCase name.
+- The example's own unit tests are `krudo/*.test.ts`; `vitest run` runs them before the claims, and no claim file is named that way.
 - Features live in `<NAMESPACE>-F.<slug>.feature.ts`; a requirement attaches to the feature object it imports.
 - `act` returns what `observe` consumes; `observe` holds every assertion. An `observe` that passes without `act` doing anything is refused as vacuous.
 - The claim's stable id is the feature slug plus the requirement's plain-text name, so the name in `requirement(...)` must be the agreed claim wording, word for word.
