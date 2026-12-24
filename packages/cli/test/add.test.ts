@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   addDomain,
+  addFeature,
   appendToBarrel,
   barrelLine,
   inferNamespace,
@@ -11,7 +12,7 @@ import {
   toCamelCase,
   toPascalCase
 } from '../src/add.js'
-import { type Command, UsageError } from '../src/command.js'
+import { CliError, type Command, UsageError } from '../src/command.js'
 
 let stdout = ''
 
@@ -299,5 +300,158 @@ describe('add domain', () => {
     writeFileSync(join(pkg, 'krudo', 'SHOP-R.b.ts'), '')
     await expect(runAdd(addDomain, ['Payments'], pkg)).rejects.toThrow(UsageError)
     expect(existsSync(join(pkg, 'krudo', 'CART-F.payments.feature.ts'))).toBe(false)
+  })
+})
+
+describe('add feature', () => {
+  it('creates a plain feature file', async () => {
+    const pkg = makePackage()
+    expect(await runAdd(addFeature, ['Checkout', '--namespace', 'CART'], pkg)).toBe(0)
+    expect(readFileSync(join(pkg, 'krudo', 'CART-F.checkout.feature.ts'), 'utf8')).toBe(
+      [
+        "import { feature } from '@krudo/core'",
+        '',
+        '/** Checkout. */',
+        "export const Checkout = feature('Checkout')",
+        ''
+      ].join('\n')
+    )
+  })
+
+  it('pipes context without a domain', async () => {
+    const pkg = makePackage()
+    expect(await runAdd(addFeature, ['Checkout', '--context', 'Cards only.', '--namespace', 'CART'], pkg)).toBe(0)
+    expect(readFileSync(join(pkg, 'krudo', 'CART-F.checkout.feature.ts'), 'utf8')).toBe(
+      [
+        "import { context, feature } from '@krudo/core'",
+        '',
+        '/** Checkout. */',
+        "export const Checkout = feature('Checkout').pipe(context('Cards only.'))",
+        ''
+      ].join('\n')
+    )
+  })
+
+  it('links a domain created by the real add domain command', async () => {
+    const pkg = makePackage()
+    await runAdd(addDomain, ['Payments', '--namespace', 'CART'], pkg)
+    expect(await runAdd(addFeature, ['Checkout', '--domain', 'Payments'], pkg)).toBe(0)
+    expect(readFileSync(join(pkg, 'krudo', 'CART-F.checkout.feature.ts'), 'utf8')).toBe(
+      [
+        "import { feature } from '@krudo/core'",
+        "import { Payments } from './CART-F.payments.feature.js'",
+        '',
+        '/** Checkout. */',
+        "export const Checkout = feature('Checkout', Payments)",
+        ''
+      ].join('\n')
+    )
+  })
+
+  it('links the domain and pipes context', async () => {
+    const pkg = makePackage()
+    await runAdd(addDomain, ['Payments', '--namespace', 'CART'], pkg)
+    expect(await runAdd(addFeature, ['Checkout', '--domain', 'Payments', '--context', 'Cards only.'], pkg)).toBe(0)
+    expect(readFileSync(join(pkg, 'krudo', 'CART-F.checkout.feature.ts'), 'utf8')).toBe(
+      [
+        "import { context, feature } from '@krudo/core'",
+        "import { Payments } from './CART-F.payments.feature.js'",
+        '',
+        '/** Checkout. */',
+        "export const Checkout = feature('Checkout', Payments).pipe(context('Cards only.'))",
+        ''
+      ].join('\n')
+    )
+  })
+
+  it('errors with the run-first message when the domain is missing, writing nothing', async () => {
+    const pkg = makePackage()
+    const error = (await runAdd(addFeature, ['Checkout', '--domain', 'Payments', '--namespace', 'CART'], pkg).catch(
+      (e: unknown) => e
+    )) as CliError
+    expect(error).toBeInstanceOf(CliError)
+    expect(error.message).toBe('domain \'Payments\' not found - run: krudo add domain "Payments"')
+    expect(existsSync(join(pkg, 'krudo', 'CART-F.checkout.feature.ts'))).toBe(false)
+  })
+
+  it('lists every candidate file when two domains share the name', async () => {
+    const pkg = makePackage()
+    await runAdd(addDomain, ['Payments', '--namespace', 'CART'], pkg)
+    await runAdd(addDomain, ['Payments', '--namespace', 'SHOP'], pkg)
+    const error = (await runAdd(addFeature, ['Checkout', '--domain', 'Payments', '--namespace', 'CART'], pkg).catch(
+      (e: unknown) => e
+    )) as CliError
+    expect(error).toBeInstanceOf(CliError)
+    expect(error.message).toContain('CART-F.payments.feature.ts')
+    expect(error.message).toContain('SHOP-F.payments.feature.ts')
+    expect(error.message).toContain('--domain-file')
+    expect(existsSync(join(pkg, 'krudo', 'CART-F.checkout.feature.ts'))).toBe(false)
+  })
+
+  it('--domain-file resolves the ambiguity', async () => {
+    const pkg = makePackage()
+    await runAdd(addDomain, ['Payments', '--namespace', 'CART'], pkg)
+    await runAdd(addDomain, ['Payments', '--namespace', 'SHOP'], pkg)
+    expect(
+      await runAdd(
+        addFeature,
+        [
+          'Checkout',
+          '--domain',
+          'Payments',
+          '--domain-file',
+          join(pkg, 'krudo', 'SHOP-F.payments.feature.ts'),
+          '--namespace',
+          'SHOP'
+        ],
+        pkg
+      )
+    ).toBe(0)
+    expect(readFileSync(join(pkg, 'krudo', 'SHOP-F.checkout.feature.ts'), 'utf8')).toContain(
+      "import { Payments } from './SHOP-F.payments.feature.js'"
+    )
+  })
+
+  it('takes the namespace from the domain file without --namespace', async () => {
+    const pkg = makePackage()
+    await runAdd(addDomain, ['Payments', '--namespace', 'CART'], pkg)
+    expect(await runAdd(addFeature, ['Checkout', '--domain', 'Payments'], pkg)).toBe(0)
+    expect(existsSync(join(pkg, 'krudo', 'CART-F.checkout.feature.ts'))).toBe(true)
+  })
+
+  it('rejects a namespace that disagrees with the domain file', async () => {
+    const pkg = makePackage()
+    await runAdd(addDomain, ['Payments', '--namespace', 'CART'], pkg)
+    await expect(runAdd(addFeature, ['Checkout', '--domain', 'Payments', '--namespace', 'SHOP'], pkg)).rejects.toThrow(
+      UsageError
+    )
+  })
+
+  it('is idempotent: the second run skips and leaves the barrel untouched', async () => {
+    const pkg = makePackage()
+    await runAdd(addFeature, ['Checkout', '--namespace', 'CART'], pkg)
+    const barrel = readFileSync(join(pkg, 'krudo', 'index.ts'), 'utf8')
+    expect(await runAdd(addFeature, ['Checkout', '--namespace', 'CART'], pkg)).toBe(0)
+    expect(stdout).toContain('skipped')
+    expect(readFileSync(join(pkg, 'krudo', 'index.ts'), 'utf8')).toBe(barrel)
+  })
+
+  it('--json prints exactly the five stable keys', async () => {
+    const pkg = makePackage()
+    expect(await runAdd(addFeature, ['Checkout', '--namespace', 'CART', '--json'], pkg)).toBe(0)
+    const result = JSON.parse(stdout) as Record<string, string>
+    expect(Object.keys(result)).toEqual(['action', 'kind', 'name', 'file', 'export'])
+    expect(result['action']).toBe('created')
+    expect(result['kind']).toBe('feature')
+    expect(result['file']).toBe('krudo/CART-F.checkout.feature.ts')
+    expect(result['export']).toBe('Checkout')
+  })
+
+  it('--dry-run prints the content and writes nothing', async () => {
+    const pkg = makePackage()
+    await runAdd(addDomain, ['Payments', '--namespace', 'CART'], pkg)
+    expect(await runAdd(addFeature, ['Checkout', '--domain', 'Payments', '--dry-run'], pkg)).toBe(0)
+    expect(stdout).toContain("export const Checkout = feature('Checkout', Payments)")
+    expect(existsSync(join(pkg, 'krudo', 'CART-F.checkout.feature.ts'))).toBe(false)
   })
 })

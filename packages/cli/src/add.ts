@@ -4,11 +4,12 @@
  */
 import { readdirSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { slug } from '@krudo/core'
+import { index, type DomainExport } from './claims.js'
 import { type Command, CliError, UsageError, out, runEffect } from './command.js'
 import { parseCode } from './codes.js'
-import { relativeTo, resolveWorkspace } from './workspace.js'
+import { relativeTo, resolveWorkspace, type Workspace } from './workspace.js'
 
 /** The stable JSON result every `add` command prints under `--json`. Agents parse these five keys. */
 export interface AddResult {
@@ -208,15 +209,19 @@ interface Plan {
   readonly barrel: string
 }
 
-/** Resolves the one package of the krudo root and its krudo folder. */
-const krudoDirOf = async (
+/** Resolves the one package of the krudo root, its krudo folder, and the workspace. */
+const workspaceOf = async (
   root: string | undefined,
   cwd: string
-): Promise<{ readonly pkgPath: string; readonly krudoDir: string }> => {
+): Promise<{
+  readonly workspace: Workspace
+  readonly pkgPath: string
+  readonly krudoDir: string
+}> => {
   const workspace = await runEffect(resolveWorkspace({ start: cwd, root, target: undefined }))
   const pkg = workspace.packages[0]
   if (pkg === undefined) throw new CliError({ message: 'no package found' })
-  return { pkgPath: pkg.path, krudoDir: join(pkg.path, 'krudo') }
+  return { workspace, pkgPath: pkg.path, krudoDir: join(pkg.path, 'krudo') }
 }
 
 /**
@@ -349,7 +354,7 @@ Example:
       throw new UsageError({ message: 'add domain takes exactly one domain name' })
     }
     const name = parsed.positionals[0]!
-    const { pkgPath, krudoDir } = await krudoDirOf(parsed.root, cwd)
+    const { pkgPath, krudoDir } = await workspaceOf(parsed.root, cwd)
     const ns = resolveNamespace(parsed.namespace, krudoDir)
     const basename = `${ns}-F.${slug(name)}.feature.ts`
     const plan: Plan = {
@@ -359,6 +364,146 @@ Example:
       abs: join(krudoDir, basename),
       rel: relativeTo(pkgPath, join(krudoDir, basename)),
       content: domainContent(name, parsed.system, parsed.context),
+      barrel: barrelLine(toPascalCase(name), `${ns}-F.${slug(name)}.feature`)
+    }
+    return emit(parsed, plan, krudoDir, pkgPath)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// krudo add feature
+// ---------------------------------------------------------------------------
+
+const featureOptions = {
+  root: { type: 'string' },
+  json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+  domain: { type: 'string' },
+  'domain-file': { type: 'string' },
+  namespace: { type: 'string' },
+  context: { type: 'string' },
+  'dry-run': { type: 'boolean' }
+} as const
+
+/** The parent domain link a generated feature file imports: its export name and file basename. */
+interface Link {
+  readonly exportName: string
+  /** The file name without the .ts extension, e.g. `CART-F.payments.feature`. */
+  readonly basename: string
+}
+
+/** The file name without the .ts extension, for a relative .js import or a parseCode call. */
+const codeBasename = (file: string): string => basename(file).replace(/\.ts$/, '')
+
+/**
+ * Resolves the parent domain for a feature: --domain-file wins over the
+ * index() lookup (a documented simplification: the export name is then the
+ * PascalCase of the --domain value, so prefer the lookup path when unsure).
+ * A missing or ambiguous domain is a lookup failure — nothing is written.
+ */
+const resolveDomainLink = async (
+  domain: string | undefined,
+  domainFile: string | undefined,
+  workspace: Workspace
+): Promise<Link | undefined> => {
+  if (domain === undefined && domainFile === undefined) return undefined
+  if (domain === undefined) {
+    throw new UsageError({ message: '--domain-file needs --domain to name the parent' })
+  }
+  if (domainFile !== undefined) {
+    return { exportName: toPascalCase(domain), basename: codeBasename(domainFile) }
+  }
+  const indexed = await runEffect(index(workspace))
+  const matches: ReadonlyArray<DomainExport> = indexed.domains.filter((candidate) => candidate.name === domain)
+  if (matches.length === 0) {
+    throw new CliError({ message: `domain '${domain}' not found - run: krudo add domain "${domain}"` })
+  }
+  if (matches.length > 1) {
+    throw new CliError({
+      message: `domain '${domain}' is declared in ${matches.map((m) => m.file).join(', ')} - name one with --domain-file <path>`
+    })
+  }
+  const found = matches[0]!
+  return { exportName: found.export, basename: codeBasename(found.file) }
+}
+
+/** The complete `<NS>-F.<slug>.feature.ts` content for a feature, per the verified core signatures. */
+const featureContent = (name: string, link: Link | undefined, contextText: string | undefined): string => {
+  const core = contextText === undefined ? ['feature'] : ['context', 'feature']
+  const lines: Array<string> = [coreImport(core)]
+  if (link !== undefined) lines.push(`import { ${link.exportName} } from './${link.basename}.js'`)
+  lines.push('')
+  const parent = link === undefined ? '' : `, ${link.exportName}`
+  const pipe = contextText === undefined ? '' : `.pipe(context('${tsString(contextText)}'))`
+  lines.push(`/** ${name}. */`, `export const ${toPascalCase(name)} = feature('${tsString(name)}'${parent})${pipe}`)
+  return lines.join('\n') + '\n'
+}
+
+/** The namespace a found domain file dictates, or undefined when its name carries none. */
+const linkNamespace = (link: Link | undefined): string | undefined =>
+  link === undefined ? undefined : parseCode(link.basename)?.namespace
+
+/** The `krudo add feature` command — generates one complete feature file. */
+export const addFeature: Command = {
+  name: 'feature',
+  summary: 'Generate a complete feature file in the krudo folder',
+  help: `krudo add feature: generate one complete feature file
+
+Writes krudo/<NS>-F.<slug>.feature.ts declaring the feature, optionally
+anchored to a domain found by name through the claim index. Re-running with
+the same name is safe: an existing file is skipped, not edited.
+
+The namespace follows the domain's file when one is linked; --namespace can
+name it explicitly and must agree with it. Without a domain, the namespace is
+inferred from the krudo folder.
+
+Usage:
+  krudo add feature "<name>" [--domain "<domain>"] [--domain-file <path>]
+                [--context "<text>"] [--namespace <NS>] [--dry-run] [--json] [--root <dir>]
+
+Options:
+  --domain <name>        Anchor the feature to a domain found by name in the claim index
+  --domain-file <path>   Link that exact file instead of the lookup; needs --domain
+  --context <text>       One sentence of business background, piped on as context(...)
+  --namespace <NS>       The claim-code namespace, e.g. CART. Default: the domain file's, else inferred
+  --dry-run              Print what would be written; touch nothing
+  --json                 Print { action, kind, name, file, export } instead of text
+  --root <dir>           The krudo root. Default: found upward from the current directory
+
+Exit codes: 0 created, skipped, or dry-run; 1 when the domain is missing or ambiguous;
+2 for a usage error.
+
+Example:
+  $ krudo add feature "Checkout" --domain "Payments" --namespace CART
+  created   krudo/CART-F.checkout.feature.ts
+  appended  krudo/index.ts`,
+
+  main: async (args, cwd) => {
+    const parsed = parseAdd(args, featureOptions)
+    if (parsed.positionals.length !== 1) {
+      throw new UsageError({ message: 'add feature takes exactly one feature name' })
+    }
+    const name = parsed.positionals[0]!
+    const { workspace, pkgPath, krudoDir } = await workspaceOf(parsed.root, cwd)
+    const link = await resolveDomainLink(parsed.domain, parsed.domainFile, workspace)
+
+    // The linked domain file dictates the namespace; an explicit one must agree.
+    const fromDomain = linkNamespace(link)
+    if (fromDomain !== undefined && parsed.namespace !== undefined && parsed.namespace !== fromDomain) {
+      throw new UsageError({
+        message: `--namespace ${parsed.namespace} does not match ${fromDomain}, the namespace of the domain file ${link?.basename}`
+      })
+    }
+    const ns = fromDomain ?? resolveNamespace(parsed.namespace, krudoDir)
+
+    const basename = `${ns}-F.${slug(name)}.feature.ts`
+    const plan: Plan = {
+      kind: 'feature',
+      name,
+      exportName: toPascalCase(name),
+      abs: join(krudoDir, basename),
+      rel: relativeTo(pkgPath, join(krudoDir, basename)),
+      content: featureContent(name, link, parsed.context),
       barrel: barrelLine(toPascalCase(name), `${ns}-F.${slug(name)}.feature`)
     }
     return emit(parsed, plan, krudoDir, pkgPath)
