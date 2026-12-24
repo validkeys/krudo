@@ -78,6 +78,9 @@ export const daemonContext = (): VerbContext | undefined => (howSent() === 'agen
 export const AGENT_AGREE_NEXT =
   'Only the user agrees. Put the question to them and let their answer come through the door that speaks for them.'
 
+/** What a blocked agree says on stderr at every door (F3): the text door is not silent either. */
+export const agentAgreeDiagnostics = (): ReadonlyArray<string> => [AGENT_AGREE_NEXT]
+
 // ---------------------------------------------------------------------------
 // Who agreed
 // ---------------------------------------------------------------------------
@@ -1496,7 +1499,7 @@ export const agreeVerb: Verb<AgreeResult> = {
         exit: 1,
         result: { agreed: [], files: [], through: 'agent', blocked: true, next: AGENT_AGREE_NEXT },
         text: '',
-        diagnostics: []
+        diagnostics: agentAgreeDiagnostics()
       }
     }
 

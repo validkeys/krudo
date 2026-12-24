@@ -21,7 +21,7 @@ import {
   type RuleOverride,
   type SummarizerInput
 } from '@krudo/agents'
-import { howSent, forTheUser, AGENT_AGREE_NEXT } from './agree.js'
+import { howSent, forTheUser, AGENT_AGREE_NEXT, agentAgreeDiagnostics } from './agree.js'
 import { type Brief } from './briefstore.js'
 import {
   type ChangeGateName,
@@ -974,7 +974,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
           exit: 1,
           result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
           text: '',
-          diagnostics: []
+          diagnostics: agentAgreeDiagnostics()
         }
       }
       let parsed: Parsed
@@ -1110,7 +1110,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
           exit: 1,
           result: { ...emptyReject(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
           text: '',
-          diagnostics: []
+          diagnostics: agentAgreeDiagnostics()
         }
       }
       let parsed: Parsed

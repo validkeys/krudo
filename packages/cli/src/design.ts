@@ -24,7 +24,7 @@ import {
   type RuleOverride
 } from '@krudo/agents'
 import type { KrudoConfig } from '@krudo/core'
-import { howSent, forTheUser, AGENT_AGREE_NEXT } from './agree.js'
+import { howSent, forTheUser, AGENT_AGREE_NEXT, agentAgreeDiagnostics } from './agree.js'
 import { type Rules, defaultRulesPath } from './archrules.js'
 import { type Brief, read as readBrief } from './briefstore.js'
 import { type Coverage, type Source, coverageLine } from './codefacts.js'
@@ -696,7 +696,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           exit: 1,
           result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
           text: '',
-          diagnostics: []
+          diagnostics: agentAgreeDiagnostics()
         }
       }
       let parsed: Parsed

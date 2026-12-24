@@ -1686,6 +1686,52 @@ describe('krudo agree as an agent (R9)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// F3: a blocked agree is not silent at the text door
+// ---------------------------------------------------------------------------
+
+describe('a blocked agree is not silent at the text door (F3)', () => {
+  it('the claim freeze says why on stderr', async () => {
+    const dir = scratch2()
+    const answer = await agreeVerb.run(['--root', dir], dir, { channel: 'agent' })
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    expect(answer.diagnostics.join('\n')).toContain('Only the user agrees')
+  })
+
+  it('the brief agree says why on stderr', async () => {
+    const dir = scratch2()
+    const answer = await agreeVerb.run(['--root', dir, 'b_0123456789ab', 'requirements'], dir, { channel: 'agent' })
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    expect(answer.diagnostics.join('\n')).toContain('Only the user agrees')
+  })
+
+  it('the design agree says why on stderr', async () => {
+    const { designVerbs } = await import('../src/design.js')
+    const dir = scratch2()
+    const answer = await designVerbs.agree.run(['--root', dir, 'd_0123456789ab'], dir, { channel: 'agent' })
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    expect(answer.diagnostics.join('\n')).toContain('Only the user agrees')
+  })
+
+  it('the change agree and the change reject say why on stderr', async () => {
+    const { changeVerbs } = await import('../src/change.js')
+    const dir = scratch2()
+    const agree = await changeVerbs.agree.run(['--root', dir, 'c_0123456789ab'], dir, { channel: 'agent' })
+    expect(agree.exit).toBe(1)
+    expect(agree.result).toMatchObject({ blocked: true })
+    expect(agree.diagnostics.join('\n')).toContain('Only the user agrees')
+    const reject = await changeVerbs.reject.run(['--root', dir, 'c_0123456789ab', '--reason', 'no'], dir, {
+      channel: 'agent'
+    })
+    expect(reject.exit).toBe(1)
+    expect(reject.result).toMatchObject({ blocked: true })
+    expect(reject.diagnostics.join('\n')).toContain('Only the user agrees')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // R9 through the daemon (F1): the caller's host marker must reach the verb
 // the session executes, and the CLI's route must send it.
 // ---------------------------------------------------------------------------
