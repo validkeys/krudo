@@ -1,5 +1,5 @@
 import { type Command, CliError, err, messageOf, out, splitAt, UsageError } from './command.js'
-import { addDomain, addFeature } from './add.js'
+import { addDomain, addFeature, addRequirement } from './add.js'
 import { claims, claimsVerb } from './claims.js'
 import { codes } from './codes.js'
 import { config } from './config.js'
@@ -136,6 +136,7 @@ export const commands: ReadonlyArray<Command> = [
   // add group
   { ...addDomain, name: 'add domain' },
   { ...addFeature, name: 'add feature' },
+  { ...addRequirement, name: 'add requirement' },
   // setup group
   { ...init, name: 'setup init' },
   { ...scaffold, name: 'setup scaffold' },
@@ -195,6 +196,7 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   // add group — no verbs: these run in process, never through the daemon
   map.set('add domain', { verb: 'add-domain', cmd: addDomain })
   map.set('add feature', { verb: 'add-feature', cmd: addFeature })
+  map.set('add requirement', { verb: 'add-requirement', cmd: addRequirement })
 
   // setup group
   map.set('setup init', { verb: 'init', cmd: init })
@@ -252,6 +254,7 @@ krudo claim — the goalposts
 krudo add — grow the model
   krudo add domain <name>     generate one complete domain file in the krudo folder
   krudo add feature <name>    generate one complete feature file, linked to its domain
+  krudo add requirement <s>   generate one complete requirement under its feature
 
 krudo setup — once per project
   krudo setup init            install skills and scaffold project rules for each agent host
@@ -306,7 +309,8 @@ const groupHelp: Readonly<Record<string, string>> = {
   add: `krudo add — grow the model
 
   krudo add domain <name>     generate one complete domain file in the krudo folder
-  krudo add feature <name>    generate one complete feature file, linked to its domain`,
+  krudo add feature <name>    generate one complete feature file, linked to its domain
+  krudo add requirement <s>   generate one complete requirement under its feature`,
 
   setup: `krudo setup — once per project
 
