@@ -1657,6 +1657,26 @@ describe('krudo agree as an agent (R9)', () => {
     expect(existsSync(lockFile(dir))).toBe(false)
   })
 
+  it('every host marker the repository knows gates the agree (F9): opencode', async () => {
+    const dir = scratch2()
+    vi.stubEnv('OPENCODE', '1')
+    const answer = await agreeVerb.run(['--root', dir, '--json'], dir)
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    vi.unstubAllEnvs()
+    expect(existsSync(lockFile(dir))).toBe(false)
+  })
+
+  it('every host marker the repository knows gates the agree (F9): pi', async () => {
+    const dir = scratch2()
+    vi.stubEnv('PI_CODING_AGENT', '1')
+    const answer = await agreeVerb.run(['--root', dir, '--json'], dir)
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ blocked: true })
+    vi.unstubAllEnvs()
+    expect(existsSync(lockFile(dir))).toBe(false)
+  })
+
   it('the brief agree answers blocked to an agent, and the brief stays as it was', async () => {
     const pkg = scratch2()
     const { open: openBrief, save: saveBrief, read: readBriefFn } = await import('../src/briefstore.js')

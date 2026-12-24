@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { relative } from 'node:path'
 import { userInfo } from 'node:os'
 import { parseArgs } from 'node:util'
+import { runningHost } from './hosts.js'
 import { type Command, err, parse, runEffect, UsageError } from './command.js'
 import { head, quiet, good, caution, cmd } from './style.js'
 import { claimFiles, relativeTo, resolveWorkspace } from './workspace.js'
@@ -31,31 +32,15 @@ import {
 // howSent: determine the channel the agreement came through
 // ---------------------------------------------------------------------------
 
-/** Known host markers. Each entry maps an env var key to a host name. */
-const HOST_MARKERS: ReadonlyArray<{ readonly envKey: string; readonly host: string }> = [
-  // Claude Code sets CLAUDE_CODE_ENTRYPOINT or similar env vars.
-  // We check TERM_PROGRAM for 'claude-code' or CLAUDECODE env var.
-  { envKey: 'CLAUDECODE', host: 'claude-code' }
-  // Other hosts (Cursor, Windsurf, etc.) go here.
-]
-
-/** Determines the host that is making the call, if any. */
-const detectHost = (): string | undefined => {
-  for (const { envKey, host } of HOST_MARKERS) {
-    if (process.env[envKey] !== undefined) return host
-  }
-  return undefined
-}
-
 /**
  * Determine how the agreement was made: terminal, agent, or elicitation.
- * The table of host markers was checked on 2026-12-11; the official reference
- * at code.claude.com/docs was not reachable from the planning machine.
+ * The agent test is the same table of host markers `setup init` writes for
+ * (hosts.ts), so every host krudo knows gates its own agrees (F9).
  */
 export const howSent = (context?: VerbContext): AgreeRecord['through'] => {
   if (context?.agreedBy === 'elicitation') return 'elicitation'
   if (context?.channel === 'agent') return 'agent'
-  if (detectHost() !== undefined) return 'agent'
+  if (runningHost() !== undefined) return 'agent'
   return 'terminal'
 }
 
