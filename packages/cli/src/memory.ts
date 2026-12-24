@@ -69,8 +69,11 @@ const encodeEntityName = (entry: MemoryEntry): string => {
   return `${ENTITY_PREFIX}${entry.kind}/${ts}-${seq}-${rand}/${tagPart}`
 }
 
-/** Parses a MemoryEntry back from an entity returned by search_nodes. */
-const decodeEntity = (entity: {
+/**
+ * Reads a MemoryEntry back from an entity: one `search_nodes` returned, or
+ * one line of the memory file `krudo recall search` reads as a file.
+ */
+export const decodeEntity = (entity: {
   name: string
   entityType: string
   observations: string[]
@@ -92,7 +95,7 @@ const timestampFromName = (name: string): number => {
 }
 
 /** Extracts the saved ISO timestamp from an entity name. */
-const savedAtFromName = (name: string): string => new Date(timestampFromName(name)).toISOString()
+export const savedAtFromName = (name: string): string => new Date(timestampFromName(name)).toISOString()
 
 // ---------------------------------------------------------------------------
 // Rank file

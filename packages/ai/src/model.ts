@@ -189,10 +189,15 @@ const buildProviderLayer = async (
     // Use the stored API key as a Bearer token only when present; otherwise
     // delegate to the full AWS credential provider chain (SSO, env, profiles).
     const credentialsEffect = Effect.promise(() =>
-      fromNodeProviderChain()().then(
-        (c) => ({ accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey, sessionToken: c.sessionToken })
-      )
-    ) as import('effect').Effect.Effect<import('@effect/ai-amazon-bedrock').AmazonBedrockClient.Credentials, import('effect/ai').AiError.AiError>
+      fromNodeProviderChain()().then((c) => ({
+        accessKeyId: c.accessKeyId,
+        secretAccessKey: c.secretAccessKey,
+        sessionToken: c.sessionToken
+      }))
+    ) as import('effect').Effect.Effect<
+      import('@effect/ai-amazon-bedrock').AmazonBedrockClient.Credentials,
+      import('effect/ai').AiError.AiError
+    >
 
     const bedrockClientLayer = AmazonBedrockClient.layer({
       region: process.env.AWS_REGION,

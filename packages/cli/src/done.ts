@@ -5,7 +5,7 @@ import type { Evidence } from '@krudo/core'
 import { type Command, parse, runEffect, UsageError } from './command.js'
 import { index, type AuditableClaim, type LoadError } from './claims.js'
 import { type EvidenceFile, knownKey, readLatest } from './evidence.js'
-import { resolveWorkspace, claimFiles, relativeTo } from './workspace.js'
+import { type Workspace, resolveWorkspace, claimFiles, relativeTo } from './workspace.js'
 import { emit, type Verb } from './verb.js'
 import { good, bad, quiet, head } from './style.js'
 import { fouls as computeFouls, type Foul, type FoulsInput } from './guard.js'
@@ -14,6 +14,7 @@ import { readClaimSource } from './source.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { list as listBriefs, save as saveBrief, briefsDir } from './briefstore.js'
 import { reportCard, formatReportCard } from './reportcard.js'
+import { linkedDecisions } from './inbox.js'
 
 export type Status = 'passed' | 'failed' | 'vacuous' | 'todo' | 'skipped'
 
@@ -206,6 +207,127 @@ export const toJson = (verdict: Verdict): string => JSON.stringify(toObject(verd
 
 const loadFailure = (error: LoadError): string => `could not load ${error.file}: ${error.message}`
 
+/** What judging a workspace gives: the verdict, the load failures that kept it from being done (they go to stderr), and the verdict before the fouls were folded in. */
+export interface Judged {
+  readonly verdict: Verdict
+  readonly diagnostics: ReadonlyArray<string>
+  /** What the claims and the evidence alone said. The report card of a closing brief has always been written from this one. */
+  readonly judged: Verdict
+}
+
+/**
+ * Judges a workspace as `krudo done` does, and changes nothing: the claims
+ * against the evidence of the last run, the fouls of the open brief against
+ * it. The verb closes the brief and remembers the card on top of this; a
+ * change's claims gate (C5) stops here.
+ */
+export const verdictOf = async (workspace: Workspace): Promise<Judged> => {
+  const indexed = await runEffect(index(workspace))
+
+  // Load ruleOverrides from the package's config (or none).
+  let ruleOverrides: Array<{ rule: string; reason: string }> = []
+  {
+    const pkg = workspace.packages[0]
+    if (pkg !== undefined) {
+      const cfgResult = await loadKrudoConfig(pkg.path, workspace.root).catch(() => ({ absent: true as const }))
+      if (!('absent' in cfgResult) && cfgResult.config.ruleOverrides) {
+        ruleOverrides = [...cfgResult.config.ruleOverrides]
+      }
+    }
+  }
+
+  // A claim in a file that did not load cannot be judged, so the workspace is not done.
+  const judged = judge(indexed.claims, readLatest(workspace.root))
+
+  // Find the open frozen brief (if any) so we can partition fouls by scope.
+  // A brief's `applied` list names the claim files it wrote, as paths relative
+  // to the workspace root (e.g. 'krudo/CART-R.update-quantity.ts').
+  const pkg0 = workspace.packages[0]
+  const openBrief = pkg0 !== undefined ? listBriefs(pkg0.path).find((b) => b.state === 'frozen') : undefined
+  const briefApplied = new Set<string>((openBrief?.applied ?? []) as ReadonlyArray<string>)
+
+  // Run the fouls check — a live foul keeps done false.
+  // This mirrors the same check in review.ts, without the guard rails or model.
+  const allFouls: Array<Foul> = []
+  {
+    const pkg = workspace.packages[0]
+    if (pkg !== undefined) {
+      const pkgFiles = await runEffect(claimFiles(pkg.path))
+      const sources: Map<string, import('./source.js').ClaimSource | undefined> = new Map()
+      const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
+      const claimList: Array<FoulsInput['claims'][0]> = []
+      for (const claimFile of pkgFiles) {
+        let text: string
+        try {
+          text = readFileSync(claimFile, 'utf8')
+        } catch {
+          continue
+        }
+        const stat = (() => {
+          try {
+            return statSync(claimFile)
+          } catch {
+            return undefined
+          }
+        })()
+        texts.set(claimFile, { text, mtimeMs: stat?.mtimeMs ?? Date.now() })
+        const sourceResult = readClaimSource(claimFile, text)
+        if (!('error' in sourceResult)) {
+          for (const src of sourceResult.claims) {
+            sources.set(claimFile, src)
+            claimList.push({
+              id: src.export,
+              code: undefined,
+              name: src.name,
+              givens: src.givens,
+              executors: src.executors.map((e) => e.tag),
+              file: relativeTo(workspace.root, claimFile)
+            })
+          }
+        }
+      }
+      const lock = readLock(pkg.path)
+      let agentsText: string | undefined
+      try {
+        agentsText = readFileSync(join(pkg.path, 'krudo', 'AGENTS.md'), 'utf8')
+      } catch {
+        /* absent */
+      }
+      const evidenceFile = readLatest(workspace.root)
+      const evidenceAt = evidenceFile?.at ? new Date(evidenceFile.at).getTime() : undefined
+      const result = computeFouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
+      allFouls.push(...result.fouls)
+    }
+  }
+
+  // Partition fouls: those belonging to the current brief vs pre-existing ones.
+  // When a brief is open, only its fouls block done — pre-existing fouls are
+  // shown separately so the agent can tell its new work is done without noise
+  // from claims that pre-date the brief's lock agreement.
+  const briefFouls = briefApplied.size > 0 ? allFouls.filter((f) => briefApplied.has(f.file)) : allFouls
+  const preExistingFouls = briefApplied.size > 0 ? allFouls.filter((f) => !briefApplied.has(f.file)) : []
+  // The active blockers are brief fouls when a brief is open, all fouls otherwise.
+  const activeFouls = briefFouls
+
+  const verdict: Verdict = {
+    ...judged,
+    done: judged.done && indexed.errors.length === 0 && activeFouls.length === 0,
+    reasons: [
+      ...indexed.errors.map(loadFailure),
+      ...judged.reasons,
+      ...activeFouls.map((f) => `foul: ${f.message} — run "krudo claim guard" to see what it found`)
+    ],
+    fouls: allFouls,
+    briefFouls,
+    preExistingFouls,
+    ruleOverrides
+  }
+  // Load failures always go to stderr, in both text and json mode.
+  // (In json mode this is a new addition; krudo claims already behaved this way.)
+  const diagnostics = indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`)
+  return { verdict, diagnostics, judged }
+}
+
 /**
  * The verb for `krudo done`. The daemon and the MCP door call this directly;
  * the CLI calls it and passes the result to `emit`.
@@ -218,109 +340,7 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
     const workspace = await runEffect(
       resolveWorkspace({ start: cwd, root: parsed.root, target: parsed.positionals[0] })
     )
-    const indexed = await runEffect(index(workspace))
-
-    // Load ruleOverrides from the package's config (or none).
-    let ruleOverrides: Array<{ rule: string; reason: string }> = []
-    {
-      const pkg = workspace.packages[0]
-      if (pkg !== undefined) {
-        const cfgResult = await loadKrudoConfig(pkg.path, workspace.root).catch(() => ({ absent: true as const }))
-        if (!('absent' in cfgResult) && cfgResult.config.ruleOverrides) {
-          ruleOverrides = [...cfgResult.config.ruleOverrides]
-        }
-      }
-    }
-
-    // A claim in a file that did not load cannot be judged, so the workspace is not done.
-    const judged = judge(indexed.claims, readLatest(workspace.root))
-
-    // Find the open frozen brief (if any) so we can partition fouls by scope.
-    // A brief's `applied` list names the claim files it wrote, as paths relative
-    // to the workspace root (e.g. 'krudo/CART-R.update-quantity.ts').
-    const pkg0 = workspace.packages[0]
-    const openBrief = pkg0 !== undefined ? listBriefs(pkg0.path).find((b) => b.state === 'frozen') : undefined
-    const briefApplied = new Set<string>((openBrief?.applied ?? []) as ReadonlyArray<string>)
-
-    // Run the fouls check — a live foul keeps done false.
-    // This mirrors the same check in review.ts, without the guard rails or model.
-    const allFouls: Array<Foul> = []
-    {
-      const pkg = workspace.packages[0]
-      if (pkg !== undefined) {
-        const pkgFiles = await runEffect(claimFiles(pkg.path))
-        const sources: Map<string, import('./source.js').ClaimSource | undefined> = new Map()
-        const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
-        const claimList: Array<FoulsInput['claims'][0]> = []
-        for (const claimFile of pkgFiles) {
-          let text: string
-          try {
-            text = readFileSync(claimFile, 'utf8')
-          } catch {
-            continue
-          }
-          const stat = (() => {
-            try {
-              return statSync(claimFile)
-            } catch {
-              return undefined
-            }
-          })()
-          texts.set(claimFile, { text, mtimeMs: stat?.mtimeMs ?? Date.now() })
-          const sourceResult = readClaimSource(claimFile, text)
-          if (!('error' in sourceResult)) {
-            for (const src of sourceResult.claims) {
-              sources.set(claimFile, src)
-              claimList.push({
-                id: src.export,
-                code: undefined,
-                name: src.name,
-                givens: src.givens,
-                executors: src.executors.map((e) => e.tag),
-                file: relativeTo(workspace.root, claimFile)
-              })
-            }
-          }
-        }
-        const lock = readLock(pkg.path)
-        let agentsText: string | undefined
-        try {
-          agentsText = readFileSync(join(pkg.path, 'krudo', 'AGENTS.md'), 'utf8')
-        } catch {
-          /* absent */
-        }
-        const evidenceFile = readLatest(workspace.root)
-        const evidenceAt = evidenceFile?.at ? new Date(evidenceFile.at).getTime() : undefined
-        const result = computeFouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
-        allFouls.push(...result.fouls)
-      }
-    }
-
-    // Partition fouls: those belonging to the current brief vs pre-existing ones.
-    // When a brief is open, only its fouls block done — pre-existing fouls are
-    // shown separately so the agent can tell its new work is done without noise
-    // from claims that pre-date the brief's lock agreement.
-    const briefFouls = briefApplied.size > 0 ? allFouls.filter((f) => briefApplied.has(f.file)) : allFouls
-    const preExistingFouls = briefApplied.size > 0 ? allFouls.filter((f) => !briefApplied.has(f.file)) : []
-    // The active blockers are brief fouls when a brief is open, all fouls otherwise.
-    const activeFouls = briefFouls
-
-    const verdict: Verdict = {
-      ...judged,
-      done: judged.done && indexed.errors.length === 0 && activeFouls.length === 0,
-      reasons: [
-        ...indexed.errors.map(loadFailure),
-        ...judged.reasons,
-        ...activeFouls.map((f) => `foul: ${f.message} — run "krudo claim guard" to see what it found`)
-      ],
-      fouls: allFouls,
-      briefFouls,
-      preExistingFouls,
-      ruleOverrides
-    }
-    // Load failures always go to stderr, in both text and json mode.
-    // (In json mode this is a new addition; krudo claims already behaved this way.)
-    const diagnostics = indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`)
+    const { verdict, diagnostics, judged } = await verdictOf(workspace)
 
     // Close the brief when done passes for the package with exactly one open frozen brief.
     if (verdict.done) {
@@ -334,8 +354,8 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
           const closedBrief = { ...brief, state: 'closed' as const, donePassedAt: now, closedAt: now }
           saveBrief(pkg.path, closedBrief)
 
-          // Write the report card beside the brief.
-          const card = reportCard(closedBrief, judged.fouls)
+          // Write the report card beside the brief, with the decisions of the linked designs and changes (L2).
+          const card = reportCard(closedBrief, judged.fouls, linkedDecisions(workspace.root, brief.id))
           const cardPath = join(briefsDir(pkg.path), `${brief.id}.card.json`)
           writeFileSync(cardPath, JSON.stringify(card, null, 2) + '\n', 'utf8')
 

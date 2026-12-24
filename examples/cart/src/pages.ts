@@ -82,7 +82,9 @@ export const cartPage = (cart: CartWithTotal): string =>
   const refreshSummary = (cart) => {
     const total = document.getElementById('cart-total')
     if (total) total.textContent = fmt(cart.total)
-    const subtotal = document.getElementById('cart-subtotal')
+    // The subtotal lives in the span inside the dd — writing to the dd would
+    // wipe the span and every observer of it.
+    const subtotal = document.querySelector('[data-testid="subtotal"]') ?? document.getElementById('cart-subtotal')
     if (subtotal) subtotal.textContent = fmt(cart.subtotal)
     const tax = document.getElementById('cart-tax')
     if (tax) tax.textContent = fmt(cart.tax)

@@ -25,9 +25,7 @@ describe('inferRoutes – evidence source 1: page.goto()', () => {
   })
 
   it('substitutes a template slug with discovery-probe', () => {
-    const routes = inferRoutes(
-      opts({ actSource: 'page.goto(`${web.origin}/products/${product.slug}`)' })
-    )
+    const routes = inferRoutes(opts({ actSource: 'page.goto(`${web.origin}/products/${product.slug}`)' }))
     expect(routes).toContain('/products/discovery-probe')
   })
 
@@ -94,17 +92,14 @@ describe('inferRoutes – evidence source 3: requirement name keywords', () => {
   it('product page requirement → includes /products/discovery-probe', () => {
     const routes = inferRoutes(
       opts({
-        requirementName:
-          'The product page shows Added to cart after a successful add'
+        requirementName: 'The product page shows Added to cart after a successful add'
       })
     )
     expect(routes).toContain('/products/discovery-probe')
   })
 
   it('sign-in requirement → includes /login', () => {
-    const routes = inferRoutes(
-      opts({ requirementName: 'Signing in with an unknown name is rejected' })
-    )
+    const routes = inferRoutes(opts({ requirementName: 'Signing in with an unknown name is rejected' }))
     expect(routes).toContain('/login')
   })
 
@@ -118,9 +113,7 @@ describe('inferRoutes – evidence source 3: requirement name keywords', () => {
   })
 
   it('"added to cart" keyword → includes /products/discovery-probe', () => {
-    const routes = inferRoutes(
-      opts({ requirementName: 'The status says Added to cart' })
-    )
+    const routes = inferRoutes(opts({ requirementName: 'The status says Added to cart' }))
     expect(routes).toContain('/products/discovery-probe')
   })
 })
@@ -159,18 +152,14 @@ describe('inferRoutes – invariants', () => {
 
   it('no duplicate root path even when act source contains a full URL', () => {
     // If the act source gives a full URL we strip the origin, leaving '/', and do not add a second root.
-    const routes = inferRoutes(
-      opts({ actSource: `page.goto('http://localhost:3000/')` })
-    )
+    const routes = inferRoutes(opts({ actSource: `page.goto('http://localhost:3000/')` }))
     // The stripped path is '', which is falsy; root is added by the fallback.
     const rootCount = routes.filter((r) => r === '/').length
     expect(rootCount).toBe(1)
   })
 
   it('all results are bare paths starting with /', () => {
-    const routes = inferRoutes(
-      opts({ givenNames: ['cart', 'viewable', 'knownUser'], requirementName: 'sign in page' })
-    )
+    const routes = inferRoutes(opts({ givenNames: ['cart', 'viewable', 'knownUser'], requirementName: 'sign in page' }))
     for (const r of routes) {
       expect(r.startsWith('/')).toBe(true)
     }

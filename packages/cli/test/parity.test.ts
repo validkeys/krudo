@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { call, serve, type ServeHandle } from '../src/daemon.js'
 import { route, verbs } from '../src/index.js'
+import { vocabTools } from '@krudo/mcp'
 
 const here = import.meta.dirname
 const workspace = join(here, 'fixtures/workspace')
@@ -340,8 +341,12 @@ const binaryDoor = async (
 // ---------------------------------------------------------------------------
 
 describe('parity', () => {
-  it('every verb in the registry sits in exactly one tier', () => {
-    const registry = Object.keys(verbs)
+  it('every verb the vocabulary does not name sits in exactly one tier', () => {
+    // The vocabulary verbs (krudo_<noun>_<verb> tools) are covered by their
+    // own sibling suite, vocabparity.test.ts, which asserts this partition:
+    // its verbs plus the tiers here are the whole registry, together.
+    const vocab = vocabTools.map((t) => `${t.noun}_${t.verb}`)
+    const registry = Object.keys(verbs).filter((name) => !vocab.includes(name))
     const classified = [...tierA, ...tierB, ...tierC]
     // Sorted deep-equal catches both a verb missing from every tier and one
     // listed twice, and a registry rename breaks the list instead of passing.

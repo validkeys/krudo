@@ -18,6 +18,21 @@ export interface ApprovalEntry {
   readonly signalled: boolean
 }
 
+/**
+ * The decisions of the designs and changes linked to a brief (L2), gathered
+ * by the caller from the ledgers — see `linkedDecisions` in `inbox.ts`.
+ */
+export interface LinkedDecisions {
+  readonly noun: 'design' | 'change'
+  readonly id: string
+  readonly decisions: ReadonlyArray<{
+    readonly at: string
+    readonly actor: string
+    readonly channel: string
+    readonly decision: string
+  }>
+}
+
 /** The questions section of the report card. */
 export interface QuestionsReport {
   /** How many questions krudo asked. */
@@ -33,7 +48,7 @@ export interface QuestionsReport {
 
 /** The approvals section of the report card. */
 export interface ApprovalsReport {
-  /** Total approvals (requirements, tests, proposals, changes). */
+  /** Total approvals (requirements, tests, proposals, changes, and the decisions of the linked designs and changes). */
   readonly total: number
   /** One entry per approval, with where it came from. */
   readonly entries: ReadonlyArray<ApprovalEntry>
@@ -80,10 +95,16 @@ export interface HostRow {
 const FAST_ANSWER_MS = 2000
 
 /**
- * Computes the report card from what is on the brief.
+ * Computes the report card from what is on the brief, plus the decisions of
+ * the designs and changes linked to it (L2), which the caller gathers so this
+ * stays pure.
  * Pure — no I/O.
  */
-export const reportCard = (brief: Brief, fouls: ReadonlyArray<Foul>): ReportCard => {
+export const reportCard = (
+  brief: Brief,
+  fouls: ReadonlyArray<Foul>,
+  linked: ReadonlyArray<LinkedDecisions> = []
+): ReportCard => {
   // Claims before code: the first run shows.
   const runs = brief.runs
   let claimsBeforeCode: boolean | 'unknown' = 'unknown'
@@ -130,6 +151,23 @@ export const reportCard = (brief: Brief, fouls: ReadonlyArray<Foul>): ReportCard
       through: ag.through,
       signalled
     })
+  }
+
+  // The ledgers of the linked designs and changes (L2): every decision on the
+  // record is an approval, typed <noun> <decision>, signalled through an agent.
+  for (const group of linked) {
+    for (const d of group.decisions) {
+      const through = (['terminal', 'agent', 'elicitation'] as const).includes(d.channel as ApprovalThrough)
+        ? (d.channel as ApprovalThrough)
+        : 'terminal'
+      approvalEntries.push({
+        type: `${group.noun} ${d.decision}`,
+        by: d.actor,
+        at: d.at,
+        through,
+        signalled: through === 'agent'
+      })
+    }
   }
 
   const approvals: ApprovalsReport = {

@@ -12,6 +12,7 @@ import { readLatest } from './evidence.js'
 import { fouls as computeFouls, type FoulsInput, type Foul } from './guard.js'
 import { drift, type DriftInput, type DriftFact } from './drift.js'
 import { reportCard, byHost, formatReportCard, formatByHost, type ReportCard, type HostRow } from './reportcard.js'
+import { linkedDecisions } from './inbox.js'
 import { readClaimSource } from './source.js'
 import { readLock } from './lock.js'
 import { claimFiles, relativeTo } from './workspace.js'
@@ -378,8 +379,8 @@ Example:
       onCourse = foulsResult.fouls.length === 0
     }
 
-    // Compute the report card.
-    const card = reportCard(brief, foulsResult.fouls)
+    // Compute the report card, with the decisions of the linked designs and changes (L2).
+    const card = reportCard(brief, foulsResult.fouls, linkedDecisions(workspace.root, brief.id))
 
     // Compute byHost. Use dynamic import — require() is not available in ESM.
     const allBriefs = await (async () => {

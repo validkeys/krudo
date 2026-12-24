@@ -1,8 +1,10 @@
-import { type Command, out, UsageError } from './command.js'
+import { err, messageOf, runEffect, type Command, out, UsageError } from './command.js'
 import { renderRules, builderRules } from '@krudo/agents'
-import { serveMcp, tools, type VerbAnswer } from '@krudo/mcp'
+import { serveMcp, tools, type ServedPrompt, type VerbAnswer } from '@krudo/mcp'
+import { resolveSkills, skillsHomeTooHigh } from './skillfiles.js'
 import { skills } from './skills.js'
 import type { VerbContext } from './verb.js'
+import { resolveWorkspace } from './workspace.js'
 
 /** The function signature that runVerbByName exports from index.ts. */
 export type RunVerbByName = (
@@ -22,7 +24,7 @@ export const makeMcp = (runVerbByName: RunVerbByName): Command => ({
   name: 'mcp',
   summary: 'Start the MCP server over stdio, for a harness to call the same verbs the CLI runs',
 
-  help: `krudo daemon mcp: serve twelve krudo tools over stdio for a harness
+  help: `krudo daemon mcp: serve the krudo tools over stdio for a harness
 
 For a harness (such as Claude Code) to start, over stdio, in the project
 folder. krudo finds the krudo root from that folder, as every krudo command
@@ -31,6 +33,11 @@ directory.
 
 The server reaches the daemon through the same routing as the CLI. Nothing
 listens on a port.
+
+One prompt per skill (S10): the server lists the skills that resolve where
+it starts, and prompts/get with a skill's name returns its body, the same
+text krudo skill show prints. A skill added later is served to the next
+session.
 
 Usage:
   krudo daemon mcp
@@ -80,6 +87,7 @@ Example:
     await serveMcp({
       instructions,
       tools,
+      prompts: await skillPrompts(),
       // Skill content is defined in skills.ts; packages/mcp receives data only.
       // Scope decision: built-in skills only. Project-local (.agents/skills/)
       // skills are excluded — they vary per repository and require nodeSkillFiles
@@ -95,3 +103,31 @@ Example:
     return 0
   }
 })
+
+/**
+ * The skills that resolve where the server starts, one prompt each (S10).
+ * The root is the one the tools work on, found from the same directory. Where
+ * krudo finds no root the tools still serve and only the prompts are left
+ * out; a line on stderr says so, since a harness that lists no prompts
+ * should know it was krudo that found nothing, not the harness.
+ */
+const skillPrompts = async (): Promise<ReadonlyArray<ServedPrompt>> => {
+  try {
+    const workspace = await runEffect(resolveWorkspace({ start: process.cwd() }))
+    const root = workspace.packages[0]?.path ?? workspace.root
+    const tooHigh = skillsHomeTooHigh()
+    if (tooHigh !== undefined) {
+      err(
+        `krudo daemon mcp: no skills from ${tooHigh.home}: KRUDO_SKILLS_HOME names the folder that holds the skills themselves; set it to ${tooHigh.skills}`
+      )
+    }
+    return resolveSkills({ root }).skills.map(({ skill }) => ({
+      name: skill.name,
+      description: skill.description,
+      text: skill.body
+    }))
+  } catch (error) {
+    err(`krudo daemon mcp: no prompts: ${messageOf(error)}`)
+    return []
+  }
+}

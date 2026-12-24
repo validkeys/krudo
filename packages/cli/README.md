@@ -53,35 +53,62 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 
 ## Commands
 
-| Command           | What it does                                                                                                                                  |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run`             | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                            |
-| `done`            | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open                                              |
-| `brief`           | Opens a brief and runs the Analyst to propose requirements, questions and placements                                                          |
-| `brief list`      | Lists the briefs, most recent first, each with its state and the command that resumes it                                                      |
-| `brief answer`    | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                                  |
-| `brief agree`     | Agrees requirements, proposals, or tests for a brief                                                                                          |
-| `brief generate`  | Runs the gap check and writes the claims and their executors for a brief                                                                      |
-| `brief review`    | Answers "am I on course?" with the fouls, the guard rails and the report card                                                                 |
-| `claim list`      | Lists every claim: the feature, its givens and its file                                                                                       |
-| `claim lint`      | Checks the claims for completeness: outcomes, context, executors, duplicates                                                                  |
-| `claim guard`     | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                                              |
-| `claim gaps`      | Finds the business situations not claimed yet in a feature, a brief or the whole product                                                      |
-| `claim heal`      | Changes act in one failing test, checked against the original observe                                                                         |
-| `claim brief`     | Shows the goalpost for one claim: failing boundaries, observe blocks, and a model example to follow                                           |
-| `claim next`      | Finds the next uncovered claim (from existing evidence, no test run) and shows its full brief                                                 |
-| `claim codes`     | Assigns frozen codes to requirements and features that have none                                                                              |
-| `claim agree`     | Writes the agreed state for all claims in scope; `--not-proven` for a known gap                                                               |
-| `add domain`      | Generates one complete domain file in the krudo folder and appends the barrel line                                                            |
-| `add feature`     | Generates one complete feature file, linked to its domain through the claim index                                                             |
-| `add requirement` | Generates one complete requirement under its feature, with the outcome piped on as meta({ outcome })                                          |
-| `setup init`      | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host                                      |
-| `setup scaffold`  | Generates the krudo folder structure at the repository root                                                                                   |
-| `setup config`    | Manages krudo configuration and AI provider credentials (keychain + models)                                                                   |
-| `setup ai`        | Checks the testing-rules page for missing sections, or fills them through a guided interview                                                  |
-| `setup examples`  | Lists, searches, and reads built-in and project-local example claims                                                                          |
-| `daemon up`       | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                        |
-| `daemon mcp`      | Starts the MCP server over stdio for a harness; the krudo tools, with instructions that say what krudo is, where to start, and the five rules |
+| Command                    | What it does                                                                                                                                                           |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run`                      | Runs the tests with evidence on, into `krudo/evidence/latest.json`                                                                                                     |
+| `done`                     | Joins the claims with that evidence: is the work finished, per claim; false while a foul is open                                                                       |
+| `brief`                    | Opens a brief and runs the Analyst to propose requirements, questions and placements                                                                                   |
+| `brief list`               | Lists the briefs, most recent first, each with its state and the command that resumes it                                                                               |
+| `brief from-code`          | Reads existing source files and opens a brief in the requirements state with what the code already does, ready for agree and generate                                  |
+| `brief answer`             | Adds a user answer to a brief and re-runs the Analyst with all rounds so far                                                                                           |
+| `brief agree`              | Agrees requirements, proposals, or tests for a brief                                                                                                                   |
+| `brief generate`           | Runs the gap check and writes the claims and their executors for a brief                                                                                               |
+| `brief review`             | Answers "am I on course?" with the fouls, the guard rails and the report card                                                                                          |
+| `claim list`               | Lists every claim: the feature, its givens and its file                                                                                                                |
+| `claim lint`               | Checks the claims for completeness: outcomes, context, executors, duplicates                                                                                           |
+| `claim guard`              | Checks claims against the agreed state and scans for cheating; exits 1 on a foul                                                                                       |
+| `claim gaps`               | Finds the business situations not claimed yet in a feature, a brief or the whole product                                                                               |
+| `claim heal`               | Changes act in one failing test, checked against the original observe                                                                                                  |
+| `claim brief`              | Shows the goalpost for one claim: failing boundaries, observe blocks, and a model example to follow                                                                    |
+| `claim next`               | Finds the next uncovered claim (from existing evidence, no test run) and shows its full brief                                                                          |
+| `claim codes`              | Assigns frozen codes to requirements and features that have none                                                                                                       |
+| `claim agree`              | Writes the agreed state for all claims in scope; `--not-proven` for a known gap                                                                                        |
+| `add domain`               | Generates one complete domain file in the krudo folder and appends the barrel line                                                                                     |
+| `add feature`              | Generates one complete feature file, linked to its domain through the claim index                                                                                      |
+| `add requirement`          | Generates one complete requirement under its feature, with the outcome piped on as meta({ outcome })                                                                   |
+| `setup init`               | Installs the skills, scaffolds project rules and registers the krudo tools with the project's agent host                                                               |
+| `setup scaffold`           | Generates the krudo folder structure at the repository root                                                                                                            |
+| `setup config`             | Manages krudo configuration and AI provider credentials (keychain + models)                                                                                            |
+| `setup ai`                 | Checks the testing-rules page for missing sections, or fills them through a guided interview                                                                           |
+| `setup examples`           | Lists, searches, and reads built-in and project-local example claims                                                                                                   |
+| `daemon up`                | Runs the daemon in the foreground, or hosts a session for one project with `--session`                                                                                 |
+| `daemon mcp`               | Starts the MCP server over stdio for a harness; the krudo tools and one prompt per skill, with instructions that say what krudo is, where to start, and the five rules |
+| `rule lint`                | Evaluates imports against `krudo/architecture/rules.yaml`; only violations new since the baseline fail, with a coverage line per language                              |
+| `skill list`               | Lists every skill with the copy that resolves and every other copy, across the four skill roots                                                                        |
+| `skill show`               | Reads one skill: its body, with the frontmatter stripped                                                                                                               |
+| `skill lint`               | Checks every skill file against the Agent Skills format and every `skills.<slot>` binding; a bad file never hides another skill                                        |
+| `evidence imports`         | Gives the imports of one file and where each resolves, read in process; an import krudo could not place is unverified with what would place it                         |
+| `evidence callers`         | Who calls a symbol, per the sources `designs.sources` names; unverified, never clean, without one                                                                      |
+| `evidence implementations` | What implements an interface, per the sources; unverified without one                                                                                                  |
+| `evidence search`          | Symbols by name from the sources, and the files of the krudo root by path, keyword and fuzzy                                                                           |
+| `recall search`            | What was decided before, and why: decisions, findings, report cards and lessons; no model                                                                              |
+| `design open`              | The Planner proposes the shape of the work: interfaces, phases and tasks; four code gates check it                                                                     |
+| `design list`              | Every design, with its state and its next step                                                                                                                         |
+| `design lint`              | The four code gates again at the head; no model, nothing written                                                                                                       |
+| `design agree`             | The user agrees the shape, or the tasks, passing an item over with a reason when one is named (user only)                                                              |
+| `design review`            | The tasks against the agreed shape at the head; calls the model once                                                                                                   |
+| `design import`            | Bring an OpenSpec change in as a design; the same code gates; no model                                                                                                 |
+| `design assign`            | The orchestrator assigns the agreed tasks to the roster; the R6 gate refuses a redesign; writes tasks.md                                                               |
+| `roster list`              | Every agent file under `krudo/agents/`, and every one krudo cannot read; no model                                                                                      |
+| `roster lint`              | The one gate of the roster: a description, an edit glob the path matches read, a skill that resolves; no model                                                         |
+| `change open`              | Gathers the diff of a pull request, a branch or a range and runs the five blocking checks; no model                                                                    |
+| `change list`              | Every change, with its state and its next step                                                                                                                         |
+| `change lint`              | The blocking checks again at the head the target now has, and the review check; no model, nothing written                                                              |
+| `change review`            | What the change does, and where the risks are; calls the model twice, findings anchored on lines the diff changed                                                      |
+| `change ask`               | A question about a passage of the change, answered with citations and its relation to the contract                                                                     |
+| `change agree`             | The user agrees the change, passing an item over with a reason when one is named; `--post` approves the pull request (user only)                                       |
+| `change reject`            | The user rejects the change, saying why; `--post` requests changes on the pull request (user only)                                                                     |
+| `inbox list`               | One screen of everything waiting on the user — briefs, designs, changes and their open items — with the first-pass approval rate per noun; reads, never calls a model  |
 
 ```text
 $ pnpm krudo done
@@ -191,12 +218,14 @@ A claim is done when it passes at every executor that ran it, and none of them i
 pnpm krudo init
 ````
 
-It writes four kinds of file:
+It writes six kinds of file:
 
-- **Skills** — `.agents/skills/<name>/SKILL.md`: one per skill krudo ships (today: `krudo-done`). Owned by krudo and updated when the text changes.
+- **Skills** — `.agents/skills/<name>/SKILL.md`: one per skill krudo ships (`krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint`, `krudo-design`, `krudo-review`), and no other name. Owned by krudo and updated when the text changes; see [krudo skill](#krudo-skill).
 - **Project rules** — `krudo/AGENTS.md` at the krudo root, one file. Written once; the project fills in its own content. Never overwritten.
 - **Pointer** — `AGENTS.md` at the krudo root, with a managed block that names `krudo/AGENTS.md` and says to read it before writing tests.
 - **Hooks** (with `--hooks`) — `.claude/settings.json`: the Claude Code stop hook. It runs `krudo done` and blocks Claude from stopping when the work is not done.
+- **MCP entry** — the file of each agent host the project already uses (`.mcp.json` for Claude Code, `opencode.json`, and so on), with a `krudo` server. Other servers in the file are kept.
+- **The ignore** — `.gitignore` at the krudo root gains `**/krudo/designs/` and `**/krudo/changes/`: a design and a change are local records of who agreed what, never committed. The other lines of the file are kept as they are; only the lines it lacks are added.
 
 Running `krudo init` again is safe. Skills are updated only when their text changes. Project rules are never overwritten. The pointer block is replaced in place.
 
@@ -219,15 +248,22 @@ Compares every claim against `krudo/lock.json` and scans the testing layer for p
 - `claim-removed` — a claim was deleted while its lock entry remains
 - `unagreed-claim` — a claim was added without being agreed
 - `observe-asserts-nothing` — an observe that checks nothing
-- `skipped-test` — `it.skip`, `test.skip`, `test.fixme`, `xtest`, `xit`
+- `skipped-test` — `it.skip`, `test.skip`, `test.fixme`, `xtest`, `xit`, `t.Skip`
 - `stub` — `vi.mock`, `vi.fn`, `vi.spyOn`, `jest.*`, `sinon`, `nock`
-- `sleep` — `Effect.sleep`, `waitForTimeout`, `setTimeout`
-- `retry` — `Effect.retry`, `retries:`, `.retry()`
-- `implementation-check` — SQL text, or an assertion on mock calls
+- `sleep` — `Effect.sleep`, a `sleep` or `waitForTimeout` called on anything, `setTimeout`
+- `retry` — `Effect.retry` written or called, `.retry()`, `retries: 3`, `let retries = 2`
+- `implementation-check` — SQL words in a string or a template, or an assertion on a mock (`toHaveBeenCalled…`)
 - `tautology` — `assert.equal(x, x)` or `expect(true)`
 - `stale-evidence` — a file changed after the evidence was recorded
 
-**Declaring a justified stub:** add a `krudo-stub: <reason>` comment on the line above or the same line. A stub in a boundary that `krudo/AGENTS.md` marks "never stubbed" is still a foul, whatever the comment says.
+Every scan foul is read from the syntax tree, so it holds however it is
+written and a commented-out call, a word in a string or a regular expression
+is not one. `skipped-test` is read in every language krudo reads; the other
+five in TypeScript and JavaScript, where the tests are written on `it`,
+`expect`, `vi` and `assert`. A file that does not parse is read by its lines
+too, so nothing that was a foul stops being one.
+
+**Declaring a justified stub:** add a `krudo-stub: <reason>` comment on the line above or the same line; a justified sleep takes `krudo-wait: <reason>`. A stub in a boundary that `krudo/AGENTS.md` marks "never stubbed" is still a foul, whatever the comment says.
 
 **Exit codes:** 0 when clean, 1 when there is a foul, 2 for a usage error.
 
@@ -275,11 +311,569 @@ A not-proven record narrows the rule for one claim. A project-wide rule override
 
 **Exit codes:** 0 when the daemon exits cleanly (idle or signal), 1 when another daemon is already listening or the socket cannot be bound.
 
+## krudo rule lint
+
+`krudo rule lint` evaluates the imports of the krudo root against the
+architecture rules in `krudo/architecture/rules.yaml`, and fails only on the
+violations that are new since a baseline.
+
+**The rules file** is a layers file in plainer-code's `v1alpha1` schema, and a
+plainer-code rules file loads unchanged. Each layer selects its files by
+path globs (`include.paths`) or by package globs (`include.packages`: a Go
+import path; the name of the nearest `package.json` for TypeScript and
+JavaScript; the package a Java or Kotlin file declares),
+and forbids import targets, each with a `rationale` and a `remediation` and a
+`severity` of `error` (the default) or `warning`:
+
+```yaml
+version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ['internal/domain/**']
+    forbid_import:
+      - targets: ['internal/storage']
+        rationale: The domain depends only on the ports it declares.
+        remediation: Declare a port and wire it in internal/app
+```
+
+Without the file the exit is 2 and the message names the path to create.
+
+**Freeze semantics:** a violation also present at the baseline is
+grandfathered and kept on the record; only new ones fail. The default
+baseline is the merge-base with the default branch (`origin/HEAD`, else `main`
+or `master`); `--baseline <rev>` names another, used as given. On a tree with
+no git every violation is new. The result says how the baseline was chosen:
+the `baseline:` line reads `1ed08b0 (merge-base with main)`,
+`1ed08b0 (given with --baseline)`, `1ed08b0..9f3c2d1 (given with --diff)` or
+`none — every violation is new`, and `baseline` in the JSON carries `how`:
+`merge-base`, `given`, `diff` or `none`.
+
+**A range:** `krudo rule lint --diff <a>..<b>` reads only the files that
+differ between two revisions, each as the head committed it, and the base of
+the range is the baseline. The working tree is not read: the same range gives
+the same answer wherever the tree stands, so a branch, a merged pull request or
+a past change can be linted without a checkout. The result's `diff` names the
+range, its two commits and its files. A range goes with neither a path nor
+`--baseline`, and one whose revisions are the same, or that changes nothing, is
+a usage error. This is the read `krudo change open` makes for its `rules`
+gate ([krudo change](#krudo-change)). Through MCP `krudo_rule_lint` takes `diff`.
+
+**Coverage, always:** the last line before `next` says, per language, what
+krudo resolved and what it could not. A file krudo could not evaluate is
+`unverified` — with the reason and what would verify it — and is never clean:
+the exit is 1 even when no violation is new.
+
+**Every language krudo reads:** Go, TypeScript (`.ts`, `.tsx`, `.mts`, `.cts`),
+JavaScript (`.js`, `.jsx`, `.mjs`, `.cjs`), Python, Java and Kotlin. Each has one
+extractor and one resolver, and one evaluator reads them all, so a finding has
+the same shape wherever the import was seen. A resolver places an import of
+this repository under the krudo root and keeps everything else as written:
+
+| Language               | An import of this repository resolves to                                                                                                    | Kept as written                                                                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Go                     | the package directory, under the module path of `go.mod`                                                                                    | the standard library and other modules                                                                                                                |
+| TypeScript, JavaScript | the file a relative import names, with TypeScript's extension and index lookup (a `.js` may name a `.ts`)                                   | a bare module name: a package — unless the nearest `tsconfig.json` declares a `paths` alias it matches, which is `unverified (a tsconfig path alias)` |
+| Python                 | the module's file or the package's directory, found by the longest dotted name in the tree; a relative `from` is read against the file      | the standard library and a third-party package                                                                                                        |
+| Java, Kotlin           | the class file a type names (a nested type or a static member names its class); `a.b.*` is the package directory, the one the files declare | a library                                                                                                                                             |
+
+**A target names what the resolver places.** A Go import resolves to a
+directory and a TypeScript import to a file, so `internal/storage` matches the
+Go package and not `internal/storage/store.ts`. Name both forms
+(`internal/storage` and `internal/storage/**`), or a parent (`internal/**`),
+to cover every language with one rule.
+
+**A short import list** leaves a file `unverified` as a whole, and the reason
+says which: an error that holds or breaks an import is `unverified (parse
+error)`, and an import that names no module, as `import(name)` or
+`require(name)` does, is `unverified (an import names no module)`. A parse
+error after a whole import list leaves the file evaluated, and the coverage
+line counts it (`1 file with a parse error after its imports`).
+
+**`designs.languages`** in `krudo.config.ts` narrows the lint to the languages
+a repository counts (`designs: { languages: ['go', 'ts'] }`): a file of another
+language is out of scope, neither read nor unverified. An unknown name, an
+empty list, or a config that cannot be loaded is a usage error.
+
+**Never importers:** the test files a framework collects (`_test.go`,
+`a.test.ts`, `a.spec.tsx`, `test_a.py`, `ATest.java`, `ANamesIT.kt`), and
+krudo's own wiring (`krudo.config.ts` and everything under `krudo/`). Both
+are still read and counted in the coverage.
+
+**A finding** names the rule (`layer/target`), the file and line of the
+import, the evidence (`importer → imported`), the severity, the rationale, the
+remediation, and the source, revision and digest it rests on.
+
+**One folder:** `krudo rule lint <path>` lints one folder. The path is
+relative to the current directory (an absolute path works too) and
+must be under the krudo root; `.` is the folder the command ran in. A path
+outside the krudo root, or one that is not there, is a usage error (exit 2),
+never a clean lint.
+
+```sh
+pnpm krudo rule lint            # the text: findings, then the coverage line
+pnpm krudo rule lint --json     # the same result the daemon and MCP return
+pnpm krudo rule lint internal   # one folder, relative to the current directory
+pnpm krudo rule lint --diff main..feat   # only what the branch changed, read at its head
+```
+
+**Exit codes:** 0 nothing new and every file evaluated · 1 new violations or
+unverified files · 2 usage error, including no rules file.
+
+Through MCP the same verb is `krudo_rule_lint`, read-only. It is the first
+tool named by the vocabulary: `krudo_<noun>_<verb>`, where the verb alone says
+what a call costs. To ask what one file imports, `krudo evidence imports` reads
+the same facts (next section).
+
+## krudo evidence
+
+`krudo evidence imports <path>` gives every import of one file with the line it
+is on and where it resolves, read in process by the same extractor and resolver
+`krudo rule lint` uses. No model is called. The path is relative to the current
+directory.
+
+```sh
+pnpm krudo evidence imports src/app/order.ts
+pnpm krudo evidence imports --json src/app/order.ts
+```
+
+```text
+src/app/order.ts (ts): 3 imports, 2 placed, 1 unverified
+
+    1  react                       package
+    2  ./storage.js                → src/app/storage.ts
+    3  @/config                    unverified: a tsconfig path alias — verified by a tsconfig paths resolver
+
+coverage: ts 2 imports resolved, 1 import unresolved, 1 file unverified (a tsconfig path alias)
+source: tree-sitter at 1a2b3c4
+
+next: Some imports could not be placed; krudo rule lint names every file of the krudo root that could not be evaluated.
+```
+
+The result carries `imports` (each with its `specifier`, its `line` and its
+`resolution`), `unverified` (the file itself when it could not be read whole),
+`coverage` for its language, and `sources`: what answered, at which revision,
+from which digest. An import krudo could not place is `unverified` with what
+would place it. `--json` equals the daemon's result and MCP's
+`structuredContent`.
+
+**Exit codes:** 0 every import placed · 1 an import unplaced, or the file not
+read whole · 2 usage error: no path, a path outside the krudo root, a file
+krudo does not read, or a language outside `designs.languages`.
+
+Through MCP the same verb is `krudo_evidence_imports`, read-only.
+
+### Callers, implementations and search: the sources
+
+Who calls a symbol and what implements an interface need a type checker, so
+krudo asks a source for them (F10). A source is an MCP server named in
+`krudo.config.ts`:
+
+```ts
+export default defineConfig({
+  runners: [/* ... */],
+  designs: {
+    sources: {
+      agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] },
+      codebaseMemory: { command: 'codebase-memory-mcp' }
+    }
+  }
+})
+```
+
+- **agent-lsp** wraps real language servers; **codebase-memory** is an
+  approximated graph. Each is a `command` krudo starts in the krudo root and
+  stops when it is done, or a `url` of a server krudo expects to be running
+  (krudo adds the krudo root to its workspace and never stops it). A source
+  that names both, or neither, is refused. krudo reads JSON: it starts agent-lsp
+  with `AGENT_LSP_OUTPUT_FORMAT=json`, and a server you start yourself must run
+  with it too, or its answers are refused as unreadable.
+- **Precedence (F3).** With both, every source is asked. When they name the
+  same callers the list is one and `sources` names both. When they disagree,
+  the language server's rows are the answer and `disagreements` records what
+  each said beyond the other. A source that could not be reached, found
+  nothing, or answered for another revision does not decide; `failed` names it.
+- **Freshness (F2).** A source answers for the working tree at the head. A
+  `--rev` naming another commit is stale for every source: the answer is
+  `unverified`. codebase-memory is also asked whether each file of its answer
+  is still as it indexed it; one that is not makes the answer `stale`.
+- **Never clean (F12).** With no source configured, with none serving the
+  language of the symbol, or with none answering, the answer is `unverified`
+  and says what would verify it. Every answer carries `coverage` (per
+  language: its files and the sources that serve it) and `sources` (what
+  answered, asked what, at which revision, from which digest).
+
+```sh
+pnpm krudo evidence callers total [--rev <sha>]
+pnpm krudo evidence implementations Store
+pnpm krudo evidence search "order"
+```
+
+```text
+$ pnpm krudo evidence callers total
+callers of total: 3 call sites per agent-lsp
+
+  target                    src/app/cart.ts:3:14
+
+  src/app/checkout.ts:7:11  checkout
+  src/app/render.tsx:12:5   render
+  src/app/render.tsx:21:5   render
+
+sources: agent-lsp at 1a2b3c4 (callers total)
+coverage: ts 6 files (agent-lsp)
+
+next: The callers are the blast radius of total: change what it promises with them in mind.
+```
+
+The shape of a `callers` row depends on the source that answers. A language
+server gives one row per call site: its `path`, `line` and `column`, the
+`name` of the function that makes it, whether a test makes it (`test`), and
+its `source`. The graph gives one row per caller symbol: its `path`, the
+`line` where that caller is declared, its `name` and `source`, and no column.
+A server with no call hierarchy for the item answers from references instead,
+and those rows say `kind: 'reference'`. A symbol is a
+name, or a dotted path as agent-lsp takes it (`Order.total`). `search` asks
+the sources for symbols and reads the krudo root in process for the files
+whose path matches, by keyword and fuzzily: a symbol needs a source, a file
+does not. No model is called; the verbs write nothing.
+
+**Exit codes:** 0 a source answered · 1 unverified or stale, or no source
+knows the symbol · 2 usage: no symbol, an unknown `--rev`, a
+`designs.sources` that does not read, or `designs.languages` that leaves
+nothing to ask (no file of the tree in a language it names, or a target in
+another language). For `search`, an allowlist that names no language of the
+tree is not a usage error: no source is started, the symbols are `unverified`
+and the exit is 1, and the files are still read.
+
+The verbs ask through one function (`ask` in `evidencefacts.ts`), which is
+the one a gate asks through when it needs who calls a symbol (F13): an
+agent's answer and a gate's come from the same code path.
+
+**Through MCP:** `krudo_evidence_callers`, `krudo_evidence_implementations`
+and `krudo_evidence_search` are the same verbs, read-only.
+
+## krudo recall
+
+`krudo recall search "<query>"` searches the memory of record and calls
+no model (F8). Artifacts are the memory: what a repository decided is in
+the files krudo already writes, and a search reads them.
+
+- **decision** — a brief: a gap the user passed over (with the reason), a gap
+  agreed, a rule narrowed, an agreement on the record.
+- **finding** — a brief's last refusal and its change requests; a foul
+  `krudo brief review` remembered.
+- **report-card** — the card `krudo done` writes beside a brief; the ones the
+  memory server holds.
+- **lesson** — what `krudo claim heal` and `agree --pass` remembered.
+
+The briefs and cards are every package's `krudo/briefs/`; an archived brief is
+left out, as it is everywhere. Lessons live in the repository's memory file
+(`~/.config/krudo/memory/<host>/<owner>/<repo>/memory.jsonl`, or
+`KRUDO_MEMORY_HOME`), which the search reads **as a file**: no memory server
+is started, nothing is written, and with no memory file the briefs still
+answer. Every word of the query must be in a document, as a whole word, the
+start of one, or a near miss; `--tag <feature>` keeps the search to the briefs
+of one feature.
+
+```sh
+pnpm krudo recall search "stock limit"
+pnpm krudo recall search --json "agreed" --tag "Shopping cart"
+```
+
+```text
+$ pnpm krudo recall search "stock"
+recall "stock": 1 hit
+
+  decision     brief b_a1b2c3d4e5f6: gap 1 passed over
+    "A shopper cannot add more than the stock allows" (limit-reached) in feature "Shopping cart" was passed over: Not worth a claim
+    examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json
+
+coverage: decision 12 documents · finding 4 documents · report-card 3 documents · lesson 2 documents
+sources: artifacts at 1a2b3c4 · memory at none
+
+next: Read what a hit names, or narrow the query: krudo recall search "stock" --tag <feature>.
+```
+
+Each hit names its `kind`, `title`, `text`, where it is (`path`), when (`at`)
+and the features of its brief (`tags`). The result carries `coverage` (how
+many documents of each kind were searched) and `sources` (the artifacts at
+the head, and the memory file), each with a digest (F12). Through MCP the
+same verb is `krudo_recall_search`, read-only.
+
+**Exit codes:** 0 searched, found or not · 1 the memory file could not be
+read (the briefs were still searched) · 2 usage.
+
+## krudo design
+
+`krudo design open "<goal>"` asks the Planner for the **shape** of a piece of
+work — how it should be built — and refuses the shape the code cannot back.
+The Planner is a role: it proposes, and four code gates decide. Only you
+agree.
+
+**What you get.** One call of the model. The Planner reads the goal, the
+architecture as `krudo/architecture/rules.yaml` states it, what `krudo rule
+lint` finds at the head, the source files of the krudo root, what was decided
+before, and the brief when one is named with `--for <brief>`. It proposes a
+summary; the **interfaces** the work adds or changes (a name, a signature, the
+file, whether it is new, how many callers it has at the head, and the rules it
+is held to, each as `layer/target`); **phases** with **tasks**, each task
+listing the paths it touches, a path that does not exist yet marked `new:`;
+and the **decisions** it needs from you.
+
+**The code gates** run before you see the design, and no model is in them:
+
+- `touched-paths` refuses a task with no path, a path that is neither in the
+  tree nor marked `new:`, and a `new:` path that is already there.
+- `layers` refuses a touched file importing what its layer forbids (the same
+  evaluator as `krudo rule lint`) and a cycle among resolved imports through a
+  touched file.
+- `blast-radius` refuses an interface that is not new and claims no caller
+  count, one whose claimed count differs from what the sources return, or one
+  that the sources find in another file.
+- `interfaces` refuses an interface naming no file, or a file that is not
+  there, and an annotation naming no rule of the rules file.
+
+A check that could not run is **`unverified`**, never clean: an import krudo
+could not place, or an interface no source could be asked about (no source in
+`designs.sources`). Every item is numbered, and that is the number
+`--pass <n>` names.
+
+**The files.** `krudo/designs/<id>/` holds `design.md`, `interfaces.md` and
+`tasks.md` (their frontmatter is the record krudo reads back; the markdown
+below it is for people), `findings.json` (the last gate run, and the last
+review) and `decisions.jsonl`, which is only ever appended to: the time, who,
+through which channel, what was decided and why. `krudo setup init` keeps the folder out of git. `krudo recall search` finds a
+design's decisions.
+
+**Only the user agrees.** `krudo design agree <id> shape` accepts the summary,
+the interfaces and the phases; `krudo design agree <id> tasks` accepts the
+task list; a design is agreed when both are, in either order. The gates run
+first, and the agreement is refused, and recorded as refused, while an item is
+open or a check could not run — unless you pass it over:
+`--pass <n> --reason "<why>"`. A pass stays on the design; a later run still
+sees it. On MCP the door puts the question to you through elicitation; a
+client that cannot ask gets `needsTheUser` and the command to type.
+
+```sh
+pnpm krudo design open "Let a shopper remove an item from the cart"
+pnpm krudo design list
+pnpm krudo design lint d_1a2b3c4d5e6f
+pnpm krudo design agree d_1a2b3c4d5e6f shape
+pnpm krudo design agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"
+pnpm krudo design review d_1a2b3c4d5e6f
+pnpm krudo design import openspec/changes/add-auth
+pnpm krudo roster list
+pnpm krudo design assign d_1a2b3c4d5e6f
+```
+
+**The rest.** `krudo design list` names every design with its state and its
+next step. `krudo design lint <id>` runs the gates again at the head and
+writes nothing. `krudo design review <id>`, once the shape is agreed, calls
+the model once more: the Planner, as a reviewer, reads the design and what the
+head shows of it — which paths of each task are there, whether each interface
+is implemented, asked of the sources — and says what the tasks amount to and
+every risk it can see, each anchored at a file and line. An interface is
+_implemented_ when a source locates its symbol in the file the design names —
+the same reading as `krudo change open`'s contract gate; located in another
+file it is `elsewhere`, and a source that knows no such symbol says `missing`.
+`krudo design assign
+<id>` asks the orchestrator to assign the agreed tasks to the roster under
+`krudo/agents/` — the R6 gate in code refuses a task invented, a task missing
+or a path changed, and writes the answer to `tasks.md`. `krudo roster list`
+names every agent file and every one krudo cannot read; `krudo roster lint`
+is the one gate of the roster. `krudo design import
+<folder>` brings an OpenSpec change in (`proposal.md`, `design.md`, `tasks.md`)
+without a model: each fenced block of `design.md` an interface, each checklist
+item of `tasks.md` a task with the paths it cites.
+
+**Exit codes:** `design open` and `design import`: 0 proposed and every gate
+clean · 1 proposed with a finding or an unverified check (the design is
+written), or the Planner refused (nothing is written) · 2 usage, including no
+rules file. `design lint`: 0 clean · 1 a finding or an unverified check · 2
+usage. `design agree`: 0 agreed · 1 refused · 2 usage. `design review`: 0 on
+course · 1 off course, a finding, or a check that could not run · 2 usage,
+including a shape not yet agreed.
+
+Through MCP the same verbs are `krudo_design_open`, `krudo_design_list`,
+`krudo_design_lint`, `krudo_design_agree`, `krudo_design_review` and
+`krudo_design_import`; `krudo_design_agree` is gated like `krudo_agree`.
+
+## krudo change
+
+`krudo change open <target>` gathers a diff and runs the **blocking checks**
+that decide whether it may be agreed — and no model is in any of it. A target
+is `pr:<n>` (a pull request, read through the `gh` command), `branch:<name>`
+(measured from its merge-base with the default branch) or `<a>..<b>`. It
+resolves to two commits and the files that differ, again on every verb: a
+branch and a pull request move, and a review counts only at the head it ran
+against.
+
+**The gates read the tree at the change's head**, as its head committed it,
+through git — the same range gives the same answer wherever the working tree
+stands — and through the same functions `krudo rule lint`, `krudo claim
+guard` and the `krudo evidence` verbs use:
+
+- `rules` (C1): the changed files against `krudo/architecture/rules.yaml`,
+  measured from the base; a violation also at the base is grandfathered.
+- `guard` (C2): the fouls of `krudo claim guard` over the diff — a skipped
+  test, a stub, a sleep, an unagreed claim, an observe that checks nothing —
+  in every language krudo reads.
+- `scope` (C3): with a linked design (`--design <id>`), every changed path is
+  one its agreed tasks touch; anything else is drift. krudo's own records
+  (`krudo/briefs`, `designs`, `changes`, `evidence`, `proposals`) are never
+  drift: no task lists them.
+- `contract` (C4): with a linked design, every interface is implemented at
+  the head, asked of the sources of `designs.sources`: the symbol is located
+  in the file the design names.
+- `claims` (C5): with a linked brief (`--brief <id>`), `krudo done` passes
+  over the working tree; `claimsBeforeCode` is reported beside it.
+
+A gate whose design or brief is absent is `not-linked`: not a check that ran.
+A check that could not run is **`unverified`**, never clean — no source
+configured, a head the repository does not hold, a working tree at another
+commit than the change's head (the sources answer for the working tree). The
+items are numbered, and that is the number `--pass <n>` names.
+
+**The files.** `krudo/changes/<id>/` holds `target.json` (the target and its
+files), `findings.json` (the last gate run, the pass-overs and the last
+review), `decisions.jsonl` (append-only: the time, who, through which
+channel, what was decided and why) and, once reviewed, `summary.md`.
+`krudo change list` names the lint as the next step while the last run
+holds an open item, the review while none is at the head, and the agreement
+after that. A
+target's record is written by the verbs that write; `krudo change lint`
+writes nothing. `krudo setup init` keeps the folder out of git, and `krudo
+recall search` finds a change's decisions.
+
+**The review** (`krudo change review <id>`) calls the model twice, after the
+gates: the **Summarizer** says what the change does, one digest per file of
+the diff (its gate: exactly the files of the diff, no path outside it cited),
+and the **Reviewer** names every risk, missing test and drift, each anchored
+at a line the diff changed and none where a blocking check already found one.
+**A question** (`krudo change ask <id> "<question>" --at <path>:<line>[-<line>]`)
+quotes a passage and gets an answer with citations that resolve at the head,
+and whether the passage matches the contract, conflicts with it or is outside
+it.
+
+**Only the user decides.** `krudo change agree <id>` is refused, and recorded
+as refused, while a blocking finding is open, a check is `unverified` or no
+review exists at the head — unless you pass an item over with
+`--pass <n> --reason "<why>"`. `krudo change reject <id> --reason "<why>"`
+always says why. With `--post` the decision reaches the pull request
+(`gh pr review --approve`, or `--request-changes`); it is recorded first,
+and when `gh` fails the answer says so. On MCP the door puts the question to you
+through elicitation, as it does for `krudo_agree`.
+
+```sh
+pnpm krudo change open branch:feat/save --design d_1a2b3c4d5e6f --brief b_1a2b3c4d5e6f
+pnpm krudo change list
+pnpm krudo change lint c_1a2b3c4d5e6f
+pnpm krudo change review c_1a2b3c4d5e6f
+pnpm krudo change ask c_1a2b3c4d5e6f "Does Save reject an empty key?" --at internal/domain/order.go:3-5
+pnpm krudo change agree c_1a2b3c4d5e6f --pass 1 --reason "No source on this machine"
+pnpm krudo change agree c_1a2b3c4d5e6f --post
+pnpm krudo change reject c_1a2b3c4d5e6f --reason "Save returns nil." --post
+```
+
+**Exit codes:** `change open`: 0 every gate clean · 1 a finding or an
+unverified check (the change is written) · 2 usage, including a target that
+does not resolve. `change lint`: 0 · 1 · 2. `change review`: 0 nothing to
+report · 1 an advisory finding, an open item, a check that could not run, or
+the review refused · 2 usage. `change ask`: 0 answered · 1 refused · 2 usage.
+`change agree`: 0 agreed · 1 refused, or agreed and not posted · 2 usage.
+`change reject`: 0 rejected · 1 rejected and not posted · 2 usage.
+
+Through MCP the same verbs are `krudo_change_open`, `krudo_change_list`,
+`krudo_change_lint`, `krudo_change_review`, `krudo_change_ask`,
+`krudo_change_agree` and `krudo_change_reject`; `krudo_change_open` never
+calls a model, and the two decisions are gated like `krudo_agree`.
+
+## krudo inbox
+
+One screen of everything waiting on the user. `krudo inbox list` reads the
+briefs of the workspace and the designs and changes of the krudo root, and
+gives one row per thing that waits for a decision or an answer: a brief to
+agree or to answer, a design to agree, a change to review or to decide — and
+one row for every finding or unverified check a design or a change still
+holds, the pass-over of each being a decision of its own. The user's own
+decisions come first, then what an agent may run; each oldest first. A row
+carries `blocked` when only the user may act on it. Below the rows it gives
+the first-pass approval rate per noun: how many of the agreed designs and
+changes were agreed with no pass-over and no refusal or rejection on the
+ledger. It reads and resolves nothing — no git, no gh — and never calls a
+model.
+
+```sh
+pnpm krudo inbox list
+```
+
+**Exit codes:** 0 · 2 usage.
+
+Through MCP the same verb is `krudo_inbox_list`; it reads only.
+
+## krudo skill
+
+A skill is a folder with a `SKILL.md`: frontmatter with a `name` and a `description`, then the text an agent reads (the Agent Skills format; `scripts/` and `references/` may sit beside it). krudo finds skills, tells an agent which ones exist, reads one on request, and appends one to a role's instructions. Adding a skill changes no code.
+
+**Four roots, first match wins.** A name in several roots resolves to the first, and `krudo skill list` names every copy:
+
+| Precedence | Root                                 | Owner                                                                                                                   |
+| ---------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| 1          | `krudo/skills/<name>/SKILL.md`       | The repository, for krudo. Overrides a shipped skill by name                                                            |
+| 2          | `.agents/skills/`, `.claude/skills/` | The host repository. Read only                                                                                          |
+| 3          | Built-ins in the binary (`built-in`) | krudo: `krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint`, `krudo-design`, `krudo-review` |
+| 4          | `~/.config/krudo/skills/`            | You. `KRUDO_SKILLS_HOME` names another folder for it: the one that holds the skill folders                              |
+
+krudo writes only `krudo-*` skills under `.agents/skills/`, which is what `krudo setup init` does. It never writes `.claude/skills/` or a skill of another name.
+
+`KRUDO_SKILLS_HOME` replaces the last root with the folder it names, and that folder is the one that holds the skill folders. When it names the folder above them, `krudo skill lint` reports it as a finding and `krudo skill list` says so on stderr, so the skills do not simply vanish.
+
+**Three verbs, read only:**
+
+```sh
+pnpm krudo skill list # every skill: the copy that resolves, its description, the copies it shadows
+pnpm krudo skill show <name> # the body, frontmatter stripped: pipe it into a prompt
+pnpm krudo skill lint # every skill file and every binding; exit 1 on a finding
+```
+
+```text
+$ pnpm krudo skill list
+3 skills:
+
+  code-review           agents      .agents/skills/code-review/SKILL.md
+    Review the changes since a fixed point along two axes.
+  krudo-done            built-in
+    Use before stopping any piece of work. Run `krudo done` and stop only when it passes.
+  ship-it               repo        krudo/skills/ship-it/SKILL.md
+    Use before a release.
+
+1 file is not a skill krudo can read; krudo skill lint says why.
+
+next: krudo skill show <name> reads one in full.
+```
+
+**A file that is not a skill** is reported with its path and its reason, and never hides another skill: it resolves to nothing, so the next copy of its name is the one that resolves. `krudo skill lint` checks the format (the file opens with a frontmatter block, the block is valid YAML, the `name` is lower-case letters, digits and hyphens and equals its folder, and there is a `description`) and the bindings.
+
+**Bind a skill to a role slot** in `krudo.config.ts`:
+
+```ts
+export default defineConfig({
+  runners: [/* ... */],
+  skills: { review: 'ship-it' }
+})
+```
+
+The skill's body is appended to the instructions of the role that answers the slot: `### Skill: ship-it`, then the text. The slots are `review`, `design`, `planner`, `summarize` and `explain`. Today one role answers a slot: the Referee, on `krudo brief review`, answers `review`. The other slots take effect as their roles land; a binding to them is accepted and checked. A role routed through a headless agent (see [Where an agent's answer comes from](#where-an-agents-answer-comes-from)) receives the skill in its prompt file like any other.
+
+**Through MCP:** `krudo_skill_list`, `krudo_skill_show` and `krudo_skill_lint` are the same verbs, read-only, and the server serves one prompt per skill: `prompts/list` names each with its description, and `prompts/get` returns its body. A session lists the skills that resolved where it started, so start a new one after adding a skill.
+
+**Exit codes:** `skill list` 0. `skill show` 0, or 2 when no skill has that name. `skill lint` 0 when every file reads and every binding resolves, 1 on findings, 2 for a usage error.
+
 ## Memory
 
 Krudo bundles the reference MCP memory server (`@modelcontextprotocol/server-memory`) and starts it itself — nothing needs configuring. Memory is keyed by the git remote, so all worktrees of one repository share one memory and two separate repositories never see each other's.
 
-**Where the file is:** `~/.config/krudo/memory/<host>/<owner>/<repo>/memory.jsonl` (or the value of `KRUDO_MEMORY_HOME` when it is set). Each repository gets its own file and its own server process.
+**Where the file is:** `~/.config/krudo/memory/<host>/<owner>/<repo>/memory.jsonl` (or the value of `KRUDO_MEMORY_HOME` when it is set). Each repository gets its own file and its own server process. `krudo recall search` reads the file without the server (see [krudo recall](#krudo-recall)).
 
 **Nothing is ever deleted.** The client has no way to remove an entry. What stops being used sinks in rank: recall returns the most-used entries first, then the most recently used, then the newest. A rank sidecar (`memory.jsonl.rank.json`) tracks use counts without touching the memory file itself.
 
@@ -557,6 +1151,13 @@ mcp` finds the project's own krudo without a global install.
 - **generate returns at once**: `krudo_generate` returns the current state immediately.
   A second call brings the result once the Author has finished.
 - **Nothing listens on a port**: the server speaks JSON-RPC over stdin/stdout only.
+- **The architecture rules**: `krudo_rule_lint` is the first tool named by the
+  vocabulary (`krudo_<noun>_<verb>`): `lint` reads only and never calls a model,
+  and its annotations and description are derived from the verb, so an agent can
+  tell what a call costs from its name.
+- **The skills**: `krudo_skill_list`, `krudo_skill_show` and `krudo_skill_lint`
+  are the [skill](#krudo-skill) verbs on this door, and the server serves one
+  prompt per skill: `prompts/get` with a skill's name returns its body.
 
 The server's instructions open with two lines on what krudo is and where to
 start (begin with a brief, and wait for the user to agree), then the five rules

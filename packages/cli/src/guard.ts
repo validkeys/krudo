@@ -5,7 +5,7 @@ import type { LockFile } from './lock.js'
 import { diffFingerprint, fingerprint, readLock } from './lock.js'
 import type { ClaimSource } from './source.js'
 import { readClaimSource } from './source.js'
-import { scan, testingLayerFiles, type ScanRule } from './scan.js'
+import { assertsSomething, scan, testingLayerFiles, type ScanRule } from './scan.js'
 import type { ChangeKind } from './lock.js'
 import { type Command, err, runEffect, UsageError } from './command.js'
 import { claimFiles, relativeTo, resolveWorkspace } from './workspace.js'
@@ -140,10 +140,6 @@ const stubReferencesNeverBoundary = (line: string, neverBoundaries: ReadonlyArra
   const lc = line.toLowerCase()
   return neverBoundaries.some((b) => lc.includes(b.toLowerCase()))
 }
-
-// Assertion patterns for observe-asserts-nothing detection.
-const ASSERTION_PATTERN =
-  /\b(assert\.\w+|expect\(|\.toEqual|\.toMatch|\.toContain|\.toBe|\.toHaveLength|\.toDeepEqual)\b/
 
 // ---------------------------------------------------------------------------
 // fouls
@@ -289,7 +285,7 @@ export const fouls = (input: FoulsInput): FoulsResult => {
       // A todo or skip boundary has no real observe — skip the asserts-nothing check.
       if (executor.todo !== undefined) continue
       if (executor.skip !== undefined) continue
-      if (!ASSERTION_PATTERN.test(executor.observe)) {
+      if (!assertsSomething(executor.observe)) {
         found.push({
           rule: 'observe-asserts-nothing',
           id: key,
@@ -721,7 +717,13 @@ export const guard: Command = {
   help: `krudo claim guard: check the claims against the agreed state and scan for fouls
 
 Compares each claim against the agreed state in krudo/lock.json and scans the
-testing layer for patterns that hide a failure. No model is called.
+testing layer for patterns that hide a failure. No model is called. Every
+scan foul is read from the syntax tree, so it holds however it is written
+and a commented-out call, a word in a string or a regular expression is not
+one: skipped-test in any language krudo reads (Go, TypeScript, JavaScript,
+Python, Java and Kotlin); stub, sleep, retry, implementation-check and
+tautology in TypeScript and JavaScript. An observe-asserts-nothing check
+reads the observe the same way.
 
 Fouls checked:
   observe-changed           An observe was edited after it was agreed
@@ -731,18 +733,23 @@ Fouls checked:
   claim-removed             A claim was deleted (but its lock entry remains)
   unagreed-claim            A claim was added without being agreed
   observe-asserts-nothing   An observe that checks nothing
-  skipped-test              it.skip, test.skip, test.fixme, xtest, xit
-  stub                      vi.mock, vi.fn, vi.spyOn, jest.*, sinon, nock
-  sleep                     Effect.sleep, waitForTimeout, setTimeout
-  retry                     Effect.retry, retries:, .retry()
-  implementation-check      SQL text or assertion on mock calls
-  tautology                 assert.equal(x, x) or expect(true)
+  skipped-test              it.skip, test.only, test.fixme, xit, xtest, t.Skip: read from
+                            the syntax tree, however the call is written
+  stub                      vi.mock, vi.fn, vi.spyOn, jest.*, sinon, nock: as calls
+  sleep                     Effect.sleep, a sleep or waitForTimeout on anything,
+                            setTimeout: as calls
+  retry                     Effect.retry written or called, .retry(), retries: 3,
+                            let retries = 2: as calls, keys and declarations
+  implementation-check      SQL words in a string or a template, or an assertion
+                            on a mock (toHaveBeenCalled...)
+  tautology                 assert.equal(x, x) or expect(true): as calls
   stale-evidence            A file changed after the evidence was recorded
 
 A stub is declared by adding a comment on the line above or the same line:
   // krudo-stub: <reason>
-An unjustified stub, or a stub in a boundary named in krudo/AGENTS.md as never
-stubbed, is always a foul.
+A sleep is declared the same way, with krudo-wait. An unjustified stub, or a
+stub in a boundary named in krudo/AGENTS.md as never stubbed, is always a
+foul.
 
 Usage:
   krudo claim guard [--root <dir>] [--json] [--file <path>] [package]

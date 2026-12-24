@@ -30,9 +30,7 @@ export const updateQuantityDomUpdate = requirement(
       // Fill the quantity input with the new value.
       yield* Effect.promise(() => page.locator(qInput).fill('3'))
       // Submit the update form.
-      yield* Effect.promise(() =>
-        page.locator(qForm).getByRole('button', { name: 'Update' }).click()
-      )
+      yield* Effect.promise(() => page.locator(qForm).getByRole('button', { name: 'Update' }).click())
       return page
     }),
     observe: (page) =>

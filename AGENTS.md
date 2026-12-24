@@ -28,10 +28,15 @@ krudo/
 │   ├── agents/      # @krudo/agents — the rules, the roles and their gates; no krudo dep
 │   ├── vitest/      # @krudo/vitest — registers requirements as vitest tests
 │   ├── playwright/  # @krudo/playwright — registers requirements as Playwright tests
-│   ├── mcp/         # @krudo/mcp — ten tools over stdio; transport and schemas only, no krudo dep
-│   ├── cli/         # @krudo/cli — twenty commands: claims, codes, scaffold, config, ai, lint, run,
-│                    #              done, init, guard, up, brief, briefs, answer, agree, generate,
-│                    #              gaps, heal, review, mcp
+│   ├── mcp/         # @krudo/mcp — the tools over stdio, and one prompt per skill; transport,
+│   │                #              schemas and the verb vocabulary; no krudo dep
+│   ├── cli/         # @krudo/cli — the commands: claims, codes, scaffold, config, ai, lint, run,
+│   │                #              done, init, guard, up, brief, briefs, answer, agree, generate,
+│   │                #              gaps, heal, review, mcp, rule lint, skill list/show/lint, evidence
+│   │                #              imports/callers/implementations/search, recall search,
+│   │                #              design open/list/lint/agree/review/import,
+│   │                #              change open/list/lint/review/ask/agree/reject,
+│   │                #              inbox list
 ├── examples/
 │   └── cart/        # Shopping cart example (Postgres, cookie sessions, browser)
 └── scripts/         # Dev tooling
@@ -79,9 +84,9 @@ krudo/
   - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `context.ts`, `plan.ts`, `slug.ts`, `config.ts`; `index.ts` is the public surface.
   - `packages/ai/src` — AI provider configuration and OS keychain credential management.
   - `packages/agents/src` — the rules, the roles and their gates; `index.ts` is the public surface.
-  - `packages/mcp/src` — nine tools with names, asks and answer shapes; `server.ts` serves them over stdio.
+  - `packages/mcp/src` — the tools with names, asks and answer shapes (`legacyTools`, `vocabTools`); `server.ts` serves them, and one prompt per skill, over stdio.
   - `packages/vitest`, `packages/playwright` — one `register` each.
-  - `packages/cli/src` — one file per command; they share `workspace`, `evidence`, `verb` and `command`; results to stdout, diagnostics to stderr.
+  - `packages/cli/src` — one file per command; they share `workspace`, `evidence`, `verb` and `command`; results to stdout, diagnostics to stderr. The skills primitive (four roots, first match, the bindings) lives in `skillfiles.ts`, and the `skill list`, `skill show` and `skill lint` verbs in `skill.ts`. The imports of a language are extracted in `syntax.ts` and resolved by the tables in `resolvers.ts`; `krudo rule lint` (`rulelint.ts`) and `krudo evidence imports` (`evidenceimports.ts`) read them the same way. krudo is an MCP client to the sources of type-aware evidence (`sources.ts`, the adapters in `sourceadapters.ts`), and one question (`evidencefacts.ts`) answers `krudo evidence callers`, `implementations` and `search` (`evidencesource.ts`). The memory of record is searched by `recall search` (`recall.ts` over the documents of `recallindex.ts`). A design is five files under `krudo/designs/<id>/` (`designstore.ts`); four code gates read the tree, the rules and the sources over it (`designgates.ts`: touched paths, layers, blast radius, interfaces); the seven `design` verbs (assign included), the Planner's and the orchestrator's prompts and the OpenSpec import are in `design.ts`; the roster of agent files under `krudo/agents/` is read and linted in `roster.ts`. A change is `changestore.ts` (the four files under `krudo/changes/<id>/` and the ledger), `changegates.ts` (the target resolver and the blocking gates C1–C5 over the tree at the head, through git) and `change.ts` (the seven verbs and the roles' prompts); the GitHub CLI is a port in `github.ts`. The one screen over it all is `inbox.ts` (`krudo inbox list`, the rows and the first-pass rate; no model).
   - `examples/cart/src` — application code (no krudo dependency).
   - `examples/cart/krudo` — claims (one file per requirement), executors, `env.ts`, and `index.ts`.
   - `examples/cart/krudo.config.ts` — binds executors to runners.
@@ -125,6 +130,7 @@ pnpm krudo claim guard examples/cart   # check the agreed state and scan for che
 pnpm krudo daemon up                   # run the daemon in the foreground
 pnpm krudo brief "Let a shopper remove an item" # open a brief and get requirements
 pnpm krudo brief list                  # list briefs, most recent first, with the next step for each
+pnpm krudo brief from-code <folder>    # extract requirements from existing code into a brief
 pnpm krudo brief answer <brief> "<your words>" # answer the Analyst's questions
 pnpm krudo brief agree <brief> requirements # agree the requirements list (user only)
 pnpm krudo claim agree examples/cart   # write the agreed state for the claims
@@ -139,6 +145,32 @@ pnpm krudo claim brief <claim>         # show the goalpost for one claim before 
 pnpm krudo claim next                  # find the next uncovered claim and show its brief
 pnpm krudo brief review <brief>        # answer "am I on course?"
 pnpm krudo daemon mcp                  # start the MCP server over stdio (for a harness)
+pnpm krudo rule lint                   # imports against krudo/architecture/rules.yaml; only new violations fail
+pnpm krudo skill list                  # every skill: the copy that resolves and every other copy
+pnpm krudo skill show <name>           # one skill's body, its frontmatter stripped
+pnpm krudo skill lint                  # every skill file and every skills.<slot> binding
+pnpm krudo evidence imports <path>     # the imports of one file, and where each resolves
+pnpm krudo evidence callers <symbol>    # who calls a symbol, per the sources in designs.sources
+pnpm krudo evidence implementations <interface>  # what implements an interface
+pnpm krudo recall search "<query>"     # what was decided before, and why; no model
+pnpm krudo design open "<goal>"    # the Planner proposes the shape; the code gates check it; only the user agrees
+pnpm krudo design list                 # every design, with its state and its next step
+pnpm krudo design agree <id> shape     # the user agrees the shape, or the tasks (user only)
+pnpm krudo design lint <id>          # the four code gates again at the head; no model
+pnpm krudo design review <id>       # the tasks against the agreed shape at the head
+pnpm krudo design import <folder>    # bring an OpenSpec change in as a design; no model
+pnpm krudo design assign <id>        # the orchestrator assigns the agreed tasks to the roster
+pnpm krudo roster list               # every agent file under krudo/agents/, and every one it cannot read
+pnpm krudo roster lint               # the one gate of the roster: description, edit glob, skill
+pnpm krudo change open <target>   # gather a diff and run the blocking checks; no model
+pnpm krudo change list                 # every change, with its state and its next step
+pnpm krudo change lint <id>            # the blocking checks again at the head; no model
+pnpm krudo change review <id>          # what the change does, and where the risks are
+pnpm krudo change ask <id> "<q>" --at path:3-9   # a question about a passage, with citations
+pnpm krudo change agree <id>           # the user agrees the change (user only)
+pnpm krudo change reject <id> --reason "<why>"   # the user rejects the change (user only)
+pnpm krudo inbox list                  # what is waiting on the user, and the first-pass rate
+pnpm krudo evidence search "<query>"     # symbols by name from the sources; files by path in process
 pnpm krudo setup examples              # list built-in and project-local example claims
 pnpm krudo setup examples <query>      # search examples by id, title, tag, or description
 pnpm krudo setup examples --get <id>   # print one example in full

@@ -88,6 +88,16 @@ describe('loadKrudoConfig', () => {
     await expect(loadKrudoConfig(dir, dir)).rejects.toThrow('KrudoConfig')
   })
 
+  it('a config with a syntax error is refused, and the message keeps where the error is', async () => {
+    const dir = scratch()
+    writePkgJson(dir)
+    writeFileSync(join(dir, 'krudo.config.ts'), 'export default { runners: []\n')
+    const failure = await loadKrudoConfig(dir, dir).catch((error: unknown) => error as Error)
+    expect(failure).toBeInstanceOf(Error)
+    // The loader's first line names the failure; the next one says the line and the column.
+    expect((failure as Error).message).toMatch(/krudo\.config\.ts:\d+:\d+/)
+  })
+
   it('a config that throws while loading is refused with its message', async () => {
     const dir = scratch()
     writePkgJson(dir)

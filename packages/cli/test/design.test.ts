@@ -1,0 +1,964 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { Effect } from 'effect'
+import { runRole, type ModelPort, type ModelRequest, type PlannerOutput } from '@krudo/agents'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Evidence, Row } from '../src/evidencefacts.js'
+import { makeDesign, designVerbs } from '../src/design.js'
+import { commands, main, verbs as registry } from '../src/index.js'
+import { type AskFn } from '../src/designgates.js'
+import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun } from '../src/designstore.js'
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+const dirs: string[] = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  vi.restoreAllMocks()
+})
+
+const scratch = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'krudo-design-'))
+  dirs.push(dir)
+  return dir
+}
+
+const write = (root: string, path: string, text: string): void => {
+  mkdirSync(dirname(join(root, path)), { recursive: true })
+  writeFileSync(join(root, path), text)
+}
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+
+const RULES = `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/storage"]
+        rationale: The domain depends only on its own ports.
+        remediation: Declare a port and wire it in internal/app
+`
+
+/** A git repository on `main` that is a krudo root: a Go module with the rules file, a domain that keeps them. */
+const repo = (files: Record<string, string> = {}): string => {
+  const root = scratch()
+  git(root, 'init', '-q', '-b', 'main')
+  git(root, 'config', 'user.name', 'Kay')
+  git(root, 'config', 'user.email', 'kay@x')
+  write(root, 'go.mod', 'module github.com/x/mod\n\ngo 1.25\n')
+  write(root, 'krudo/architecture/rules.yaml', RULES)
+  write(root, 'internal/storage/store.go', 'package storage\n\nvar X = 1\n')
+  write(root, 'internal/app/app.go', 'package app\n\nvar X = 1\n')
+  write(root, 'internal/domain/order.go', 'package domain\n\nimport "github.com/x/mod/internal/app"\n\nvar _ = app.X\n')
+  for (const [path, text] of Object.entries(files)) write(root, path, text)
+  git(root, 'add', '-A')
+  git(root, '-c', 'user.name=Kay', '-c', 'user.email=kay@x', 'commit', '-q', '-m', 'init')
+  return root
+}
+
+const PROPOSAL: PlannerOutput = {
+  summary: 'The domain gets a Save port.',
+  interfaces: [
+    {
+      name: 'Save',
+      signature: 'Save(key string): Promise<void>',
+      path: 'internal/domain/order.go',
+      new: false,
+      callers: 1,
+      rules: ['domain/internal/storage']
+    }
+  ],
+  phases: [
+    {
+      name: 'Port',
+      goal: 'The domain saves through a port.',
+      tasks: [
+        { id: 'T1', title: 'Declare the port', paths: [{ path: 'internal/domain/order.go', new: false }] },
+        { id: 'T2', title: 'Write the test', paths: [{ path: 'internal/domain/port_test.go', new: true }] }
+      ]
+    }
+  ],
+  decisions: [{ question: 'Save at once?', options: ['At once'], recommendation: 'At once' }]
+}
+
+const REVIEW = { onCourse: true, summary: 'The port is declared.', findings: [] }
+
+/** A port that answers in order, and records every prompt it was asked. */
+const port = (answers: ReadonlyArray<unknown>): ModelPort & { readonly prompts: ReadonlyArray<string> } => {
+  const prompts: string[] = []
+  let index = 0
+  const ask = (request: ModelRequest): Effect.Effect<unknown, unknown> =>
+    Effect.sync(() => {
+      prompts.push(request.prompt)
+      const answer = answers[index++]
+      if (answer instanceof Error) throw answer
+      return answer
+    })
+  return {
+    ask,
+    get prompts() {
+      return [...prompts]
+    }
+  }
+}
+
+/** A port with no model behind it: every question fails. */
+const failing: ModelPort = { ask: () => Effect.fail(new Error('no model is configured')) }
+
+type Answer = Partial<Evidence<Row>>
+
+/** A scripted `ask`: by symbol for callers, and the same for implementations; the default says no source is configured. */
+const scriptedAsk = (
+  callers: Readonly<Record<string, Answer>> = {},
+  implementations: Readonly<Record<string, Answer>> = {}
+): AskFn & { readonly asked: ReadonlyArray<string> } => {
+  const asked: string[] = []
+  const none: Answer = {
+    rows: [],
+    found: false,
+    target: undefined,
+    unverified: [{ reason: 'no source is configured', verifiedBy: 'a source in designs.sources' }],
+    disagreements: [],
+    failed: [],
+    coverage: [],
+    sources: []
+  }
+  const ask: AskFn = async (options) => {
+    asked.push(`${options.question} ${options.target}`)
+    const table = options.question === 'callers' ? callers : implementations
+    return (table[options.target] ?? none) as Awaited<ReturnType<AskFn>>
+  }
+  Object.defineProperty(ask, 'asked', { get: () => [...asked] })
+  return ask as AskFn & { readonly asked: ReadonlyArray<string> }
+}
+
+const found = (
+  rows: ReadonlyArray<{ path: string; line?: number; name: string }>,
+  target = { path: 'internal/domain/order.go', line: 1 }
+): Answer => ({
+  rows: rows.map((row) => ({ ...row, source: 'agent-lsp' })),
+  found: true,
+  target,
+  unverified: [],
+  disagreements: [],
+  failed: [],
+  coverage: [],
+  sources: [{ source: 'agent-lsp', query: 'callers Save', revision: 'none', digest: 'f'.repeat(64) }]
+})
+
+const one = { path: 'internal/app/app.go', line: 7, name: 'wire' }
+const serving = () =>
+  scriptedAsk({ Save: found([one]) }, { Save: found([one], { path: 'internal/domain/order.go', line: 9 }) })
+
+const verbs = (answers: ReadonlyArray<unknown> = [PROPOSAL], ask = scriptedAsk()) =>
+  makeDesign({ runRole, modelPort: port(answers), ask })
+
+const idOf = (root: string): string => readdirSync(join(root, 'krudo', 'designs'))[0]!
+
+// ---------------------------------------------------------------------------
+// design open
+// ---------------------------------------------------------------------------
+
+describe('krudo design open', () => {
+  it('proposes a design: the five files are written with the state proposed, and every gate clean exits 0', async () => {
+    const root = repo()
+    const model = port([PROPOSAL])
+    const { open } = makeDesign({ runRole, modelPort: model, ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'Let the domain save an order'], root)
+    expect(answer.exit).toBe(0)
+    const id = answer.result.design
+    expect(id).toMatch(/^d_[0-9a-f]{12}$/)
+    expect(answer.result).toMatchObject({
+      state: 'proposed',
+      goal: 'Let the domain save an order',
+      revision: expect.stringMatching(/^[0-9a-f]{40}$/),
+      gates: [
+        { gate: 'touched-paths', status: 'clean' },
+        { gate: 'layers', status: 'clean' },
+        { gate: 'blast-radius', status: 'clean' },
+        { gate: 'interfaces', status: 'clean' }
+      ],
+      items: [],
+      next: `krudo design agree ${id} shape`,
+      report: `krudo/designs/${id}/`
+    })
+    expect(answer.result.callers).toEqual([
+      { interface: 'Save', path: 'internal/domain/order.go', source: 'agent-lsp', rows: [one] }
+    ])
+    expect([...readdirSync(designDir(root, id))].sort()).toEqual([
+      'decisions.jsonl',
+      'design.md',
+      'findings.json',
+      'interfaces.md',
+      'tasks.md'
+    ])
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.channel])).toEqual([['opened', 'terminal']])
+    expect(readDesign(root, id)).toMatchObject({
+      ok: true,
+      design: { state: 'proposed', summary: 'The domain gets a Save port.', baseCommit: answer.result.revision }
+    })
+    expect(readGateRun(root, id)?.items).toEqual([])
+    expect(answer.text).toContain(`design ${id} proposed`)
+    expect(answer.text).toContain(`next: krudo design agree ${id} shape`)
+    expect(answer.diagnostics).toEqual([])
+  })
+
+  it('the Planner is asked once, with the goal, the architecture, the lint and the brief; its skill when one is bound', async () => {
+    const root = repo({
+      'package.json': '{"name":"@x/mod","type":"module"}\n',
+      'krudo.config.ts': "export default { runners: [], skills: { planner: 'how-to-design' } }\n",
+      'krudo/skills/how-to-design/SKILL.md':
+        '---\nname: how-to-design\ndescription: How to design here.\n---\nPrefer a port.\n',
+      'krudo/briefs/b_111111111111.json': JSON.stringify({
+        id: 'b_111111111111',
+        package: '@x/mod',
+        openedAt: '2026-12-22T08:00:00.000Z',
+        state: 'frozen',
+        text: 'Let the domain save an order',
+        rounds: [],
+        questions: [],
+        requirements: [
+          {
+            n: 1,
+            name: 'A shopper can save an order',
+            kind: 'limit-reached',
+            feature: 'Orders',
+            why: '',
+            status: 'agreed',
+            agreed: true
+          }
+        ],
+        overlapping: [],
+        proposals: [],
+        changeRequests: [],
+        applied: [],
+        ruleOverrides: []
+      })
+    })
+    const model = port([PROPOSAL])
+    const { open } = makeDesign({ runRole, modelPort: model, ask: serving() })
+    const answer = await open.run(
+      ['--json', '--root', root, 'Let the domain save an order', '--for', 'b_111111111111'],
+      root
+    )
+    expect(answer.exit).toBe(0)
+    expect(readDesign(root, idOf(root))!.ok && readDesign(root, idOf(root))).toMatchObject({
+      ok: true,
+      design: { brief: 'b_111111111111' }
+    })
+    const prompt = model.prompts[0]!
+    for (const word of [
+      'Prefer a port.',
+      'Let the domain save an order',
+      'A shopper can save an order',
+      '## The architecture',
+      'Layer domain',
+      'internal/storage',
+      'krudo rule lint at',
+      'No violation of the rules at the head.',
+      'internal/domain/order.go'
+    ]) {
+      expect(prompt, word).toContain(word)
+    }
+    expect(model.prompts).toHaveLength(1)
+  })
+
+  it('with no source the blast-radius gate is unverified, the exit is 1, and the design is still written', async () => {
+    const root = repo()
+    const { open } = verbs()
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.items.map((item) => [item.n, item.kind, item.gate, item.verifiedBy])).toEqual([
+      [1, 'unverified', 'blast-radius', 'a source in designs.sources']
+    ])
+    expect(answer.result.state).toBe('proposed')
+    expect(existsSync(join(dirOf(root, answer.result.design), 'design.md'))).toBe(true)
+  })
+
+  it('the Planner refused: exit 1, the reasons named, and nothing written', async () => {
+    const root = repo()
+    const bad: PlannerOutput = {
+      ...PROPOSAL,
+      phases: [{ name: 'Port', goal: 'g', tasks: [{ id: 'T1', title: 'Nothing', paths: [] }] }]
+    }
+    const { open } = verbs([bad, bad, bad])
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('the Planner refused (3 attempts)')
+    expect(answer.diagnostics.join('\n')).toContain('Task "T1" lists no path')
+    expect(answer.result.design).toBe('')
+    expect(existsSync(join(root, 'krudo', 'designs'))).toBe(false)
+  })
+
+  it('no model configured: exit 1, the reason named, and nothing written', async () => {
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('no model is configured')
+    expect(existsSync(join(root, 'krudo', 'designs'))).toBe(false)
+  })
+
+  it('usage, each exit 2 and nothing written: no goal, two goals, a brief that is not there, no rules file', async () => {
+    const root = repo()
+    const { open } = verbs()
+    expect((await open.run(['--json', '--root', root], root)).exit).toBe(2)
+    expect((await open.run(['--json', '--root', root, 'a', 'b'], root)).exit).toBe(2)
+    const brief = await open.run(['--json', '--root', root, 'Keep the domain clean', '--for', 'b_000000000000'], root)
+    expect(brief.exit).toBe(2)
+    expect(brief.diagnostics.join('\n')).toContain('b_000000000000')
+    rmSync(join(root, 'krudo/architecture/rules.yaml'))
+    const rules = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    expect(rules.exit).toBe(2)
+    expect(rules.diagnostics.join('\n')).toContain('krudo/architecture/rules.yaml')
+    expect(existsSync(join(root, 'krudo', 'designs'))).toBe(false)
+  })
+
+  it('prints nothing itself (P4), and writes only under krudo/designs/<id>/', async () => {
+    const root = repo()
+    const out = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    const err = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const { open } = verbs()
+    await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    expect(out).not.toHaveBeenCalled()
+    expect(err).not.toHaveBeenCalled()
+    expect(git(root, 'status', '--short', '--untracked-files=normal')).toBe('?? krudo/designs/')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// design lint and design list
+// ---------------------------------------------------------------------------
+
+describe('krudo design lint and krudo design list', () => {
+  const opened = async (): Promise<{ root: string; id: string }> => {
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    return { root, id: answer.result.design }
+  }
+
+  it('design lint re-runs the gates at HEAD and writes nothing; a new violation is found; an unknown id is usage', async () => {
+    const { root, id } = await opened()
+    const { lint } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const clean = await lint.run(['--json', '--root', root, id], root)
+    expect(clean.exit).toBe(0)
+    expect(clean.result).toMatchObject({ design: id, items: [], report: '' })
+    write(
+      root,
+      'internal/domain/order.go',
+      'package domain\n\nimport "github.com/x/mod/internal/storage"\n\nvar _ = storage.X\n'
+    )
+    const dirty = await lint.run(['--root', root, id], root)
+    expect(dirty.exit).toBe(1)
+    expect(dirty.text).toContain('internal/domain/order.go:3 imports internal/storage')
+    const unknown = await lint.run(['--json', '--root', root, 'd_000000000000'], root)
+    expect(unknown.exit).toBe(2)
+    expect(unknown.diagnostics.join('\n')).toContain('no design d_000000000000')
+  })
+
+  it('design list names each design newest first with its state and next step, and an invalid folder with its reason', async () => {
+    const { root, id } = await opened()
+    mkdirSync(join(root, 'krudo', 'designs', 'd_ffffffffffff'), { recursive: true })
+    const { list } = verbs()
+    const answer = await list.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.designs.map((d) => [d.id, d.state, d.next])).toEqual([
+      [id, 'proposed', `krudo design agree ${id} shape`]
+    ])
+    expect(answer.result.invalid).toEqual([
+      { path: 'krudo/designs/d_ffffffffffff', reason: 'krudo/designs/d_ffffffffffff/design.md is not there' }
+    ])
+    expect(answer.result.report).toBe('')
+    expect(answer.text).toContain(`d_${id.slice(2)}  proposed`)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// design agree
+// ---------------------------------------------------------------------------
+
+describe('krudo design agree', () => {
+  const opened = async (): Promise<{ root: string; id: string }> => {
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: scriptedAsk() })
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    return { root, id: answer.result.design }
+  }
+  const agreeing = () => makeDesign({ runRole, modelPort: failing, ask: scriptedAsk() })
+
+  it('refused while an item is open, and the refusal is recorded; no model is called', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    const answer = await agree.run(['--json', '--root', root, id, 'shape'], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({ design: id, part: 'shape', agreed: false, state: 'proposed' })
+    expect(answer.result.items.map((item) => item.kind)).toEqual(['unverified'])
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.channel, d.actor])).toEqual([
+      ['opened', 'terminal', 'Kay'],
+      ['agree refused', 'terminal', 'Kay']
+    ])
+    expect(readDesign(root, id)).toMatchObject({ ok: true, design: { state: 'proposed' } })
+  })
+
+  it('--pass <n> --reason passes the item; shape then tasks makes the design agreed; a later run still sees the pass', async () => {
+    const { root, id } = await opened()
+    const { agree, lint } = agreeing()
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
+    expect(shape.exit).toBe(0)
+    expect(shape.result).toMatchObject({
+      agreed: true,
+      state: 'shape-agreed',
+      passed: { n: 1, reason: 'No source on this machine' }
+    })
+    expect(shape.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
+    expect(shape.result.next).toBe(`krudo design agree ${id} tasks`)
+    expect(shape.result.report).toBe(`krudo/designs/${id}/decisions.jsonl`)
+    const later = await lint.run(['--json', '--root', root, id], root)
+    expect(later.exit).toBe(0)
+    expect(later.result.items[0]!.passed?.reason).toBe('No source on this machine')
+    const tasks = await agree.run(['--json', '--root', root, id, 'tasks'], root)
+    expect(tasks.exit).toBe(0)
+    expect(tasks.result).toMatchObject({ agreed: true, state: 'agreed', part: 'tasks' })
+    expect(tasks.result.next).toBe(`krudo design review ${id}`)
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual([
+      'opened',
+      'passed over',
+      'shape agreed',
+      'tasks agreed'
+    ])
+    const pass = decisionsOf(root, id)[1]!
+    expect(pass).toMatchObject({ reason: 'No source on this machine', targets: ['blast-radius:Save:unverified'] })
+  })
+
+  it('tasks then shape makes the design agreed too', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    expect(
+      (await agree.run(['--json', '--root', root, id, 'tasks', '--pass', '1', '--reason', 'r'], root)).result.state
+    ).toBe('tasks-agreed')
+    const shape = await agree.run(['--json', '--root', root, id, 'shape'], root)
+    expect(shape.exit).toBe(0)
+    expect(shape.result.state).toBe('agreed')
+  })
+
+  it('a design opened through an agent channel records how it was opened', async () => {
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root, { channel: 'agent' })
+    expect(decisionsOf(root, answer.result.design).map((d) => [d.decision, d.channel])).toEqual([['opened', 'agent']])
+  })
+
+  it('through an agent channel the agree is blocked (R9); the word of the user records as elicitation', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    const agent = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'r'], root, {
+      channel: 'agent'
+    })
+    expect(agent.exit).toBe(1)
+    expect(agent.result).toMatchObject({ blocked: true })
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+    const answer = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'r'], root, {
+      channel: 'agent',
+      agreedBy: 'elicitation'
+    })
+    expect(answer.exit).toBe(0)
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.channel])).toEqual([
+      ['opened', 'terminal'],
+      ['passed over', 'elicitation'],
+      ['shape agreed', 'elicitation']
+    ])
+  })
+
+  it('usage, each exit 2: a pass with no reason, a pass naming nothing, an unknown part, an unknown id, a part agreed twice', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    const noReason = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1'], root)
+    expect(noReason.exit).toBe(2)
+    expect(noReason.diagnostics.join('\n')).toContain('--reason')
+    const nothing = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '7', '--reason', 'r'], root)
+    expect(nothing.exit).toBe(2)
+    expect(nothing.diagnostics.join('\n')).toContain('there is no item 7')
+    expect((await agree.run(['--json', '--root', root, id, 'all'], root)).exit).toBe(2)
+    expect((await agree.run(['--json', '--root', root, 'd_000000000000', 'shape'], root)).exit).toBe(2)
+    const first = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'r'], root)
+    expect(first.exit).toBe(0)
+    const again = await agree.run(['--json', '--root', root, id, 'shape'], root)
+    expect(again.exit).toBe(2)
+    expect(again.diagnostics.join('\\n')).toContain('already agreed')
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'passed over', 'shape agreed'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// design review
+// ---------------------------------------------------------------------------
+
+describe('krudo design review', () => {
+  it('needs the shape agreed first', async () => {
+    const root = repo()
+    const { open, review } = verbs()
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const answer = await review.run(['--json', '--root', root, opened.result.design], root)
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics.join('\n')).toContain(`krudo design agree ${opened.result.design} shape`)
+  })
+
+  it('a scripted review writes its summary and findings to findings.json, and asks the sources whether each interface is implemented', async () => {
+    const root = repo()
+    const ask = serving()
+    const model = port([
+      PROPOSAL,
+      {
+        ...REVIEW,
+        onCourse: false,
+        findings: [
+          { path: 'internal/domain/order.go', line: 3, severity: 'warning', text: 'The port is not used yet.' }
+        ]
+      }
+    ])
+    const made = makeDesign({ runRole, modelPort: model, ask })
+    const opened = await made.open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+    expect((await made.agree.run(['--json', '--root', root, id, 'shape'], root)).exit).toBe(0)
+    expect((await made.agree.run(['--json', '--root', root, id, 'tasks'], root)).exit).toBe(0)
+    const answer = await made.review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result).toMatchObject({
+      design: id,
+      onCourse: false,
+      summary: 'The port is declared.',
+      findings: [{ path: 'internal/domain/order.go', line: 3, severity: 'warning', text: 'The port is not used yet.' }],
+      // Implemented as the change's contract gate reads it (decision 85): the symbol located in the file the design names.
+      implementations: [{ interface: 'Save', status: 'implemented', where: 'internal/domain/order.go:9' }],
+      unverified: [],
+      report: `krudo/designs/${id}/findings.json`
+    })
+    // The gates ran at open and at each agreement; the review asks once more, then asks whether the interface is implemented.
+    expect(ask.asked.slice(-2)).toEqual(['callers Save', 'implementations Save'])
+    expect(readGateRun(root, id)?.review).toMatchObject({ onCourse: false, summary: 'The port is declared.' })
+    expect(model.prompts[1]).toContain('## The design as agreed')
+    expect(model.prompts[1]).toContain('- T1 Declare the port')
+  })
+
+  it('"implemented" is read as the change gate reads it (decision 85): located in the file the design names, with or without implementing types; elsewhere and unknown are said so, and are not unverified', async () => {
+    const root = repo()
+    const review = (): ModelPort => port([PROPOSAL, REVIEW])
+    const agreed = async (made: ReturnType<typeof makeDesign>): Promise<string> => {
+      const id = (await made.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
+      const shape = await made.agree.run(['--json', '--root', root, id, 'shape'], root)
+      expect(shape.exit, shape.diagnostics.join('\n')).toBe(0)
+      await made.agree.run(['--json', '--root', root, id, 'tasks'], root)
+      return id
+    }
+    // A source that locates Save in its file and returns no implementing type: a function has none, and it is implemented all the same.
+    const locatedOnly: AskFn = scriptedAsk(
+      { Save: found([one]) },
+      { Save: { ...found([]), target: { path: 'internal/domain/order.go', line: 9 } } }
+    )
+    const made = makeDesign({ runRole, modelPort: review(), ask: locatedOnly })
+    const id = await agreed(made)
+    const answer = await made.review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.implementations).toEqual([
+      { interface: 'Save', status: 'implemented', where: 'internal/domain/order.go:9', detail: '' }
+    ])
+    expect(answer.result.unverified).toEqual([])
+    // Located in another file than the design names: said so, with where.
+    const elsewhere = makeDesign({
+      runRole,
+      modelPort: review(),
+      ask: scriptedAsk({ Save: found([one]) }, { Save: found([], { path: 'internal/storage/store.go', line: 3 }) })
+    })
+    const elsewhereId = await agreed(elsewhere)
+    const other = await elsewhere.review.run(['--json', '--root', root, elsewhereId], root)
+    expect(other.result.implementations).toEqual([
+      {
+        interface: 'Save',
+        status: 'elsewhere',
+        where: 'internal/storage/store.go:3',
+        detail: 'the design names internal/domain/order.go'
+      }
+    ])
+    expect(other.result.unverified).toEqual([])
+    // Every source looked and none knows the name: not implemented, which is an answer, not a check that could not run.
+    const unknown = makeDesign({
+      runRole,
+      modelPort: review(),
+      ask: scriptedAsk(
+        { Save: found([one]) },
+        {
+          Save: {
+            ...found([]),
+            rows: [],
+            found: false,
+            target: undefined,
+            unverified: [],
+            failed: [{ source: 'agent-lsp', reason: 'found no symbol named Save' }]
+          }
+        }
+      )
+    })
+    const unknownId = await agreed(unknown)
+    const absent = await unknown.review.run(['--json', '--root', root, unknownId], root)
+    expect(absent.result.implementations).toEqual([
+      { interface: 'Save', status: 'missing', where: '', detail: 'found no symbol named Save' }
+    ])
+    expect(absent.result.unverified).toEqual([])
+    expect(absent.text).toContain('Save  missing')
+  })
+
+  it('the role gate refuses a finding with no anchor in a touched file; no source leaves the implementation check unverified', async () => {
+    const root = repo()
+    const outside = {
+      ...REVIEW,
+      onCourse: false,
+      findings: [{ path: 'internal/storage/store.go', line: 1, severity: 'error' as const, text: 'Elsewhere.' }]
+    }
+    const made = makeDesign({ runRole, modelPort: port([PROPOSAL, outside, outside, outside]), ask: serving() })
+    const id = (await made.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
+    await made.agree.run(['--json', '--root', root, id, 'shape'], root)
+    await made.agree.run(['--json', '--root', root, id, 'tasks'], root)
+    const refused = await made.review.run(['--json', '--root', root, id], root)
+    expect(refused.exit).toBe(1)
+    expect(refused.diagnostics.join('\n')).toContain(
+      'internal/storage/store.go is not a touched file that exists at HEAD'
+    )
+    expect(refused.diagnostics[0]).toMatch(/^krudo: the review was refused \(3 attempts\):\n  - /)
+    expect(readGateRun(root, id)?.review).toBeUndefined()
+    const none = makeDesign({ runRole, modelPort: port([PROPOSAL, REVIEW]), ask: scriptedAsk() })
+    const id2 = (await none.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
+    await none.agree.run(['--json', '--root', root, id2, 'shape', '--pass', '1', '--reason', 'r'], root)
+    await none.agree.run(['--json', '--root', root, id2, 'tasks'], root)
+    const unverified = await none.review.run(['--json', '--root', root, id2], root)
+    expect(unverified.exit).toBe(1)
+    expect(unverified.result.implementations).toMatchObject([{ interface: 'Save', status: 'unverified' }])
+    expect(unverified.result.unverified[0]?.reason).toContain('whether interface "Save" is implemented')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// design import
+// ---------------------------------------------------------------------------
+
+describe('krudo design import', () => {
+  it('reads an OpenSpec change, marks a cited path that is not there new, runs the gates, and calls no model', async () => {
+    const root = repo()
+    const change = scratch()
+    write(
+      change,
+      'proposal.md',
+      '# Add a save port\n\nThe domain saves through a port, never through the storage.\n\n## Why\n\nThe layer rule forbids the import.\n'
+    )
+    write(
+      change,
+      'design.md',
+      '# Design\n\n## The port\n\nIn `internal/domain/order.go` the domain declares:\n\n```ts\nsave(key: string): Promise<void>\n```\n\n## The store\n\n```ts\nstore(key: string): Promise<void>\n```\n'
+    )
+    write(
+      change,
+      'tasks.md',
+      '## Phase 1\n\n- [ ] 1.1 Declare the port in `internal/domain/order.go`\n- [ ] 1.2 Write the test in `internal/domain/port_test.go`\n'
+    )
+    const { import: bring } = makeDesign({
+      runRole,
+      modelPort: failing,
+      ask: scriptedAsk({ save: found([one]) })
+    })
+    const answer = await bring.run(['--json', '--root', root, change], root)
+    expect(answer.exit).toBe(1)
+    const id = answer.result.design
+    expect(answer.result.revision).toMatch(/^[0-9a-f]{40}$/)
+    expect(readDesign(root, id)).toEqual({
+      ok: true,
+      design: expect.objectContaining({
+        goal: 'Add a save port',
+        source: 'import',
+        // The proposal's headings are left out of the summary: they would nest inside design.md.
+        summary: 'The domain saves through a port, never through the storage.\n\nThe layer rule forbids the import.',
+        // An interface is named by its signature when the signature names one, else by the heading above it.
+        interfaces: [
+          {
+            name: 'save',
+            signature: 'save(key: string): Promise<void>',
+            path: 'internal/domain/order.go',
+            new: false,
+            rules: []
+          },
+          { name: 'store', signature: 'store(key: string): Promise<void>', path: '', new: false, rules: [] }
+        ],
+        phases: [
+          {
+            name: 'Phase 1',
+            goal: '',
+            tasks: [
+              { id: '1.1', title: 'Declare the port in', paths: [{ path: 'internal/domain/order.go', new: false }] },
+              { id: '1.2', title: 'Write the test in', paths: [{ path: 'internal/domain/port_test.go', new: true }] }
+            ]
+          }
+        ]
+      })
+    })
+    expect(readFileSync(join(designDir(root, id), 'interfaces.md'), 'utf8')).toContain('- File: (none)')
+    // The second block names no file: a D5 finding. The first is asked of the sources and is clean.
+    expect(answer.result.items.map((item) => [item.kind, item.gate, item.text])).toEqual([
+      ['finding', 'interfaces', 'interface "store" names no file'],
+      // Nothing states the blast radius of the imported interface yet: the frontmatter has to say how many callers it has.
+      ['finding', 'blast-radius', 'interface "save" is not new and claims no caller count; agent-lsp finds 1']
+    ])
+    expect(answer.result.callers.map((c) => [c.interface, c.source, c.note])).toEqual([
+      ['save', 'agent-lsp', undefined],
+      ['store', 'none', 'not at the head: ']
+    ])
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['imported'])
+  })
+
+  it('a folder without the three files is usage', async () => {
+    const root = repo()
+    const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await bring.run(['--json', '--root', root, scratch()], root)
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics.join('\\n')).toContain('proposal.md')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Registered: the registry, the dispatch, the help
+// ---------------------------------------------------------------------------
+
+describe('the design commands are registered', () => {
+  it('the registry names the six verbs, and each dispatches to its own verb', () => {
+    expect([
+      registry['design_open'],
+      registry['design_list'],
+      registry['design_lint'],
+      registry['design_agree'],
+      registry['design_review'],
+      registry['design_import']
+    ]).toEqual([
+      designVerbs.open,
+      designVerbs.list,
+      designVerbs.lint,
+      designVerbs.agree,
+      designVerbs.review,
+      designVerbs.import
+    ])
+    expect(commands.map((command) => command.name)).toEqual(
+      expect.arrayContaining([
+        'design open',
+        'design list',
+        'design lint',
+        'design agree',
+        'design review',
+        'design import'
+      ])
+    )
+  })
+
+  it('krudo design shows its group help naming every verb; each --help exits 0 and says what it does', async () => {
+    const outs: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      outs.push(String(t))
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const cwd = scratch()
+    expect(await main(['design'], cwd)).toBe(0)
+    for (const word of [
+      'design open',
+      'design list',
+      'design lint',
+      'design agree',
+      'design review',
+      'design import',
+      'Only the user agrees'
+    ]) {
+      expect(outs[0], word).toContain(word)
+    }
+    for (const [name, verb] of [
+      ['open', 'Calls the model once'],
+      ['list', 'No model is called'],
+      ['lint', 'No model is called'],
+      ['agree', 'Only the user agrees'],
+      ['review', 'Calls the model once'],
+      ['import', 'no model is called']
+    ] as const) {
+      outs.length = 0
+      expect(await main(['design', name, '--help'], cwd), name).toBe(0)
+      expect(outs.join(''), name).toContain(verb)
+      expect(outs.join(''), name).toContain('Exit codes')
+    }
+    expect(await main(['--help'], cwd)).toBe(0)
+    expect(outs.join('')).toContain('krudo design open')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// design assign (P8, decisions 105–107)
+// ---------------------------------------------------------------------------
+
+const SHIPPER = [
+  '---',
+  'description: Ships the cart changes.',
+  'permissions:',
+  '  edit:',
+  '    - "internal/**"',
+  '---',
+  '',
+  'Edit the domain, hand back a diff.',
+  ''
+].join('\n')
+
+const ASSIGNMENT = {
+  phases: [
+    {
+      name: 'Port',
+      goal: 'The domain saves through a port.',
+      tasks: [
+        {
+          id: 'T1',
+          title: 'Declare the port',
+          paths: [{ path: 'internal/domain/order.go', new: false }],
+          assignee: 'shipper',
+          dependsOn: []
+        },
+        {
+          id: 'T2',
+          title: 'Write the test',
+          paths: [{ path: 'internal/domain/port_test.go', new: true }],
+          assignee: 'shipper'
+        }
+      ]
+    }
+  ]
+}
+
+const agreedDesign = async (): Promise<{ root: string; made: ReturnType<typeof makeDesign>; id: string }> => {
+  const root = repo()
+  const made = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
+  const id = (await made.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
+  const shape = await made.agree.run(['--json', '--root', root, id, 'shape'], root)
+  expect(shape.exit, shape.diagnostics.join('\n')).toBe(0)
+  const tasks = await made.agree.run(['--json', '--root', root, id, 'tasks'], root)
+  expect(tasks.exit, tasks.diagnostics.join('\n')).toBe(0)
+  return { root, made, id }
+}
+
+describe('krudo design assign', () => {
+  it('refuses a design that is not agreed, naming the agree step', async () => {
+    const root = repo()
+    const made = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
+    const id = (await made.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
+    const answer = await made.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.state).toBe('proposed')
+    expect(answer.result.next).toContain(`krudo design agree ${id} shape`)
+  })
+
+  it('assigns an agreed design: tasks.md holds the assignees, and the answer names the tree', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const assigning = makeDesign({ runRole, modelPort: port([ASSIGNMENT]), ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(answer.result.design).toBe(id)
+    expect(answer.result.tasks).toEqual([
+      {
+        id: 'T1',
+        title: 'Declare the port',
+        paths: [{ path: 'internal/domain/order.go', new: false }],
+        assignee: 'shipper'
+      },
+      {
+        id: 'T2',
+        title: 'Write the test',
+        paths: [{ path: 'internal/domain/port_test.go', new: true }],
+        assignee: 'shipper'
+      }
+    ])
+    const read = readDesign(root, id)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      expect(read.design.phases[0]!.tasks[0]).toMatchObject({ id: 'T1', assignee: 'shipper' })
+      expect(read.design.phases[0]!.tasks[1]).toMatchObject({ id: 'T2', assignee: 'shipper' })
+    }
+    const tasksMd = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
+    expect(tasksMd).toContain('assignee: shipper')
+    expect(tasksMd).toContain('T1 Declare the port — shipper')
+    expect(answer.result.next).toContain('krudo change open')
+  })
+
+  it('the prompt carries the tasks, the roster and the edit globs', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const prompts: string[] = []
+    const recording: ModelPort = {
+      ask: (request: ModelRequest) =>
+        Effect.sync(() => {
+          prompts.push(request.prompt)
+          if (prompts.length === 1) return PROPOSAL
+          return ASSIGNMENT
+        })
+    }
+    const assigning = makeDesign({ runRole, modelPort: recording, ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(prompts[1]).toContain('You are the Orchestrator')
+    expect(prompts[1]).toContain('T1')
+    expect(prompts[1]).toContain('internal/domain/order.go')
+    expect(prompts[1]).toContain('shipper')
+    expect(prompts[1]).toContain('edits: internal/**')
+  })
+
+  it('refuses a drifted assignment with the gate reasons, and writes nothing', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const drifted = {
+      phases: [
+        {
+          name: 'Port',
+          goal: 'The domain saves through a port.',
+          tasks: [
+            {
+              id: 'T1',
+              title: 'Declare the port',
+              paths: [{ path: 'internal/domain/order.go', new: false }],
+              assignee: 'ghost'
+            },
+            {
+              id: 'T2',
+              title: 'Write the test',
+              paths: [{ path: 'internal/domain/port_test.go', new: true }],
+              assignee: 'shipper'
+            }
+          ]
+        }
+      ]
+    }
+    const before = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
+    const assigning = makeDesign({ runRole, modelPort: port([drifted, drifted, drifted]), ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('ghost')
+    expect(readFileSync(designDir(root, id) + '/tasks.md', 'utf8')).toBe(before)
+  })
+
+  it('refuses a design with no agent to assign to, before any model is called', async () => {
+    const { root, id } = await agreedDesign()
+    const assigning = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.text).toContain('roster')
+    expect(answer.result.next).toContain('krudo/agents')
+  })
+})

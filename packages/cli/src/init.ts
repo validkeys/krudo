@@ -14,6 +14,10 @@ import { relativeTo, resolveWorkspace } from './workspace.js'
  */
 type InitAction = 'created' | 'skipped' | 'updated' | 'manual'
 
+/** What `krudo setup init` adds to the repository's `.gitignore` (§11): a design and a change are local records, never committed. */
+const ignoreComment = '# krudo: a design or a change is a local record of who agreed what; it is never committed'
+const krudoIgnores: ReadonlyArray<string> = ['**/krudo/designs/', '**/krudo/changes/']
+
 interface InitEntry {
   readonly path: string
   readonly action: InitAction
@@ -45,12 +49,18 @@ export const init: Command = {
   summary: 'Install the skills and scaffold project rules for each agent host',
   help: `krudo setup init: install the skills, scaffold project rules, and configure agent hooks
 
-Writes five kinds of file, each path relative to the krudo root:
+Writes six kinds of file, each path relative to the krudo root:
 
   Skills          .agents/skills/<name>/SKILL.md
-                  Four skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build.
+                  Eight skills: krudo-done, krudo-brief, krudo-goalposts,
+                  krudo-build, krudo-rule-lint, krudo-design, krudo-review,
+                  krudo-inbox.
                   Every agent host that looks in .agents/skills reads them.
-                  Owned by krudo — updated when the text changes.
+  Ignore          .gitignore at the krudo root gains **/krudo/designs/ and
+                  **/krudo/changes/: a design and a change are local records
+                  of who agreed what, never committed. The other lines of the
+                  file are kept as they are, and only the lines it lacks are
+                  added. Owned by krudo — updated when the text changes.
 
   Project rules   krudo/AGENTS.md at the krudo root. Written once and never
                   touched again, so the project can fill in its own content.
@@ -97,7 +107,7 @@ Options:
   --hooks        Also write the Claude Code stop hook into .claude/settings.json
   --dry-run      Report what would be written and write nothing
   --json         Print JSON instead of text:
-                  { skills, projectRules, pointer, claudeMd, mcp, agentHosts, hooks }
+                  { skills, projectRules, pointer, claudeMd, mcp, agentHosts, hooks, gitignore }
   -h, --help     Show this help
 
 Exit codes: 0 on success, 1 when a write failed or the hooks could not be merged, 2 for a usage error.
@@ -108,18 +118,28 @@ Example:
   created  .agents/skills/krudo-brief/SKILL.md
   created  .agents/skills/krudo-goalposts/SKILL.md
   created  .agents/skills/krudo-build/SKILL.md
+  created  .agents/skills/krudo-rule-lint/SKILL.md
+  created  .agents/skills/krudo-design/SKILL.md
+  created  .agents/skills/krudo-review/SKILL.md
+  created  .agents/skills/krudo-inbox/SKILL.md
   created  krudo/AGENTS.md
   created  AGENTS.md
   created  .mcp.json
+  updated  .gitignore
 
   $ krudo setup init --hooks
   skipped  .agents/skills/krudo-done/SKILL.md
   skipped  .agents/skills/krudo-brief/SKILL.md
   skipped  .agents/skills/krudo-goalposts/SKILL.md
   skipped  .agents/skills/krudo-build/SKILL.md
+  skipped  .agents/skills/krudo-rule-lint/SKILL.md
+  skipped  .agents/skills/krudo-design/SKILL.md
+  skipped  .agents/skills/krudo-review/SKILL.md
+  skipped  .agents/skills/krudo-inbox/SKILL.md
   skipped  krudo/AGENTS.md
   skipped  AGENTS.md
   skipped  .mcp.json
+  skipped  .gitignore
   created  .claude/settings.json`,
 
   main: async (args, cwd) => {
@@ -327,6 +347,25 @@ Example:
       }
     }
 
+    // --- The ignore of krudo's own records (§11): a design and a change are local records of who agreed what ---
+    const ignoreAbs = join(root, '.gitignore')
+    const ignoreText = existsSync(ignoreAbs) ? readFileSync(ignoreAbs, 'utf8') : undefined
+    const ignoreLines = new Set((ignoreText ?? '').split('\n'))
+    // Only the lines the file lacks are added; the comment comes with a fresh block and never twice.
+    const missing = krudoIgnores.filter((line) => !ignoreLines.has(line))
+    let ignoreEntry: InitEntry
+    if (ignoreText !== undefined && missing.length === 0) {
+      ignoreEntry = { path: relativeTo(root, ignoreAbs), action: 'skipped' }
+    } else {
+      // Beside what the file holds: nothing of the repository's own is touched.
+      const had = ignoreText === undefined ? '' : ignoreText.endsWith('\n') ? ignoreText : `${ignoreText}\n`
+      // A comment krudo wrote before, in the words of an earlier version, is the block's comment still.
+      const commented = [...ignoreLines].some((line) => line.startsWith('# krudo:'))
+      const comment = commented ? '' : `${ignoreText === undefined ? '' : '\n'}${ignoreComment}\n`
+      if (!dryRun) writeFileSync(ignoreAbs, `${had}${comment}${missing.join('\n')}\n`, 'utf8')
+      ignoreEntry = { path: relativeTo(root, ignoreAbs), action: ignoreText === undefined ? 'created' : 'updated' }
+    }
+
     // --- Output ---
     if (json) {
       out(
@@ -340,7 +379,8 @@ Example:
             // wrote for more than one host.
             mcp: mcpEntries.find((entry) => entry.path === '.mcp.json') ?? null,
             agentHosts: mcpEntries,
-            hooks: hooksEntry ?? null
+            hooks: hooksEntry ?? null,
+            gitignore: ignoreEntry
           },
           null,
           2
@@ -351,6 +391,7 @@ Example:
       if (claudeEntry) all.push(claudeEntry)
       all.push(...mcpEntries)
       if (hooksEntry) all.push(hooksEntry)
+      all.push(ignoreEntry)
       for (const entry of all) {
         out(`${entry.action.padEnd(8)} ${entry.path}`)
       }

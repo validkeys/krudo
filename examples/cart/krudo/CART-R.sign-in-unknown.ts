@@ -5,11 +5,7 @@ import { Web } from './executors/web.js'
 import { Cart, shopper } from './CART-F.shopping-cart.feature.js'
 
 /** Signing in with an unknown name is rejected. */
-export const signInUnknown = requirement(
-  'Signing in with an unknown name is rejected',
-  Cart,
-  shopper
-).pipe(
+export const signInUnknown = requirement('Signing in with an unknown name is rejected', Cart, shopper).pipe(
   meta({ code: 'CART-R.sign-in-unknown', outcome: 'constrained' }),
 
   // API: POST /session with an unknown name returns 404 { reason: 'UNKNOWN_USER' }.

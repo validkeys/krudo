@@ -10,14 +10,14 @@
 #   eval "$(bash "$KRUDO_ROOT/scripts/uat-setup.sh" existing-project)"
 #
 # new-project: builds a bare project with krudo installed from this checkout,
-#   runs `krudo init` in it, checks that init wrote what it should, and takes
+#   runs `krudo setup init` in it, checks that init wrote what it should, and takes
 #   the git baseline. Exports WORK and TARGET_DIR.
 # existing-project: uses examples/cart as committed and changes nothing there.
 #   Exports TARGET_DIR.
 # Both export KRUDO_ROOT and GIT_BASELINE.
 #
 # Set UAT_SKIP_INIT=1 on the new-project path to leave the project bare, so a
-# run can test whether the agent finds `krudo init` itself.
+# run can test whether the agent finds `krudo setup init` itself.
 #
 # Everything the script has to say goes to stderr; stdout holds only the
 # export lines. Exit code: 0 when the project is ready, 1 when a step failed.
@@ -71,14 +71,14 @@ EOF
 
   if [[ "${UAT_SKIP_INIT:-}" != "1" ]]; then
     # Run from inside the scratch project and name its root: started anywhere
-    # else, krudo init walks up and writes into the krudo repository itself.
+    # else, krudo setup init walks up and writes into the krudo repository itself.
     REPO_STATUS_BEFORE="$(git -C "$KRUDO_ROOT" status --porcelain)"
-    (cd "$PROJECT_DIR" && ./node_modules/.bin/krudo init --root "$PROJECT_DIR" --agent opencode) 1>&2 \
-      || fail "krudo init failed"
+    (cd "$PROJECT_DIR" && ./node_modules/.bin/krudo setup init --root "$PROJECT_DIR" --agent opencode) 1>&2 \
+      || fail "krudo setup init failed"
     [[ "$(git -C "$KRUDO_ROOT" status --porcelain)" == "$REPO_STATUS_BEFORE" ]] \
-      || fail "krudo init changed the krudo repository; restore it with git before continuing"
+      || fail "krudo setup init changed the krudo repository; restore it with git before continuing"
     for expected in opencode.json AGENTS.md .agents/skills/krudo-brief/SKILL.md .agents/skills/krudo-done/SKILL.md; do
-      test -e "$PROJECT_DIR/$expected" || fail "krudo init did not write $expected"
+      test -e "$PROJECT_DIR/$expected" || fail "krudo setup init did not write $expected"
     done
   fi
 

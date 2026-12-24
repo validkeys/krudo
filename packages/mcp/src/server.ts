@@ -34,6 +34,20 @@ export interface CallContext {
 }
 
 /**
+ * One prompt the door serves beside its tools. A skill is served as a prompt
+ * under its name, so a client that lists prompts shows the project's skills
+ * (S10).
+ */
+export interface ServedPrompt {
+  /** The prompt's name: the skill's name. */
+  readonly name: string
+  /** What it is for, as a client lists it. */
+  readonly description: string
+  /** The text a client is given: the skill's body. */
+  readonly text: string
+}
+
+/**
  * Options for `serveMcp`. The server knows nothing about how a verb works;
  * it only knows how to call one and format its answer.
  */
@@ -42,6 +56,8 @@ export interface ServeOptions {
   readonly instructions: string
   /** The tools, in the order of the spec. */
   readonly tools: ReadonlyArray<Tool>
+  /** The prompts the door serves, one per skill. Unset: it serves none and advertises no prompts. */
+  readonly prompts?: ReadonlyArray<ServedPrompt> | undefined
   /**
    * Built-in skills to advertise through the SDK Skills extension (SEP-2640).
    * Each entry is a skill name, its one-line description, and its full SKILL.md
@@ -69,8 +85,15 @@ export interface ServeOptions {
   readonly call: (name: string, args: ReadonlyArray<string>, cwd: string, context: CallContext) => Promise<VerbAnswer>
 }
 
-/** Maps a tool name to its answer function. */
-const answerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
+/**
+ * The answer for one tool. A vocabulary tool carries its own `answer`;
+ * a legacy tool is answered by the switch below, which knows its name.
+ */
+const answerFor = (tool: Tool, verbAnswer: VerbAnswer): unknown =>
+  tool.answer !== undefined ? tool.answer(verbAnswer) : legacyAnswerFor(tool.name, verbAnswer)
+
+/** Maps a legacy tool name to its answer function. */
+const legacyAnswerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
   switch (name) {
     case 'krudo_claim_next':
       return claimNextAnswer(verbAnswer)
@@ -107,7 +130,7 @@ const answerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
   }
 }
 
-/** JSON Schema for the agree confirmation, for the elicitInput call. */
+/** JSON Schema for the confirmation of a user-gated tool, for the elicitInput call. */
 const confirmJsonSchema = {
   type: 'object' as const,
   properties: {
@@ -116,21 +139,29 @@ const confirmJsonSchema = {
   required: ['confirmed']
 }
 
-/** Builds the agree elicitation question from the args. A batch names the closed and passed-over numbers, so one question covers the whole decision. */
-const agreeQuestion = (args: Record<string, unknown>): string => {
-  const brief = typeof args['brief'] === 'string' ? args['brief'] : 'this brief'
-  const what = typeof args['what'] === 'string' ? args['what'] : 'the requirements'
-  const pass = typeof args['pass'] === 'string' && args['pass'] !== '' ? ` and pass ${args['pass']} over` : ''
-  return `Do you, the user, agree ${what}${pass} of brief ${brief}? Only the user agrees.`
+/** The command a gated tool stands for: what the user is told to type in a terminal when the door cannot ask them (P3). */
+const commandOf = (tool: Tool, args: ReadonlyArray<string>): string =>
+  tool.noun === undefined || tool.verb === undefined
+    ? `krudo agree ${args.join(' ')}`
+    : `krudo ${tool.noun} ${tool.verb} ${args.join(' ')}`.trimEnd()
+
+/** The answer of a tool that needs the user: an error the agent surfaces, never works around. */
+const needsTheUserResponse = (command: string) => {
+  const structured = needsTheUser(command)
+  return { isError: true as const, content: [{ type: 'text' as const, text: JSON.stringify(structured) }] }
 }
 /**
- * Serves the krudo tools over stdio.
+ * Serves the krudo tools, a prompt per skill when any are given, and the
+ * built-in skills through the SDK Skills extension, over stdio.
  *
  * Returns a promise that resolves when stdin closes (the server is done).
  * stdout is the protocol channel; log with console.error or not at all.
  */
 export const serveMcp = async (options: ServeOptions): Promise<void> => {
   const { instructions, tools, skills, call } = options
+  // The prompts are fixed when the client connects, as the tools are: a
+  // skill added while a session is open is served to the next session.
+  const prompts = options.prompts ?? []
   const cwd = process.cwd()
   const agentContext: CallContext = { channel: 'agent' }
 
@@ -150,11 +181,17 @@ export const serveMcp = async (options: ServeOptions): Promise<void> => {
       const server = new McpServer(
         { name: 'krudo', version: '0.0.0' },
         {
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, ...(prompts.length > 0 ? { prompts: {} } : {}) },
           instructions
         }
       )
 
+      for (const prompt of prompts) {
+        server.registerPrompt(prompt.name, { description: prompt.description }, () => ({
+          description: prompt.description,
+          messages: [{ role: 'user', content: { type: 'text', text: prompt.text } }]
+        }))
+      }
       // attach() declares the skills capability and registers the skills
       // methods; it must run before serveStdio connects the transport.
       catalog?.attach(server)
@@ -170,58 +207,43 @@ export const serveMcp = async (options: ServeOptions): Promise<void> => {
             annotations: tool.annotations
           },
           async (args: Record<string, unknown>, ctx) => {
-            // krudo_agree requires the user to confirm before the verb runs.
-            // We use elicitation (ctx.mcpReq.elicitInput) on the 2025 era.
-            // If that is not available, we fall back to needsTheUser.
-            if (tool.name === 'krudo_agree') {
-              const verbArgs = tool.toArgs(args)
-              const command = `krudo agree ${verbArgs.join(' ')}`
+            // Any tool marked userGate puts its question to the user before the verb
+            // runs (P3). With elicitation, the user's word travels with the call;
+            // declined, cancelled or unsupported, the answer is needsTheUser and
+            // the verb never runs.
+            const verbArgs = tool.toArgs(args)
+            if (tool.userGate === true && tool.userQuestion !== undefined) {
+              const command = commandOf(tool, verbArgs)
               try {
                 const result = await ctx.mcpReq.elicitInput({
-                  message: agreeQuestion(args),
+                  message: tool.userQuestion(args),
                   requestedSchema: confirmJsonSchema
                 })
-                // `result.action` is 'accept' | 'decline' | 'cancel'
                 const accepted =
-                  result.action === 'accept' && (result.content as { confirmed?: boolean })?.confirmed === true
-                if (!accepted) {
-                  // User declined or cancelled — return needsTheUser as an error response.
-                  const structured = needsTheUser(command)
-                  return {
-                    isError: true,
-                    content: [{ type: 'text' as const, text: JSON.stringify(structured) }]
-                  }
-                }
-                // User confirmed through elicitation.
+                  result.action === 'accept' &&
+                  (result.content as { confirmed?: boolean } | undefined)?.confirmed === true
+                if (!accepted) return needsTheUserResponse(command)
                 const context: CallContext = { channel: 'agent', agreedBy: 'elicitation' }
-                const verbAnswer = await call(tool.name, verbArgs, cwd, context)
-                const structured = answerFor(tool.name, verbAnswer)
-                const json = JSON.stringify(structured)
+                const structured = answerFor(tool, await call(tool.name, verbArgs, cwd, context))
                 if (typeof structured === 'object' && structured !== null && 'error' in structured) {
                   return {
-                    isError: true,
-                    content: [{ type: 'text' as const, text: json }]
+                    isError: true as const,
+                    content: [{ type: 'text' as const, text: JSON.stringify(structured) }]
                   }
                 }
                 return {
                   structuredContent: structured,
-                  content: [{ type: 'text' as const, text: json }]
+                  content: [{ type: 'text' as const, text: JSON.stringify(structured) }]
                 }
               } catch {
-                // Elicitation is not supported or threw — fall back to needsTheUser.
-                const structured = needsTheUser(command)
-                const json = JSON.stringify(structured)
-                return {
-                  isError: true,
-                  content: [{ type: 'text' as const, text: json }]
-                }
+                return needsTheUserResponse(command)
               }
             }
 
             try {
               const verbArgs = tool.toArgs(args)
               const verbAnswer = await call(tool.name, verbArgs, cwd, agentContext)
-              const structured = answerFor(tool.name, verbAnswer)
+              const structured = answerFor(tool, verbAnswer)
               // If the answer is a ToolError, return it as an isError response.
               // Don't use structuredContent for errors as it fails outputSchema validation.
               if (typeof structured === 'object' && structured !== null && 'error' in structured) {

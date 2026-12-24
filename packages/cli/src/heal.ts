@@ -205,7 +205,14 @@ Example:
   const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<HealResult>> => {
     // Parse args.
     let parsed: {
-      values: { executor?: string; boundary?: string; request?: string; root?: string; json?: boolean; discover?: boolean }
+      values: {
+        executor?: string
+        boundary?: string
+        request?: string
+        root?: string
+        json?: boolean
+        discover?: boolean
+      }
       positionals: string[]
     }
     try {
@@ -412,7 +419,7 @@ Example:
     if (targetBoundary === 'browser' && deps.discoverOf !== undefined) {
       try {
         discovery = await deps.discoverOf(claimTarget, pkgPath, workspace.root)
-      } catch (e) {
+      } catch {
         // Discovery failure is non-fatal — heal proceeds without it.
       }
     }
@@ -686,7 +693,8 @@ Example:
  */
 export const healDeps: HealDeps = {
   runClaims: (codes, workspaceRoot) => runTests(workspaceRoot, codes.length > 0 ? codes : undefined),
-  discoverOf: (claimCode, pkgPath, wsRoot) => import('./discover.js').then(m => m.discover(claimCode, pkgPath, wsRoot))
+  discoverOf: (claimCode, pkgPath, wsRoot) =>
+    import('./discover.js').then((m) => m.discover(claimCode, pkgPath, wsRoot))
 }
 
 /** The `krudo heal` verb (for the verb registry). */

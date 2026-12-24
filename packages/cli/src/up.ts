@@ -82,10 +82,7 @@ Example:
     // returns over stdio before reaching this point — it never needs a
     // socket — so --session is unaffected. This guard must stay above
     // `const socket = defaultSocket()`.
-    if (
-      process.env['KRUDO_SOCKET'] === undefined &&
-      (runningHost() !== undefined || process.env['CI'] !== undefined)
-    ) {
+    if (process.env['KRUDO_SOCKET'] === undefined && (runningHost() !== undefined || process.env['CI'] !== undefined)) {
       process.stderr.write(
         `krudo: a daemon started by an agent or in CI must use an explicit socket path.\n` +
           `Set KRUDO_SOCKET before running krudo daemon up, for example:\n` +

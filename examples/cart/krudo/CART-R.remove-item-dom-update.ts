@@ -26,9 +26,7 @@ export const removeItemDomUpdate = requirement(
       const page = yield* web.as(user)
       yield* addProductToCart(page, web, product)
       yield* navigateToCart(page, web)
-      yield* Effect.promise(() =>
-        page.locator(`[data-testid="${removeButtonTestId(product.id)}"]`).click()
-      )
+      yield* Effect.promise(() => page.locator(`[data-testid="${removeButtonTestId(product.id)}"]`).click())
       return page
     }),
     observe: (page) =>
@@ -37,9 +35,7 @@ export const removeItemDomUpdate = requirement(
         const { product } = yield* cart
         const removeBtn = `[data-testid="${removeButtonTestId(product.id)}"]`
         // The item row must no longer exist in the DOM.
-        yield* Effect.promise(() =>
-          page.locator(removeBtn).waitFor({ state: 'detached' })
-        )
+        yield* Effect.promise(() => page.locator(removeBtn).waitFor({ state: 'detached' }))
         // The URL must still be /cart — no reload.
         yield* assert.url(page, /\/cart$/)
         // The header count must have dropped to 0.

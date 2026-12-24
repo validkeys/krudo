@@ -13,12 +13,7 @@ const viewable = given(
 )
 
 /** A shopper can view an individual product page. */
-export const productPage = requirement(
-  'A shopper can view an individual product page',
-  Cart,
-  shopper,
-  viewable
-).pipe(
+export const productPage = requirement('A shopper can view an individual product page', Cart, shopper, viewable).pipe(
   meta({ code: 'CART-R.product-page', outcome: 'fulfilled' }),
 
   // Browser: /products/<slug> shows name, price, and Add to cart button.

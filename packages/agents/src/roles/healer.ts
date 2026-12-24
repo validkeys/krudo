@@ -43,12 +43,14 @@ export interface HealerInput {
    * Live DOM evidence from the app at the time of healing.
    * Provided when the failing boundary is 'browser' and discovery succeeds.
    */
-  readonly discovery?: {
-    readonly url: string
-    readonly selectors: ReadonlyArray<string>
-    readonly roles: ReadonlyArray<string>
-    readonly text: ReadonlyArray<string>
-  } | undefined
+  readonly discovery?:
+    | {
+        readonly url: string
+        readonly selectors: ReadonlyArray<string>
+        readonly roles: ReadonlyArray<string>
+        readonly text: ReadonlyArray<string>
+      }
+    | undefined
 }
 
 // ---------------------------------------------------------------------------

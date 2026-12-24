@@ -50,10 +50,21 @@ export interface ServiceBinding<A> {
 // ---------------------------------------------------------------------------
 
 /**
- * The five agent names. Used to key the agents field of KrudoConfig.
- * Analyst and Critic are judgment roles; Author, Healer and Referee are routine.
+ * The agent names. Used to key the agents field of KrudoConfig.
+ * Analyst, Critic, the Planner, the Reviewer and the Explainer are judgment
+ * roles; Author, Healer, Referee and the Summarizer are routine.
  */
-export type AgentName = 'analyst' | 'critic' | 'author' | 'healer' | 'referee'
+export type AgentName =
+  | 'analyst'
+  | 'critic'
+  | 'author'
+  | 'healer'
+  | 'referee'
+  | 'planner'
+  | 'summarizer'
+  | 'reviewer'
+  | 'explainer'
+  | 'orchestrator'
 
 /**
  * When an agent trigger fires: on save, commit, stop (Claude Code hooks), or
@@ -112,6 +123,62 @@ export interface RuleOverride {
   readonly reason: string
 }
 
+// ---------------------------------------------------------------------------
+// Skills
+// ---------------------------------------------------------------------------
+
+/**
+ * The slots a skill can be bound to: each is a kind of question a role
+ * answers. A project names a skill for a slot in `skills`, and the skill's
+ * body is appended to the instructions of the role that answers that slot.
+ */
+export type SkillSlot = 'review' | 'design' | 'planner' | 'summarize' | 'explain'
+
+/** A skill bound to a slot, by name. An unset slot adds nothing to a role's instructions. */
+export type SkillBindings = Partial<Record<SkillSlot, string>>
+
+// ---------------------------------------------------------------------------
+// The languages krudo reads imports in
+// ---------------------------------------------------------------------------
+
+/** A language krudo reads imports in, named as `designs.languages` takes it. */
+export type ArchitectureLanguage = 'go' | 'ts' | 'js' | 'python' | 'java' | 'kotlin'
+
+/** Every language krudo reads, in the order a coverage line lists them. */
+export const architectureLanguages: ReadonlyArray<ArchitectureLanguage> = ['go', 'ts', 'js', 'python', 'java', 'kotlin']
+
+// ---------------------------------------------------------------------------
+// The sources of type-aware evidence
+// ---------------------------------------------------------------------------
+
+/**
+ * An external MCP server krudo asks for what needs a type checker: who calls
+ * a symbol, what implements an interface (F10). Exactly one of `command` and
+ * `url`: a command is started and stopped by krudo, as it starts the memory
+ * server; a url is a server krudo expects to be running.
+ */
+export interface EvidenceSource {
+  /** The command krudo starts, and stops when it is done. */
+  readonly command?: string | undefined
+  /** The arguments of the command. */
+  readonly args?: ReadonlyArray<string> | undefined
+  /** The Streamable HTTP endpoint of a server that is already running. */
+  readonly url?: string | undefined
+}
+
+/** The sources a repository can configure: agent-lsp (real language servers) and codebase-memory (an approximated graph). */
+export type EvidenceSourceName = 'agentLsp' | 'codebaseMemory'
+
+/** The sources of a repository, by name. Both optional: neither is needed to open a design or a change. */
+export type EvidenceSources = Partial<Record<EvidenceSourceName, EvidenceSource>>
+
+/** Every source krudo knows, in the order of precedence: the language server before the graph (F3). */
+export const evidenceSourceNames: ReadonlyArray<EvidenceSourceName> = ['agentLsp', 'codebaseMemory']
+
+// ---------------------------------------------------------------------------
+// KrudoConfig
+// ---------------------------------------------------------------------------
+
 /**
  * The shape of a `krudo.config.ts` default export.
  * Pass to `defineConfig` for type-checking.
@@ -153,6 +220,34 @@ export interface KrudoConfig {
    * characters. `false` turns it off; an object sizes it with `maxChars`.
    */
   readonly codeMap?: false | { readonly maxChars?: number }
+  /**
+   * Skills bound to role slots, by name. The body of a bound skill is
+   * appended to the instructions of the role that answers the slot. A skill
+   * resolves from `krudo/skills/`, `.agents/skills/`, `.claude/skills/`, the
+   * built-ins, then `~/.config/krudo/skills/`; `krudo skill lint` checks it.
+   */
+  readonly skills?: SkillBindings
+  /**
+   * What the architecture checks read. `languages` narrows them to the
+   * languages this repository counts; a file of another language is out of
+   * scope for `krudo rule lint`, not unverified. Unset: every language krudo
+   * reads, found by file extension.
+   */
+  readonly designs?: {
+    readonly languages?: ReadonlyArray<ArchitectureLanguage>
+    /**
+     * Where type-aware evidence comes from: `agentLsp` (real language servers,
+     * preferred) and `codebaseMemory` (an approximated graph). Each is a
+     * `command` krudo starts or a `url` krudo expects running. Unset: a
+     * question that needs a source is `unverified`, never clean.
+     */
+    readonly sources?: EvidenceSources
+    /**
+     * Where the roster's agent files live, relative to the krudo root
+     * (absolute also taken). Unset: `krudo/agents`.
+     */
+    readonly roster?: string
+  }
 }
 
 /**

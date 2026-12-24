@@ -40,7 +40,8 @@ export const PROJECT_RULES_SECTIONS: ReadonlyArray<ProjectRulesSection> = [
   },
   {
     title: 'Driving the app',
-    guidance: 'Where the handles and factories are. How to sign in as a user. How to seed data. How to select elements.',
+    guidance:
+      'Where the handles and factories are. How to sign in as a user. How to seed data. How to select elements.',
     expects: [
       'Where the executor handles are (e.g. `krudo/executors/`).',
       'Where the data factories are (e.g. `krudo/env.ts`) and what they create.',

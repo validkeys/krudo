@@ -59,6 +59,17 @@ export const howSent = (context?: VerbContext): AgreeRecord['through'] => {
   return 'terminal'
 }
 
+/**
+ * Whether the call is the user's own word (R9, decision 108): a human at the
+ * terminal, or an elicitation the harness put to them. An agent's agree is
+ * blocked: the orchestrator never approves, whatever it was asked to agree.
+ */
+export const forTheUser = (context?: VerbContext): boolean => howSent(context) !== 'agent'
+
+/** What a blocked agree says instead (R9). */
+export const AGENT_AGREE_NEXT =
+  'Only the user agrees. Put the question to them and let their answer come through the door that speaks for them.'
+
 // ---------------------------------------------------------------------------
 // Who agreed
 // ---------------------------------------------------------------------------
@@ -100,6 +111,10 @@ export interface AgreeResult {
   readonly files: ReadonlyArray<string>
   /** How the agreement was sent. */
   readonly through: AgreeRecord['through']
+  /** Set when the call was an agent's: the agreement is refused (R9), nothing is written. */
+  readonly blocked?: true | undefined
+  /** What to do instead, when blocked. */
+  readonly next?: string | undefined
 }
 
 /** The result of `krudo brief agree <brief> requirements`. */
@@ -1033,6 +1048,36 @@ const runBriefProposal = async (
 }
 
 /**
+ * Remembers a passed-over gap as a lesson (F8): what was declined and why.
+ * The memory is a sink: when it cannot be written the pass-over still stands
+ * on the brief, where `krudo recall search` reads it.
+ */
+const rememberPassOver = async (
+  root: string,
+  brief: Brief,
+  proposals: ReadonlyArray<StoredProposal>,
+  reason: string | undefined
+): Promise<void> => {
+  try {
+    const { memoryOf } = await import('./roleport.js')
+    const memory = await memoryOf(root)
+    try {
+      for (const proposal of proposals) {
+        await memory.remember({
+          kind: 'lesson',
+          text: `Gap ${proposal.n} of brief ${brief.id} was passed over: "${proposal.sentence}" — ${reason ?? 'no reason was given'}`,
+          tags: brief.requirements.map((r) => r.placement.feature)
+        })
+      }
+    } finally {
+      if (process.env['KRUDO_SESSION'] !== '1') await memory.close()
+    }
+  } catch {
+    // Memory unavailable: the pass-over stands.
+  }
+}
+
+/**
  * Handles `krudo brief agree <brief> pass <n>`.
  *
  * Passes one pending gap over: the proposal is marked passed-over and no
@@ -1171,6 +1216,7 @@ const runBriefPass = async (
 
   const updatedBrief: Brief = { ...brief, proposals: updatedProposals }
   saveBrief(pkgPath, updatedBrief)
+  await rememberPassOver(ws.root, brief, [proposal], reason)
 
   const next = pendingRemain
     ? `Run ${cmd(`\`krudo brief generate ${briefId}\``)} again when you have settled every gap.`
@@ -1376,6 +1422,12 @@ const runBriefProposals = async (
     proposals: updatedProposals
   }
   saveBrief(pkgPath, updatedBrief)
+  await rememberPassOver(
+    ws.root,
+    brief,
+    updatedProposals.filter((p) => passNumbers.includes(p.n)),
+    reason
+  )
 
   const next = pendingRemain
     ? `Run ${cmd(`\`krudo brief generate ${briefId}\``)} again when you have settled every gap.`
@@ -1429,6 +1481,17 @@ export const agreeVerb: Verb<AgreeResult> = {
   name: 'agree',
   daemon: 'start',
   run: async (args, cwd, context?: VerbContext) => {
+    // R9: the agree verb is the user's word. An agent's call is refused here,
+    // before anything reads or writes, whatever form it took.
+    if (!forTheUser(context)) {
+      return {
+        exit: 1,
+        result: { agreed: [], files: [], through: 'agent', blocked: true, next: AGENT_AGREE_NEXT },
+        text: '',
+        diagnostics: []
+      }
+    }
+
     // Handle --not-proven form BEFORE the shared parse(), which rejects unknown options.
     const notProvenIdx = args.indexOf('--not-proven')
     if (notProvenIdx !== -1) {

@@ -1,19 +1,20 @@
 import { relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
-import { runRole, archaeologist, renderArchaeologistInput, verifier, renderVerifierInput, type VerifierInput } from '@krudo/agents'
+import {
+  runRole,
+  archaeologist,
+  renderArchaeologistInput,
+  verifier,
+  renderVerifierInput,
+  type VerifierInput
+} from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
 import { index as indexWorkspace, type Index } from './claims.js'
 import { givenNames } from './dictionary.js'
-import {
-  open as openBrief,
-  save as saveBrief,
-  toRequirements,
-  type Brief,
-  type Requirement
-} from './briefstore.js'
+import { open as openBrief, save as saveBrief, toRequirements, type Brief, type Requirement } from './briefstore.js'
 import { roleContext } from './rolecontext.js'
 import { modelPort } from './roleport.js'
 import { codeMap, traceImports, type MappedFile } from './codemap.js'
@@ -218,7 +219,10 @@ export const fromCodeVerb: Verb<FromCodeResult> = {
     // Build role context (uses the standard pipeline — code layer, dictionary, project rules).
     let ctxResult: Awaited<ReturnType<typeof roleContext>>
     try {
-      ctxResult = await roleContext({ index: idx, pkgPath: pkg.path, brief, tags: [], files: focusedFiles }, archaeologist)
+      ctxResult = await roleContext(
+        { index: idx, pkgPath: pkg.path, brief, tags: [], files: focusedFiles },
+        archaeologist
+      )
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${msg}`] }
@@ -256,7 +260,10 @@ export const fromCodeVerb: Verb<FromCodeResult> = {
       const reasonText = reasons.map((r) => `  - ${r}`).join('\n')
       return {
         exit: 1,
-        result: { ...emptyResult(), ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason })) },
+        result: {
+          ...emptyResult(),
+          ruleOverrides: ctxResult.ruleOverrides.map((r) => ({ rule: r.rule, reason: r.reason }))
+        },
         text: '',
         diagnostics: [
           `krudo: the Archaeologist refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${reasonText}`
@@ -281,11 +288,11 @@ export const fromCodeVerb: Verb<FromCodeResult> = {
     // interactive: 'covered' findings are moved to overlapping and dropped from
     // the requirements list; 'partial' findings are kept but noted in output.
     // -------------------------------------------------------------------------
-    const { filtered: verifiedRequirements, extraOverlapping, partialNotes } = await runVerifier(
-      requirements,
-      ctxResult.dictionary,
-      briefText
-    )
+    const {
+      filtered: verifiedRequirements,
+      extraOverlapping,
+      partialNotes
+    } = await runVerifier(requirements, ctxResult.dictionary, briefText)
 
     const allOverlapping = [...new Set([...output.overlapping, ...extraOverlapping])]
 
@@ -387,7 +394,7 @@ const runVerifier = async (
   }
 
   // Build a map of feature name → claims in that feature.
-  const featureClaims = new Map<string, typeof dictionary.features[number]['claims']>()
+  const featureClaims = new Map<string, (typeof dictionary.features)[number]['claims']>()
   for (const feature of dictionary.features) {
     if (feature.claims.length > 0) featureClaims.set(feature.name, feature.claims)
   }
@@ -442,17 +449,13 @@ const runVerifier = async (
       } else {
         // 'partial' — keep but note it.
         const matchList = finding.matchingClaims.join(', ')
-        partialNotes.push(
-          `"${finding.requirementName}" partially overlaps with ${matchList} — ${finding.reason}`
-        )
+        partialNotes.push(`"${finding.requirementName}" partially overlaps with ${matchList} — ${finding.reason}`)
       }
     }
   }
 
   // Renumber surviving requirements.
-  const filtered = requirements
-    .filter((r) => !coveredNames.has(r.name))
-    .map((r, i) => ({ ...r, n: i + 1 }))
+  const filtered = requirements.filter((r) => !coveredNames.has(r.name)).map((r, i) => ({ ...r, n: i + 1 }))
 
   return { filtered, extraOverlapping, partialNotes }
 }
@@ -477,6 +480,7 @@ requirements that describe what the code already does. Opens a brief in the
   krudo brief generate <id>
 
 Options:
+  [package]         The krudo root: a package name, or a path relative to the current directory.
   --entry <file>    An entrypoint file. krudo traces its import graph (BFS)
                     and reads the entrypoint plus every file it imports.
                     May be given multiple times. Takes priority over --files.

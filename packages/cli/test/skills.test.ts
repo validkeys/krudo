@@ -27,12 +27,59 @@ describe('skill()', () => {
 })
 
 describe('skills', () => {
-  it('holds exactly four skills: krudo-done, krudo-brief, krudo-goalposts and krudo-build', () => {
-    expect(skills).toHaveLength(4)
-    expect(skills[0]!.name).toBe('krudo-done')
-    expect(skills[1]!.name).toBe('krudo-brief')
-    expect(skills[2]!.name).toBe('krudo-goalposts')
-    expect(skills[3]!.name).toBe('krudo-build')
+  it('holds exactly eight skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build, krudo-rule-lint, krudo-design, krudo-review and krudo-inbox', () => {
+    expect(skills.map((s) => s.name)).toEqual([
+      'krudo-done',
+      'krudo-brief',
+      'krudo-goalposts',
+      'krudo-build',
+      'krudo-rule-lint',
+      'krudo-design',
+      'krudo-review',
+      'krudo-inbox'
+    ])
+  })
+
+  it('the krudo-review skill names the verbs an agent may run, the gates, unverified, and tells the agent never to agree or reject for the user (S8)', () => {
+    const text = skills.find((shipped) => shipped.name === 'krudo-review')!.text
+    for (const word of [
+      'krudo change open',
+      'krudo change list',
+      'krudo change lint',
+      'krudo change review',
+      'krudo change ask',
+      'rules',
+      'guard',
+      'scope',
+      'contract',
+      'claims',
+      'unverified',
+      '--design',
+      '--brief'
+    ]) {
+      expect(text, word).toContain(word)
+    }
+    expect(text).toMatch(/Never call `krudo change agree` or `krudo change reject`[^.]*\./)
+  })
+
+  it('the krudo-design skill names every design verb, the four gates, and tells the agent never to agree for the user (S8)', () => {
+    const text = skills.find((shipped) => shipped.name === 'krudo-design')!.text
+    for (const word of [
+      'krudo design open',
+      'krudo design list',
+      'krudo design lint',
+      'krudo design agree',
+      'krudo design review',
+      'krudo design import',
+      'touched-paths',
+      'layers',
+      'blast-radius',
+      'interfaces',
+      'unverified'
+    ]) {
+      expect(text, word).toContain(word)
+    }
+    expect(text).toMatch(/Never call `krudo design agree`[^.]*\./)
   })
 
   it('every skill name is lower case with hyphens', () => {
@@ -51,8 +98,8 @@ describe('skills', () => {
     // Also accept group names alone (brief, claim, setup, daemon) as valid references
     const validGroups = new Set(['brief', 'claim', 'setup', 'daemon', 'run', 'done'])
     for (const s of skills) {
-      // Find all `krudo <word>` occurrences in the skill text (single-word after krudo)
-      const matches = [...s.text.matchAll(/`krudo (\w[\w-]*)`/g)]
+      // Every `krudo <word>` or `krudo <noun> <verb>` in backticks names a registered command or a group.
+      const matches = [...s.text.matchAll(/`krudo ([a-z][\w-]*(?: [a-z][\w-]*)?)(?: [^`]*)?`/g)]
       for (const match of matches) {
         const commandName = match[1]!
         expect(
@@ -61,6 +108,21 @@ describe('skills', () => {
         ).toBe(true)
       }
     }
+  })
+
+  it('the krudo-rule-lint skill says when to lint, how to read the coverage line, and never to touch the rules file', () => {
+    const lint = skills.find((s) => s.name === 'krudo-rule-lint')!
+    expect(lint).toBeDefined()
+    expect(lint.text).toContain('krudo rule lint')
+    expect(lint.description).toMatch(/architecture/i)
+    // Reads the coverage line; an unverified file is never clean.
+    expect(lint.text).toContain('coverage')
+    expect(lint.text).toMatch(/unverified/i)
+    expect(lint.text).toMatch(/never clean/i)
+    // Fixes the code, not the rule.
+    expect(lint.text).toMatch(/never edit .*rules/i)
+    // Only the user changes the rules.
+    expect(lint.text).toMatch(/only the user/i)
   })
 
   it('the krudo-brief skill text says only the user agrees, and names krudo brief, krudo answer and krudo agree', () => {

@@ -11,6 +11,7 @@ import { generateVerb } from '../src/generate.js'
 import { gapsVerb } from '../src/gaps.js'
 import { healVerb } from '../src/heal.js'
 import { reviewVerb } from '../src/review.js'
+import { inboxVerb } from '../src/inbox.js'
 import { emitResponse, verbs } from '../src/index.js'
 
 // ---------------------------------------------------------------------------
@@ -170,7 +171,7 @@ describe('Verb contract', () => {
 // ---------------------------------------------------------------------------
 
 describe('verbs registry', () => {
-  it('the names in verbs are exactly claims, lint, done, guard, brief, briefs, answer, agree, generate, gaps, heal, review, ai_check, ai_setup_rules, examples, claim-brief, and claim-next, in that order', () => {
+  it('the names in verbs are exactly claims, lint, done, guard, brief, briefs, from-code, answer, agree, generate, gaps, heal, review, ai_check, ai_setup_rules, examples, claim-brief, claim_next, rule_lint, skill_list, skill_show, skill_lint, evidence_imports, evidence_callers, evidence_implementations, evidence_search, recall_search, the seven design verbs, the two roster verbs, the seven change verbs and inbox_list, in that order', () => {
     expect(Object.keys(verbs)).toEqual([
       'claims',
       'lint',
@@ -178,6 +179,7 @@ describe('verbs registry', () => {
       'guard',
       'brief',
       'briefs',
+      'from-code',
       'answer',
       'agree',
       'generate',
@@ -188,7 +190,33 @@ describe('verbs registry', () => {
       'ai_setup_rules',
       'examples',
       'claim-brief',
-      'claim-next'
+      'claim_next',
+      'rule_lint',
+      'skill_list',
+      'skill_show',
+      'skill_lint',
+      'evidence_imports',
+      'evidence_callers',
+      'evidence_implementations',
+      'evidence_search',
+      'recall_search',
+      'design_open',
+      'design_list',
+      'design_lint',
+      'design_agree',
+      'design_review',
+      'design_import',
+      'design_assign',
+      'roster_list',
+      'roster_lint',
+      'change_open',
+      'change_list',
+      'change_lint',
+      'change_review',
+      'change_ask',
+      'change_agree',
+      'change_reject',
+      'inbox_list'
     ])
   })
 
@@ -234,6 +262,10 @@ describe('verbs registry', () => {
 
   it('verbs.review is the verb review.ts exports', () => {
     expect(verbs['review']).toBe(reviewVerb)
+  })
+
+  it('verbs.inbox_list is the verb inbox.ts exports', () => {
+    expect(verbs['inbox_list']).toBe(inboxVerb)
   })
 
   it('every name in verbs is the name of a command', () => {

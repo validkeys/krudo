@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -10,9 +11,10 @@ import {
 } from 'node:fs'
 import { execSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { init } from '../src/init.js'
+import { skills } from '../src/skills.js'
 import { POINTER_BEGIN } from '../src/projectrules.js'
 
 let stdout: string
@@ -539,6 +541,146 @@ describe('krudo init -- agent hosts', () => {
     expect(exit).toBe(0)
     expect(existsSync(join(root, '.pi', 'mcp.json'))).toBe(false)
     expect(stdout).toContain('.pi/mcp.json')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Ownership (S4): krudo writes only krudo-* skills under .agents/skills
+// ---------------------------------------------------------------------------
+
+describe('krudo init owns only krudo-* skills under .agents/skills (S4)', () => {
+  const OWN = "---\nname: code-review\ndescription: Review the changes.\n---\n\nThe project's own skill.\n"
+  const THEIRS = "---\nname: their-skill\ndescription: Written by another tool.\n---\n\nNot krudo's to touch.\n"
+
+  const withOtherSkills = (root: string): { own: string; theirs: string } => {
+    const own = join(root, '.agents', 'skills', 'code-review', 'SKILL.md')
+    const theirs = join(root, '.claude', 'skills', 'their-skill', 'SKILL.md')
+    for (const [file, text] of [
+      [own, OWN],
+      [theirs, THEIRS]
+    ] as const) {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, text, 'utf8')
+    }
+    return { own, theirs }
+  }
+
+  it('every skill path it writes is .agents/skills/krudo-*/SKILL.md; a skill of another name there, and anything under .claude/skills, is left byte for byte', async () => {
+    const root = makeWorkspace()
+    const { own, theirs } = withOtherSkills(root)
+
+    expect(await run(['--root', root, '--json'], root)).toBe(0)
+
+    const result = JSON.parse(stdout) as { skills: Array<{ path: string; action: string }> }
+    expect(result.skills.length).toBeGreaterThan(0)
+    for (const entry of result.skills) expect(entry.path).toMatch(/^\.agents\/skills\/krudo-[a-z0-9-]+\/SKILL\.md$/)
+    expect(readFileSync(own, 'utf8')).toBe(OWN)
+    expect(readFileSync(theirs, 'utf8')).toBe(THEIRS)
+    expect(readdirSync(join(root, '.claude', 'skills'))).toEqual(['their-skill'])
+    expect(readdirSync(join(root, '.agents', 'skills')).sort()).toEqual(
+      [...skills.map((skill) => skill.name), 'code-review'].sort()
+    )
+  })
+
+  it('with --hooks the one file under .claude is settings.json, and still no skill', async () => {
+    const root = makeWorkspace()
+    const { theirs } = withOtherSkills(root)
+
+    expect(await run(['--root', root, '--hooks'], root)).toBe(0)
+
+    expect(existsSync(join(root, '.claude', 'settings.json'))).toBe(true)
+    expect(readFileSync(theirs, 'utf8')).toBe(THEIRS)
+    expect(readdirSync(join(root, '.claude', 'skills'))).toEqual(['their-skill'])
+  })
+})
+
+describe('the help of setup init agrees with what it writes', () => {
+  it('names every skill it installs, and its example lists each one', () => {
+    for (const skill of skills) {
+      expect(init.help, skill.name).toContain(skill.name)
+      expect(init.help, skill.name).toContain(`.agents/skills/${skill.name}/SKILL.md`)
+    }
+    const words = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight']
+    expect(init.help).toContain(`${words[skills.length]} skills`)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The ignore of krudo's own records (§11): a design is local, never committed
+// ---------------------------------------------------------------------------
+
+describe('setup init keeps krudo/designs/ out of the repository', () => {
+  const project = (): string => {
+    const dir = scratch()
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    writeFileSync(join(dir, 'package.json'), '{"name":"@test/init","type":"module"}\n')
+    return dir
+  }
+  const jsonOf = async (
+    args: ReadonlyArray<string>,
+    cwd: string
+  ): Promise<{ exit: number; result: Record<string, unknown> }> => {
+    let text = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      text += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const exit = await init.main([...args, '--json'], cwd)
+    vi.restoreAllMocks()
+    return { exit, result: JSON.parse(text) as Record<string, unknown> }
+  }
+  const block =
+    '# krudo: a design or a change is a local record of who agreed what; it is never committed\n**/krudo/designs/\n**/krudo/changes/\n'
+
+  it('the .gitignore of the krudo root gains **/krudo/designs/ and **/krudo/changes/ beside what it holds, once; without one it is created', async () => {
+    const root = project()
+    writeFileSync(join(root, '.gitignore'), 'node_modules/\n')
+    const first = await jsonOf([], root)
+    expect(first.exit).toBe(0)
+    expect(first.result['gitignore']).toEqual({ path: '.gitignore', action: 'updated' })
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe(`node_modules/\n\n${block}`)
+    const again = await jsonOf([], root)
+    expect(again.result['gitignore']).toEqual({ path: '.gitignore', action: 'skipped' })
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe(`node_modules/\n\n${block}`)
+    const bare = project()
+    const created = await jsonOf([], bare)
+    expect(created.result['gitignore']).toEqual({ path: '.gitignore', action: 'created' })
+    expect(readFileSync(join(bare, '.gitignore'), 'utf8')).toBe(block)
+  })
+
+  it('a dry run says what it would do and writes nothing; the text output lists the file with its action', async () => {
+    const root = project()
+    writeFileSync(join(root, '.gitignore'), 'dist/\n')
+    const dry = await jsonOf(['--dry-run'], root)
+    expect(dry.result['gitignore']).toEqual({ path: '.gitignore', action: 'updated' })
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe('dist/\n')
+    let text = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      text += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    await init.main([], root)
+    expect(text).toContain('updated  .gitignore')
+    expect(init.help).toContain('Writes six kinds of file')
+    expect(init.help).toContain('**/krudo/designs/')
+    expect(init.help).toContain('**/krudo/changes/')
+  })
+
+  it('a .gitignore that already holds the designs line from an earlier krudo gains the changes line alone, with no second comment (decision 82)', async () => {
+    const root = project()
+    writeFileSync(
+      join(root, '.gitignore'),
+      'node_modules/\n\n# krudo: a design is a local record of who agreed what; it is never committed\n**/krudo/designs/\n'
+    )
+    const first = await jsonOf([], root)
+    expect(first.result['gitignore']).toEqual({ path: '.gitignore', action: 'updated' })
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe(
+      'node_modules/\n\n# krudo: a design is a local record of who agreed what; it is never committed\n**/krudo/designs/\n**/krudo/changes/\n'
+    )
+    const again = await jsonOf([], root)
+    expect(again.result['gitignore']).toEqual({ path: '.gitignore', action: 'skipped' })
   })
 })
 

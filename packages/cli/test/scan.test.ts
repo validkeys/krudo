@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { scan, testingLayerFiles } from '../src/scan.js'
+import { assertsSomething, scan, testingLayerFiles } from '../src/scan.js'
 
 const repo = join(import.meta.dirname, '../../..')
 const exampleKrudo = join(repo, 'examples/cart/krudo')
@@ -139,5 +139,288 @@ describe('testingLayerFiles', () => {
     expect(files.some((f) => f.includes('executors/'))).toBe(true)
     // Must NOT include any file under src.
     expect(files.every((f) => !f.includes('/src/'))).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Fouls read as syntax trees (F6): the same foul however it is written
+// ---------------------------------------------------------------------------
+
+const linesOf = (file: string, text: string, rule: string): ReadonlyArray<number> =>
+  scan(file, text)
+    .filter((f) => f.rule === rule)
+    .map((f) => f.line)
+
+describe('scan reads the fouls as syntax trees (F6)', () => {
+  it('a skipped test is caught however the call is split, chained or conditioned', () => {
+    const text = [
+      "import { it, expect } from 'vitest'",
+      "// it.skip('commented', () => {})",
+      "it.skip('a', () => {})",
+      'it.',
+      "  skip('b', () => {})",
+      'test',
+      "  .only('c', () => {})",
+      "xit('d', () => {})",
+      "xtest('e', () => {})",
+      "it.skip.each([1])('f', (n) => {})",
+      'test.only.each`table`("g", () => {})',
+      "describe.skip('h', () => {})",
+      "test('i', { skip: true }, () => {})",
+      "it.skipIf(isWindows)('k', () => {})",
+      "specify.skip('l', () => {})",
+      "it('not skipped', () => {})",
+      "it.each([1])('m', (n) => {})",
+      "other.skip('n', () => {})",
+      "const s = 'it.skip inside a string'",
+      'const re = /it\\.skip\\b/',
+      "test('p', () => { expect(1).toBe(1) })"
+    ].join('\n')
+    expect(linesOf('a.test.ts', text, 'skipped-test')).toEqual([3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15])
+  })
+
+  it('a stub is a call, never a word in a string, a comment, a regular expression or an import', () => {
+    const text = [
+      "import { vi } from 'vitest'",
+      "vi.mock('./m', () => ({}))",
+      'vi.',
+      '  fn()',
+      "vi.spyOn(o, 'm')",
+      'jest.fn()',
+      "jest.mock('x')",
+      'o.stub()',
+      'const s = sinon.stub()',
+      "nock('http://x')",
+      "// vi.mock('commented')",
+      "const t = 'vi.fn in a string'",
+      'const re = /\\bvi\\.mock\\b/',
+      'const u = { vi: 1, mock: 2 }'
+    ].join('\n')
+    expect(linesOf('a.test.ts', text, 'stub')).toEqual([2, 3, 5, 6, 7, 8, 9, 10])
+  })
+
+  it('a krudo-stub reason excuses a stub written over several lines, on any of its lines or the line above', () => {
+    const excused = [
+      '// krudo-stub: the payment gateway is not in the test environment',
+      'vi.',
+      "  mock('./gateway')",
+      '',
+      'vi.fn() // krudo-stub: the clock is replaced',
+      '',
+      'sinon.stub() // krudo-stub: the clock is replaced'
+    ].join('\n')
+    expect(linesOf('a.test.ts', excused, 'stub')).toEqual([])
+    const reasonless = ['// krudo-stub:', "vi.mock('./gateway')"].join('\n')
+    expect(linesOf('a.test.ts', reasonless, 'stub')).toEqual([2])
+  })
+
+  it('a tautology is a value asserted on itself, or expect(true) with nothing after it', () => {
+    const text = [
+      'assert.equal(total, total)',
+      'assert.equal(a, b)',
+      'assert.strictEqual(x, x)',
+      'assert.deepEqual(o, o)',
+      'expect(true)',
+      'expect(false)',
+      'expect(true).toBe(true)',
+      "const s = 'expect(true)'",
+      'assert.equal(',
+      '  same,',
+      '  same',
+      ')'
+    ].join('\n')
+    expect(linesOf('a.test.ts', text, 'tautology')).toEqual([1, 3, 4, 5, 6, 9])
+  })
+
+  it('a message names the line the foul starts on', () => {
+    const [finding] = scan('a.test.ts', "it.\n  skip('b', () => {})\n")
+    expect(finding).toMatchObject({
+      rule: 'skipped-test',
+      file: 'a.test.ts',
+      line: 1,
+      message: 'it. — test is skipped'
+    })
+  })
+
+  it('Go: t.Skip and its forms, on a testing receiver only', () => {
+    const text = [
+      'package x',
+      '',
+      'func TestA(t *testing.T) {',
+      '\tt.Skip("nope")',
+      '\tt.',
+      '\t\tSkipf("also %s", "x")',
+      '\tt.SkipNow()',
+      '\tt.Log("fine")',
+      '\tother.Skip("not a test receiver")',
+      '\t// t.Skip("commented")',
+      '}'
+    ].join('\n')
+    expect(linesOf('a_test.go', text, 'skipped-test')).toEqual([4, 5, 7])
+  })
+
+  it('Python, Java and Kotlin: the decorator or annotation that stops a test', () => {
+    const python = [
+      'class T(unittest.TestCase):',
+      '    @unittest.skip("why")',
+      '    def test_a(self): ...',
+      '    @pytest.mark.skip(reason="x")',
+      '    def test_b(self): ...',
+      '    @pytest.mark.xfail',
+      '    def test_c(self): ...',
+      '    def test_d(self): ...'
+    ].join('\n')
+    expect(linesOf('test_a.py', python, 'skipped-test')).toEqual([2, 4, 6])
+    const java = [
+      'class T {',
+      '  @Test @Ignore("why") void a() {}',
+      '  @Test @org.junit.Ignore void b() {}',
+      '  @org.junit.jupiter.api.Disabled void c() {}',
+      '  @Test void d() {}',
+      '}'
+    ].join('\n')
+    expect(linesOf('ATest.java', java, 'skipped-test')).toEqual([2, 3, 4])
+    const kotlin = [
+      'class T {',
+      '  @Test @Ignore("why") fun a() {}',
+      '  @Test @org.junit.Ignore fun b() {}',
+      '  @org.junit.jupiter.api.Disabled fun c() {}',
+      '  @Test @Disabled fun d() {}',
+      '  @Test fun e() {}',
+      '}'
+    ].join('\n')
+    expect(linesOf('ATest.kt', kotlin, 'skipped-test')).toEqual([2, 3, 4, 5])
+  })
+
+  it('a .tsx file is read as TypeScript with JSX', () => {
+    expect(
+      linesOf('a.test.tsx', "export const X = <T,>(a: T) => <div>{a}</div>\nit.skip('x', () => {})\n", 'skipped-test')
+    ).toEqual([2])
+  })
+
+  it('sleep, retry and implementation-check are read in TypeScript and JavaScript only', () => {
+    expect(scan('x.go', 'q := "SELECT * FROM t"\n')).toEqual([])
+    expect(scan('x_test.go', 't.Log("SELECT")\n')).toEqual([])
+    expect(scan('x.py', 'q = "SELECT * FROM t"\n')).toEqual([])
+    expect(scan('a.test.js', "const q = 'SELECT * FROM items'\n").map((f) => f.rule)).toEqual(['implementation-check'])
+    expect(scan('a.test.ts', "const q = 'SELECT * FROM items'\n").map((f) => f.rule)).toEqual(['implementation-check'])
+  })
+
+  it('a file krudo does not read gives no finding', () => {
+    expect(scan('a_spec.rb', "it.skip('x') { }\n")).toEqual([])
+  })
+
+  it('a file that does not parse is read by both readers', () => {
+    const text = [
+      "f<typeof import('./m')>(it.skip('in the error: only the line reader sees it'))",
+      'it.',
+      "  only('after the error: only the tree sees it', () => {})"
+    ].join('\n')
+    expect(linesOf('a.test.ts', text, 'skipped-test')).toEqual([1, 2])
+  })
+
+  it('the findings come in the order of the file, and of the rules on one line', () => {
+    const text = ["it.skip('x', () => { vi.fn(); assert.equal(a, a) })", "it('y', () => { vi.fn() })"].join('\n')
+    expect(scan('a.test.ts', text).map((f) => [f.line, f.rule])).toEqual([
+      [1, 'skipped-test'],
+      [1, 'stub'],
+      [1, 'tautology'],
+      [2, 'stub']
+    ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The last three line patterns as trees (decision 81): sleep, retry, implementation-check
+// ---------------------------------------------------------------------------
+
+describe('scan reads sleep, retry and implementation-check as syntax trees', () => {
+  it('a sleep is a call on anything, however it is written; never a word in a comment, a string, a regular expression or a name', () => {
+    const text = [
+      'const a = Effect.sleep(100)',
+      'await page.',
+      '  waitForTimeout(500)',
+      'setTimeout(() => {}, 10)',
+      'window.setTimeout(go, 10)',
+      "// Effect.sleep('commented')",
+      "const s = 'Effect.sleep inside a string'",
+      'const re = /\\bwaitForTimeout\\b/',
+      'const timer = setTimeout'
+    ].join('\n')
+    expect(linesOf('a.test.ts', text, 'sleep')).toEqual([1, 2, 4, 5])
+  })
+
+  it('a krudo-wait reason excuses a sleep on the line above it, or on any line it is written over; an empty one does not', () => {
+    const excused = [
+      '// krudo-wait: the indexer needs a moment',
+      'await page.',
+      '  waitForTimeout(500)',
+      '',
+      'Effect.sleep(10) // krudo-wait: the clock is replaced'
+    ].join('\n')
+    expect(linesOf('a.test.ts', excused, 'sleep')).toEqual([])
+    const reasonless = ['// krudo-wait:', 'Effect.sleep(10)'].join('\n')
+    expect(linesOf('a.test.ts', reasonless, 'sleep')).toEqual([2])
+  })
+
+  it('a retry is Effect.retry written or called, a retry call on anything, a retries count, or a retry or retries key', () => {
+    const text = [
+      'yield* Effect.retry(effect, { times: 3 })',
+      'const again = Effect.retry',
+      'promise.',
+      '  retry({ times: 2 })',
+      'const opts = { retries: 3 }',
+      'let retries = 2',
+      'retries = 4',
+      "const o = { 'retry': 'exponential' }",
+      '// Effect.retry',
+      "const s = 'retries: 3'",
+      'function retry() {}'
+    ].join('\n')
+    expect(linesOf('a.test.ts', text, 'retry')).toEqual([1, 2, 3, 5, 6, 7, 8])
+  })
+
+  it('an implementation check is SQL words in a string or a template, or an assertion on a mock; not in a comment, a word or a name', () => {
+    const text = [
+      "const q = 'SELECT * FROM items'",
+      'const r = `DELETE FROM ${table} WHERE id = $1`',
+      'const u = "UPDATE t SET a = 1"',
+      'expect(mock).toHaveBeenCalledWith(1)',
+      'expect(mock).toHaveBeenCalledOnce()',
+      "// 'INSERT INTO t' in a comment",
+      "const s = 'the shopper selects an item'",
+      'const word = SELECT'
+    ].join('\n')
+    expect(linesOf('a.test.ts', text, 'implementation-check')).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('the line patterns stay as the floor under a parse error, for all six fouls', () => {
+    const text = [
+      "f<typeof import('./m')>(Effect.sleep(1))",
+      'const opts = { retries: 3 }',
+      "const q = 'SELECT 1'"
+    ].join('\n')
+    // An import type used as a type argument does not parse: the tree reads nothing whole, the lines are read.
+    expect(scan('a.test.ts', text).map((f) => [f.line, f.rule])).toEqual([
+      [1, 'sleep'],
+      [2, 'retry'],
+      [3, 'implementation-check']
+    ])
+  })
+
+  it('an observe asserts when it calls an assertion, however it is written; one that checks nothing does not', () => {
+    expect(assertsSomething('() => Effect.void')).toBe(false)
+    expect(assertsSomething('(result) => result')).toBe(false)
+    expect(assertsSomething('const { assert } = yield* App\nyield* assert.deepEqual(r, 1)')).toBe(true)
+    expect(
+      assertsSomething(
+        '(result) =>\n  Effect.gen(function* () {\n    yield* assert.\n      deepEqual(result, { ok: true })\n  })'
+      )
+    ).toBe(true)
+    expect(assertsSomething('(r) => {\n  expect(r).\n    toBe(2)\n}')).toBe(true)
+    expect(assertsSomething("(r) => { const m = 'assert.deepEqual'; return m }")).toBe(false)
+    // The floor: an observe the grammar cannot read is read by the line pattern.
+    expect(assertsSomething("(r) => f<typeof import('./m')>(assert.deepEqual(r, 1))")).toBe(true)
+    expect(assertsSomething("(r) => f<typeof import('./m')>(r)")).toBe(false)
   })
 })

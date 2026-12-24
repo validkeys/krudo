@@ -1,0 +1,850 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  ANSWER,
+  BRIEF,
+  REVIEW,
+  SAVES,
+  SKIPPED,
+  STORAGE_IMPORT,
+  SUMMARY,
+  change,
+  failing,
+  ghFor,
+  git,
+  noGh,
+  port,
+  repo,
+  runRole,
+  saveTheDesign,
+  scriptedAsk,
+  serving,
+  targetOf,
+  write
+} from './changefixture.js'
+import { decisionsOf, changeDir, readChange, readRun } from '../src/changestore.js'
+import { changeVerbs, makeChange } from '../src/change.js'
+import { commands, main, verbs as registry } from '../src/index.js'
+
+// Every verb resolves the target again and reads the tree at its head through git, so a scenario is a dozen git calls.
+vi.setConfig({ testTimeout: 60_000 })
+
+// ---------------------------------------------------------------------------
+// Making the verbs
+// ---------------------------------------------------------------------------
+
+type Deps = Parameters<typeof makeChange>[0]
+
+/** The real verbs over a scripted port with no model behind it, a source that knows Save, and a gh that is never asked. */
+const made = (overrides: Partial<Deps> = {}): ReturnType<typeof makeChange> =>
+  makeChange({ runRole, modelPort: failing(), ask: serving(), gh: noGh, ...overrides })
+
+// ---------------------------------------------------------------------------
+// change open
+// ---------------------------------------------------------------------------
+
+describe('krudo change open', () => {
+  it('C13: the blocking gates run with no model: a clean change is written with its three files and every gate clean, exit 0; the port is never asked', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    const model = failing()
+    const { open } = made({ modelPort: model })
+    const answer = await open.run(['--json', '--root', root, 'branch:feat'], root)
+    expect(answer.exit).toBe(0)
+    expect(model.count()).toBe(0)
+    const id = answer.result.change
+    expect(id).toMatch(/^c_[0-9a-f]{12}$/)
+    const target = await targetOf(root)
+    expect(answer.result).toMatchObject({
+      state: 'opened',
+      target,
+      links: {},
+      revision: target.head,
+      gates: [
+        { gate: 'rules', status: 'clean' },
+        { gate: 'guard', status: 'clean' },
+        { gate: 'scope', status: 'not-linked' },
+        { gate: 'contract', status: 'not-linked' },
+        { gate: 'claims', status: 'not-linked' }
+      ],
+      items: [],
+      contract: [],
+      next: `krudo change review ${id}`,
+      report: `krudo/changes/${id}/`
+    })
+    expect([...readdirSync(changeDir(root, id))].sort()).toEqual(['decisions.jsonl', 'findings.json', 'target.json'])
+    expect(readChange(root, id)).toEqual({
+      ok: true,
+      change: { id, openedAt: expect.stringMatching(/^2026-/), state: 'opened', target }
+    })
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.channel, d.actor, d.targets])).toEqual([
+      ['opened', 'terminal', 'Kay', ['branch:feat']]
+    ])
+    expect(readRun(root, id)).toMatchObject({ revision: target.head, items: [] })
+    expect(readRun(root, id)?.review).toBeUndefined()
+    expect(answer.text).toContain(`change ${id} opened: branch:feat`)
+    expect(answer.text).toContain(
+      'gates: rules clean · guard clean · scope not linked · contract not linked · claims not linked'
+    )
+    expect(answer.text).toContain(`next: krudo change review ${id}`)
+    expect(answer.diagnostics).toEqual([])
+  })
+
+  it('a finding is written with the change and the exit is 1; next names the lint', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/bad.go': STORAGE_IMPORT, 'internal/domain/order_test.go': SKIPPED })
+    const { open } = made()
+    const answer = await open.run(['--json', '--root', root, 'branch:feat'], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.gates.map((g) => g.status)).toEqual([
+      'finding',
+      'finding',
+      'not-linked',
+      'not-linked',
+      'not-linked'
+    ])
+    // Numbered in the order of the gates: the rules, then the guard.
+    expect(answer.result.items.map((item) => [item.n, item.kind, item.gate])).toEqual([
+      [1, 'finding', 'rules'],
+      [2, 'finding', 'guard']
+    ])
+    expect(answer.result.next).toBe(`Fix what the gates named, then run krudo change lint ${answer.result.change}`)
+    expect(existsSync(join(changeDir(root, answer.result.change), 'target.json'))).toBe(true)
+  })
+
+  it('--design and --brief link the change; an id that is not there is usage', async () => {
+    const { root } = repo({ 'krudo/briefs/b_0123456789ab.json': JSON.stringify(BRIEF) })
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open } = made()
+    const answer = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--brief', 'b_0123456789ab'],
+      root
+    )
+    expect(answer.exit).toBe(1)
+    expect(answer.result.links).toEqual({ design: 'd_0123456789ab', brief: 'b_0123456789ab' })
+    expect(answer.result.gates.map((g) => [g.gate, g.status])).toEqual([
+      ['rules', 'clean'],
+      ['guard', 'clean'],
+      ['scope', 'clean'],
+      ['contract', 'clean'],
+      ['claims', 'finding']
+    ])
+    expect(answer.result.claims).toMatchObject({ brief: 'b_0123456789ab', done: false, claimsBeforeCode: true })
+    expect(readChange(root, answer.result.change)).toMatchObject({
+      ok: true,
+      change: { design: 'd_0123456789ab', brief: 'b_0123456789ab' }
+    })
+    const noDesign = await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_000000000000'], root)
+    expect(noDesign.exit).toBe(2)
+    expect(noDesign.diagnostics.join('\n')).toContain('no design d_000000000000')
+    const noBrief = await open.run(['--json', '--root', root, 'branch:feat', '--brief', 'b_000000000000'], root)
+    expect(noBrief.exit).toBe(2)
+    expect(noBrief.diagnostics.join('\n')).toContain('no brief b_000000000000')
+  })
+
+  it('pr:<n> is read through gh and the pull request is kept', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    const gh = ghFor(root)
+    const { open } = made({ gh })
+    const answer = await open.run(['--json', '--root', root, 'pr:12'], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.target).toMatchObject({
+      given: 'pr:12',
+      kind: 'pr',
+      baseLabel: 'main',
+      headLabel: 'feat',
+      pullRequest: { number: 12, title: 'Add a save port', state: 'OPEN' }
+    })
+    expect(answer.text).toContain('change c_')
+    expect(answer.text).toContain('pr:12')
+  })
+
+  it('usage, each exit 2 and nothing written: no target, two, a target that does not resolve, no rules file', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    const { open } = made()
+    const none = await open.run(['--json', '--root', root], root)
+    expect(none.exit).toBe(2)
+    expect(none.diagnostics.join('\n')).toContain('change open takes one target')
+    expect((await open.run(['--json', '--root', root, 'branch:feat', 'pr:12'], root)).exit).toBe(2)
+    const bad = await open.run(['--json', '--root', root, 'feat'], root)
+    expect(bad.exit).toBe(2)
+    expect(bad.diagnostics.join('\n')).toContain('is not a target')
+    const closed = made({ gh: async () => ({ ok: false, message: 'gh: no login' }) })
+    expect((await closed.open.run(['--json', '--root', root, 'pr:12'], root)).diagnostics.join('\n')).toContain(
+      'gh: no login'
+    )
+    const noRules = repo()
+    change(noRules.root, { 'internal/domain/order.go': SAVES, 'krudo/architecture/rules.yaml': null })
+    const rules = await open.run(['--json', '--root', noRules.root, 'branch:feat'], noRules.root)
+    expect(rules.exit).toBe(2)
+    expect(rules.diagnostics.join('\n')).toContain('krudo/architecture/rules.yaml')
+    expect(existsSync(join(root, 'krudo', 'changes'))).toBe(false)
+    expect(existsSync(join(noRules.root, 'krudo', 'changes'))).toBe(false)
+  })
+
+  it('prints nothing itself (P4), writes only under krudo/changes/<id>/, and records the channel it came through', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    const out = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+    const err = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const { open } = made()
+    const answer = await open.run(['--json', '--root', root, 'branch:feat'], root, { channel: 'agent' })
+    expect(out).not.toHaveBeenCalled()
+    expect(err).not.toHaveBeenCalled()
+    expect(decisionsOf(root, answer.result.change).map((d) => [d.decision, d.channel])).toEqual([['opened', 'agent']])
+    expect(git(root, 'status', '--short', '--untracked-files=normal')).toBe('?? krudo/changes/')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// change lint and change list
+// ---------------------------------------------------------------------------
+
+describe('krudo change lint and krudo change list', () => {
+  const opened = async (files: Record<string, string | null>, options: { root?: string } = {}) => {
+    const { root } = options.root ? { root: options.root } : repo()
+    change(root, files)
+    const { open } = made()
+    const answer = await open.run(['--json', '--root', root, 'branch:feat'], root)
+    return { root, id: answer.result.change }
+  }
+
+  it('change lint runs the gates again at the head the target now has, asks for the review, and writes nothing', async () => {
+    const { root, id } = await opened({ 'internal/domain/order.go': SAVES })
+    const before = [...readdirSync(changeDir(root, id))].map((f) => readFileSync(join(changeDir(root, id), f), 'utf8'))
+    change(root, { 'internal/domain/bad.go': STORAGE_IMPORT })
+    const { lint } = made()
+    const answer = await lint.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.change).toBe(id)
+    expect(answer.result.revision).toBe(git(root, 'rev-parse', 'HEAD'))
+    expect(answer.result.gates.map((g) => [g.gate, g.status])).toEqual([
+      ['rules', 'finding'],
+      ['guard', 'clean'],
+      ['scope', 'not-linked'],
+      ['contract', 'not-linked'],
+      ['claims', 'not-linked'],
+      ['review', 'unverified']
+    ])
+    expect(answer.result.items.map((item) => [item.n, item.gate, item.kind])).toEqual([
+      [1, 'rules', 'finding'],
+      [2, 'review', 'unverified']
+    ])
+    expect(answer.result.report).toBe('')
+    expect(answer.result.next).toContain(`krudo change review ${id}`)
+    expect(
+      [...readdirSync(changeDir(root, id))].map((f) => readFileSync(join(changeDir(root, id), f), 'utf8'))
+    ).toEqual(before)
+    const unknown = await lint.run(['--json', '--root', root, 'c_000000000000'], root)
+    expect(unknown.exit).toBe(2)
+    expect(unknown.diagnostics.join('\n')).toContain('no change c_000000000000')
+  })
+
+  it('change list names each change newest first with its state and next step, and a folder that cannot be read with its reason', async () => {
+    const { root, id } = await opened({ 'internal/domain/order.go': SAVES })
+    // A second change over a violation: its recorded run holds an open finding, so the lint takes it further, not a review.
+    change(root, { 'internal/domain/bad.go': STORAGE_IMPORT })
+    const { open, list } = made()
+    const dirty = (await open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
+    mkdirSync(join(root, 'krudo', 'changes', 'junk'), { recursive: true })
+    const answer = await list.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.changes.map((c) => [c.id, c.target, c.state, c.next])).toEqual([
+      [dirty, 'branch:feat', 'opened', `krudo change lint ${dirty}`],
+      [id, 'branch:feat', 'opened', `krudo change review ${id}`]
+    ])
+    expect(answer.result.invalid).toEqual([
+      { path: 'krudo/changes/junk', reason: '"junk" is not a change id (c_ and twelve hex characters)' }
+    ])
+    expect(answer.result.report).toBe('')
+    expect(answer.text).toContain(`c_${id.slice(2)}  opened`)
+    expect(answer.text).toContain(`next: krudo change lint ${dirty}`)
+    expect(answer.text).toContain(`next: krudo change review ${id}`)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// change review
+// ---------------------------------------------------------------------------
+
+describe('krudo change review', () => {
+  const opened = async (options: Parameters<typeof repo>[1] = {}) => {
+    const { root } = repo({}, options)
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open } = made({ ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)
+    expect(answer.exit).toBe(0)
+    return { root, id: answer.result.change }
+  }
+
+  it('a scripted Summarizer and Reviewer write summary.md and the review; the prompts carry the diff, the design, the blocking checks and the changed lines; their skills when bound', async () => {
+    const { root, id } = await opened({
+      config: "export default { runners: [], skills: { summarize: 'how-to-summarize', review: 'how-to-review' } }\n"
+    })
+    write(
+      root,
+      'krudo/skills/how-to-summarize/SKILL.md',
+      '---\nname: how-to-summarize\ndescription: How to summarise here.\n---\nLead with the shopper.\n'
+    )
+    write(
+      root,
+      'krudo/skills/how-to-review/SKILL.md',
+      '---\nname: how-to-review\ndescription: How to review here.\n---\nName the blast radius.\n'
+    )
+    const model = port([SUMMARY, REVIEW])
+    const { review } = made({ modelPort: model })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(0)
+    const head = git(root, 'rev-parse', 'HEAD')
+    expect(answer.result).toMatchObject({
+      change: id,
+      state: 'opened',
+      revision: head,
+      summary: 'The domain learns to save.',
+      digest: [{ path: 'internal/domain/order.go', digest: 'Declares Save.' }],
+      findings: [],
+      report: `krudo/changes/${id}/summary.md`
+    })
+    expect(answer.result.gates.find((g) => g.gate === 'review')?.status).toBe('clean')
+    expect(readRun(root, id)?.review).toMatchObject({ revision: head, summary: 'The domain learns to save.' })
+    expect(readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')).toContain('# Change ' + id + ': branch:feat')
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed'])
+    // Two model calls, in order: the summary, then the review.
+    expect(model.prompts).toHaveLength(2)
+    for (const word of [
+      'Lead with the shopper.',
+      'branch:feat',
+      '+func Save(key string) error {',
+      'Let the domain save',
+      '## The design it is linked to'
+    ]) {
+      expect(model.prompts[0], word).toContain(word)
+    }
+    for (const word of [
+      'Name the blast radius.',
+      'Save(key string): Promise<void>',
+      '+func Save(key string) error {',
+      'Every blocking check is clean.',
+      '3-5'
+    ]) {
+      expect(model.prompts[1], word).toContain(word)
+    }
+    expect(answer.text).toContain('change c_')
+    expect(answer.text).toContain('The domain learns to save.')
+  })
+
+  it('a finding off the diff refuses the review: exit 1, the reasons named, the last review stays', async () => {
+    const { root, id } = await opened()
+    const good = made({ modelPort: port([SUMMARY, REVIEW]) })
+    expect((await good.review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const before = readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')
+    const elsewhere = { path: 'internal/app/app.go', line: 3, severity: 'error' as const, text: 'Elsewhere.' }
+    const { review } = made({
+      modelPort: port([
+        SUMMARY,
+        { findings: [elsewhere] },
+        SUMMARY,
+        { findings: [elsewhere] },
+        SUMMARY,
+        { findings: [elsewhere] }
+      ])
+    })
+    const refused = await review.run(['--json', '--root', root, id], root)
+    expect(refused.exit).toBe(1)
+    expect(refused.diagnostics[0]).toMatch(/^krudo: the review was refused \(3 attempts\): the Reviewer\n  - /)
+    expect(refused.diagnostics.join('\n')).toContain('"internal/app/app.go" is not a file of the diff')
+    expect(readRun(root, id)?.review?.summary).toBe('The domain learns to save.')
+    expect(readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')).toBe(before)
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed'])
+  })
+
+  it('with no model the review is refused, exit 1, and nothing is written', async () => {
+    const { root, id } = await opened()
+    const { review } = made({ modelPort: failing() })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('the review was refused (1 attempt):')
+    expect(answer.diagnostics.join('\n')).toContain('no model is configured')
+    expect(existsSync(join(changeDir(root, id), 'summary.md'))).toBe(false)
+  })
+
+  it('a head the repository does not hold refuses the review before any model is asked', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    const { open } = made({ gh: ghFor(root) })
+    const opened_ = await open.run(['--json', '--root', root, 'pr:12'], root)
+    expect(opened_.exit).toBe(0)
+    // The pull request moves to a head this repository does not have.
+    const moved = made({
+      gh: async (args) =>
+        args[1] === 'view'
+          ? {
+              ok: true,
+              stdout: JSON.stringify({
+                number: 12,
+                title: 't',
+                url: 'u',
+                state: 'OPEN',
+                baseRefName: 'main',
+                headRefName: 'feat',
+                baseRefOid: git(root, 'rev-parse', 'main'),
+                headRefOid: 'f'.repeat(40)
+              })
+            }
+          : { ok: true, stdout: '' },
+      modelPort: port([SUMMARY, REVIEW])
+    })
+    const answer = await moved.review.run(['--json', '--root', root, opened_.result.change], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('cannot be read')
+    expect(existsSync(join(changeDir(root, opened_.result.change), 'summary.md'))).toBe(false)
+  })
+
+  it('an advisory finding makes the exit 1; the finding is in the answer with its anchor', async () => {
+    const { root, id } = await opened()
+    const finding = {
+      path: 'internal/domain/order.go',
+      line: 4,
+      severity: 'warning' as const,
+      text: 'Save returns nil for now.'
+    }
+    const { review } = made({ modelPort: port([SUMMARY, { findings: [finding] }]) })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.findings).toEqual([finding])
+    expect(answer.text).toContain('internal/domain/order.go:4')
+    expect(answer.text).toContain('Save returns nil for now.')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// change ask
+// ---------------------------------------------------------------------------
+
+describe('krudo change ask', () => {
+  const opened = async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open } = made({ ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)
+    return { root, id: answer.result.change }
+  }
+
+  it('a scripted Explainer answers with its relation to the contract and citations that resolve; nothing is written', async () => {
+    const { root, id } = await opened()
+    const model = port([ANSWER])
+    const { ask } = made({ modelPort: model })
+    const before = [...readdirSync(changeDir(root, id))].map((f) => readFileSync(join(changeDir(root, id), f), 'utf8'))
+    const answer = await ask.run(
+      ['--json', '--root', root, id, 'Does Save reject an empty key?', '--at', 'internal/domain/order.go:3-5'],
+      root
+    )
+    expect(answer.exit).toBe(0)
+    expect(answer.result).toMatchObject({
+      change: id,
+      state: 'opened',
+      revision: git(root, 'rev-parse', 'HEAD'),
+      question: 'Does Save reject an empty key?',
+      at: { path: 'internal/domain/order.go', from: 3, to: 5 },
+      quote: 'func Save(key string) error {\n\treturn nil\n}',
+      relation: 'conflicts',
+      answer: 'Save returns nil for every key.',
+      citations: [{ path: 'internal/domain/order.go', line: 3 }],
+      contract: { design: 'd_0123456789ab' },
+      report: ''
+    })
+    expect(answer.result.sources).toEqual([
+      {
+        source: 'git',
+        query: 'lines 3-5 of internal/domain/order.go',
+        revision: git(root, 'rev-parse', 'HEAD'),
+        digest: expect.stringMatching(/^[0-9a-f]{64}$/)
+      }
+    ])
+    expect(
+      [...readdirSync(changeDir(root, id))].map((f) => readFileSync(join(changeDir(root, id), f), 'utf8'))
+    ).toEqual(before)
+    expect(model.prompts[0]).toContain('Does Save reject an empty key?')
+    expect(model.prompts[0]).toContain('internal/domain/order.go:3-5')
+    expect(model.prompts[0]).toContain('Save(key string): Promise<void>')
+    expect(model.prompts[0]).toContain('+func Save')
+  })
+
+  it('usage, each exit 2: no --at, an --at that is not path:lines, a file outside the diff, a line past the end, a change that links no design and no brief', async () => {
+    const { root, id } = await opened()
+    const { ask } = made({ modelPort: port([ANSWER]) })
+    const cases: ReadonlyArray<ReadonlyArray<string>> = [
+      [id, 'Why?'],
+      [id, 'Why?', '--at', 'internal/domain/order.go'],
+      [id, 'Why?', '--at', 'internal/domain/order.go:0'],
+      [id, 'Why?', '--at', 'internal/domain/order.go:5-3'],
+      [id, 'Why?', '--at', 'internal/domain/order.go:3-99'],
+      [id, 'Why?', '--at', 'internal/app/app.go:1'],
+      [id, 'Why?', '--at', 'internal/domain/order.go:1', 'and', 'more']
+    ]
+    for (const args of cases) {
+      const answer = await ask.run(['--json', '--root', root, ...args], root)
+      expect(answer.exit, args.join(' ')).toBe(2)
+    }
+    const unlinked = repo()
+    change(unlinked.root, { 'internal/domain/order.go': SAVES })
+    const plain = await made().open.run(['--json', '--root', unlinked.root, 'branch:feat'], unlinked.root)
+    const answer = await ask.run(
+      ['--json', '--root', unlinked.root, plain.result.change, 'Why?', '--at', 'internal/domain/order.go:3'],
+      unlinked.root
+    )
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics.join('\n')).toContain('links no design and no brief')
+  })
+
+  it('a citation outside the diff refuses the answer; with no model it is refused too', async () => {
+    const { root, id } = await opened()
+    const bad = { ...ANSWER, citations: [{ path: 'internal/app/app.go', line: 3 }] }
+    const { ask } = made({ modelPort: port([bad, bad, bad]) })
+    const answer = await ask.run(['--json', '--root', root, id, 'Why?', '--at', 'internal/domain/order.go:3'], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('the answer was refused (3 attempts)')
+    expect(answer.diagnostics.join('\n')).toContain('"internal/app/app.go" is not a file of the diff')
+    const none = await made({ modelPort: failing() }).ask.run(
+      ['--json', '--root', root, id, 'Why?', '--at', 'internal/domain/order.go:3'],
+      root
+    )
+    expect(none.exit).toBe(1)
+    expect(none.diagnostics.join('\n')).toContain('no model is configured')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// change agree and change reject
+// ---------------------------------------------------------------------------
+
+describe('krudo change agree and krudo change reject', () => {
+  const opened = async (files: Record<string, string | null> = { 'internal/domain/order.go': SAVES }) => {
+    const { root } = repo()
+    change(root, files)
+    const { open } = made({ ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'branch:feat'], root)
+    return { root, id: answer.result.change }
+  }
+  const reviewed = async (): Promise<{ root: string; id: string }> => {
+    const { root, id } = await opened()
+    const { review } = made({ modelPort: port([SUMMARY, REVIEW]) })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    return { root, id }
+  }
+  const deciding = () => made({ modelPort: failing() })
+
+  it('C9: refused with no review at the head, with an open finding, and the refusal is recorded; no model is called', async () => {
+    const { root, id } = await opened({ 'internal/domain/bad.go': STORAGE_IMPORT })
+    const model = failing()
+    const { agree } = made({ modelPort: model })
+    const answer = await agree.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(model.count()).toBe(0)
+    expect(answer.result).toMatchObject({ change: id, agreed: false, state: 'opened' })
+    expect(answer.result.items.map((item) => [item.n, item.gate, item.kind])).toEqual([
+      [1, 'rules', 'finding'],
+      [2, 'review', 'unverified']
+    ])
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.reason, d.targets])).toEqual([
+      ['opened', undefined, ['branch:feat']],
+      [
+        'agree refused',
+        expect.stringContaining('imports internal/storage'),
+        expect.arrayContaining(['rules:domain/internal/storage:internal/domain/bad.go:internal/storage'])
+      ]
+    ])
+    expect(answer.text).toContain('is not agreed: 2 items still open')
+  })
+
+  it('--pass <n> --reason passes an item over, once, and it is remembered; with nothing open the change is agreed and recorded', async () => {
+    const { root, id } = await reviewed()
+    const { agree } = deciding()
+    const passed = await agree.run(
+      ['--json', '--root', root, id, '--pass', '1', '--reason', 'Known: no source here'],
+      root
+    )
+    // The review found nothing and every gate is clean: the item named does not exist.
+    expect(passed.exit).toBe(2)
+    expect(passed.diagnostics.join('\n')).toContain('there is no item 1')
+    const noReason = await agree.run(['--json', '--root', root, id, '--pass', '1'], root)
+    expect(noReason.exit).toBe(2)
+    expect(noReason.diagnostics.join('\n')).toContain('--reason')
+    const agreed = await agree.run(['--json', '--root', root, id], root)
+    expect(agreed.exit).toBe(0)
+    expect(agreed.result).toMatchObject({
+      agreed: true,
+      state: 'agreed',
+      items: [],
+      review: { revision: git(root, 'rev-parse', 'HEAD') }
+    })
+    expect(agreed.result.next).toContain('nothing further')
+    expect(agreed.result.report).toBe(`krudo/changes/${id}/decisions.jsonl`)
+    expect(readChange(root, id)).toMatchObject({ ok: true, change: { state: 'agreed' } })
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.actor, d.channel])).toEqual([
+      ['opened', 'Kay', 'terminal'],
+      ['reviewed', 'Kay', 'terminal'],
+      ['agreed', 'Kay', 'terminal']
+    ])
+    const again = await agree.run(['--json', '--root', root, id], root)
+    expect(again.exit).toBe(2)
+    expect(again.diagnostics.join('\n')).toContain('already agreed')
+  })
+
+  it('an unverified check blocks too, and a pass with its reason is remembered by a later run', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    // No source is configured here, so the contract check cannot run.
+    const none = { ask: scriptedAsk().ask }
+    const { open } = made(none)
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    const { review, agree, lint } = made({ ...none, modelPort: port([SUMMARY, REVIEW]) })
+    await review.run(['--json', '--root', root, id], root)
+    const refused = await agree.run(['--json', '--root', root, id], root)
+    expect(refused.exit).toBe(1)
+    expect(refused.result.items.map((item) => [item.n, item.gate, item.kind])).toEqual([[1, 'contract', 'unverified']])
+    const passed = await agree.run(
+      ['--json', '--root', root, id, '--pass', '1', '--reason', 'No source on this machine', '--root', root],
+      root,
+      { channel: 'agent', agreedBy: 'elicitation' }
+    )
+    expect(passed.exit).toBe(0)
+    expect(passed.result.passed).toEqual({ n: 1, reason: 'No source on this machine' })
+    expect(passed.result.state).toBe('agreed')
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.channel, d.reason, d.targets])).toEqual([
+      ['opened', 'terminal', undefined, ['branch:feat']],
+      ['reviewed', 'terminal', undefined, ['branch:feat']],
+      [
+        'agree refused',
+        'terminal',
+        expect.stringContaining('no source is configured'),
+        ['branch:feat', 'contract:Save:unverified']
+      ],
+      ['passed over', 'elicitation', 'No source on this machine', ['contract:Save:unverified']],
+      ['agreed', 'elicitation', undefined, ['branch:feat']]
+    ])
+    const later = await lint.run(['--json', '--root', root, id], root)
+    expect(later.exit).toBe(0)
+    expect(later.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
+  })
+
+  it('change reject needs a reason, records it, and a rejected change can be agreed once its author addressed it', async () => {
+    const { root, id } = await reviewed()
+    const { reject, agree } = deciding()
+    const noReason = await reject.run(['--json', '--root', root, id], root)
+    expect(noReason.exit).toBe(2)
+    expect(noReason.diagnostics.join('\n')).toContain('--reason')
+    const rejected = await reject.run(['--json', '--root', root, id, '--reason', 'Save returns nil.'], root)
+    expect(rejected.exit).toBe(0)
+    expect(rejected.result).toMatchObject({
+      change: id,
+      state: 'rejected',
+      reason: 'Save returns nil.',
+      posted: undefined,
+      report: `krudo/changes/${id}/decisions.jsonl`
+    })
+    expect(readChange(root, id)).toMatchObject({ ok: true, change: { state: 'rejected' } })
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.reason])).toEqual([
+      ['opened', undefined],
+      ['reviewed', undefined],
+      ['rejected', 'Save returns nil.']
+    ])
+    const agreed = await agree.run(['--json', '--root', root, id], root)
+    expect(agreed.exit).toBe(0)
+    expect(agreed.result.state).toBe('agreed')
+  })
+
+  it('--post needs a pull request: on a branch it is usage and nothing is decided; on a closed pull request it is usage', async () => {
+    const { root, id } = await reviewed()
+    const { agree } = deciding()
+    const onBranch = await agree.run(['--json', '--root', root, id, '--post'], root)
+    expect(onBranch.exit).toBe(2)
+    expect(onBranch.diagnostics.join('\n')).toContain('--post needs a pull request')
+    expect(readChange(root, id)).toMatchObject({ ok: true, change: { state: 'opened' } })
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed'])
+    const { open } = made({ gh: ghFor(root) })
+    const pr = (await open.run(['--json', '--root', root, 'pr:12'], root)).result.change
+    const closed = made({
+      gh: async (args) =>
+        args[1] === 'view'
+          ? {
+              ok: true,
+              stdout: JSON.stringify({
+                number: 12,
+                title: 't',
+                url: 'u',
+                state: 'MERGED',
+                baseRefName: 'main',
+                headRefName: 'feat',
+                baseRefOid: git(root, 'rev-parse', 'main'),
+                headRefOid: git(root, 'rev-parse', 'feat')
+              })
+            }
+          : { ok: true, stdout: '' }
+    })
+    const onMerged = await closed.agree.run(['--json', '--root', root, pr, '--post'], root)
+    expect(onMerged.exit).toBe(2)
+    expect(onMerged.diagnostics.join('\n')).toContain('MERGED')
+  })
+
+  it('--post sends the decision to the pull request through gh; when gh fails the decision stands, posted is false and the exit is 1', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    const gh = ghFor(root)
+    const { open, review, agree, reject } = made({ gh, modelPort: port([SUMMARY, REVIEW, SUMMARY, REVIEW]) })
+    const first = (await open.run(['--json', '--root', root, 'pr:12'], root)).result.change
+    await review.run(['--json', '--root', root, first], root)
+    const approved = await agree.run(['--json', '--root', root, first, '--post'], root)
+    expect(approved.exit).toBe(0)
+    expect(approved.result.posted).toBe(true)
+    const head = git(root, 'rev-parse', 'HEAD')
+    expect(gh.calls.at(-1)?.slice(0, 4)).toEqual(['pr', 'review', '12', '--approve'])
+    expect(gh.calls.at(-1)?.at(4)).toBe('--body')
+    expect(String(gh.calls.at(-1)?.at(5))).toContain(`krudo change ${first}`)
+    expect(decisionsOf(root, first).map((d) => [d.decision, d.reason, d.targets])).toEqual([
+      ['opened', undefined, ['pr:12']],
+      ['reviewed', undefined, ['pr:12']],
+      ['agreed', undefined, ['pr:12']],
+      ['posted', 'approve', ['pr:12']]
+    ])
+    const second = (await open.run(['--json', '--root', root, 'pr:12'], root)).result.change
+    const rejected = await reject.run(
+      ['--json', '--root', root, second, '--reason', 'Save returns nil.', '--post'],
+      root
+    )
+    expect(rejected.exit).toBe(0)
+    expect(rejected.result.posted).toBe(true)
+    expect(gh.calls.at(-1)?.slice(0, 5)).toEqual(['pr', 'review', '12', '--request-changes', '--body'])
+    expect(gh.calls.at(-1)?.at(5)).toBe('Save returns nil.')
+    expect(decisionsOf(root, second).map((d) => [d.decision, d.reason])).toEqual([
+      ['opened', undefined],
+      ['rejected', 'Save returns nil.'],
+      ['posted', 'request-changes']
+    ])
+    // gh fails: the decision is on the record, and the answer says it did not reach GitHub.
+    const broken = made({
+      gh: async (args) =>
+        args[1] === 'view'
+          ? {
+              ok: true,
+              stdout: JSON.stringify({
+                number: 12,
+                title: 't',
+                url: 'u',
+                state: 'OPEN',
+                baseRefName: 'main',
+                headRefName: 'feat',
+                baseRefOid: git(root, 'rev-parse', 'main'),
+                headRefOid: head
+              })
+            }
+          : { ok: false, message: 'gh: no login' }
+    })
+    const third = (await broken.open.run(['--json', '--root', root, 'pr:12'], root)).result.change
+    const notPosted = await broken.reject.run(
+      ['--json', '--root', root, third, '--reason', 'Still nil.', '--post'],
+      root
+    )
+    expect(notPosted.exit).toBe(1)
+    expect(notPosted.result).toMatchObject({
+      state: 'rejected',
+      reason: 'Still nil.',
+      posted: false,
+      postError: 'gh: no login'
+    })
+    expect(decisionsOf(root, third).map((d) => d.decision)).toEqual(['opened', 'rejected'])
+  })
+
+  it('an unknown id, a pass naming nothing, and a part after the id are usage', async () => {
+    const { root, id } = await reviewed()
+    const { agree, reject } = deciding()
+    expect((await agree.run(['--json', '--root', root, 'c_000000000000'], root)).exit).toBe(2)
+    expect((await agree.run(['--json', '--root', root, id, '--pass', '9', '--reason', 'r'], root)).exit).toBe(2)
+    expect((await reject.run(['--json', '--root', root, 'nope', '--reason', 'r'], root)).exit).toBe(2)
+    expect((await reject.run(['--json', '--root', root, id, 'extra', '--reason', 'r'], root)).exit).toBe(2)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Registered: the registry, the dispatch, the help
+// ---------------------------------------------------------------------------
+
+describe('the change commands are registered', () => {
+  it('the registry names the seven verbs, and each is the one change.ts exports', () => {
+    expect([
+      registry['change_open'],
+      registry['change_list'],
+      registry['change_lint'],
+      registry['change_review'],
+      registry['change_ask'],
+      registry['change_agree'],
+      registry['change_reject']
+    ]).toEqual([
+      changeVerbs.open,
+      changeVerbs.list,
+      changeVerbs.lint,
+      changeVerbs.review,
+      changeVerbs.ask,
+      changeVerbs.agree,
+      changeVerbs.reject
+    ])
+    expect(commands.map((command) => command.name)).toEqual(
+      expect.arrayContaining([
+        'change open',
+        'change list',
+        'change lint',
+        'change review',
+        'change ask',
+        'change agree',
+        'change reject'
+      ])
+    )
+  })
+
+  it('krudo change shows its group help naming every verb; each --help exits 0 and says what it does', async () => {
+    const outs: string[] = []
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      outs.push(String(t))
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const cwd = repo().root
+    expect(await main(['change'], cwd)).toBe(0)
+    for (const word of [
+      'change open',
+      'change list',
+      'change lint',
+      'change review',
+      'change ask',
+      'change agree',
+      'change reject',
+      'Only the user'
+    ]) {
+      expect(outs[0], word).toContain(word)
+    }
+    for (const [name, verb] of [
+      ['open', 'No model is called'],
+      ['list', 'No model is called'],
+      ['lint', 'No model is called'],
+      ['review', 'Calls the model'],
+      ['ask', 'Calls the model'],
+      ['agree', 'Only the user agrees'],
+      ['reject', 'Only the user rejects']
+    ] as const) {
+      outs.length = 0
+      expect(await main(['change', name, '--help'], cwd), name).toBe(0)
+      expect(outs.join(''), name).toContain(verb)
+      expect(outs.join(''), name).toContain('Exit codes')
+    }
+    expect(await main(['--help'], cwd)).toBe(0)
+    expect(outs.join('')).toContain('krudo change open')
+  })
+})

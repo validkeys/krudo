@@ -64,3 +64,31 @@ export type {
   VerifierRequirement
 } from './roles/verifier.js'
 export { verifier, renderVerifierInput } from './roles/verifier.js'
+export type {
+  PlannerInput,
+  PlannerLayer,
+  PlannerPath,
+  PlannerTask,
+  PlannerPhase,
+  PlannerInterface,
+  PlannerDecision,
+  PlannerOutput,
+  DesignReviewInput,
+  ReviewFinding,
+  DesignReviewOutput
+} from './roles/planner.js'
+export { planner, designReviewer, renderPlannerInput, renderDesignReviewInput, isRootPath } from './roles/planner.js'
+export type {
+  OrchestratorAgent,
+  OrchestratorInput,
+  OrchestratorOutput,
+  OrchestratorTask,
+  OrchestratorPhase
+} from './roles/orchestrator.js'
+export { orchestrator, gateAssignment, renderOrchestratorInput } from './roles/orchestrator.js'
+export type { ChangeFile, SummarizerInput, SummarizerOutput } from './roles/summarizer.js'
+export { summarizer, renderSummarizerInput, renderChangeFiles, citedPaths, isCitedPath } from './roles/summarizer.js'
+export type { ChangedLines, ReviewerInput, ReviewerOutput } from './roles/reviewer.js'
+export { reviewer, renderReviewerInput, renderRanges, lineChanged } from './roles/reviewer.js'
+export type { Quote, ExplainerInput, ExplainerOutput } from './roles/explainer.js'
+export { explainer, renderExplainerInput } from './roles/explainer.js'

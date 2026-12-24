@@ -19,17 +19,12 @@ export const navigateToProduct = (
   page: Page,
   web: WebHandle,
   product: { readonly slug: string }
-): Effect.Effect<void> =>
-  Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
+): Effect.Effect<void> => Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
 
 /** Navigate to a product's detail page, click "Add to cart", and wait for the
  * status element to confirm the POST completed before returning. This prevents
  * a race where navigating to /cart happens before the item is persisted. */
-export const addProductToCart = (
-  page: Page,
-  web: WebHandle,
-  product: { readonly slug: string }
-): Effect.Effect<void> =>
+export const addProductToCart = (page: Page, web: WebHandle, product: { readonly slug: string }): Effect.Effect<void> =>
   Effect.promise(async () => {
     await page.goto(`${web.origin}/products/${product.slug}`)
     await page.getByRole('button', { name: 'Add to cart' }).click()

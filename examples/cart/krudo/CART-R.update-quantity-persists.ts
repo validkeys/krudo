@@ -4,7 +4,7 @@ import { App } from './executors/app.js'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
-import { addProductToCart, addProductToCartAndWait, navigateToCart } from './helpers/browser.js'
+import { addProductToCartAndWait, navigateToCart } from './helpers/browser.js'
 
 // ---------------------------------------------------------------------------
 // Private given — the shopper and product from the shared cart given.

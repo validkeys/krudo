@@ -132,11 +132,7 @@ export const answerVerb: Verb<BriefResult> = {
     // Guard: answer is only meaningful in the requirements stage.
     // Other states have their own next commands; running the Analyst on them
     // would wipe agreed requirements and restart the interview.
-    if (
-      brief.state !== 'requirements' &&
-      brief.state !== 'proposed' &&
-      brief.state !== 'frozen'
-    ) {
+    if (brief.state !== 'requirements' && brief.state !== 'proposed' && brief.state !== 'frozen') {
       const nextHint: Record<string, string> = {
         agreed: `krudo brief generate ${briefId}`,
         'gap-check': `krudo brief generate ${briefId}`,

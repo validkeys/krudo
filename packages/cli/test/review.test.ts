@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Effect } from 'effect'
-import { runRole } from '@krudo/agents'
+import { referee, type runRole } from '@krudo/agents'
 import { makeReview, reviewVerb, type ReviewResult } from '../src/review.js'
 import { open as openBrief, save as saveBrief } from '../src/briefstore.js'
 import type { Brief } from '../src/briefstore.js'
@@ -283,6 +283,37 @@ describe('krudo review', () => {
     expect(stdout).toBe('')
     expect(stderr.trim().split('\n')).toHaveLength(1)
     expect(stderr).toContain('no open brief')
+  })
+
+  it('the skill bound to the review slot is in the prompt the Referee is handed, right after its instructions (S5)', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    agreeClaimFile(pkg)
+    mkdirSync(join(pkg, 'krudo', 'skills', 'ship-it'), { recursive: true })
+    writeFileSync(
+      join(pkg, 'krudo', 'skills', 'ship-it', 'SKILL.md'),
+      '---\nname: ship-it\ndescription: Use before a release.\n---\n\n## Before a release\n\nShip only what is green.\n'
+    )
+    writeFileSync(join(pkg, 'krudo.config.ts'), `export default { runners: [], skills: { review: 'ship-it' } }\n`)
+    process.env['KRUDO_SKILLS_HOME'] = join(pkg, 'no-user-skills')
+
+    // A scripted role runner: it records the prompt it is handed and answers nothing.
+    let prompt = ''
+    const deps = {
+      gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>,
+      runRole: (async (_role: unknown, _input: unknown, basePrompt: string) => {
+        prompt = basePrompt
+        return { status: 'refused' as const, output: undefined, reasons: [], attempts: 1 }
+      }) as unknown as typeof runRole
+    }
+
+    await run([brief.id, '--json'], pkg, deps)
+
+    expect(
+      prompt.startsWith(
+        `${referee.instructions}\n\n### Skill: ship-it\n\n## Before a release\n\nShip only what is green.`
+      )
+    ).toBe(true)
   })
 
   it('the verb returns the whole result and prints nothing', async () => {

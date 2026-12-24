@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { decisionsOf, readDesign, saveDesign } from '../src/designstore.js'
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -24,6 +25,7 @@ afterEach(() => {
 beforeEach(() => {
   process.env['KRUDO_DAEMON'] = 'off'
   process.env['KRUDO_MEMORY_HOME'] = mkdtempSync(join(tmpdir(), 'krudo-mcp-mem-'))
+  process.env['KRUDO_SKILLS_HOME'] = mkdtempSync(join(tmpdir(), 'krudo-mcp-skills-'))
 })
 
 const scratch = (): string => {
@@ -159,14 +161,16 @@ const startMcpServerWithElicitation = async (
 // ---------------------------------------------------------------------------
 
 describe('krudo mcp through the real binary', () => {
-  it('listTools gives the twelve names', async () => {
+  it('listTools gives the fifteen legacy names, then the twenty-six vocabulary tools', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)
     try {
       const { tools } = await client.listTools()
       expect(tools.map((t) => t.name)).toEqual([
+        'krudo_claim_next',
         'krudo_claims',
         'krudo_brief',
+        'krudo_brief_from_code',
         'krudo_briefs',
         'krudo_answer',
         'krudo_agree',
@@ -177,10 +181,132 @@ describe('krudo mcp through the real binary', () => {
         'krudo_done',
         'krudo_ai_check',
         'krudo_ai_setup_rules',
-        'krudo_examples'
+        'krudo_examples',
+        'krudo_rule_lint',
+        'krudo_skill_list',
+        'krudo_skill_show',
+        'krudo_skill_lint',
+        'krudo_roster_list',
+        'krudo_roster_lint',
+        'krudo_evidence_imports',
+        'krudo_evidence_callers',
+        'krudo_evidence_implementations',
+        'krudo_evidence_search',
+        'krudo_recall_search',
+        'krudo_design_open',
+        'krudo_design_list',
+        'krudo_design_lint',
+        'krudo_design_agree',
+        'krudo_design_review',
+        'krudo_design_import',
+        'krudo_design_assign',
+        'krudo_change_open',
+        'krudo_change_list',
+        'krudo_change_lint',
+        'krudo_change_review',
+        'krudo_change_ask',
+        'krudo_change_agree',
+        'krudo_change_reject',
+        'krudo_inbox_list'
       ])
     } finally {
       await stop()
+    }
+  }, 30_000)
+
+  it('serves one prompt per skill that resolves where it starts, and prompts/get gives the body (S10)', async () => {
+    const pkg = makePackage()
+    mkdirSync(join(pkg, 'krudo', 'skills', 'ship-it'), { recursive: true })
+    writeFileSync(
+      join(pkg, 'krudo', 'skills', 'ship-it', 'SKILL.md'),
+      '---\nname: ship-it\ndescription: Use before a release.\n---\n\nShip only what is green.\n'
+    )
+    const { client, stop } = await startMcpServer(pkg)
+    try {
+      expect(client.getServerCapabilities()?.prompts).toBeDefined()
+      const { prompts } = await client.listPrompts()
+      expect(prompts.map((prompt) => prompt.name)).toEqual([
+        'krudo-brief',
+        'krudo-build',
+        'krudo-design',
+        'krudo-done',
+        'krudo-goalposts',
+        'krudo-inbox',
+        'krudo-review',
+        'krudo-rule-lint',
+        'ship-it'
+      ])
+      expect(prompts.find((prompt) => prompt.name === 'ship-it')?.description).toBe('Use before a release.')
+      // The prompt is the skill's body, as krudo skill show prints it: no frontmatter.
+      const shown = await client.getPrompt({ name: 'ship-it' })
+      expect(shown.messages).toEqual([{ role: 'user', content: { type: 'text', text: 'Ship only what is green.' } }])
+      const done = await client.getPrompt({ name: 'krudo-done' })
+      const text = (done.messages[0]!.content as { text: string }).text
+      expect(text.startsWith('Before acting, read `krudo/AGENTS.md` in this repository.')).toBe(true)
+      expect(text).not.toContain('description:')
+      // A name that is no skill is refused.
+      await expect(client.getPrompt({ name: 'no-such-skill' })).rejects.toBeDefined()
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('where krudo finds no root the tools still serve, no prompt is advertised, and stderr says why', async () => {
+    const bare = scratch()
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+      cwd: bare,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    let stderr = ''
+    transport.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += String(chunk)
+    })
+    try {
+      expect(client.getServerCapabilities()?.prompts).toBeUndefined()
+      expect((await client.listTools()).tools).toHaveLength(41)
+      // The note was written before the connection; give the pipe a moment to drain.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(stderr).toContain('krudo daemon mcp: no prompts')
+      expect(stderr).toContain('no package.json')
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 30_000)
+
+  it('a KRUDO_SKILLS_HOME that names the folder above the skills is said on stderr, and its skills are not served', async () => {
+    const pkg = makePackage()
+    const above = scratch()
+    mkdirSync(join(above, 'skills', 'mine'), { recursive: true })
+    writeFileSync(
+      join(above, 'skills', 'mine', 'SKILL.md'),
+      '---\nname: mine\ndescription: Mine alone.\n---\n\nOnly mine.\n'
+    )
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off', KRUDO_SKILLS_HOME: above },
+      cwd: pkg,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    let stderr = ''
+    transport.stderr?.on('data', (chunk: Buffer | string) => {
+      stderr += String(chunk)
+    })
+    try {
+      const { prompts } = await client.listPrompts()
+      expect(prompts.map((prompt) => prompt.name)).not.toContain('mine')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(stderr).toContain(`krudo daemon mcp: no skills from ${above}`)
+      expect(stderr).toContain(`set it to ${join(above, 'skills')}`)
+    } finally {
+      await client.close().catch(() => {})
     }
   }, 30_000)
 
@@ -325,7 +451,7 @@ describe('krudo mcp through the real binary', () => {
 
       // After the error, the server should still be running
       const { tools } = await client.listTools()
-      expect(tools).toHaveLength(13)
+      expect(tools).toHaveLength(41)
     } finally {
       await stop()
     }
@@ -497,6 +623,142 @@ describe('krudo mcp elicitation (m10-009)', () => {
       const briefFile = join(pkg, 'krudo', 'briefs', `${briefId}.json`)
       const briefData = JSON.parse(readFileSync(briefFile, 'utf8')) as { state: string }
       expect(briefData.state).toBe('requirements')
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+})
+
+// ---------------------------------------------------------------------------
+// P3 through the real binary: krudo_design_agree is gated like krudo_agree (decision 60)
+// ---------------------------------------------------------------------------
+
+describe('the user gate of krudo_design_agree through the real binary (P3)', () => {
+  /** A krudo root with the rules file and one proposed design whose only item is a check no source can run. */
+  const designed = (): { root: string; id: string } => {
+    const root = makePackage('@test/design-pkg')
+    mkdirSync(join(root, 'krudo', 'architecture'), { recursive: true })
+    writeFileSync(
+      join(root, 'krudo', 'architecture', 'rules.yaml'),
+      `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/storage"]
+        rationale: The domain depends only on its own ports.
+        remediation: Declare a port and wire it in internal/app
+`
+    )
+    mkdirSync(join(root, 'internal', 'domain'), { recursive: true })
+    writeFileSync(join(root, 'internal', 'domain', 'order.go'), 'package domain\n\nvar X = 1\n')
+    const design = saveDesign(root, {
+      id: 'd_0123456789ab',
+      goal: 'Keep the domain clean',
+      openedAt: '2026-12-22T10:00:00.000Z',
+      baseCommit: 'none',
+      source: 'import',
+      state: 'proposed',
+      summary: 'Tidy.',
+      decisions: [],
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          rules: []
+        }
+      ],
+      phases: [
+        {
+          name: 'One',
+          goal: 'g',
+          tasks: [{ id: 'T1', title: 'Touch', paths: [{ path: 'internal/domain/order.go', new: false }] }]
+        }
+      ]
+    })
+    void design
+    return { root, id: 'd_0123456789ab' }
+  }
+
+  it('a client that accepts agrees it with the pass, and the ledger says through elicitation', async () => {
+    const { root, id } = designed()
+    const { client, stop } = await startMcpServerWithElicitation(root, () => ({
+      action: 'accept' as const,
+      content: { confirmed: true }
+    }))
+    try {
+      const answer = await client.callTool({
+        name: 'krudo_design_agree',
+        arguments: { design: id, part: 'shape', pass: 1, reason: 'No source on this machine' }
+      })
+      expect(answer.isError).toBeFalsy()
+      expect(answer.structuredContent).toMatchObject({
+        design: id,
+        part: 'shape',
+        agreed: true,
+        state: 'shape-agreed',
+        passed: { n: 1 }
+      })
+      expect(readDesign(root, id)).toMatchObject({ ok: true, design: { state: 'shape-agreed' } })
+      expect(decisionsOf(root, id).map((d) => [d.decision, d.channel, d.actor])).toEqual([
+        ['passed over', 'elicitation', expect.any(String)],
+        ['shape agreed', 'elicitation', expect.any(String)]
+      ])
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('a client that declines gets needsTheUser and the design is unchanged; so does a client that cannot be asked', async () => {
+    const { root, id } = designed()
+    const declining = await startMcpServerWithElicitation(root, () => ({ action: 'decline' as const }))
+    try {
+      const answer = await declining.client.callTool({
+        name: 'krudo_design_agree',
+        arguments: { design: id, part: 'shape' }
+      })
+      expect(answer.isError).toBe(true)
+      const content = answer.content as Array<{ text?: string }>
+      expect(JSON.parse(content[0]!.text!)).toMatchObject({
+        error: true,
+        blocked: true,
+        next: `krudo design agree ${id} shape`
+      })
+      expect(readDesign(root, id)).toMatchObject({ ok: true, design: { state: 'proposed' } })
+      expect(decisionsOf(root, id)).toEqual([])
+    } finally {
+      await declining.stop()
+    }
+    const silent = await startMcpServer(root)
+    try {
+      const answer = await silent.client.callTool({
+        name: 'krudo_design_agree',
+        arguments: { design: id, part: 'tasks' }
+      })
+      expect(answer.isError).toBe(true)
+      const content = answer.content as Array<{ text?: string }>
+      expect(JSON.parse(content[0]!.text!)).toMatchObject({ blocked: true })
+      expect(decisionsOf(root, id)).toEqual([])
+    } finally {
+      await silent.stop()
+    }
+  }, 60_000)
+
+  it('a read tool of the design noun never asks', async () => {
+    const { root, id } = designed()
+    let asked = 0
+    const { client, stop } = await startMcpServerWithElicitation(root, () => {
+      asked += 1
+      return { action: 'accept' as const, content: { confirmed: true } }
+    })
+    try {
+      const listed = await client.callTool({ name: 'krudo_design_list', arguments: {} })
+      expect(listed.isError).toBeFalsy()
+      expect(listed.structuredContent).toMatchObject({ designs: [{ id, state: 'proposed' }] })
+      expect(asked).toBe(0)
     } finally {
       await stop()
     }

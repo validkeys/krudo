@@ -804,11 +804,7 @@ const runAuthorPhase = async (
 
         if (reviserProposal.status === 'refused') {
           // Reviser itself was refused (schema/gate failure) — log and continue.
-          err(
-            quiet(
-              `krudo: Tier 2 — Reviser refused for claim "${req.name}": ${reviserProposal.reasons.join('; ')}`
-            )
-          )
+          err(quiet(`krudo: Tier 2 — Reviser refused for claim "${req.name}": ${reviserProposal.reasons.join('; ')}`))
           continue
         }
 
@@ -846,11 +842,7 @@ const runAuthorPhase = async (
       // Re-run the gate after repairs.
       err(quiet(`krudo: re-running gate after Tier 2 repair…`))
       spinner.update('re-running gate after repair…')
-      const {
-        typecheckErrors: reTypecheckErrors,
-        runErrors: reRunErrors,
-        lastEvidence: reEvidence
-      } = await runGate()
+      const { typecheckErrors: reTypecheckErrors, runErrors: reRunErrors, lastEvidence: reEvidence } = await runGate()
       firstTypecheckErrors = reTypecheckErrors
       firstRunErrors = reRunErrors
       remainingGateErrors = [...reTypecheckErrors, ...reRunErrors]

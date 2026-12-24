@@ -25,7 +25,7 @@ import { CartSummary, cart, shopper } from './CART-F.cart-summary.feature.js'
  * The observe is pinned to exact numeric values so it cannot pass vacuously.
  */
 export const updateQuantityResponseSummary = requirement(
-  'After updating an item\'s quantity, the API response includes updated subtotal, tax, and total figures',
+  "After updating an item's quantity, the API response includes updated subtotal, tax, and total figures",
   CartSummary,
   shopper,
   cart

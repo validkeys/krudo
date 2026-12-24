@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
-import { analyst, author } from '@krudo/agents'
+import { analyst, author, referee } from '@krudo/agents'
 import type { Claim, Index } from '../src/claims.js'
 import { roleContext, type RoleContextSource } from '../src/rolecontext.js'
 
@@ -450,5 +450,90 @@ it.effect('the narrowings come back beside ruleOverrides', () =>
     // The config ruleOverrides come back.
     expect(ruleOverrides).toHaveLength(1)
     expect(ruleOverrides[0]?.rule).toBe('t2')
+  })
+)
+
+// ---------------------------------------------------------------------------
+// A skill bound to a role slot (S5)
+// ---------------------------------------------------------------------------
+
+const SHIP_IT = `---
+name: ship-it
+description: Use before a release.
+---
+
+## Before a release
+
+Ship only what is green.
+`
+
+/** Gives the package a skill under krudo/skills and binds skills in its krudo.config.ts. The user root is kept off the machine's. */
+const bind = (pkg: string, skills: string): void => {
+  mkdirSync(join(pkg, 'krudo', 'skills', 'ship-it'), { recursive: true })
+  writeFileSync(join(pkg, 'krudo', 'skills', 'ship-it', 'SKILL.md'), SHIP_IT)
+  writeFileSync(join(pkg, 'krudo.config.ts'), `export default { runners: [], skills: ${skills} }\n`)
+  process.env['KRUDO_SKILLS_HOME'] = join(pkg, 'no-user-skills')
+}
+
+const SKILL = '### Skill: ship-it\n\n## Before a release\n\nShip only what is green.'
+
+it.effect("a skill bound to the review slot follows the Referee's instructions, before the rules", () =>
+  Effect.promise(async () => {
+    const pkg = tempPkg()
+    bind(pkg, `{ review: 'ship-it' }`)
+
+    const { context } = await roleContext(makeSource(pkg), referee)
+
+    expect(context.startsWith(`${referee.instructions}\n\n${SKILL}\n\nThe rules beat project rules`)).toBe(true)
+  })
+)
+
+it.effect(
+  'the bound skill is the copy that resolves: one under .agents/skills shadows the built-ins for the name',
+  () =>
+    Effect.promise(async () => {
+      const pkg = tempPkg()
+      bind(pkg, `{ review: 'krudo-done' }`)
+      mkdirSync(join(pkg, '.agents', 'skills', 'krudo-done'), { recursive: true })
+      writeFileSync(
+        join(pkg, '.agents', 'skills', 'krudo-done', 'SKILL.md'),
+        '---\nname: krudo-done\ndescription: From .agents.\n---\n\nDone from .agents.\n'
+      )
+
+      const { context } = await roleContext(makeSource(pkg), referee)
+
+      expect(context).toContain('### Skill: krudo-done\n\nDone from .agents.')
+      expect(context).not.toContain('Run `krudo done` and stop only when it passes.')
+    })
+)
+
+it.effect('a role that answers no slot is sent no skill, and a slot no role answers changes nothing', () =>
+  Effect.promise(async () => {
+    const bound = tempPkg()
+    bind(bound, `{ review: 'ship-it', planner: 'ship-it' }`)
+    const analystContext = await roleContext(makeSource(bound), analyst)
+    expect(analystContext.context.startsWith(`${analyst.instructions}\n\nThe rules beat project rules`)).toBe(true)
+    expect(analystContext.context).not.toContain('ship-it')
+
+    const unAnswered = tempPkg()
+    bind(unAnswered, `{ planner: 'ship-it' }`)
+    const refereeContext = await roleContext(makeSource(unAnswered), referee)
+    expect(refereeContext.context.startsWith(`${referee.instructions}\n\nThe rules beat project rules`)).toBe(true)
+  })
+)
+
+it.effect('a binding that names no skill, or a file that is not a skill, adds nothing', () =>
+  Effect.promise(async () => {
+    const missing = tempPkg()
+    bind(missing, `{ review: 'no-such-skill' }`)
+    const missingContext = await roleContext(makeSource(missing), referee)
+    expect(missingContext.context.startsWith(`${referee.instructions}\n\nThe rules beat project rules`)).toBe(true)
+
+    const broken = tempPkg()
+    bind(broken, `{ review: 'ship-it' }`)
+    writeFileSync(join(broken, 'krudo', 'skills', 'ship-it', 'SKILL.md'), 'no frontmatter here')
+    const brokenContext = await roleContext(makeSource(broken), referee)
+    expect(brokenContext.context).not.toContain('no frontmatter here')
+    expect(brokenContext.context.startsWith(`${referee.instructions}\n\nThe rules beat project rules`)).toBe(true)
   })
 )

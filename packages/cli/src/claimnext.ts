@@ -6,7 +6,7 @@ import { index } from './claims.js'
 import { readLatest } from './evidence.js'
 import { judge } from './done.js'
 import { makeClaimBrief, type ClaimBriefResult } from './claimbrief.js'
-import { good, quiet, head, bad } from './style.js'
+import { good, quiet, bad } from './style.js'
 
 // ---------------------------------------------------------------------------
 // ClaimNextResult

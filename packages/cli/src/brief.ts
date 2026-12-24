@@ -282,12 +282,7 @@ export const briefVerb: Verb<BriefResult> = {
     // If any covered/partial findings arise, surface them as blocking questions
     // before saving requirements — the user answers first.
     // -------------------------------------------------------------------------
-    const verifierQuestions = await runVerifier(
-      requirements,
-      ctxResult.dictionary,
-      brief.text,
-      now
-    )
+    const verifierQuestions = await runVerifier(requirements, ctxResult.dictionary, brief.text, now)
 
     // When the Verifier raised questions, hold back the requirements and return
     // only the questions. The user answers them; answer.ts re-runs the Analyst
@@ -438,7 +433,7 @@ const runVerifier = async (
   now: Date
 ): Promise<ReadonlyArray<Question>> => {
   // Build a map of feature name → claims in that feature.
-  const featureClaims = new Map<string, typeof dictionary.features[number]['claims']>()
+  const featureClaims = new Map<string, (typeof dictionary.features)[number]['claims']>()
   for (const feature of dictionary.features) {
     featureClaims.set(feature.name, feature.claims)
   }

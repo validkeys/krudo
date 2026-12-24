@@ -578,7 +578,9 @@ const importsOf = (absolute: string): ReadonlyArray<string> => {
   const specifiers: Array<string> = []
   for (const node of result.program.body) {
     if (
-      (node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration' || node.type === 'ExportNamedDeclaration') &&
+      (node.type === 'ImportDeclaration' ||
+        node.type === 'ExportAllDeclaration' ||
+        node.type === 'ExportNamedDeclaration') &&
       node.source !== null &&
       node.source !== undefined
     ) {

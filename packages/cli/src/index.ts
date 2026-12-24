@@ -24,6 +24,40 @@ import { review, reviewVerb } from './review.js'
 import { makeAi } from './ai.js'
 import { makeMcp } from './mcp.js'
 import { examplesCmd, examplesVerb } from './examples.js'
+import { ruleLint, ruleLintVerb } from './rulelint.js'
+import { evidenceImports, evidenceImportsVerb } from './evidenceimports.js'
+import { recallSearch, recallSearchVerb } from './recall.js'
+import {
+  designAgree,
+  designAssign,
+  designImport,
+  designList,
+  designLint,
+  designOpen,
+  designReview,
+  designVerbs
+} from './design.js'
+import { rosterList, rosterLint, rosterListVerb, rosterLintVerb } from './roster.js'
+import {
+  changeAgree,
+  changeAsk,
+  changeLint,
+  changeList,
+  changeOpen,
+  changeReject,
+  changeReview,
+  changeVerbs
+} from './change.js'
+import { inboxList, inboxVerb } from './inbox.js'
+import {
+  evidenceCallers,
+  evidenceCallersVerb,
+  evidenceImplementations,
+  evidenceImplementationsVerb,
+  evidenceSearch,
+  evidenceSearchVerb
+} from './evidencesource.js'
+import { skillList, skillLint, skillListVerb, skillShow, skillShowVerb, skillLintVerb } from './skill.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
@@ -65,7 +99,33 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [aiSetupRulesVerb.name]: aiSetupRulesVerb as Verb<unknown>,
   [examplesVerb.name]: examplesVerb as Verb<unknown>,
   [claimBriefVerb.name]: claimBriefVerb,
-  [claimNextVerb.name]: claimNextVerb
+  [claimNextVerb.name]: claimNextVerb,
+  [ruleLintVerb.name]: ruleLintVerb,
+  [skillListVerb.name]: skillListVerb,
+  [skillShowVerb.name]: skillShowVerb,
+  [skillLintVerb.name]: skillLintVerb,
+  [evidenceImportsVerb.name]: evidenceImportsVerb,
+  [evidenceCallersVerb.name]: evidenceCallersVerb,
+  [evidenceImplementationsVerb.name]: evidenceImplementationsVerb,
+  [evidenceSearchVerb.name]: evidenceSearchVerb,
+  [recallSearchVerb.name]: recallSearchVerb,
+  [designVerbs.open.name]: designVerbs.open,
+  [designVerbs.list.name]: designVerbs.list,
+  [designVerbs.lint.name]: designVerbs.lint,
+  [designVerbs.agree.name]: designVerbs.agree,
+  [designVerbs.review.name]: designVerbs.review,
+  [designVerbs.import.name]: designVerbs.import,
+  [designVerbs.assign.name]: designVerbs.assign,
+  [rosterListVerb.name]: rosterListVerb,
+  [rosterLintVerb.name]: rosterLintVerb,
+  [changeVerbs.open.name]: changeVerbs.open,
+  [changeVerbs.list.name]: changeVerbs.list,
+  [changeVerbs.lint.name]: changeVerbs.lint,
+  [changeVerbs.review.name]: changeVerbs.review,
+  [changeVerbs.ask.name]: changeVerbs.ask,
+  [changeVerbs.agree.name]: changeVerbs.agree,
+  [changeVerbs.reject.name]: changeVerbs.reject,
+  [inboxVerb.name]: inboxVerb
 }
 
 /**
@@ -145,7 +205,41 @@ export const commands: ReadonlyArray<Command> = [
   { ...examplesCmd, name: 'setup examples' },
   // daemon group
   { ...up, name: 'daemon up' },
-  { ...mcpCmd, name: 'daemon mcp' }
+  { ...mcpCmd, name: 'daemon mcp' },
+  // rule group
+  { ...ruleLint, name: 'rule lint' },
+  // skill group
+  { ...skillList, name: 'skill list' },
+  { ...skillShow, name: 'skill show' },
+  { ...skillLint, name: 'skill lint' },
+  // evidence group
+  { ...evidenceImports, name: 'evidence imports' },
+  { ...evidenceCallers, name: 'evidence callers' },
+  { ...evidenceImplementations, name: 'evidence implementations' },
+  { ...evidenceSearch, name: 'evidence search' },
+  // recall group
+  { ...recallSearch, name: 'recall search' },
+  // design group
+  designOpen,
+  designList,
+  designLint,
+  designAgree,
+  designReview,
+  designImport,
+  designAssign,
+  // roster group
+  rosterList,
+  rosterLint,
+  // change group
+  changeOpen,
+  changeList,
+  changeLint,
+  changeReview,
+  changeAsk,
+  changeAgree,
+  changeReject,
+  // inbox group
+  inboxList
 ]
 
 // ---------------------------------------------------------------------------
@@ -209,6 +303,48 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('daemon up', { verb: 'up', cmd: up })
   map.set('daemon mcp', { verb: 'mcp', cmd: mcpCmd })
 
+  // rule group
+  map.set('rule lint', { verb: 'rule_lint', cmd: ruleLint })
+
+  // skill group
+  map.set('skill list', { verb: 'skill_list', cmd: skillList })
+  map.set('skill show', { verb: 'skill_show', cmd: skillShow })
+  map.set('skill lint', { verb: 'skill_lint', cmd: skillLint })
+
+  // evidence group
+  map.set('evidence imports', { verb: 'evidence_imports', cmd: evidenceImports })
+  map.set('evidence callers', { verb: 'evidence_callers', cmd: evidenceCallers })
+  map.set('evidence implementations', { verb: 'evidence_implementations', cmd: evidenceImplementations })
+  map.set('evidence search', { verb: 'evidence_search', cmd: evidenceSearch })
+
+  // recall group
+  map.set('recall search', { verb: 'recall_search', cmd: recallSearch })
+
+  // design group
+  map.set('design open', { verb: 'design_open', cmd: designOpen })
+  map.set('design list', { verb: 'design_list', cmd: designList })
+  map.set('design lint', { verb: 'design_lint', cmd: designLint })
+  map.set('design agree', { verb: 'design_agree', cmd: designAgree })
+  map.set('design review', { verb: 'design_review', cmd: designReview })
+  map.set('design import', { verb: 'design_import', cmd: designImport })
+  map.set('design assign', { verb: 'design_assign', cmd: designAssign })
+
+  // roster group
+  map.set('roster list', { verb: 'roster_list', cmd: rosterList })
+  map.set('roster lint', { verb: 'roster_lint', cmd: rosterLint })
+
+  // change group
+  map.set('change open', { verb: 'change_open', cmd: changeOpen })
+  map.set('change list', { verb: 'change_list', cmd: changeList })
+  map.set('change lint', { verb: 'change_lint', cmd: changeLint })
+  map.set('change review', { verb: 'change_review', cmd: changeReview })
+  map.set('change ask', { verb: 'change_ask', cmd: changeAsk })
+  map.set('change agree', { verb: 'change_agree', cmd: changeAgree })
+  map.set('change reject', { verb: 'change_reject', cmd: changeReject })
+
+  // inbox group
+  map.set('inbox list', { verb: 'inbox_list', cmd: inboxList })
+
   return map
 }
 
@@ -267,6 +403,49 @@ krudo daemon — infrastructure
   krudo daemon up             run the daemon in the foreground
   krudo daemon mcp            start the MCP server over stdio for a harness
 
+krudo rule — the architecture
+  krudo rule lint             evaluate imports against the architecture rules;
+                              only violations new since the baseline fail
+
+krudo skill — what an agent can be told
+  krudo skill list            list every skill with the copy that resolves and every other copy
+  krudo skill show <name>     read one skill: its body, with the frontmatter stripped
+  krudo skill lint            check every skill file and every skills.<slot> binding
+
+krudo evidence — facts about the code
+  krudo evidence imports <path>         the imports of one file, and where each resolves
+  krudo evidence callers <symbol>       who calls a symbol, per the sources; unverified without one
+  krudo evidence implementations <interface>
+                                        what implements an interface, per the sources
+  krudo evidence search "<query>"       symbols and files by name
+
+krudo recall — what was decided before
+  krudo recall search "<query>"   decisions, findings, report cards and lessons; no model
+
+krudo design — how the work should be shaped
+  krudo design open "<goal>"      the Planner proposes interfaces, phases and tasks; the code gates check
+  krudo design list               every design, with its state and its next step
+  krudo design lint <id>          the code gates again at the head; no model
+  krudo design agree <id> shape|tasks   the user agrees (user only)
+  krudo design review <id>        the tasks against the agreed shape at the head
+  krudo design import <folder>    bring an OpenSpec change in; no model
+  krudo design assign <id>        the orchestrator assigns the agreed tasks to the roster
+
+krudo roster — who is on the roster
+  krudo roster list               every agent file under krudo/agents/, and every one it cannot read
+  krudo roster lint               does every agent say what it is for? the one gate of the roster
+
+krudo change — what changed, and whether it may be agreed
+  krudo change open <target>     gather a diff and run the blocking checks; no model
+  krudo change list              every change, with its state and its next step
+  krudo change lint <id>         the blocking checks again at the head; no model
+  krudo change review <id>       what the change does, and where the risks are
+  krudo change ask <id> "<q>"    a question about a passage, answered with citations
+  krudo change agree <id>        the user agrees the change (user only)
+  krudo change reject <id>       the user rejects the change, with a reason (user only)
+
+krudo inbox — what is waiting on the user
+  krudo inbox list               one screen of everything waiting on the user, and the first-pass rate
 Flat shortcuts:
   krudo run                   run the tests with evidence on
   krudo done                  answer "am I done?" from the claims and the latest evidence
@@ -323,7 +502,60 @@ const groupHelp: Readonly<Record<string, string>> = {
   daemon: `krudo daemon — infrastructure
 
   krudo daemon up             run the daemon in the foreground
-  krudo daemon mcp            start the MCP server over stdio`
+  krudo daemon mcp            start the MCP server over stdio for a harness`,
+
+  rule: `krudo rule — the architecture
+
+  krudo rule lint             evaluate imports against the architecture rules;
+                              only violations new since the baseline fail`,
+
+  skill: `krudo skill — what an agent can be told
+
+  krudo skill list            list every skill, with the copy that resolves and every other copy
+  krudo skill show <name>     read one skill: its body, with the frontmatter stripped
+  krudo skill lint            check every skill file and every skills.<slot> binding`,
+
+  recall: `krudo recall — what was decided before
+
+  krudo recall search "<query>"   decisions, findings, report cards and lessons; no model`,
+
+  evidence: `krudo evidence — facts about the code
+
+  krudo evidence imports <path>            the imports of one file, and where each resolves; no model
+  krudo evidence callers <symbol>          who calls a symbol, per the sources; unverified without one
+  krudo evidence implementations <interface>   what implements an interface, per the sources
+  krudo evidence search "<query>"          symbols and files by name`,
+
+  design: `krudo design — how the work should be shaped
+
+  krudo design open "<goal>" [--for <brief>]   the Planner proposes the interfaces, the phases and the tasks; the code gates check
+  krudo design list                           every design, with its state and its next step; no model
+  krudo design lint <id>                      the code gates again at the head; no model, nothing written
+  krudo design agree <id> shape|tasks         the user agrees the shape, or the tasks; Only the user agrees
+  krudo design review <id>                    the tasks against the agreed shape at the head
+  krudo design import <folder>                bring an OpenSpec change in as a design; no model
+  krudo design assign <id>                    the orchestrator assigns the agreed tasks to the roster; writes tasks.md`,
+
+  roster: `krudo roster — who is on the roster
+
+  krudo roster list                           every agent file under krudo/agents/, and every one it cannot read; no model
+  krudo roster lint                           the one gate of the roster: description, edit glob, skill; no model`,
+
+  change: `krudo change — what changed, and whether it may be agreed
+
+  krudo change open <target>                 gather a diff and run the blocking checks; no model
+  krudo change list                          every change, with its state and its next step; no model
+  krudo change lint <id>                     the blocking checks again at the head; no model, nothing written
+  krudo change review <id>                   what the change does, and where the risks are
+  krudo change ask <id> "<question>" --at <path>:<lines>
+                                            a question about a passage of the change, answered with citations
+  krudo change agree <id>                    the user agrees the change; Only the user agrees
+  krudo change reject <id> --reason "<why>"  the user rejects the change, saying why`,
+
+  inbox: `krudo inbox — what is waiting on the user
+
+  krudo inbox list              one screen of everything waiting on the user, each row with its next step;
+                                below the rows, the first-pass approval rate per noun`
 }
 
 // ---------------------------------------------------------------------------

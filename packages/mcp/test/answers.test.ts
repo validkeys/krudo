@@ -289,7 +289,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo done',
+      next: 'krudo_done',
       report: '',
       claims: [{ id: 'cart.i-can-add', feature: 'Cart', name: 'I can add', proven: true }]
     })
@@ -485,7 +485,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo heal <brief> <claim>',
+      next: 'Call krudo_claim_next to find what to implement next.',
       report: '',
       done: false,
       notDone: ['shop.r fails at api'],

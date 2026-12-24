@@ -76,10 +76,7 @@ export const inferRoutes = (opts: {
     const g = given.toLowerCase()
     if (g.includes('cart')) {
       if (!paths.includes('/cart')) paths.push('/cart')
-    } else if (
-      g.includes('product') ||
-      g.includes('viewable')
-    ) {
+    } else if (g.includes('product') || g.includes('viewable')) {
       if (!paths.includes('/products/discovery-probe')) paths.push('/products/discovery-probe')
     } else if (
       g.includes('login') ||
@@ -441,9 +438,7 @@ export const discover = async (claimCode: string, pkgPath: string, wsRoot: strin
   try {
     mkdirSync(shimDir, { recursive: true })
     const claimRelPath =
-      claimFile !== undefined
-        ? relative(shimDir, claimFile.replace(/\.ts$/, '.js')).replace(/\\/g, '/')
-        : ''
+      claimFile !== undefined ? relative(shimDir, claimFile.replace(/\.ts$/, '.js')).replace(/\\/g, '/') : ''
     writeFileSync(shimFile, discoveryShimSource(outputFile, paths, envRelPath, webRelPath, claimRelPath), 'utf8')
     writeFileSync(configFile, discoveryConfigSource(shimDir), 'utf8')
 

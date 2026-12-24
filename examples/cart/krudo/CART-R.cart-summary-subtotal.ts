@@ -1,7 +1,5 @@
 import { Effect } from 'effect'
 import { executor, meta, requirement } from '@krudo/core'
-import { App } from './executors/app.js'
-import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { CartSummary, cart, shopper } from './CART-F.cart-summary.feature.js'
 import { addProductToCart, navigateToCart } from './helpers/browser.js'

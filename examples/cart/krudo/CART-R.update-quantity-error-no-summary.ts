@@ -22,10 +22,7 @@ export const updateQuantityErrorNoSummary = requirement(
     act: Effect.gen(function* () {
       const { user } = yield* cart
       // Use a product ID that is not in the cart so the update is rejected.
-      return yield* (yield* Api).as(user).updateQuantity(
-        '00000000-0000-0000-0000-000000000000',
-        5
-      )
+      return yield* (yield* Api).as(user).updateQuantity('00000000-0000-0000-0000-000000000000', 5)
     }),
     observe: (res) =>
       Effect.gen(function* () {

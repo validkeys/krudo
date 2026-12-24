@@ -34,6 +34,7 @@
     "@modelcontextprotocol/client": "2.5.0",
     "@types/node": "^26.0.0",
     "effect": "4.2.1",
+    "tsx": "^4.23.15",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   }

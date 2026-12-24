@@ -83,19 +83,21 @@ export const addProductToCart = (page: Page, origin: string, product: { slug: st
     await page.getByRole('button', { name: 'Add to cart' }).click()
   })
 
-export const navigateToCart = (page: Page, origin: string) =>
-  Effect.promise(() => page.goto(`${origin}/cart`))
+export const navigateToCart = (page: Page, origin: string) => Effect.promise(() => page.goto(`${origin}/cart`))
 ```
 
 **Name helpers after user intent, not implementation:**
+
 - `addProductToCart` ✅ — describes what the user is doing
 - `clickAddButton` ❌ — describes a click, not the intent
 
 **When a helper is needed:**
+
 - The same 2+ steps appear in more than one claim's `act`
 - A sequence has a clear business name ("add item to cart", "sign in as user")
 
 **When inline is fine:**
+
 - A single `page.goto()` call
 - A step that only appears once
 
@@ -131,13 +133,13 @@ If a claim needs a different price or stock status, declare a new `given` that s
 
 **Format:** `{semantic-role}-{product-or-entity-id}` for entity-scoped elements, `{semantic-role}` for singletons.
 
-| Element | Correct testid | Wrong |
-|---|---|---|
-| Remove button for a product | `remove-${product.id}` | `remove-btn`, `remove-button-1` |
-| Quantity input for a product | `quantity-input-${product.id}` | `qty`, `input-1` |
-| Update form for a product | `update-form-${product.id}` | `form`, `update` |
-| Cart subtotal | `cart-subtotal` | `subtotal-value`, `price` |
-| Cart item count in header | *(use `#cart-count` id — already has a stable role)* | `header-count` |
+| Element                      | Correct testid                                       | Wrong                           |
+| ---------------------------- | ---------------------------------------------------- | ------------------------------- |
+| Remove button for a product  | `remove-${product.id}`                               | `remove-btn`, `remove-button-1` |
+| Quantity input for a product | `quantity-input-${product.id}`                       | `qty`, `input-1`                |
+| Update form for a product    | `update-form-${product.id}`                          | `form`, `update`                |
+| Cart subtotal                | `cart-subtotal`                                      | `subtotal-value`, `price`       |
+| Cart item count in header    | _(use `#cart-count` id — already has a stable role)_ | `header-count`                  |
 
 **A `data-testid` must match exactly one element per page.** A testid that matches multiple elements (e.g. `remove-button` on every cart row) is a bug — scope it to the entity.
 
@@ -164,8 +166,8 @@ import { context, feature } from '@krudo/core'
 import { Postgres } from './applications.js'
 
 export const Cart = feature('Shopping cart', {
-  code: 'CART-F.shopping-cart',   // <NAMESPACE>-F.<slug> — matches the filename
-  namespace: 'CART',              // uppercase prefix shared by all claim codes in this feature
+  code: 'CART-F.shopping-cart', // <NAMESPACE>-F.<slug> — matches the filename
+  namespace: 'CART', // uppercase prefix shared by all claim codes in this feature
   applications: [Postgres as any] // array of application classes this feature runs against
 }).pipe(context('A shopper signs in and adds products to their cart.'))
 ```
@@ -174,10 +176,10 @@ This is taken directly from `CART-F.shopping-cart.feature.ts`.
 
 ### Options
 
-| Field | Type | Meaning |
-|---|---|---|
-| `code` | `string` | Stable identifier in the form `<NAMESPACE>-F.<slug>`. Must match the filename. |
-| `namespace` | `string` | Uppercase prefix for all claim codes under this feature (e.g. `"CART"` → codes like `CART-R.001`). |
+| Field          | Type                 | Meaning                                                                                            |
+| -------------- | -------------------- | -------------------------------------------------------------------------------------------------- |
+| `code`         | `string`             | Stable identifier in the form `<NAMESPACE>-F.<slug>`. Must match the filename.                     |
+| `namespace`    | `string`             | Uppercase prefix for all claim codes under this feature (e.g. `"CART"` → codes like `CART-R.001`). |
 | `applications` | `ApplicationClass[]` | Application classes (e.g. `[Postgres as any]`) that executors declared on this feature may target. |
 
 After construction, pipe a one-sentence description with `.pipe(context('...'))`.

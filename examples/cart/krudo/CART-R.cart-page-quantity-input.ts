@@ -42,10 +42,7 @@ export const cartPageQuantityInput = requirement(
             })
         )
         // The Update button must be present inside the same item row.
-        yield* assert.text(
-          page.locator(qForm).getByRole('button', { name: 'Update' }),
-          'Update'
-        )
+        yield* assert.text(page.locator(qForm).getByRole('button', { name: 'Update' }), 'Update')
       })
   })
 )

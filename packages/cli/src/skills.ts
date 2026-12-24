@@ -179,5 +179,101 @@ krudo brief agree <brief> tests
 - Never add a skip, a stub or a sleep to a test.
 - Never call \`krudo brief agree\` or \`krudo claim agree\` for requirements, tests or changes on behalf of the user.`
     )
+  },
+  {
+    name: 'krudo-rule-lint',
+    description:
+      'Use before opening a change and after moving code between packages. Runs `krudo rule lint` against the architecture rules, reads its findings and its coverage line, and fixes the code rather than the rules.',
+    text: skill(
+      'krudo-rule-lint',
+      'Use before opening a change and after moving code between packages. Runs `krudo rule lint` against the architecture rules, reads its findings and its coverage line, and fixes the code rather than the rules.',
+      `## When to lint
+
+Run \`krudo rule lint\` before you open a change, and again after moving code between packages. It reads \`krudo/architecture/rules.yaml\`, evaluates the imports of every file krudo reads (Go, TypeScript, JavaScript, Python, Java and Kotlin), and fails only on violations that are new since the baseline.
+
+## How to read it
+
+Each finding names the file and line, the rule, what was imported (importer → imported), why the rule exists, and what to do instead. Fix the code as the remediation says.
+
+The coverage line says what krudo could and could not evaluate, per language. A file marked unverified was not checked and is never clean: it counts as a failure until what its reason names is there (a file an import names, a tsconfig alias resolver, a grammar that parses the file). To see what one file imports and where each import resolves, run \`krudo evidence imports <path>\`.
+
+## Never
+
+- Never edit \`krudo/architecture/rules.yaml\` to silence a finding. Only the user changes the rules.
+- Never call a violation clean because the lint passed on another machine; read the coverage line.`
+    )
+  },
+  {
+    name: 'krudo-design',
+    description:
+      'Use before a change that crosses files, packages or layers. Runs `krudo design open` to have the Planner propose the shape, reads what the code gates found, and leaves every agreement to the user.',
+    text: skill(
+      'krudo-design',
+      'Use before a change that crosses files, packages or layers. Runs `krudo design open` to have the Planner propose the shape, reads what the code gates found, and leaves every agreement to the user.',
+      `## When to design
+
+Run \`krudo design open "<goal>"\` before a change that crosses files, packages or layers: a feature, an endpoint, a port. It calls the Planner once and writes a design under \`krudo/designs/<id>/\`: a summary, the interfaces, the phases and their tasks with the paths they touch, and the decisions it needs from the user.
+
+## How to read it
+
+Four code gates run before you see the design, and no model is in them: touched-paths (every task lists a path, and each is in the tree or marked new:), layers (the imports of the touched files against the architecture rules, and a cycle through a touched file), blast-radius (who calls each interface, asked of the sources in designs.sources) and interfaces (each names a file, and each annotation a rule of the rules file). Every item is numbered.
+
+A check that could not run is unverified and is never clean: it counts against the design until what its reason names is there, or the user passes it over. To see the gates again at the head, run \`krudo design list\` for every design and \`krudo design lint <id>\` for one; once the shape is agreed, \`krudo design review <id>\` sets the tasks against the head. To bring an OpenSpec change in, run \`krudo design import <folder>\`.
+
+## Never
+
+- Never call \`krudo design agree\` on behalf of the user. Only the user agrees the shape, and only the user agrees the tasks.
+- Never edit the files under \`krudo/designs/\` to make a gate pass. Fix the design, or the code, and run \`krudo design lint <id>\` again.
+- Never call an unverified check clean. Name it to the user with what would verify it.`
+    )
+  },
+  {
+    name: 'krudo-review',
+    description:
+      'Use when a change is ready to be judged — a branch, a range or a pull request. Opens it with `krudo change open`, reads what the blocking gates found, reviews it, and leaves agreeing and rejecting to the user.',
+    text: skill(
+      'krudo-review',
+      'Use when a change is ready to be judged — a branch, a range or a pull request. Opens it with `krudo change open`, reads what the blocking gates found, reviews it, and leaves agreeing and rejecting to the user.',
+      `## When a change is ready
+
+Run \`krudo change open <target>\` on what is to be judged: \`pr:<n>\`, \`branch:<name>\` or \`<a>..<b>\`. Name the design it delivers with \`--design <id>\` and the brief with \`--brief <id>\` when there are any. No model is called: five blocking gates read the change at its head — rules (the architecture rules), guard (the fouls over the diff), scope (the tasks of the design), contract (its interfaces at the head) and claims (krudo done for the brief).
+
+## How to read it
+
+Every item is numbered: a finding, or a check that could not run. A check that could not run is unverified and is never clean: it counts against the change until what its reason names is there, or the user passes it over. To see the gates again at the head, run \`krudo change lint <id>\`; for every change, \`krudo change list\`.
+
+Then run \`krudo change review <id>\`: it says what the change does and names every risk it can see. To ask about one passage, run \`krudo change ask <id> "<question>" --at <path>:<line>\`.
+
+## Never
+
+- Never call \`krudo change agree\` or \`krudo change reject\` on behalf of the user. Only the user decides.
+- Never post a review to the pull request for the user: \`--post\` is the user's.
+- Never edit the files under \`krudo/changes/\` to make a gate pass. Fix the code, and run \`krudo change lint <id>\` again.
+- Never call an unverified check clean. Name it to the user with what would verify it.`
+    )
+  },
+  {
+    name: 'krudo-inbox',
+    description:
+      'Use to see what waits on the user before claiming work is done, and whenever work stalls. Runs `krudo inbox list`, reads the rows and the first-pass rate, and does only what an agent may.',
+    text: skill(
+      'krudo-inbox',
+      'Use to see what waits on the user before claiming work is done, and whenever work stalls. Runs `krudo inbox list`, reads the rows and the first-pass rate, and does only what an agent may.',
+      `## When to look
+
+Run \`krudo inbox list\` when work stalls and before you say you are done. It reads the briefs, the designs and the changes, and gives one row per thing that waits for a decision or an answer — a brief to agree or to answer, a design to agree, a change to review or to decide — and one row for every finding or unverified check a design or a change still holds. The user's own decisions come first, then what an agent may run; each oldest first. Below the rows it gives the first-pass approval rate per noun.
+
+## How to read it
+
+Each row says what to do next, as a command. A row with \`blocked\` is one only the user may act on: name it to the user, with the command it wants. A row without \`blocked\` you may run yourself — usually \`krudo change review\`.
+
+An item row is one finding or unverified check. A check that could not run is unverified and is never clean: it counts until what its reason names is there, or the user passes it over. Find the design or change the item belongs to and read its own screen: \`krudo design lint <id>\` or \`krudo change lint <id>\`.
+
+## Never
+
+- Never run a command a \`blocked\` row names. Only the user decides.
+- Never pass an item over on the user's behalf. Only the user passes.
+- Never call \`krudo inbox list\` a clean screen because it printed nothing; it reads, and what it reads is what is on disk.`
+    )
   }
 ]

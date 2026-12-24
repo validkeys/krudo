@@ -52,8 +52,8 @@ export interface BriefsResult {
   readonly next: string
 }
 
-/** The command that resumes one brief, read from its state. */
-const nextFor = (brief: Brief, pendingGaps: number): string => {
+/** The command that resumes one brief, read from its state. Exported for `inbox list`, which names the same next step (decision 89). */
+export const nextFor = (brief: Brief, pendingGaps: number): string => {
   switch (brief.state) {
     case 'requirements': {
       // A last round by the agent is an open question waiting for the user's words.

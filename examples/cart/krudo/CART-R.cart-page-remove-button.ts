@@ -30,10 +30,7 @@ export const cartPageRemoveButton = requirement(
         const { assert } = yield* Web
         const { product } = yield* cart
         // The remove button must carry the product-scoped data-testid.
-        yield* assert.text(
-          page.locator(`[data-testid="${removeButtonTestId(product.id)}"]`),
-          'Remove'
-        )
+        yield* assert.text(page.locator(`[data-testid="${removeButtonTestId(product.id)}"]`), 'Remove')
       })
   })
 )
