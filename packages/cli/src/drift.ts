@@ -153,13 +153,13 @@ export const gitChanged = (root: string, baseCommit: string | undefined): Readon
   if (!baseCommit) return []
   try {
     // Changed files since the base commit.
-    const changed = execSync(`git diff --name-only ${baseCommit}`, { cwd: root, encoding: 'utf8' })
+    const changed = execSync(`git diff --name-only ${baseCommit}`, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
       .split('\n')
       .map((f) => f.trim())
       .filter((f) => f.length > 0)
 
     // Untracked files (new files not yet committed).
-    const untracked = execSync('git ls-files --others --exclude-standard', { cwd: root, encoding: 'utf8' })
+    const untracked = execSync('git ls-files --others --exclude-standard', { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
       .split('\n')
       .map((f) => f.trim())
       .filter((f) => f.length > 0)
