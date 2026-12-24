@@ -63,6 +63,8 @@ Then come the five rules for builders, from the same source as the skills:
 
 ## The vocabulary tools
 
+The server serves 41 tools: the 15 legacy ones above and 26 vocabulary tools.
+
 New tools are named `krudo_<noun>_<verb>` with a verb from a closed list, and
 their annotations and the first line of their description derive from the verb,
 so an agent can tell what a call costs from its name:

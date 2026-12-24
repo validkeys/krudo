@@ -1678,9 +1678,10 @@ Exit codes:
 
 const assignHelp = `krudo design assign: the Orchestrator builds the task tree
 
-Takes an agreed design and the roster (krudo/agents, or designs.roster when
-the config names one) and assigns every task to one agent whose edit globs
-cover the task's paths, ordering the tasks with dependencies. The gates are
+Calls the model once (the Orchestrator role; KRUDO_MODEL_REPLAY answers it in
+tests). Takes an agreed design and the roster (krudo/agents, or designs.roster
+when the config names one) and assigns every task to one agent whose edit
+globs cover the task's paths, ordering the tasks with dependencies. The gates are
 code, not a model: a task with no assignee, an assignee off the roster, a
 path outside the assignee's edit globs, a cycle in the dependencies, or a
 claim the workspace does not hold refuses the assignment. The Orchestrator

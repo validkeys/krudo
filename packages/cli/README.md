@@ -677,11 +677,13 @@ _implemented_ when a source locates its symbol in the file the design names —
 the same reading as `krudo change open`'s contract gate; located in another
 file it is `elsewhere`, and a source that knows no such symbol says `missing`.
 `krudo design assign
-<id>` asks the orchestrator to assign the agreed tasks to the roster under
-`krudo/agents/` — the R6 gate in code refuses a task invented, a task missing
-or a path changed, and writes the answer to `tasks.md`. `krudo roster list`
+<id>` calls the model once — the Orchestrator — to assign the agreed tasks to
+the roster under `krudo/agents/`; the R6 gate in code refuses a task invented,
+a task missing or a path changed, and the answer is written to `tasks.md`. `krudo roster list`
 names every agent file and every one krudo cannot read; `krudo roster lint`
-is the one gate of the roster. `krudo design import
+is the one gate of the roster. An agent's `permissions.edit` may be empty —
+a legal roster file — but then no task can be assigned to it, because no
+path is inside its edit globs. `krudo design import
 <folder>` brings an OpenSpec change in (`proposal.md`, `design.md`, `tasks.md`)
 without a model: each fenced block of `design.md` an interface, each checklist
 item of `tasks.md` a task with the paths it cites.
