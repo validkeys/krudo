@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import type { PlannerDecision, PlannerInterface, PlannerPhase } from '@krudo/agents'
+import type { PlannerDecision, PlannerInterface, PlannerTask } from '@krudo/agents'
 import type { Coverage, Source } from './codefacts.js'
 
 // ---------------------------------------------------------------------------
@@ -32,7 +32,28 @@ export interface Design {
   readonly summary: string
   readonly decisions: ReadonlyArray<PlannerDecision>
   readonly interfaces: ReadonlyArray<PlannerInterface>
-  readonly phases: ReadonlyArray<PlannerPhase>
+  readonly phases: ReadonlyArray<PhaseRow>
+}
+
+/**
+ * One task as `tasks.md` holds it: the Planner's task, with the assignment
+ * once the Orchestrator has run (decision 105). Pre-assign, the three fields
+ * are absent; `design lint` passes either way.
+ */
+export interface TaskRow extends PlannerTask {
+  /** The roster agent the task is assigned to. */
+  readonly assignee?: string | undefined
+  /** The task ids this one waits for. */
+  readonly dependsOn?: ReadonlyArray<string> | undefined
+  /** The claim ids the task serves. */
+  readonly claims?: ReadonlyArray<string> | undefined
+}
+
+/** One phase of the design, its tasks as `tasks.md` holds them. */
+export interface PhaseRow {
+  readonly name: string
+  readonly goal: string
+  readonly tasks: ReadonlyArray<TaskRow>
 }
 
 /** The four code gates of a design (D2–D5). */
@@ -210,13 +231,22 @@ const interfaceFrom = (value: Record<string, unknown>): PlannerInterface => ({
 })
 
 /** One phase with its tasks as `tasks.md` holds it. */
-const phaseFrom = (value: Record<string, unknown>): PlannerPhase => ({
+const phaseFrom = (value: Record<string, unknown>): PhaseRow => ({
   name: String(value['name'] ?? ''),
   goal: String(value['goal'] ?? ''),
   tasks: records(value['tasks']).map((task) => ({
     id: String(task['id'] ?? ''),
     title: String(task['title'] ?? ''),
-    paths: records(task['paths']).map((p) => ({ path: String(p['path'] ?? ''), new: p['new'] === true }))
+    paths: records(task['paths']).map((p) => ({ path: String(p['path'] ?? ''), new: p['new'] === true })),
+    ...(typeof task['assignee'] === 'string' && task['assignee'] !== ''
+      ? { assignee: task['assignee'] }
+      : {}),
+    ...(Array.isArray(task['dependsOn']) && task['dependsOn'].every((d) => typeof d === 'string') && task['dependsOn'].length > 0
+      ? { dependsOn: task['dependsOn'] as ReadonlyArray<string> }
+      : {}),
+    ...(Array.isArray(task['claims']) && task['claims'].every((c) => typeof c === 'string') && task['claims'].length > 0
+      ? { claims: task['claims'] as ReadonlyArray<string> }
+      : {})
   }))
 })
 
@@ -262,14 +292,21 @@ export const renderInterfacesMd = (design: Design): string => {
   return markdown({ interfaces: design.interfaces }, body.join('\n'))
 }
 
-/** `tasks.md`: the phases and tasks in the frontmatter; the checklist below it. */
+/** `tasks.md`: the phases and tasks in the frontmatter; the checklist below it, with the assignment when it is there. */
 export const renderTasksMd = (design: Design): string => {
   const body: Array<string> = ['# Tasks', '']
   for (const phase of design.phases) {
     body.push(`## ${phase.name}`, '', phase.goal, '')
     for (const task of phase.tasks) {
-      body.push(`- [ ] ${task.id} ${task.title}`)
+      const assigned = typeof task.assignee === 'string' && task.assignee !== ''
+      body.push(`- [ ] ${task.id} ${task.title}${assigned ? ` — ${task.assignee}` : ''}`)
       for (const p of task.paths) body.push(`  - ${p.new ? 'new: ' : ''}\`${p.path}\``)
+      if (task.dependsOn !== undefined && task.dependsOn.length > 0) {
+        body.push(`  - depends on: ${task.dependsOn.join(', ')}`)
+      }
+      if (task.claims !== undefined && task.claims.length > 0) {
+        body.push(`  - serves: ${task.claims.join(', ')}`)
+      }
     }
     body.push('')
   }

@@ -795,3 +795,153 @@ describe('the design commands are registered', () => {
     expect(outs.join('')).toContain('krudo design open')
   })
 })
+
+// ---------------------------------------------------------------------------
+// design assign (P8, decisions 105–107)
+// ---------------------------------------------------------------------------
+
+const SHIPPER = ['---', 'description: Ships the cart changes.', 'permissions:', '  edit:', '    - "internal/**"', '---', '', 'Edit the domain, hand back a diff.', ''].join('\n')
+
+const ASSIGNMENT = {
+  phases: [
+    {
+      name: 'Port',
+      goal: 'The domain saves through a port.',
+      tasks: [
+        {
+          id: 'T1',
+          title: 'Declare the port',
+          paths: [{ path: 'internal/domain/order.go', new: false }],
+          assignee: 'shipper',
+          dependsOn: []
+        },
+        {
+          id: 'T2',
+          title: 'Write the test',
+          paths: [{ path: 'internal/domain/port_test.go', new: true }],
+          assignee: 'shipper'
+        }
+      ]
+    }
+  ]
+}
+
+const agreedDesign = async (): Promise<{ root: string; made: ReturnType<typeof makeDesign>; id: string }> => {
+  const root = repo()
+  const made = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
+  const id = (await made.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
+  const shape = await made.agree.run(['--json', '--root', root, id, 'shape'], root)
+  expect(shape.exit, shape.diagnostics.join('\n')).toBe(0)
+  const tasks = await made.agree.run(['--json', '--root', root, id, 'tasks'], root)
+  expect(tasks.exit, tasks.diagnostics.join('\n')).toBe(0)
+  return { root, made, id }
+}
+
+describe('krudo design assign', () => {
+  it('refuses a design that is not agreed, naming the agree step', async () => {
+    const root = repo()
+    const made = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
+    const id = (await made.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
+    const answer = await made.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.state).toBe('proposed')
+    expect(answer.result.next).toContain(`krudo design agree ${id} shape`)
+  })
+
+  it('assigns an agreed design: tasks.md holds the assignees, and the answer names the tree', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const assigning = makeDesign({ runRole, modelPort: port([ASSIGNMENT]), ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(answer.result.design).toBe(id)
+    expect(answer.result.tasks).toEqual([
+      {
+        id: 'T1',
+        title: 'Declare the port',
+        paths: [{ path: 'internal/domain/order.go', new: false }],
+        assignee: 'shipper'
+      },
+      {
+        id: 'T2',
+        title: 'Write the test',
+        paths: [{ path: 'internal/domain/port_test.go', new: true }],
+        assignee: 'shipper'
+      }
+    ])
+    const read = readDesign(root, id)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      expect(read.design.phases[0]!.tasks[0]).toMatchObject({ id: 'T1', assignee: 'shipper' })
+      expect(read.design.phases[0]!.tasks[1]).toMatchObject({ id: 'T2', assignee: 'shipper' })
+    }
+    const tasksMd = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
+    expect(tasksMd).toContain('assignee: shipper')
+    expect(tasksMd).toContain('T1 Declare the port — shipper')
+    expect(answer.result.next).toContain('krudo change open')
+  })
+
+  it('the prompt carries the tasks, the roster and the edit globs', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const prompts: string[] = []
+    const recording: ModelPort = {
+      ask: (request: ModelRequest) =>
+        Effect.sync(() => {
+          prompts.push(request.prompt)
+          if (prompts.length === 1) return PROPOSAL
+          return ASSIGNMENT
+        })
+    }
+    const assigning = makeDesign({ runRole, modelPort: recording, ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(prompts[1]).toContain('You are the Orchestrator')
+    expect(prompts[1]).toContain('T1')
+    expect(prompts[1]).toContain('internal/domain/order.go')
+    expect(prompts[1]).toContain('shipper')
+    expect(prompts[1]).toContain('edits: internal/**')
+  })
+
+  it('refuses a drifted assignment with the gate reasons, and writes nothing', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const drifted = {
+      phases: [
+        {
+          name: 'Port',
+          goal: 'The domain saves through a port.',
+          tasks: [
+            {
+              id: 'T1',
+              title: 'Declare the port',
+              paths: [{ path: 'internal/domain/order.go', new: false }],
+              assignee: 'ghost'
+            },
+            {
+              id: 'T2',
+              title: 'Write the test',
+              paths: [{ path: 'internal/domain/port_test.go', new: true }],
+              assignee: 'shipper'
+            }
+          ]
+        }
+      ]
+    }
+    const before = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
+    const assigning = makeDesign({ runRole, modelPort: port([drifted, drifted, drifted]), ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('ghost')
+    expect(readFileSync(designDir(root, id) + '/tasks.md', 'utf8')).toBe(before)
+  })
+
+  it('refuses a design with no agent to assign to, before any model is called', async () => {
+    const { root, id } = await agreedDesign()
+    const assigning = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.text).toContain('roster')
+    expect(answer.result.next).toContain('krudo/agents')
+  })
+})

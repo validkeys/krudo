@@ -7,13 +7,17 @@ import { Effect } from 'effect'
 import {
   buildContext,
   designReviewer,
+  orchestrator,
   planner,
   renderDesignReviewInput,
+  renderOrchestratorInput,
   renderPlannerInput,
   runRole,
   type ContextLayers,
   type DesignReviewInput,
   type ModelPort,
+  type OrchestratorAgent,
+  type OrchestratorInput,
   type PlannerDecision,
   type PlannerInterface,
   type PlannerPhase,
@@ -57,6 +61,8 @@ import { artifactDocuments, memoryDocuments, searchDocuments } from './recallind
 import { memoryFilePath } from './repoid.js'
 import { allowedLanguages, designConfig, lint, workingTree } from './rulelint.js'
 import { modelPort } from './roleport.js'
+import { readRoster, rosterFolder } from './roster.js'
+import { index as claimIndex } from './claims.js'
 import { boundSkill, withSkill } from './skillfiles.js'
 import { sourcesOf, type ConfiguredSource } from './sources.js'
 import { sourceFiles, type Language } from './syntax.js'
@@ -153,6 +159,7 @@ export interface DesignVerbs {
   readonly agree: Verb<DesignAgreeResult>
   readonly review: Verb<DesignReviewResult>
   readonly import: Verb<DesignGatesResult>
+  readonly assign: Verb<DesignAssignResult>
 }
 
 const emptyGates = (): DesignGatesResult => ({
@@ -200,6 +207,27 @@ const emptyReview = (): DesignReviewResult => ({
   next: '',
   report: ''
 })
+
+/** One task of the assignment, as `design assign` answers it (decision 105). */
+export interface DesignAssignTask {
+  readonly id: string
+  readonly title: string
+  readonly paths: ReadonlyArray<{ readonly path: string; readonly new: boolean }>
+  readonly assignee: string
+  readonly dependsOn?: ReadonlyArray<string> | undefined
+  readonly claims?: ReadonlyArray<string> | undefined
+}
+
+/** What `design assign` answers (P8): the design, the tree it wrote to `tasks.md`, the next step. */
+export interface DesignAssignResult {
+  readonly design: string
+  readonly state: DesignState
+  readonly tasks: ReadonlyArray<DesignAssignTask>
+  readonly next: string
+  readonly report: string
+}
+
+const emptyAssign = (): DesignAssignResult => ({ design: '', state: 'proposed', tasks: [], next: '', report: '' })
 
 const usage = <R>(empty: R, message: string): VerbResult<R> => ({
   exit: 2,
@@ -1006,7 +1034,141 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
     }
   }
 
-  return { open: openVerb, list: listVerb, lint: lintVerb, agree: agreeVerb, review: reviewVerb, import: importVerb }
+  // ----- design assign ---------------------------------------------------
+
+  /** The assignment's prompt: the role (with the design slot's skill, S6) and the project rules, then the tasks, the roster and the claims. */
+  const assignPrompt = (prepared: Prepared, input: OrchestratorInput): string => {
+    const agentsMd = join(prepared.root, 'krudo', 'AGENTS.md')
+    const projectRules = existsSync(agentsMd) ? readFileSync(agentsMd, 'utf8').trim() || undefined : undefined
+    const skill = boundSkill(prepared.config?.skills, 'orchestrator', prepared.root)
+    const layers: ContextLayers = {
+      role: skill === undefined ? orchestrator.instructions : withSkill(orchestrator.instructions, skill),
+      projectRules
+    }
+    const overrides: ReadonlyArray<RuleOverride> = (prepared.config?.ruleOverrides ?? []).map((r) => ({
+      rule: r.rule,
+      reason: r.reason
+    }))
+    return `${buildContext(layers, overrides)}\n\n${renderOrchestratorInput(input)}`
+  }
+
+  /** The claim ids of the workspace, for R6's gate; a workspace that does not resolve holds none. */
+  const claimIdsOf = async (cwd: string, root: string | undefined): Promise<ReadonlyArray<string>> => {
+    try {
+      const workspace = await runEffect(resolveWorkspace({ start: cwd, root }))
+      return (await runEffect(claimIndex(workspace))).claims.map((claim) => claim.id)
+    } catch {
+      return []
+    }
+  }
+
+  const assignVerb: Verb<DesignAssignResult> = {
+    name: 'design_assign',
+    run: async (args, cwd) => {
+      let parsed: Parsed
+      try {
+        parsed = parse(args)
+      } catch (e) {
+        return usage(emptyAssign(), messageOf(e))
+      }
+      if (parsed.help) return { exit: 0, result: emptyAssign(), text: assignHelp, diagnostics: [] }
+      if (parsed.positionals.length !== 1)
+        return usage(emptyAssign(), 'design assign takes one design id: the agreed design to assign')
+      const prepared = await prepareRoot(cwd, parsed.root)
+      if (!prepared.ok) return usage(emptyAssign(), prepared.message)
+      const id = parsed.positionals[0]!
+      const read = readDesign(prepared.root, id)
+      if (!read.ok) return usage(emptyAssign(), read.message)
+      const design = read.design
+      if (design.state !== 'agreed') {
+        const result: DesignAssignResult = {
+          design: id,
+          state: design.state,
+          tasks: [],
+          next: nextOf(design),
+          report: designFile(id, 'decisions.jsonl')
+        }
+        return {
+          exit: 1,
+          result,
+          text: `Design ${id} is ${design.state}. Assign it when it is agreed.\n\nNext: ${nextOf(design)}`,
+          diagnostics: []
+        }
+      }
+      const roster = readRoster(prepared.root, { roster: prepared.config?.designs?.roster })
+      if (roster.agents.length === 0) {
+        const folder = rosterFolder(prepared.root, prepared.config?.designs?.roster)
+        const result: DesignAssignResult = {
+          design: id,
+          state: design.state,
+          tasks: [],
+          next: `Add krudo/agents/<name>.md to ${relativeTo(prepared.root, folder)} — no code, description required — then krudo roster lint.`,
+          report: ''
+        }
+        return {
+          exit: 1,
+          result,
+          text: `The roster holds no agent to assign to.\n\n${result.next}`,
+          diagnostics: []
+        }
+      }
+      const agents: ReadonlyArray<OrchestratorAgent> = roster.agents.map((agent) => ({
+        name: agent.name,
+        edit: agent.permissions?.edit ?? [],
+        ...(agent.description === '' ? {} : { description: agent.description })
+      }))
+      const input: OrchestratorInput = {
+        goal: design.goal,
+        phases: design.phases,
+        roster: agents,
+        claimIds: await claimIdsOf(cwd, parsed.root)
+      }
+      const proposal = await Effect.runPromise(
+        runRole(orchestrator, input, assignPrompt(prepared, input), modelPort)
+      )
+      if (proposal.status === 'refused') {
+        const attempts = `${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}`
+        return {
+          exit: 1,
+          result: emptyAssign(),
+          text: '',
+          diagnostics: [
+            `krudo: the Orchestrator refused (${attempts}):\n${proposal.reasons.map((r) => `  - ${r}`).join('\n')}`
+          ]
+        }
+      }
+      const assigned = { ...design, phases: proposal.output!.phases }
+      saveDesign(prepared.root, assigned)
+      const tasks: ReadonlyArray<DesignAssignTask> = proposal.output!.phases.flatMap((phase) =>
+        phase.tasks.map((task) => ({
+          id: task.id,
+          title: task.title,
+          paths: task.paths,
+          assignee: task.assignee,
+          ...(task.dependsOn === undefined || task.dependsOn.length === 0 ? {} : { dependsOn: task.dependsOn }),
+          ...(task.claims === undefined || task.claims.length === 0 ? {} : { claims: task.claims })
+        }))
+      )
+      const result: DesignAssignResult = {
+        design: id,
+        state: design.state,
+        tasks,
+        next: "Hand the tasks to their agents; accept a worker's diff only through krudo change open.",
+        report: designFile(id, 'tasks.md')
+      }
+      return { exit: 0, result, text: assignText(result), diagnostics: [] }
+    }
+  }
+
+  return {
+    open: openVerb,
+    list: listVerb,
+    lint: lintVerb,
+    agree: agreeVerb,
+    review: reviewVerb,
+    import: importVerb,
+    assign: assignVerb
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1172,6 +1334,20 @@ const agreeText = (result: DesignAgreeResult): string => {
   if (result.passed !== undefined)
     lines.push(quiet(`passed over: item ${result.passed.n} — ${result.passed.reason}`), '')
   lines.push(`${quiet('next:')} ${result.next}`)
+  return lines.join('\n')
+}
+
+const assignText = (result: DesignAssignResult): string => {
+  const lines: Array<string> = [head(`design ${result.design}: assigned`), '']
+  for (const task of result.tasks) {
+    lines.push(
+      `  ${quiet(task.id)}  ${task.title} — ${good(task.assignee)}${
+        task.dependsOn !== undefined && task.dependsOn.length > 0 ? ` (after ${task.dependsOn.join(', ')})` : ''
+      }`
+    )
+    for (const p of task.paths) lines.push(`      ${p.new ? 'new: ' : ''}${p.path}`)
+  }
+  lines.push('', `  next: ${result.next}`)
   return lines.join('\n')
 }
 
@@ -1443,6 +1619,50 @@ Exit codes:
   1  Imported, with a finding or a check that could not run
   2  Usage error`
 
+const assignHelp = `krudo design assign: the Orchestrator builds the task tree
+
+Takes an agreed design and the roster (krudo/agents, or designs.roster when
+the config names one) and assigns every task to one agent whose edit globs
+cover the task's paths, ordering the tasks with dependencies. The gates are
+code, not a model: a task with no assignee, an assignee off the roster, a
+path outside the assignee's edit globs, a cycle in the dependencies, or a
+claim the workspace does not hold refuses the assignment. The Orchestrator
+assigns; it does not redesign: the tasks keep their ids, titles and paths.
+
+A design that is not agreed is refused: agree the shape and the tasks first.
+Writes the assignment to the design's tasks.md. A worker's diff is accepted
+only through krudo change open — never applied directly.
+
+${ROOT_LINE}
+
+Usage:
+  krudo design assign <design> [--root <dir>] [--json]
+  krudo design assign --help
+
+Arguments:
+  design   The design's id
+
+Options:
+  --root <dir>   The krudo root
+  --json         Print JSON instead of text
+  -h, --help     Show what this command does
+
+Exit codes:
+  0  Assigned, and tasks.md written
+  1  Refused: the design is not agreed, the roster is empty, or the Orchestrator refused
+  2  Usage error
+
+Example:
+  $ krudo design assign d_1a2b3c4d5e6f
+  design d_1a2b3c4d5e6f: assigned
+
+    T1  Declare the port — shipper
+        internal/domain/order.go
+    T2  Write the test — shipper
+        new: internal/domain/port_test.go
+
+  next: Hand the tasks to their agents; accept a worker's diff only through krudo change open.`
+
 /** The architecture as the Planner reads it: each layer, what it includes and what it forbids. */
 const architectureOf = (rules: Rules): Parameters<typeof renderPlannerInput>[0]['architecture'] =>
   rules.layers.map((layer) => ({
@@ -1526,6 +1746,12 @@ export const designReview: Command = commandOf(
   designVerbs.review,
   reviewHelp,
   'The tasks against the agreed shape at the head'
+)
+export const designAssign: Command = commandOf(
+  'design assign',
+  designVerbs.assign,
+  assignHelp,
+  'The Orchestrator assigns the agreed tasks to the roster; a model is called'
 )
 export const designImport: Command = commandOf(
   'design import',
