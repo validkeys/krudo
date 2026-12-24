@@ -66,6 +66,7 @@ export interface ChangeRawRun {
   readonly sources: ReadonlyArray<Source>
 }
 
+/** What the blocking gates came to: the run at the head, or the message that stopped them. */
 export type ChangeGateResult = ({ readonly ok: true } & ChangeRawRun) | { readonly ok: false; readonly message: string }
 
 const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/

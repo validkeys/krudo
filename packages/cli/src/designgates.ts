@@ -46,6 +46,7 @@ export interface RawRun {
   readonly sources: ReadonlyArray<Source>
 }
 
+/** What the four code gates came to: the run at the head, or the message that stopped them. */
 export type GateRunResult = ({ readonly ok: true } & RawRun) | { readonly ok: false; readonly message: string }
 
 // ---------------------------------------------------------------------------

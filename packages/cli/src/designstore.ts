@@ -59,6 +59,7 @@ export interface PhaseRow {
 /** The four code gates of a design (D2–D5). */
 export type GateName = 'touched-paths' | 'layers' | 'blast-radius' | 'interfaces'
 
+/** The four code gates, in the order a run lists them. */
 export const gateNames: ReadonlyArray<GateName> = ['touched-paths', 'layers', 'blast-radius', 'interfaces']
 
 /** What a gate came to: clean, a finding, or a check that could not run. */
@@ -173,6 +174,7 @@ export type DesignRead =
 /** A design id: `d_` and twelve hex characters, as a brief's is `b_` and twelve. */
 export const DESIGN_ID = /^d_[0-9a-f]{12}$/
 
+/** A design id nobody has yet: six random bytes in hex, behind `d_`. */
 export const newDesignId = (): string => {
   const bytes = randomBytes(6)
   return `d_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`

@@ -53,6 +53,7 @@ export const OrchestratorPhase = Schema.Struct({
 })
 export type OrchestratorPhase = typeof OrchestratorPhase.Type
 
+/** The Orchestrator's output (R5): the agreed phases, each task with its assignment. */
 export const OrchestratorOutput = Schema.Struct({
   phases: Schema.Array(OrchestratorPhase)
 })
