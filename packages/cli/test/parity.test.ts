@@ -6,7 +6,7 @@
 // refusal test (validkeys/krudo#18) borrows the binary door anyway: proving
 // that the loader refuses an unparseable config needs the door where the
 // loader really runs, and nowhere else.
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -176,6 +176,21 @@ const argv = {
   claim_next: (copy: string) => ['--root', copy]
 }
 
+// The command line speaks two-word commands; the verb registry speaks flat
+// names. The bridge lives in the private dispatch table in src/index.ts, so
+// each Tier A verb spells its command-line tokens here, keyed by the same
+// registry names as argv and copies — a registry rename fails loudly here,
+// exactly as it does in the other tables.
+const tokens = {
+  claims: ['claim', 'list'],
+  lint: ['claim', 'lint'],
+  done: ['done'],
+  guard: ['claim', 'guard'],
+  examples: ['setup', 'examples'],
+  'claim-brief': ['claim', 'brief'],
+  claim_next: ['claim', 'next']
+}
+
 const copies = {
   claims: makeCopy('claims'),
   lint: makeCopy('lint'),
@@ -277,8 +292,48 @@ const runDoor = async (
   }
 }
 
-const binaryDoor = (argv: ReadonlyArray<string>, cwd: string): { exit: number; out: string; errOut: string } => {
-  throw new Error('not implemented')
+/**
+ * Runs one verb through the real compiled binary and captures what it prints.
+ *
+ * This is the third door: a child `node bin/krudo.mjs` process with real
+ * process.stdout/stderr pipes, connecting to the suite's live daemon socket —
+ * a CLI talking to a daemon it did not start, exactly like a user's shell.
+ * Vitest sets VITEST and the binary honours it, so VITEST is dropped from the
+ * child env — the same discipline runDoor applies for the daemon door — and
+ * KRUDO_SOCKET is passed explicitly so the child never guesses where the
+ * daemon listens.
+ *
+ * The spawn is asynchronous on purpose: the daemon under test answers from
+ * this process's event loop, so a synchronous spawn would deadlock — the
+ * parent blocked waiting for the child, the daemon starved of the loop it
+ * lives in. The #18 refusal door can afford spawnSync only because `run`
+ * never speaks to the daemon.
+ */
+const binaryDoor = async (
+  argv: ReadonlyArray<string>,
+  cwd: string
+): Promise<{ exit: number; out: string; errOut: string }> => {
+  const env = { ...process.env }
+  env.KRUDO_SOCKET = socketPath
+  delete env.VITEST
+  const child = spawn('node', [krudoBin, ...argv], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  return await new Promise((resolve) => {
+    const out: Array<Buffer> = []
+    const errOut: Array<Buffer> = []
+    const timer = setTimeout(() => child.kill(), 120_000)
+    child.stdout!.on('data', (chunk: Buffer) => out.push(chunk))
+    child.stderr!.on('data', (chunk: Buffer) => errOut.push(chunk))
+    child.once('close', (code) => {
+      clearTimeout(timer)
+      // A null code means the child was killed (timeout), not that it answered
+      // — treat it as failure.
+      resolve({
+        exit: code ?? 1,
+        out: Buffer.concat(out).toString('utf8'),
+        errOut: Buffer.concat(errOut).toString('utf8')
+      })
+    })
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -350,10 +405,12 @@ describe('parity', () => {
         const copy = copies[verb as keyof typeof copies]
         if (copy === undefined) throw new Error(`no frozen fixture copy for verb "${verb}"`)
         const args = argv[verb as keyof typeof argv](copy)
+        const command = tokens[verb as keyof typeof tokens]
+        if (command === undefined) throw new Error(`no command-line tokens for verb "${verb}"`)
 
-        const binaryJson = binaryDoor([verb, '--json', ...args], copy)
+        const binaryJson = await binaryDoor([...command, '--json', ...args], copy)
         const inProcessJson = await runDoor(verb, ['--json', ...args], copy, false)
-        const binaryText = binaryDoor([verb, ...args], copy)
+        const binaryText = await binaryDoor([...command, ...args], copy)
         const inProcessText = await runDoor(verb, args, copy, false)
 
         // A non-zero exit or an empty stdout on either door fails the row: no
