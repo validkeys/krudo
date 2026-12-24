@@ -161,14 +161,16 @@ const startMcpServerWithElicitation = async (
 // ---------------------------------------------------------------------------
 
 describe('krudo mcp through the real binary', () => {
-  it('listTools gives the thirteen legacy names, then the twenty-three vocabulary tools', async () => {
+  it('listTools gives the fifteen legacy names, then the twenty-three vocabulary tools', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)
     try {
       const { tools } = await client.listTools()
       expect(tools.map((t) => t.name)).toEqual([
+        'krudo_claim_next',
         'krudo_claims',
         'krudo_brief',
+        'krudo_brief_from_code',
         'krudo_briefs',
         'krudo_answer',
         'krudo_agree',
@@ -263,7 +265,7 @@ describe('krudo mcp through the real binary', () => {
     })
     try {
       expect(client.getServerCapabilities()?.prompts).toBeUndefined()
-      expect((await client.listTools()).tools).toHaveLength(36)
+      expect((await client.listTools()).tools).toHaveLength(38)
       // The note was written before the connection; give the pipe a moment to drain.
       await new Promise((resolve) => setTimeout(resolve, 300))
       expect(stderr).toContain('krudo daemon mcp: no prompts')
@@ -446,7 +448,7 @@ describe('krudo mcp through the real binary', () => {
 
       // After the error, the server should still be running
       const { tools } = await client.listTools()
-      expect(tools).toHaveLength(36)
+      expect(tools).toHaveLength(38)
     } finally {
       await stop()
     }

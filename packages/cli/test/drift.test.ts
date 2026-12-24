@@ -1,6 +1,21 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { execSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { drift, type DriftInput } from '../src/drift.js'
 import type { Brief } from '../src/briefstore.js'
+
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const scratch = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-drift-')))
+  dirs.push(dir)
+  return dir
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -125,5 +140,56 @@ describe('drift', () => {
     const changed = facts.filter((f) => f.kind === 'changed')
     expect(changed).toHaveLength(1)
     expect(changed[0]!.sentence).toContain('src/checkout.ts')
+  })
+})
+
+describe('gitChanged stderr suppression (real child process)', () => {
+  const sha = '1234567890abcdef1234567890abcdef12345678'
+
+  it('a bogus base commit inside a real repository returns [] and prints nothing on stderr', () => {
+    const root = scratch()
+    execSync('git init', { cwd: root, stdio: 'ignore' })
+    execSync('git config user.email "test@test.com"', { cwd: root, stdio: 'ignore' })
+    execSync('git config user.name "Test"', { cwd: root, stdio: 'ignore' })
+    writeFileSync(join(root, 'README.md'), '# test')
+    execSync('git add .', { cwd: root, stdio: 'ignore' })
+    execSync('git commit -m "init"', { cwd: root, stdio: 'ignore' })
+
+    const src = join(import.meta.dirname, '../src/drift.ts')
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+          const { gitChanged } = await import(${JSON.stringify(src)})
+          console.log(JSON.stringify(gitChanged(${JSON.stringify(root)}, ${JSON.stringify(sha)})))
+        `
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(JSON.parse(child.stdout)).toEqual([])
+    expect(child.stderr).not.toContain('fatal')
+    expect(child.stderr).toBe('')
+  })
+
+  it('a directory outside any repository returns [] and prints nothing on stderr', () => {
+    const root = scratch()
+    const src = join(import.meta.dirname, '../src/drift.ts')
+    const child = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+          const { gitChanged } = await import(${JSON.stringify(src)})
+          console.log(JSON.stringify(gitChanged(${JSON.stringify(root)}, ${JSON.stringify(sha)})))
+        `
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(JSON.parse(child.stdout)).toEqual([])
+    expect(child.stderr).not.toContain('fatal')
+    expect(child.stderr).toBe('')
   })
 })

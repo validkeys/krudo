@@ -1,5 +1,6 @@
+import { execSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect as vitestExpect, it as vitestIt } from 'vitest'
 import { expect, it } from '@effect/vitest'
@@ -46,7 +47,7 @@ it.effect('a directory with no package.json above it is refused', () =>
     const outside = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-')))
     try {
       const error = yield* Effect.flip(resolveWorkspace({ start: outside }))
-      expect(error.message).toBe(`${outside} is not inside a Node project: no package.json was found above it`)
+      expect(error.message).toBe(`${outside} is not inside a git repository and has no package.json`)
     } finally {
       rmSync(outside, { recursive: true, force: true })
     }
@@ -65,7 +66,44 @@ it.effect('an explicit root is taken as given, even inside another workspace', (
 it.effect('an explicit root with no package.json is refused', () =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(resolveWorkspace({ start: workspace, root: join(shop, 'features') }))
-    expect(error.message).toBe(`${join(shop, 'features')} is not a package: it has no package.json`)
+    expect(error.message).toBe(
+      `${join(shop, 'features')} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
+    )
+  })
+)
+
+it.effect('a git repository with no package.json above it resolves to the git top', () =>
+  Effect.gen(function* () {
+    const dir = gitScratch()
+    const w = yield* resolveWorkspace({ start: dir })
+    expect(w.root).toBe(dir)
+    expect(w.packages.map((p) => [p.name, p.dir])).toEqual([[basename(dir), '']])
+  })
+)
+
+it.effect('started in a subdirectory of a git repository with no package.json, the git top is still found', () =>
+  Effect.gen(function* () {
+    const dir = gitScratch(['docs'])
+    const w = yield* resolveWorkspace({ start: join(dir, 'docs') })
+    expect(w.root).toBe(dir)
+  })
+)
+
+it.effect('a directory in no git repository and with no package.json is refused', () =>
+  Effect.gen(function* () {
+    const outside = scratch()
+    const error = yield* Effect.flip(resolveWorkspace({ start: outside }))
+    expect(error.message).toBe(`${outside} is not inside a git repository and has no package.json`)
+  })
+)
+
+it.effect('an explicit root with no package.json is refused even in a git repository', () =>
+  Effect.gen(function* () {
+    const dir = gitScratch()
+    const error = yield* Effect.flip(resolveWorkspace({ start: dir, root: dir }))
+    expect(error.message).toBe(
+      `${dir} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
+    )
   })
 )
 
@@ -88,6 +126,14 @@ afterEach(() => {
 const scratch = (): string => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-ws-')))
   dirs.push(dir)
+  return dir
+}
+
+/** A scratch directory that is a git repository, with a subdirectory for each name given. */
+const gitScratch = (paths: ReadonlyArray<string> = []): string => {
+  const dir = scratch()
+  execSync('git init', { cwd: dir, stdio: 'ignore' })
+  for (const p of paths) mkdirSync(join(dir, p), { recursive: true })
   return dir
 }
 

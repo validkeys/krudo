@@ -1,17 +1,23 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { SkillCatalog, memorySkillFiles } from '@modelcontextprotocol/server/ext/skills'
 import type { Tool } from './tools.js'
 import {
   claimsAnswer,
   briefAnswer,
+  briefFromCodeAnswer,
   briefsAnswer,
   answerAnswer,
   agreeAnswer,
+  aiCheckAnswer,
+  aiSetupRulesAnswer,
+  examplesAnswer,
   generateAnswer,
   healAnswer,
   reviewAnswer,
   gapsAnswer,
   doneAnswer,
+  claimNextAnswer,
   needsTheUser,
   type VerbAnswer
 } from './answers.js'
@@ -48,10 +54,25 @@ export interface ServedPrompt {
 export interface ServeOptions {
   /** The instructions shown to the client after connect: what the server is for, and how to start. */
   readonly instructions: string
-  /** Every tool: the legacy thirteen, then the vocabulary tools. */
+  /** The tools, in the order of the spec. */
   readonly tools: ReadonlyArray<Tool>
   /** The prompts the door serves, one per skill. Unset: it serves none and advertises no prompts. */
   readonly prompts?: ReadonlyArray<ServedPrompt> | undefined
+  /**
+   * Built-in skills to advertise through the SDK Skills extension (SEP-2640).
+   * Each entry is a skill name, its one-line description, and its full SKILL.md
+   * text. When supplied, a SkillCatalog is built from these entries and attached
+   * to the server before connecting; when omitted, no skills extension is
+   * registered and skills/list stays unreachable.
+   *
+   * Skill resolution lives in `packages/cli` — this field is populated by
+   * `makeMcp`. `packages/mcp` only receives the data; it never reads skill files.
+   *
+   * Scope: built-in skills only (defined in `packages/cli/src/skills.ts`).
+   * Project-local skills from `.agents/skills/` are excluded until
+   * `nodeSkillFiles` integration is validated in a follow-up spike.
+   */
+  readonly skills?: ReadonlyArray<{ readonly name: string; readonly description: string; readonly text: string }>
   /**
    * Runs the verb behind a tool. The server does not run verbs itself —
    * it passes each call to this function and formats the answer.
@@ -74,16 +95,26 @@ const answerFor = (tool: Tool, verbAnswer: VerbAnswer): unknown =>
 /** Maps a legacy tool name to its answer function. */
 const legacyAnswerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
   switch (name) {
+    case 'krudo_claim_next':
+      return claimNextAnswer(verbAnswer)
     case 'krudo_claims':
       return claimsAnswer(verbAnswer)
     case 'krudo_brief':
       return briefAnswer(verbAnswer)
+    case 'krudo_brief_from_code':
+      return briefFromCodeAnswer(verbAnswer)
     case 'krudo_briefs':
       return briefsAnswer(verbAnswer)
     case 'krudo_answer':
       return answerAnswer(verbAnswer)
     case 'krudo_agree':
       return agreeAnswer(verbAnswer)
+    case 'krudo_ai_check':
+      return aiCheckAnswer(verbAnswer)
+    case 'krudo_ai_setup_rules':
+      return aiSetupRulesAnswer(verbAnswer)
+    case 'krudo_examples':
+      return examplesAnswer(verbAnswer)
     case 'krudo_generate':
       return generateAnswer(verbAnswer)
     case 'krudo_heal':
@@ -119,20 +150,31 @@ const needsTheUserResponse = (command: string) => {
   const structured = needsTheUser(command)
   return { isError: true as const, content: [{ type: 'text' as const, text: JSON.stringify(structured) }] }
 }
-
 /**
- * Serves the krudo tools, and a prompt per skill when any are given, over stdio.
+ * Serves the krudo tools, a prompt per skill when any are given, and the
+ * built-in skills through the SDK Skills extension, over stdio.
  *
  * Returns a promise that resolves when stdin closes (the server is done).
  * stdout is the protocol channel; log with console.error or not at all.
  */
-export const serveMcp = (options: ServeOptions): Promise<void> => {
-  const { instructions, tools, call } = options
+export const serveMcp = async (options: ServeOptions): Promise<void> => {
+  const { instructions, tools, skills, call } = options
   // The prompts are fixed when the client connects, as the tools are: a
   // skill added while a session is open is served to the next session.
   const prompts = options.prompts ?? []
   const cwd = process.cwd()
   const agentContext: CallContext = { channel: 'agent' }
+
+  // The Skills extension (SEP-2640) catalog is async to build, so it is ready
+  // before the transport connects; attach() below only works on a fresh server.
+  // Skills resolve to '<name>/SKILL.md' in memory — the text carries the
+  // frontmatter the catalog parses.
+  const catalog =
+    skills && skills.length > 0
+      ? await SkillCatalog.load(
+          memorySkillFiles(Object.fromEntries(skills.map((skill) => [`${skill.name}/SKILL.md`, skill.text])))
+        )
+      : undefined
 
   return new Promise<void>((resolve) => {
     serveStdio(() => {
@@ -150,6 +192,9 @@ export const serveMcp = (options: ServeOptions): Promise<void> => {
           messages: [{ role: 'user', content: { type: 'text', text: prompt.text } }]
         }))
       }
+      // attach() declares the skills capability and registers the skills
+      // methods; it must run before serveStdio connects the transport.
+      catalog?.attach(server)
 
       for (const tool of tools) {
         server.registerTool(

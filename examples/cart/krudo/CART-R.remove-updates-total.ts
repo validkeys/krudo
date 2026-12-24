@@ -3,16 +3,10 @@ import { executor, meta, requirement } from '@krudo/core'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
+import { addProductToCart, navigateToCart } from './helpers/browser.js'
 
 /**
  * A shopper who removes an item sees the cart total update to reflect the removal.
- *
- * Goalpost:
- * - API: DELETE returns 404 today. The observe asserts removeStatus === 200 — fails
- *   until the route is built.
- * - Browser: the Remove button (data-testid="remove-<id>") does not exist today.
- *   The act fails at the click — that is the goalpost. Once built, #cart-count must
- *   decrease.
  */
 export const removeUpdatesTotal = requirement(
   'A shopper who removes an item sees the cart total update to reflect the removal',
@@ -48,32 +42,25 @@ export const removeUpdatesTotal = requirement(
     observe: ({ removeStatus, beforeCount, afterCount, removedQuantity }) =>
       Effect.gen(function* () {
         const { assert } = yield* Api
-        // Design: DELETE returns 200; today it returns 404 — this is the goalpost
+        // Design: DELETE returns 200.
         yield* assert.equal(removeStatus, 200)
         yield* assert.equal(afterCount, beforeCount - removedQuantity)
       })
   }),
 
-  // Browser: the Remove button (data-testid="remove-<id>") does not exist yet.
-  // The act fails at the click — that is the goalpost. Once built, #cart-count must
-  // decrease.
   executor(Web, {
     act: Effect.gen(function* () {
       const web = yield* Web
       const { user, product } = yield* cart
       const page = yield* web.as(user)
-      // Add the item so there is something to remove.
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
-      yield* Effect.promise(() => page.getByRole('button', { name: 'Add to cart' }).click())
-      yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
-      // Capture count before removal.
+      yield* addProductToCart(page, web, product)
+      yield* navigateToCart(page, web)
       const beforeCount = yield* Effect.promise(() =>
         page
           .locator('#cart-count')
           .textContent()
           .then((t) => parseInt(t ?? '0', 10))
       )
-      // The Remove button does not exist yet — this click will time out.
       yield* Effect.promise(() => page.getByTestId(`remove-${product.id}`).click())
       return { page, beforeCount }
     }),

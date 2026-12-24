@@ -5,6 +5,7 @@ import type { Command } from './command.js'
 import { UsageError } from './command.js'
 import { runSession } from './session.js'
 import { serve, defaultSocket } from './daemon.js'
+import { runningHost } from './hosts.js'
 
 /** The `krudo up` command — runs the daemon or hosts a session. */
 export const up: Command = {
@@ -73,6 +74,22 @@ Example:
         log: (line) => process.stderr.write(line + '\n')
       })
       return 0
+    }
+
+    // Guard: refuse the default socket when running inside an agent host or
+    // CI and KRUDO_SOCKET is not explicitly set, so an agent can never bind
+    // the user's own ~/.config/krudo/daemon.sock. The --session block above
+    // returns over stdio before reaching this point — it never needs a
+    // socket — so --session is unaffected. This guard must stay above
+    // `const socket = defaultSocket()`.
+    if (process.env['KRUDO_SOCKET'] === undefined && (runningHost() !== undefined || process.env['CI'] !== undefined)) {
+      process.stderr.write(
+        `krudo: a daemon started by an agent or in CI must use an explicit socket path.\n` +
+          `Set KRUDO_SOCKET before running krudo daemon up, for example:\n` +
+          `  export KRUDO_SOCKET=$(mktemp -u /tmp/krudo-$$.sock)\n` +
+          `  krudo daemon up\n`
+      )
+      return 2
     }
 
     // No --session: run the daemon in the foreground.

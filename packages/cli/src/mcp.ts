@@ -2,6 +2,7 @@ import { err, messageOf, runEffect, type Command, out, UsageError } from './comm
 import { renderRules, builderRules } from '@krudo/agents'
 import { serveMcp, tools, type ServedPrompt, type VerbAnswer } from '@krudo/mcp'
 import { resolveSkills, skillsHomeTooHigh } from './skillfiles.js'
+import { skills } from './skills.js'
 import type { VerbContext } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
 
@@ -87,6 +88,11 @@ Example:
       instructions,
       tools,
       prompts: await skillPrompts(),
+      // Skill content is defined in skills.ts; packages/mcp receives data only.
+      // Scope decision: built-in skills only. Project-local (.agents/skills/)
+      // skills are excluded — they vary per repository and require nodeSkillFiles
+      // validation. Revisit when the extension stabilises further.
+      skills,
       call: async (name, verbArgs, verbCwd, context) => {
         // Map the tool name to the verb name (strip the krudo_ prefix).
         const verbName = name.replace(/^krudo_/, '')

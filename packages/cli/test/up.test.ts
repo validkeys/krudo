@@ -1,5 +1,5 @@
 import { mkdtempSync, realpathSync, rmSync, existsSync } from 'node:fs'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -172,4 +172,39 @@ describe('krudo up', () => {
 
     expect(stdout).toBe('')
   }, 20_000)
+
+  it('with an agent marker set and no KRUDO_SOCKET, daemon up exits 2 and names KRUDO_SOCKET', () => {
+    // Copy the parent env, remove KRUDO_SOCKET so it is genuinely absent,
+    // then set the agent marker. Plain delete avoids an unused-var under
+    // oxlint --deny-warnings.
+    const env = { ...process.env }
+    delete env['KRUDO_SOCKET']
+    env['CLAUDECODE'] = '1'
+
+    const child = spawnSync(process.execPath, [krudoBin, 'daemon', 'up'], {
+      encoding: 'utf8',
+      env,
+      timeout: 5000
+    })
+    expect(child.status).toBe(2)
+    expect(child.stderr).toContain('KRUDO_SOCKET')
+  })
+
+  it('daemon up --session <dir> in an agent env works without KRUDO_SOCKET', async () => {
+    // The --session path hosts a session over stdio and never binds a
+    // socket, so even with CLAUDECODE set and no KRUDO_SOCKET it must not
+    // exit 2. This test pins the guard's placement BELOW the --session
+    // early return in up.ts.
+    const env = { ...process.env }
+    delete env['KRUDO_SOCKET']
+    env['CLAUDECODE'] = '1'
+
+    const child = spawn(process.execPath, [krudoBin, 'daemon', 'up', '--session', scratch()], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env
+    })
+    child.stdin?.end()
+    const code = await new Promise<number | null>((resolve) => child.once('close', resolve))
+    expect(code).toBe(0)
+  }, 10_000)
 })

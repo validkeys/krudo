@@ -174,16 +174,34 @@ const buildProviderLayer = async (
   }
 
   if (provider === 'amazon-bedrock') {
-    // SigV4 signing requires Digest, Mac, and SecureRandom. The region and
-    // credentials come from the environment (AWS_REGION, AWS_ACCESS_KEY_ID,
-    // AWS_SECRET_ACCESS_KEY). The stored key is used as the bearer key (apiKey)
-    // for direct API access.
+    // SigV4 signing requires Digest, Mac, and SecureRandom. Region comes from
+    // AWS_REGION. Credentials are resolved via the full AWS provider chain
+    // (env vars, ~/.aws/credentials, SSO tokens, EC2 metadata, etc.) so that
+    // SSO sessions work without static access keys. The stored keychain key is
+    // used as a Bedrock API key (Bearer) only when the user explicitly registers
+    // one; otherwise the provider chain is always preferred.
     const { AmazonBedrockClient, AmazonBedrockLanguageModel } = await import('@effect/ai-amazon-bedrock')
+    const { fromNodeProviderChain } = await import('@aws-sdk/credential-providers')
     const DigestMod = await import('effect/crypto/Digest')
     const MacMod = await import('effect/crypto/Mac')
     const SecureRandomMod = await import('effect/crypto/SecureRandom')
+
+    // Use the stored API key as a Bearer token only when present; otherwise
+    // delegate to the full AWS credential provider chain (SSO, env, profiles).
+    const credentialsEffect = Effect.promise(() =>
+      fromNodeProviderChain()().then((c) => ({
+        accessKeyId: c.accessKeyId,
+        secretAccessKey: c.secretAccessKey,
+        sessionToken: c.sessionToken
+      }))
+    ) as import('effect').Effect.Effect<
+      import('@effect/ai-amazon-bedrock').AmazonBedrockClient.Credentials,
+      import('effect/ai').AiError.AiError
+    >
+
     const bedrockClientLayer = AmazonBedrockClient.layer({
-      apiKey: key ? Redacted.make(key) : undefined
+      region: process.env.AWS_REGION,
+      ...(key ? { apiKey: Redacted.make(key) } : { credentials: credentialsEffect })
     }).pipe(
       Layer.provide(FetchHttpClient.layer),
       Layer.provide(DigestMod.layerWebCrypto),

@@ -365,6 +365,10 @@ export const makeClaimBrief = (): {
       lines.push(quiet('Your job: write the executor act for each failing boundary above.'))
       lines.push(quiet('Do not modify observe (the goalpost) or any application code in src/.'))
       lines.push(quiet(`Use the model above as a pattern. Run \`krudo run\` to check your work.`))
+      lines.push('')
+      lines.push(quiet('If observe fails with a concrete value mismatch (e.g. "expected 3750, got 4500"),'))
+      lines.push(quiet('do NOT fix it yourself. Surface the discrepancy to the user and ask whether'))
+      lines.push(quiet('the goalpost is wrong. Only the user can agree a change to a goalpost.'))
     }
 
     return {

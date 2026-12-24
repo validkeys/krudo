@@ -265,7 +265,13 @@ Example:
     {
       const repoTop = (() => {
         try {
-          return realpathSync(execSync('git rev-parse --show-toplevel', { cwd, encoding: 'utf8' }).trim())
+          return realpathSync(
+            execSync('git rev-parse --show-toplevel', {
+              cwd,
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'ignore']
+            }).trim()
+          )
         } catch {
           return undefined
         }

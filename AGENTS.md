@@ -130,11 +130,15 @@ pnpm krudo claim guard examples/cart   # check the agreed state and scan for che
 pnpm krudo daemon up                   # run the daemon in the foreground
 pnpm krudo brief "Let a shopper remove an item" # open a brief and get requirements
 pnpm krudo brief list                  # list briefs, most recent first, with the next step for each
+pnpm krudo brief from-code <folder>    # extract requirements from existing code into a brief
 pnpm krudo brief answer <brief> "<your words>" # answer the Analyst's questions
 pnpm krudo brief agree <brief> requirements # agree the requirements list (user only)
 pnpm krudo claim agree examples/cart   # write the agreed state for the claims
 pnpm krudo brief agree <brief> tests   # freeze the goalposts (user only)
 pnpm krudo brief generate <brief>      # run the gap check and write the claims
+pnpm krudo add domain "Payments"       # generate one complete domain file in the krudo folder
+pnpm krudo add feature "Checkout" --domain "Payments" # generate one complete feature file
+pnpm krudo add requirement "I can pay with a credit card" --feature "Checkout" # one complete requirement
 pnpm krudo claim gaps                  # situations not claimed yet, for the whole product, a feature or a brief
 pnpm krudo claim heal <brief> <claim>  # change act in one failing test
 pnpm krudo claim brief <claim>         # show the goalpost for one claim before implementing

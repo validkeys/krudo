@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execSync } from 'node:child_process'
+import { execSync, spawnSync } from 'node:child_process'
 import { expect, it } from '@effect/vitest'
 import { briefsDir, latest, list, open, proposalsDir, read, save, type Brief } from '../src/briefstore.js'
 
@@ -134,4 +134,24 @@ it('a round with relayedBy survives save and read (m10-007)', () => {
   const loaded = read(pkg, brief.id)
   expect(loaded?.rounds[0]?.relayedBy).toBe('agent')
   expect(loaded?.rounds[0]?.by).toBe('user')
+})
+
+it('open outside any repository gives baseCommit undefined and prints nothing on stderr', () => {
+  const pkg = tempPkg()
+  const src = join(import.meta.dirname, '../src/briefstore.ts')
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+        const { open } = await import(${JSON.stringify(src)})
+        console.log(JSON.stringify(open(${JSON.stringify(pkg)}, 'x', new Date(0)).baseCommit ?? null))
+      `
+    ],
+    { encoding: 'utf8' }
+  )
+  expect(JSON.parse(child.stdout)).toBeNull()
+  expect(child.stderr).not.toContain('fatal')
+  expect(child.stderr).toBe('')
 })

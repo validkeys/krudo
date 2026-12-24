@@ -4,8 +4,10 @@ import { checkRegistry, checkTool, legacyTools, tools, vocabTools } from '../src
 import { contract, describeVerb, verbs } from '../src/vocab.js'
 
 const EXPECTED_NAMES = [
+  'krudo_claim_next',
   'krudo_claims',
   'krudo_brief',
+  'krudo_brief_from_code',
   'krudo_briefs',
   'krudo_answer',
   'krudo_agree',
@@ -19,15 +21,16 @@ const EXPECTED_NAMES = [
   'krudo_examples'
 ] as const
 
-describe('the thirteen legacy tools', () => {
-  it('the legacy names are the thirteen, in the order of the spec, and come first', () => {
+describe('the tools', () => {
+  it('the legacy names are in the order of the spec, and the legacy tools come first', () => {
     expect(legacyTools.map((t) => t.name)).toEqual([...EXPECTED_NAMES])
-    expect(tools.slice(0, 13).map((t) => t.name)).toEqual([...EXPECTED_NAMES])
+    expect(tools.slice(0, legacyTools.length).map((t) => t.name)).toEqual([...EXPECTED_NAMES])
   })
 
-  it('exactly six legacy tools read only: krudo_claims, krudo_briefs, krudo_review, krudo_done, krudo_ai_check, krudo_examples', () => {
+  it('exactly seven legacy tools read only: krudo_claim_next, krudo_claims, krudo_briefs, krudo_review, krudo_done, krudo_ai_check, krudo_examples', () => {
     const readOnly = legacyTools.filter((t) => t.readsOnly)
     expect(readOnly.map((t) => t.name)).toEqual([
+      'krudo_claim_next',
       'krudo_claims',
       'krudo_briefs',
       'krudo_review',
@@ -37,7 +40,7 @@ describe('the thirteen legacy tools', () => {
     ])
   })
 
-  it('the six read-only legacy tools have readOnlyHint true', () => {
+  it('the read-only legacy tools have readOnlyHint true', () => {
     for (const tool of legacyTools.filter((t) => t.readsOnly)) {
       expect(tool.annotations.readOnlyHint, tool.name).toBe(true)
     }
@@ -50,8 +53,14 @@ describe('the thirteen legacy tools', () => {
   })
 
   it('every outputSchema parses an object with next and report', () => {
+    // `found: true` is required by krudo_claim_next's schema and ignored by
+    // every other tool's (zod strips unknown keys).
     for (const tool of tools) {
-      const result = tool.outputSchema.safeParse({ next: 'run krudo done', report: '/path/to/report.json' })
+      const result = tool.outputSchema.safeParse({
+        next: 'run krudo done',
+        report: '/path/to/report.json',
+        found: true
+      })
       expect(
         result.success,
         `${tool.name}: ${result.success ? '' : (result as { error: { message: string } }).error.message}`

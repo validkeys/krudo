@@ -1,4 +1,5 @@
 import { type Command, CliError, err, messageOf, out, splitAt, UsageError } from './command.js'
+import { addDomain, addFeature, addRequirement } from './add.js'
 import { claims, claimsVerb } from './claims.js'
 import { codes } from './codes.js'
 import { config } from './config.js'
@@ -11,6 +12,7 @@ import { run } from './run.js'
 import { scaffold } from './scaffold.js'
 import { up } from './up.js'
 import { briefCmd, briefVerb } from './brief.js'
+import { fromCodeCmd, fromCodeVerb } from './fromcode.js'
 import { answerCmd, answerVerb } from './answer.js'
 import { briefsVerb, makeBriefs } from './briefs.js'
 import { generateDeps, generateVerb, makeGenerate } from './generate.js'
@@ -49,6 +51,8 @@ import { skillList, skillLint, skillListVerb, skillShow, skillShowVerb, skillLin
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
 
+export { type DiscoveryReport, discover } from './discover.js'
+
 // The commands and the verbs share one set of deps each, so the command line
 // proves a test the same way the daemon and the MCP door do.
 
@@ -74,6 +78,7 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [guardVerb.name]: guardVerb,
   [briefVerb.name]: briefVerb,
   [briefsVerb.name]: briefsVerb,
+  [fromCodeVerb.name]: fromCodeVerb,
   [answerVerb.name]: answerVerb,
   [agreeVerb.name]: agreeVerb,
   [generateVerb.name]: generateVerb,
@@ -160,6 +165,7 @@ export const commands: ReadonlyArray<Command> = [
   // brief group
   { ...briefCmd, name: 'brief' },
   { ...briefsCmd, name: 'brief list' },
+  { ...fromCodeCmd, name: 'brief from-code' },
   { ...answerCmd, name: 'brief answer' },
   { ...agree, name: 'brief agree' },
   { ...generateCmd, name: 'brief generate' },
@@ -174,6 +180,10 @@ export const commands: ReadonlyArray<Command> = [
   { ...claimNextCmd, name: 'claim next' },
   { ...codes, name: 'claim codes' },
   { ...agree, name: 'claim agree' },
+  // add group
+  { ...addDomain, name: 'add domain' },
+  { ...addFeature, name: 'add feature' },
+  { ...addRequirement, name: 'add requirement' },
   // setup group
   { ...init, name: 'setup init' },
   { ...scaffold, name: 'setup scaffold' },
@@ -243,6 +253,7 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   // brief group
   map.set('brief', { verb: 'brief', cmd: briefCmd })
   map.set('brief list', { verb: 'briefs', cmd: briefsCmd })
+  map.set('brief from-code', { verb: 'from-code', cmd: fromCodeCmd })
   map.set('brief answer', { verb: 'answer', cmd: answerCmd })
   map.set('brief agree', { verb: 'agree', cmd: agree })
   map.set('brief generate', { verb: 'generate', cmd: generateCmd })
@@ -255,9 +266,14 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('claim gaps', { verb: 'gaps', cmd: gaps })
   map.set('claim heal', { verb: 'heal', cmd: healCmd })
   map.set('claim brief', { verb: 'claim-brief', cmd: claimBriefCmd })
-  map.set('claim next', { verb: 'claim-next', cmd: claimNextCmd })
+  map.set('claim next', { verb: 'claim_next', cmd: claimNextCmd })
   map.set('claim codes', { verb: 'codes', cmd: codes })
   map.set('claim agree', { verb: 'agree', cmd: agree })
+
+  // add group — no verbs: these run in process, never through the daemon
+  map.set('add domain', { verb: 'add-domain', cmd: addDomain })
+  map.set('add feature', { verb: 'add-feature', cmd: addFeature })
+  map.set('add requirement', { verb: 'add-requirement', cmd: addRequirement })
 
   // setup group
   map.set('setup init', { verb: 'init', cmd: init })
@@ -329,6 +345,7 @@ Usage:
 
 krudo brief — work in progress
   krudo brief "<text>"        open a new brief and run the Analyst
+  krudo brief from-code       extract requirements from existing code
   krudo brief list            list briefs, most recent first, with the next step for each
   krudo brief answer <id>     answer the Analyst's questions and get updated requirements
   krudo brief agree <id>      agree requirements, proposals, or tests for a brief
@@ -347,6 +364,11 @@ krudo claim — the goalposts
   krudo claim heal <b> <c>    change act in one failing test
   krudo claim codes           assign frozen codes to features and requirements
   krudo claim agree           freeze the agreed state for all claims in scope
+
+krudo add — grow the model
+  krudo add domain <name>     generate one complete domain file in the krudo folder
+  krudo add feature <name>    generate one complete feature file, linked to its domain
+  krudo add requirement <s>   generate one complete requirement under its feature
 
 krudo setup — once per project
   krudo setup init            install skills and scaffold project rules for each agent host
@@ -417,6 +439,7 @@ const groupHelp: Readonly<Record<string, string>> = {
   brief: `krudo brief — work in progress
 
   krudo brief "<text>"        open a new brief and run the Analyst
+  krudo brief from-code       extract requirements from existing code
   krudo brief list            list briefs, most recent first
   krudo brief answer <id>     answer the Analyst's questions
   krudo brief agree <id>      agree requirements, proposals, or tests
@@ -434,6 +457,12 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo claim heal <b> <c>    change act in one failing test
   krudo claim codes           assign frozen codes
   krudo claim agree           freeze the agreed state for all claims`,
+
+  add: `krudo add — grow the model
+
+  krudo add domain <name>     generate one complete domain file in the krudo folder
+  krudo add feature <name>    generate one complete feature file, linked to its domain
+  krudo add requirement <s>   generate one complete requirement under its feature`,
 
   setup: `krudo setup — once per project
 
@@ -525,7 +554,8 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
         { id: Date.now(), verb: name, args: [...args], cwd },
         { socket, connectTimeoutMs: 300 }
       )
-      return emitResponse(response, args.includes('--json'))
+      const isJson = args.includes('--json')
+      return emitResponse(response, isJson)
     } catch {
       return runInProcess(name, args, cwd)
     }
@@ -540,7 +570,8 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
     if (ready) {
       try {
         const response = await call({ id: Date.now(), verb: name, args: [...args], cwd }, { socket })
-        return emitResponse(response, args.includes('--json'))
+        const isJson = args.includes('--json')
+        return emitResponse(response, isJson)
       } catch (error) {
         err(`krudo: daemon call failed: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -569,30 +600,41 @@ const runInProcess = async (name: string, args: ReadonlyArray<string>, cwd: stri
 }
 
 /**
- * Prints a daemon answer the way the in-process CLI prints its own result
- * (P1): diagnostics on stderr; with `--json` the result as JSON; otherwise
- * the text when there is one, with the blank line `emit` gives a text of
- * more than one line; and nothing on stdout for a usage error that has no
- * text.
+ * Prints a daemon response the way the command line would have printed the
+ * verb's own result. Both doors must share one formatter, so this delegates
+ * to `emit`; `isJson` is derived from the verb's args at the call site.
+ *
+ * The error path is fixed behaviour: when `--json` is given and the verb
+ * failed non-fatally (exit 1) with no result to serialise — undefined, null,
+ * or an object with no keys — the wrapped `{ error: ... }` shape is printed
+ * instead of a bare `null` or `{}`. A machine reading the wire must be able
+ * to tell a failure from an empty success.
+ *
+ * A usage error, exit 2, prints its diagnostics and leaves stdout empty on
+ * both doors, so a caller parsing stdout on success never reads a phantom
+ * result.
  */
-const emitResponse = (
+export const emitResponse = (
   response: {
     exit: 0 | 1 | 2
     result: unknown
     text: string
     diagnostics: ReadonlyArray<string>
   },
-  json: boolean
+  isJson: boolean
 ): number => {
-  for (const line of response.diagnostics) err(line)
-  if (json) {
-    out(JSON.stringify(response.result, null, 2))
-  } else if (response.text !== '') {
-    out(response.text.includes('\n') ? `\n${response.text}` : response.text)
-  } else if (response.exit !== 2) {
-    out(JSON.stringify(response.result, null, 2))
+  const empty =
+    response.result === undefined ||
+    response.result === null ||
+    (typeof response.result === 'object' &&
+      !Array.isArray(response.result) &&
+      Object.keys(response.result).length === 0)
+  if (isJson && response.exit === 1 && empty) {
+    const message = response.text !== '' ? response.text : response.diagnostics.join('\n')
+    out(JSON.stringify({ error: message }, null, 2))
+    return response.exit
   }
-  return response.exit
+  return emit(response, isJson)
 }
 
 // ---------------------------------------------------------------------------

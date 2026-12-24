@@ -346,10 +346,14 @@ export const makeAiSetupRulesVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
 
     const patterns = await patternsOf(resolved.pkgPath)
     const input: RulesInput = {
-      sections: gaps.map((g) => ({
-        title: g.title,
-        guidance: PROJECT_RULES_SECTIONS.find((s) => s.title === g.title)?.guidance ?? ''
-      })),
+      sections: gaps.map((g) => {
+        const canonical = PROJECT_RULES_SECTIONS.find((s) => s.title === g.title)
+        return {
+          title: g.title,
+          guidance: canonical?.guidance ?? '',
+          expects: canonical?.expects
+        }
+      }),
       patterns,
       rounds: qaRounds(brief.rounds)
     }
@@ -472,10 +476,14 @@ export const answerRules = async (
   const gaps = sections.filter((s) => s.status !== 'ok')
   const patterns = await patternsOf(pkgPath)
   const input: RulesInput = {
-    sections: gaps.map((g) => ({
-      title: g.title,
-      guidance: PROJECT_RULES_SECTIONS.find((s) => s.title === g.title)?.guidance ?? ''
-    })),
+    sections: gaps.map((g) => {
+      const canonical = PROJECT_RULES_SECTIONS.find((s) => s.title === g.title)
+      return {
+        title: g.title,
+        guidance: canonical?.guidance ?? '',
+        expects: canonical?.expects
+      }
+    }),
     patterns,
     rounds: qaRounds(withRound.rounds)
   }

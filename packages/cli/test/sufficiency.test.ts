@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type * as RoleportMod from '../src/roleport.js'
 
 // ---------------------------------------------------------------------------
 // The Analyst answers from a script, so its prompts can be read: what krudo
@@ -21,7 +22,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const port = vi.hoisted(() => ({ answers: [] as Array<unknown>, prompts: [] as Array<string> }))
 
 vi.mock('../src/roleport.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/roleport.js')>()
+  const actual = await importOriginal<typeof RoleportMod>()
   const { Effect } = await import('effect')
   return {
     ...actual,

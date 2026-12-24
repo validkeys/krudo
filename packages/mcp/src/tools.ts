@@ -34,7 +34,7 @@ export interface Tool {
     readonly idempotentHint?: boolean
     readonly openWorldHint?: boolean
   }
-  /** True when this tool changes nothing (four of the nine). */
+  /** True when this tool reads without changing anything. */
   readonly readsOnly: boolean
   /** Turn the tool's typed input into the verb's string arguments. */
   readonly toArgs: (args: Record<string, unknown>) => ReadonlyArray<string>
@@ -70,7 +70,7 @@ const baseOutput = {
 }
 
 // ---------------------------------------------------------------------------
-// The nine tools, in the order of the spec.
+// The tools, in the order of the spec.
 // ---------------------------------------------------------------------------
 
 /** Lists what the product does: what it claims and whether each claim is proven. */
@@ -443,7 +443,9 @@ const krudo_gaps: Tool = {
 const krudo_done: Tool = {
   name: 'krudo_done',
   title: 'Am I done?',
-  description: 'Check whether every claim passes at every boundary it is registered for, and no claim is vacuous.',
+  description:
+    'Check whether every claim passes at every boundary it is registered for, and no claim is vacuous. ' +
+    'When done is false, run krudo claim next — it picks the highest-priority failing claim and prints its full brief with goalposts. Do not interpret the claims list yourself.',
   inputSchema: z.object({
     package: z.string().optional().describe('A package name or a path relative to the working directory.')
   }),
@@ -454,7 +456,15 @@ const krudo_done: Tool = {
     notDone: z
       .array(z.string())
       .optional()
-      .describe('One line per claim that is not done, with why. Empty when done is true.')
+      .describe('One line per claim that is not done, with why. Empty when done is true.'),
+    fouls: z.array(z.string()).optional().describe('Active fouls blocking done. Each is a message from krudo guard.'),
+    preExistingFouls: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'Pre-existing fouls not from the current brief. ' +
+          'Tell the user to run `krudo claim agree` to re-freeze the agreed state and clear them.'
+      )
   }),
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
   readsOnly: true,
@@ -2029,10 +2039,106 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_inbox_list
 ]
 
-/** The thirteen tools that predate the vocabulary. They keep their names for now. */
+/** Extracts requirements from existing code and opens a brief. */
+const krudo_brief_from_code: Tool = {
+  name: 'krudo_brief_from_code',
+  title: 'Extract requirements from existing code',
+  description:
+    'Read existing source files, run the Archaeologist to extract what they already do as requirements, and open a brief in the requirements state ready for agreement and generation.',
+  inputSchema: z.object({
+    files: z
+      .array(z.string())
+      .optional()
+      .describe('File paths or substrings to match against the code map. When omitted, the whole source tree is used.'),
+    feature: z.string().optional().describe('A hint naming the feature the extracted requirements belong to.'),
+    hint: z.string().optional().describe('Additional context to pass to the Archaeologist.'),
+    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The brief id (e.g. b_a1b2c3d4e5f6).'),
+    state: z.string().optional().describe('The brief lifecycle state.'),
+    requirements: z
+      .array(z.object({ n: z.number(), name: z.string() }))
+      .optional()
+      .describe('Requirements extracted from the code.'),
+    overlapping: z.array(z.string()).optional().describe('Claim ids the Archaeologist found already cover this area.')
+  }),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  readsOnly: false,
+  toArgs: (args) => {
+    const a: string[] = []
+    const files = Array.isArray(args['files']) ? (args['files'] as string[]) : []
+    for (const f of files) {
+      a.push('--files', f)
+    }
+    if (typeof args['feature'] === 'string' && args['feature']) a.push('--feature', args['feature'])
+    if (typeof args['hint'] === 'string' && args['hint']) a.push('--hint', args['hint'])
+    if (typeof args['package'] === 'string' && args['package']) a.push(args['package'])
+    return a
+  }
+}
+
+/**
+ * Finds the highest-priority uncovered claim and returns its full brief.
+ * Always call this instead of reasoning from the claims list yourself.
+ * The `next` field in the response tells you exactly what to implement.
+ */
+const krudo_claim_next: Tool = {
+  name: 'krudo_claim_next',
+  title: 'What should I implement next?',
+  description:
+    'Find the highest-priority uncovered claim and return its full brief — failing boundaries, observe goalposts, and a model act to follow. ' +
+    'Always call this instead of scanning krudo_claims yourself; the result tells you exactly what to implement next. ' +
+    'Priority order: constrained failing > constrained never-run > fulfilled failing > fulfilled never-run.',
+  inputSchema: z.object({
+    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    found: z.boolean().describe('Whether there is a next claim to work on.'),
+    staleEvidence: z
+      .boolean()
+      .optional()
+      .describe(
+        'When true, most unproven claims have never been run — evidence is from a partial or old run. ' +
+          'Run `krudo run` to refresh, then call this tool again.'
+      ),
+    neverRunCount: z.number().optional().describe('Number of never-run unproven claims when staleEvidence is true.'),
+    totalCandidates: z.number().optional().describe('Total unproven candidates when staleEvidence is true.'),
+    code: z.string().optional().describe('The claim code, e.g. CART-R.update-quantity-updates-total.'),
+    name: z.string().optional().describe('The requirement plain-text name.'),
+    feature: z.string().optional().describe('The parent feature name.'),
+    file: z.string().optional().describe('The claim file path relative to the krudo root.'),
+    failingBoundaries: z.array(z.string()).optional().describe('Boundaries still failing.'),
+    executors: z
+      .array(
+        z.object({
+          boundary: z.string(),
+          status: z.string(),
+          observe: z.string().describe('The goalpost — do not modify this.'),
+          act: z.string().describe('The current act — rewrite this to make observe pass.'),
+          failure: z.string().optional().describe('The failure message, when status is failed.')
+        })
+      )
+      .optional()
+      .describe('One entry per executor with its current status and goalpost.')
+  }),
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
+  readsOnly: true,
+  toArgs: (args) => {
+    const a: string[] = []
+    if (typeof args['package'] === 'string' && args['package']) a.push('--root', args['package'])
+    return a
+  }
+}
+
+/** The tools that predate the vocabulary. They keep their names for now. */
 export const legacyTools: ReadonlyArray<Tool> = [
+  krudo_claim_next,
   krudo_claims,
   krudo_brief,
+  krudo_brief_from_code,
   krudo_briefs,
   krudo_answer,
   krudo_agree,
@@ -2046,5 +2152,5 @@ export const legacyTools: ReadonlyArray<Tool> = [
   krudo_examples
 ]
 
-/** Every MCP tool: the legacy thirteen first, then the vocabulary tools. */
+/** Every MCP tool: the tools that predate the vocabulary first, then the vocabulary tools. */
 export const tools: ReadonlyArray<Tool> = [...legacyTools, ...vocabTools]

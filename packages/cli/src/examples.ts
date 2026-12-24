@@ -52,7 +52,7 @@ const run = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult
 
   if (getId !== undefined) {
     if (getId.startsWith('-')) {
-      return { exit: 2, result: {}, text: 'krudo: --get requires an example id', diagnostics: [] }
+      return { exit: 2, result: {}, text: '', diagnostics: ['krudo: --get requires an example id'] }
     }
     const ex = getExample(getId, pkgPath)
     if (ex === undefined) {

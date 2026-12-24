@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { z } from 'zod'
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -22,7 +23,14 @@ const scratch = (): string => {
 
 // Use the tsx binary from the mcp package's node_modules.
 // The tsx cli can run .ts files directly without module resolution issues.
-const tsxBin = join(import.meta.dirname, '../node_modules/.bin/tsx')
+// pnpm only links tsx for packages that declare it, so fall back to the copy
+// in the cli package when this package does not have its own link.
+const tsxBinCandidates = [
+  join(import.meta.dirname, '../node_modules/.bin/tsx'),
+  join(import.meta.dirname, '../../cli/node_modules/.bin/tsx')
+]
+const tsxBin = tsxBinCandidates.find((path) => existsSync(path))
+if (tsxBin === undefined) throw new Error(`tsx binary not found; looked in: ${tsxBinCandidates.join(', ')}`)
 // Absolute path to packages/mcp/src/index.ts
 const mcpSrc = join(import.meta.dirname, '../src/index.ts')
 
@@ -33,17 +41,20 @@ const mcpSrc = join(import.meta.dirname, '../src/index.ts')
 const makeServerScript = (
   callTable: Record<string, unknown>,
   prompts: ReadonlyArray<unknown> = [],
-  callsFile = ''
+  callsFile = '',
+  skillsJson = '[]'
 ): string => `
 import { serveMcp, tools } from '${mcpSrc}';
 import { appendFileSync } from 'node:fs';
 
 const answers: Record<string, unknown> = ${JSON.stringify(callTable)};
+const skills: ReadonlyArray<{ name: string; description: string; text: string }> = ${skillsJson};
 
 serveMcp({
   instructions: 'Rule 1\\nRule 2\\nRule 3\\nRule 4\\nRule 5',
   tools,
   prompts: ${JSON.stringify(prompts)},
+  skills,
   call: async (name: string, args: ReadonlyArray<string>, cwd: string, context: { channel: 'agent'; agreedBy?: string }) => {
     if (${JSON.stringify(callsFile)} !== '') appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify({ name, context }) + '\\n');
     if (answers[name] === 'throw') throw new Error('simulated tool error');
@@ -64,7 +75,8 @@ type Elicit = () => {
 const startServer = async (
   callTable: Record<string, unknown> = {},
   prompts: ReadonlyArray<unknown> = [],
-  elicit?: Elicit
+  elicit?: Elicit,
+  skillsJson = '[]'
 ): Promise<{
   client: Client
   stop: () => Promise<void>
@@ -74,7 +86,7 @@ const startServer = async (
   const dir = scratch()
   const scriptPath = join(dir, 'server.ts')
   const callsFile = join(dir, 'calls.jsonl')
-  writeFileSync(scriptPath, makeServerScript(callTable, prompts, callsFile))
+  writeFileSync(scriptPath, makeServerScript(callTable, prompts, callsFile, skillsJson))
   const asked: string[] = []
 
   const transport = new StdioClientTransport({
@@ -117,13 +129,15 @@ const startServer = async (
 // ---------------------------------------------------------------------------
 
 describe('the MCP server', () => {
-  it('listTools gives the thirteen legacy names in order, then the twenty-three vocabulary tools: thirty-six', async () => {
+  it('listTools gives the tools of the registry in order: the legacy tools, then the vocabulary tools', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
       expect(tools.map((t) => t.name)).toEqual([
+        'krudo_claim_next',
         'krudo_claims',
         'krudo_brief',
+        'krudo_brief_from_code',
         'krudo_briefs',
         'krudo_answer',
         'krudo_agree',
@@ -239,6 +253,179 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
+  it('an ai_check answer reaches the client even though the verb exits 1 when gaps exist', async () => {
+    // Exit 1 here is the verb's normal "gaps found" answer, NOT an error.
+    const aiCheckResult = {
+      exit: 1 as const,
+      result: {
+        page: 'krudo/AGENTS.md',
+        sections: [
+          { title: 'Executors', status: 'missing' },
+          { title: 'Never stubbed', status: 'empty' }
+        ],
+        gaps: 2,
+        next: 'Run krudo setup ai setup-rules to fill them through a guided interview.',
+        report: ''
+      },
+      text: 'krudo setup ai check: 2 sections of the rules page need writing.',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_ai_check: aiCheckResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_ai_check', arguments: {} })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({
+        next: 'Run krudo setup ai setup-rules to fill them through a guided interview.',
+        report: '',
+        gaps: 2,
+        sections: [
+          { title: 'Executors', status: 'missing' },
+          { title: 'Never stubbed', status: 'empty' }
+        ]
+      })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('an ai_setup_rules ask-mode answer keeps the questions for the user', async () => {
+    // Ask mode: the rulesmith asked one question and the answer relays it.
+    const aiSetupRulesResult = {
+      exit: 0 as const,
+      result: {
+        page: 'krudo/AGENTS.md',
+        sections: [{ title: 'Executors', status: 'missing' }],
+        gaps: 4,
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        questions: [{ section: 'Executors', text: 'Which boundaries drive this app?' }],
+        next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+        report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json'
+      },
+      text: 'Brief b_a1b2c3d4e5f6: 1 question about the rules page.',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_ai_setup_rules: aiSetupRulesResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_ai_setup_rules', arguments: {} })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({
+        next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+        report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json',
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        questions: [{ section: 'Executors', text: 'Which boundaries drive this app?' }],
+        gaps: 4
+      })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('an examples list answer carries the example rows', async () => {
+    // List mode: the verb returns the examples and no report path or next.
+    const examplesListResult = {
+      exit: 0 as const,
+      result: {
+        examples: [
+          {
+            id: 'constrained-auth-and-error-shape',
+            title: 'Constrained auth',
+            tags: ['fulfilled', 'api'],
+            description: 'Refuse a login before checking the password.',
+            source: 'built-in'
+          }
+        ]
+      },
+      text: 'Use `krudo setup examples --get <id>` to read an example in full.',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_examples: examplesListResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_examples', arguments: {} })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({
+        next: 'Use the example as a style anchor when writing a new claim.',
+        report: '',
+        examples: [
+          {
+            id: 'constrained-auth-and-error-shape',
+            title: 'Constrained auth',
+            tags: ['fulfilled', 'api'],
+            description: 'Refuse a login before checking the password.',
+            source: 'built-in'
+          }
+        ]
+      })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('an examples get-not-found answer is an error whose message is the verb text', async () => {
+    // The verb signals not-found through exit 1 with EMPTY diagnostics.
+    const examplesNotFoundResult = {
+      exit: 1 as const,
+      result: {},
+      text: 'No example with id "nope".',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_examples: examplesNotFoundResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_examples', arguments: { id: 'nope' } })
+      expect(result.isError).toBe(true)
+      const content = result.content as Array<{ type: string; text?: string }>
+      const parsed = JSON.parse(content[0]?.text ?? '') as Record<string, unknown>
+      expect(parsed).toEqual({ error: true, message: 'No example with id "nope".', next: 'krudo setup examples' })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('a brief_from_code answer flattens requirements and keeps the overlapping claims', async () => {
+    // A requirement carries its whole placement; the verb returns no next.
+    const fromCodeResult = {
+      exit: 0 as const,
+      result: {
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        requirements: [
+          {
+            n: 1,
+            name: 'A shopper can remove an item',
+            outcome: 'The item is gone',
+            givens: [],
+            placement: { feature: 'Shopping cart', existing: false, reason: 'Not built' },
+            behaviour: 'existing',
+            covers: [],
+            agreed: false
+          }
+        ],
+        overlapping: ['cart.i-can-add'],
+        filesRead: ['src/cart.ts'],
+        ruleOverrides: [],
+        report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json'
+      },
+      text: 'Brief b_a1b2c3d4e5f6 opened from code.',
+      diagnostics: []
+    }
+    const { client, stop } = await startServer({ krudo_brief_from_code: fromCodeResult })
+    try {
+      const result = await client.callTool({ name: 'krudo_brief_from_code', arguments: { files: ['src/cart.ts'] } })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toEqual({
+        next: 'krudo agree b_a1b2c3d4e5f6 requirements',
+        report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json',
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        requirements: [{ n: 1, name: 'A shopper can remove an item' }],
+        overlapping: ['cart.i-can-add']
+      })
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
   it('a call() that throws gives isError true and no crash', async () => {
     const { client, stop } = await startServer({ krudo_claims: 'throw' })
     try {
@@ -254,7 +441,7 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
-  it('the twenty read-only tools are listed with readOnlyHint true', async () => {
+  it('the read-only tools are listed with readOnlyHint true', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -266,6 +453,7 @@ describe('the MCP server', () => {
         'krudo_change_ask',
         'krudo_change_lint',
         'krudo_change_list',
+        'krudo_claim_next',
         'krudo_claims',
         'krudo_design_lint',
         'krudo_design_list',
@@ -293,6 +481,37 @@ describe('the MCP server', () => {
     await stop()
     await new Promise((resolve) => setTimeout(resolve, 500))
     expect(true).toBe(true)
+  }, 30_000)
+
+  it('skills/list returns the four built-in skills', async () => {
+    // Skill stubs shaped like the entries in packages/cli/src/skills.ts; the
+    // frontmatter inside text is what the catalog parses.
+    const skills = ['krudo-done', 'krudo-brief', 'krudo-goalposts', 'krudo-build'].map((name) => ({
+      name,
+      description: name,
+      text: `---\nname: ${name}\ndescription: ${name}\n---\n\nBody.\n`
+    }))
+    const { client, stop } = await startServer({}, [], undefined, JSON.stringify(skills))
+    try {
+      // The client has no named skills/list method yet, so call it raw and
+      // parse only what the assertion needs. A skill entry carries its
+      // frontmatter verbatim: the name and description live inside it.
+      const result = await client.request(
+        { method: 'skills/list' as const, params: {} },
+        z.object({
+          skills: z.array(
+            z.object({
+              uri: z.string(),
+              frontmatter: z.object({ name: z.string(), description: z.string() })
+            })
+          )
+        })
+      )
+      const names = result.skills.map((s) => s.frontmatter.name).sort()
+      expect(names).toEqual(['krudo-brief', 'krudo-build', 'krudo-done', 'krudo-goalposts'])
+    } finally {
+      await stop()
+    }
   }, 30_000)
 })
 

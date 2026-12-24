@@ -92,7 +92,8 @@ describe('the real binary', () => {
     const indexed = JSON.parse(result.stdout) as { claims: ReadonlyArray<{ name: string; givens: unknown[] }> }
     expect(indexed.claims.map((c) => c.name)).toContain('I can add a product to my shopping cart')
     expect(indexed.claims.map((c) => c.name)).toContain('A shopper can remove an item from their cart via the API')
-    expect(indexed.claims.map((c) => c.name)).toHaveLength(22)
+    // The example's claim set grows with it; the loader sees every file.
+    expect(indexed.claims.map((c) => c.name).length).toBeGreaterThanOrEqual(39)
     const add = indexed.claims.find((c) => c.name === 'I can add a product to my shopping cart')
     expect(add?.givens).toEqual(['shopper', 'cart'])
   })

@@ -17,8 +17,15 @@ import {
   writeLock
 } from './lock.js'
 import { readClaimSource } from './source.js'
-import { emit, type Verb, type VerbContext } from './verb.js'
-import { read as readBrief, save as saveBrief, archivedNote, type Brief, type Requirement } from './briefstore.js'
+import { emit, type Verb, type VerbContext, type VerbResult } from './verb.js'
+import {
+  read as readBrief,
+  save as saveBrief,
+  archivedNote,
+  type Brief,
+  type BriefAgreement,
+  type Requirement
+} from './briefstore.js'
 
 // ---------------------------------------------------------------------------
 // howSent: determine the channel the agreement came through
@@ -151,7 +158,7 @@ const runBriefForm = async (
   restArgs: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   // An archived brief is kept for the record, but krudo never acts on it.
   const archived = await archivedRefusal(briefId, cwd)
   if (archived !== undefined) {
@@ -218,7 +225,7 @@ const runBriefRequirements = async (
   _rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   // Find the package — search from cwd upward.
   let pkgPath: string | undefined
   try {
@@ -282,6 +289,7 @@ const runBriefRequirements = async (
   const agreementRecord = { by, at, through, afterMs }
   const agreedRequirements = brief.requirements.map((req) => ({ ...req, agreed: true }))
 
+  const newAgreement: BriefAgreement = { type: 'requirements', by, at, through }
   const updatedBrief: Brief = {
     ...brief,
     state: 'agreed',
@@ -289,7 +297,8 @@ const runBriefRequirements = async (
     ruleOverrides: brief.ruleOverrides.map((r) => ({
       ...r,
       agreed: { ...r.agreed }
-    }))
+    })),
+    agreements: [...(brief.agreements ?? []), newAgreement]
   }
 
   const ws = await runEffect(resolveWorkspace({ start: cwd }))
@@ -335,7 +344,7 @@ const runBriefRule = async (
   rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
   try {
     parsed = parseArgs({
@@ -418,9 +427,11 @@ const runBriefRule = async (
     agreed: { by, at, through, afterMs }
   }
 
+  const newAgreement: BriefAgreement = { type: 'rule', by, at, through }
   const updatedBrief: Brief = {
     ...brief,
-    ruleOverrides: [...brief.ruleOverrides, narrowing]
+    ruleOverrides: [...brief.ruleOverrides, narrowing],
+    agreements: [...(brief.agreements ?? []), newAgreement]
   }
 
   const ws = await runEffect(resolveWorkspace({ start: cwd }))
@@ -452,7 +463,7 @@ const runBriefTests = async (
   _rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   // Find the package.
   let pkgPath: string | undefined
   let wsRoot: string | undefined
@@ -564,7 +575,12 @@ const runBriefTests = async (
   await agreeEntries({ pkgPath, entries, agreed: agreeRecord })
 
   // Update the brief to frozen.
-  const frozenBrief = { ...brief, state: 'frozen' as const }
+  const newAgreement: BriefAgreement = { type: 'tests', by, at, through }
+  const frozenBrief: Brief = {
+    ...brief,
+    state: 'frozen' as const,
+    agreements: [...(brief.agreements ?? []), newAgreement]
+  }
   const briefFilePath = saveBrief(pkgPath, frozenBrief)
   const briefFileRelative = wsRoot ? relative(wsRoot, briefFilePath) : briefFilePath
 
@@ -625,7 +641,7 @@ const runBriefChange = async (
   rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   const nStr = rest[0]
   const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
   if (isNaN(n) || n <= 0) {
@@ -720,13 +736,17 @@ const runBriefChange = async (
     r.n === n ? { ...r, status: 'agreed' as const, agreedBy: by, agreedAt: at, agreedThrough: through } : r
   )
 
+  const newAgreement: BriefAgreement = { type: 'change', by, at, through }
+  const agreements = [...(brief.agreements ?? []), newAgreement]
+
   let updatedBrief: Brief
   if (stayFrozen) {
     // Confirmation on a frozen brief: record the approval, stay frozen.
     // No new requirement is added — the question was about act mechanics only.
     updatedBrief = {
       ...brief,
-      changeRequests: updatedChangeRequests
+      changeRequests: updatedChangeRequests,
+      agreements
     }
   } else {
     // Add the new requirement from the change request to the brief.
@@ -753,7 +773,8 @@ const runBriefChange = async (
       ...(isAmendment ? { amendment: true } : {}),
       state: 'agreed',
       changeRequests: updatedChangeRequests,
-      requirements: [...brief.requirements, newReq]
+      requirements: [...brief.requirements, newReq],
+      agreements
     }
   }
 
@@ -811,6 +832,8 @@ interface StoredProposal {
   readonly status: 'pending' | 'agreed' | 'passed-over'
   /** Why the proposal was passed over. Said only on one that was. */
   readonly passedOverReason?: string | undefined
+  /** When the proposal was passed over. Present only when status is 'passed-over'. */
+  readonly passedOverAt?: string | undefined
 }
 
 /**
@@ -861,7 +884,7 @@ const runBriefProposal = async (
   rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   // The first positional is the number.
   const nStr = rest[0]
   const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
@@ -1050,7 +1073,7 @@ const runBriefPass = async (
   rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   const parsed = (() => {
     try {
       return parseArgs({
@@ -1162,9 +1185,16 @@ const runBriefPass = async (
   })()
 
   // Mark the proposal as passed over, with the reason when one was given.
+  // The time is written even when no reason was given.
+  const at = process.env['KRUDO_AGREE_AT'] ?? new Date().toISOString()
   const updatedProposals = proposals.map((p) =>
     p.n === n
-      ? { ...p, status: 'passed-over' as const, ...(reason !== undefined ? { passedOverReason: reason } : {}) }
+      ? {
+          ...p,
+          status: 'passed-over' as const,
+          passedOverAt: at,
+          ...(reason !== undefined ? { passedOverReason: reason } : {})
+        }
       : p
   )
   const pendingRemain = updatedProposals.some((p) => p.status === 'pending')
@@ -1212,7 +1242,7 @@ const runBriefProposals = async (
   rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+): Promise<VerbResult<AgreeResult>> => {
   const parsed = (() => {
     try {
       return parseArgs({
@@ -1354,12 +1384,14 @@ const runBriefProposals = async (
     newRequirements.push(requirement)
   }
 
+  const at = process.env['KRUDO_AGREE_AT'] ?? new Date().toISOString()
   const updatedProposals = proposals.map((p) => {
     if (toClose.includes(p.n)) return { ...p, status: 'agreed' as const }
     if (passNumbers.includes(p.n)) {
       return {
         ...p,
         status: 'passed-over' as const,
+        passedOverAt: at,
         ...(reason !== undefined ? { passedOverReason: reason } : {})
       }
     }
@@ -1568,10 +1600,7 @@ export const agreeVerb: Verb<AgreeResult> = {
 // ---------------------------------------------------------------------------
 
 /** Handles `krudo agree --not-proven <claim> <boundary> --reason <text> --owner <name>`. */
-const runNotProven = async (
-  args: ReadonlyArray<string>,
-  cwd: string
-): Promise<import('./verb.js').VerbResult<AgreeResult>> => {
+const runNotProven = async (args: ReadonlyArray<string>, cwd: string): Promise<VerbResult<AgreeResult>> => {
   let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
   try {
     parsed = parseArgs({

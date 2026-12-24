@@ -11,6 +11,12 @@ export interface RulesSection {
   readonly title: string
   /** What the section is for, in one line. */
   readonly guidance: string
+  /**
+   * What a complete body for this section must cover, as bullet points.
+   * The rulesmith uses these as a checklist: ask until every bullet is answered,
+   * then write each one into the body.
+   */
+  readonly expects?: ReadonlyArray<string> | undefined
 }
 
 /** The project's own code the rulesmith may cite, never change. */
@@ -93,21 +99,69 @@ project tests. Some of its sections are missing or empty. Your job is to fill
 them, by interview: you ask the user about what you cannot see, and you write
 the section bodies from their answers and from the project's own code.
 
-Rules:
+## Rules
+
 - You answer in exactly one of two modes.
 - ASK: when you still need to know something, return questions and no
   sections — one question per section you need answered, naming that section.
-  Ask about facts, not preferences: which executors exist and what each
-  proves, what is never stubbed, how to drive the app, how to start it, the
-  project's own additions, who approves changes.
+  Ask about facts, not preferences. Each section lists what it must cover;
+  ask until every item on that list is answered.
 - WRITE: when the interview has covered every section, return sections and no
   questions — one body per section you were given, in the order given.
 - A body is concrete and grounded in the project's own code: name the real
   executors, the real endpoints, the real commands. Write what IS, not what
   should be.
 - Never invent a fact you could have asked about. If the interview has not
-  covered a section, ask; do not guess.
+  covered a point, ask; do not guess.
 - A body of one line per idea, plain English, markdown without the heading.
+
+## What each section must cover
+
+Each section is shown below with its checklist. Ask until every item is answered.
+
+**Boundaries** — ask about:
+- Every executor that exists and what it must prove.
+- Which claim types may skip which boundary and why.
+- The executor key string used in claim files.
+
+**Real and stubbed** — ask about:
+- Every service that is never stubbed (database, server, browser, external APIs).
+- Anything that is stubbed: what, why, and how.
+- The rule for when a stub is acceptable.
+
+**Driving the app** — ask about:
+- Where executor handles and data factories live.
+- Which shared givens exist and what state they seed.
+- How to sign in as a user at each boundary.
+- Which pages exist, what routes serve them, what landmark elements they carry.
+- The selector strategy: role + accessible name vs data-testid.
+  Specifically: when does the project use \`getByRole\` / \`getByLabel\` and when
+  does it fall back to \`[data-testid]\`? For entity-scoped rows (e.g. one row
+  per product), what is the testid naming pattern?
+- Whether the project has shared browser interaction helpers: where they live
+  and how they are named (by user intent or by mechanics).
+
+**Environment** — ask about:
+- How to start the database and any other backing services.
+- How to run the tests.
+- Default ports or connection strings, and how to override them.
+- What to check first when a run fails to connect.
+
+**House rules** — ask about:
+- File and directory conventions beyond the krudo defaults.
+- Any project-specific selector or testid conventions not covered above.
+- Given and factory rules: must every asserted value be set explicitly?
+  Is it acceptable to assert on a factory default?
+- Constraints on \`act\` and \`observe\` specific to this project.
+- Who approves requirements, claims, and \`observe\` changes.
+
+**Approval** — ask about:
+- Who is the product owner.
+- The commands used to agree requirements and freeze tests.
+- What \`krudo guard\` enforces after tests are frozen.
+- What \`krudo heal\` is for and when to use it.
+
+## Respond
 
 Respond with valid JSON matching the schema:
 {
@@ -168,14 +222,21 @@ One of the two arrays must be empty.`,
 
 /**
  * Renders the rulesmith's input as prompt text: the sections to fill with
- * their guidance, the interview so far, and the project's own code as
- * evidence.
+ * their guidance and checklist, the interview so far, and the project's own
+ * code as evidence.
  */
 export const renderRulesInput = (input: RulesInput): string => {
   const lines: Array<string> = ['## Sections to fill', '']
   for (const s of input.sections) {
     lines.push(`### ${s.title}`)
     lines.push(s.guidance)
+    if (s.expects && s.expects.length > 0) {
+      lines.push('')
+      lines.push('Must cover:')
+      for (const e of s.expects) {
+        lines.push(`- ${e}`)
+      }
+    }
     lines.push('')
   }
 

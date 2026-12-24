@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Effect } from 'effect'
 import { referee, type runRole } from '@krudo/agents'
 import { makeReview, reviewVerb, type ReviewResult } from '../src/review.js'
 import { open as openBrief, save as saveBrief } from '../src/briefstore.js'
@@ -230,6 +231,39 @@ describe('krudo review', () => {
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+
+  it('the Referee is asked with the drift facts, the changed files and the fouls', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    agreeClaimFile(pkg)
+    makePassedEvidence(pkg)
+
+    let capturedPrompt = ''
+    const scriptedRunRole: typeof runRole = (_role, _input, prompt) => {
+      capturedPrompt = prompt
+      // The generic Proposal<O> cannot be built concretely here; the stub's
+      // output shape is what the Referee gate reads (makeNoDeps precedent).
+      return Effect.succeed({
+        status: 'proposed' as const,
+        output: { onCourse: true, rails: [], outsideWork: [], approvalRequest: undefined },
+        reasons: [],
+        attempts: 1
+      } as any)
+    }
+
+    const exit = await run([brief.id, '--json'], pkg, {
+      runRole: scriptedRunRole,
+      gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>
+    })
+    expect(exit).toBe(0)
+
+    expect(capturedPrompt).toContain('src/app.ts')
+    expect(capturedPrompt).toContain('<!-- DATA: changed files since the brief was opened -->')
+    expect(capturedPrompt).toContain('<!-- DATA: fouls found by the kernel -->')
+    expect(capturedPrompt).toContain('<!-- DATA: drift facts -->')
+    expect(capturedPrompt).toContain('d1 [changed]: 1 file changed since the brief opened: src/app.ts')
+    expect(capturedPrompt).not.toContain('I can do it')
   })
 
   it('with no brief, the exit is 1 and the message names krudo brief once', async () => {

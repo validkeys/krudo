@@ -129,6 +129,27 @@ export const answerVerb: Verb<BriefResult> = {
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${archived}`] }
     }
 
+    // Guard: answer is only meaningful in the requirements stage.
+    // Other states have their own next commands; running the Analyst on them
+    // would wipe agreed requirements and restart the interview.
+    if (brief.state !== 'requirements' && brief.state !== 'proposed' && brief.state !== 'frozen') {
+      const nextHint: Record<string, string> = {
+        agreed: `krudo brief generate ${briefId}`,
+        'gap-check': `krudo brief generate ${briefId}`,
+        generating: `krudo brief generate ${briefId}`,
+        closed: `krudo brief list`
+      }
+      const next = nextHint[brief.state] ?? `krudo brief list`
+      return {
+        exit: 1,
+        result: emptyResult(),
+        text: '',
+        diagnostics: [
+          `krudo: this brief is in "${brief.state}" state — answer is only for the requirements stage.\n  Next: ${next}`
+        ]
+      }
+    }
+
     // A rules brief is answered by the rulesmith, not the Analyst: the words
     // join the interview, and it either asks the next questions or writes the
     // testing-rules page.
@@ -497,18 +518,17 @@ export const answerVerb: Verb<BriefResult> = {
     const requirements = toRequirements(output)
     const questions = toQuestions(output, now)
 
-    // The Analyst's fresh list replaces the one on the brief. A brief that had
-    // moved past requirements goes back to requirements: the goalposts are
-    // being redrawn, so the user re-agrees them. Proposals left pending from
-    // the old list are passed over — they name situations the redrawn list
-    // settles or drops, and a pending gap would block the next generate.
-    const backToRequirements = brief.state === 'agreed' || brief.state === 'gap-check' || brief.state === 'generating'
+    // The Analyst's fresh list replaces the one on the brief. At this point
+    // brief.state is always 'requirements' (all other states are guarded above),
+    // so backToRequirements is always false and no proposals need passing over.
+    const backToRequirements = false
     const proposalsPast = backToRequirements
       ? (briefWithRounds.proposals as ReadonlyArray<{ status: string }>).map((p) =>
           p.status === 'pending'
             ? {
                 ...p,
                 status: 'passed-over' as const,
+                passedOverAt: now.toISOString(),
                 passedOverReason: 'The requirements were redrawn by a later answer.'
               }
             : p

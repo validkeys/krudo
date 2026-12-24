@@ -4,6 +4,7 @@ import { App } from './executors/app.js'
 import { Api } from './executors/api.js'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
+import { addProductToCart, navigateToCart } from './helpers/browser.js'
 
 /**
  * A shopper can update the quantity of an item in their cart.
@@ -69,9 +70,8 @@ export const updateQuantity = requirement(
       const web = yield* Web
       const { user, product } = yield* cart
       const page = yield* web.as(user)
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
-      yield* Effect.promise(() => page.getByRole('button', { name: 'Add to cart' }).click())
-      yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
+      yield* addProductToCart(page, web, product)
+      yield* navigateToCart(page, web)
       // The quantity input does not exist yet — this fails as the goalpost.
       yield* Effect.promise(() => page.locator(`li[data-product-id="${product.id}"] input[name="quantity"]`).fill('3'))
       yield* Effect.promise(() =>

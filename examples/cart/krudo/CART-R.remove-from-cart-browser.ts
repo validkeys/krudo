@@ -3,6 +3,7 @@ import { executor, meta, requirement } from '@krudo/core'
 import { expect } from '@playwright/test'
 import { Web } from './executors/web.js'
 import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
+import { addProductToCart, navigateToCart } from './helpers/browser.js'
 
 /** A shopper can remove an item from their cart via the browser. */
 export const removeFromCartBrowser = requirement(
@@ -18,10 +19,8 @@ export const removeFromCartBrowser = requirement(
       const web = yield* Web
       const { user, product } = yield* cart
       const page = yield* web.as(user)
-      // Add the item first via the product page so the cart has something to remove.
-      yield* Effect.promise(() => page.goto(`${web.origin}/products/${product.slug}`))
-      yield* Effect.promise(() => page.getByRole('button', { name: 'Add to cart' }).click())
-      yield* Effect.promise(() => page.goto(`${web.origin}/cart`))
+      yield* addProductToCart(page, web, product)
+      yield* navigateToCart(page, web)
       // The Remove button (data-testid="remove-<productId>") does not exist yet.
       // Clicking it fails — that is the goalpost.
       yield* Effect.promise(() => page.getByTestId(`remove-${product.id}`).click())

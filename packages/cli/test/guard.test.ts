@@ -14,6 +14,7 @@ const exampleCart = join(repo, 'examples/cart')
 const dirs: Array<string> = []
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  vi.restoreAllMocks()
 })
 
 const scratch = (): string => {
@@ -838,15 +839,11 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
 
   it('an agreement through an agent with no question put to the user gives agreed-by-builder', () => {
     const { dir: _dir, lock } = makePackage()
-    // Brief where the agreement was made through an agent without elicitation.
-    const brief = {
+    // Agreed through the agent door — no user behind it.
+    const brief: FoulsInput['brief'] = {
       id: 'b_abc123def456',
       rounds: [],
-      questions: [],
-      agreements: [
-        // agreed through agent, no elicitation
-        { type: 'requirements', by: 'alice', at: '2026-12-11T00:00:00Z', through: 'agent', elicited: false }
-      ]
+      agreements: [{ type: 'requirements', by: 'alice', at: '2026-12-11T00:00:00Z', through: 'agent' }]
     }
     const input: FoulsInput = {
       claims: [],
@@ -855,7 +852,7 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
       texts: new Map(),
       agentsText: undefined,
       evidenceAt: undefined,
-      brief: brief as any
+      brief
     }
     const result = fouls(input)
     expect(result.fouls.some((f) => f.rule === 'agreed-by-builder')).toBe(true)
@@ -863,14 +860,11 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
 
   it('an agreement through elicitation gives no agreed-by-builder foul', () => {
     const { dir: _dir, lock } = makePackage()
-    const brief = {
+    // The harness put the question to the user, so the entry reads elicitation.
+    const brief: FoulsInput['brief'] = {
       id: 'b_abc123def456',
       rounds: [],
-      questions: [],
-      agreements: [
-        // agreed through elicitation (user was asked)
-        { type: 'requirements', by: 'alice', at: '2026-12-11T00:00:00Z', through: 'elicitation', elicited: true }
-      ]
+      agreements: [{ type: 'requirements', by: 'alice', at: '2026-12-11T00:00:00Z', through: 'elicitation' }]
     }
     const input: FoulsInput = {
       claims: [],
@@ -879,9 +873,81 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
       texts: new Map(),
       agentsText: undefined,
       evidenceAt: undefined,
-      brief: brief as any
+      brief
     }
     const result = fouls(input)
     expect(result.fouls.some((f) => f.rule === 'agreed-by-builder')).toBe(false)
+  })
+
+  it('the whole chain: agree driven through the agent door fouls on the brief read back from disk', async () => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    const { agreeVerb } = await import('../src/agree.js')
+
+    const makeBrief = async (): Promise<string> => {
+      let brief = openBrief(dir, 'A brief', new Date())
+      brief = {
+        ...brief,
+        requirements: [
+          {
+            n: 1,
+            name: 'Req',
+            outcome: 'x',
+            givens: [],
+            placement: { feature: 'F', existing: false, reason: 'r' },
+            behaviour: 'new' as const,
+            covers: [],
+            agreed: false
+          }
+        ]
+      }
+      saveBrief(dir, brief)
+      return brief.id
+    }
+
+    const buildInput = (id: string): FoulsInput => {
+      // The brief on disk, straight from the JSON the agree run wrote.
+      const briefOnDisk = JSON.parse(readFileSync(join(dir, 'krudo', 'briefs', `${id}.json`), 'utf8'))
+      return {
+        claims: [],
+        sources: new Map(),
+        lock: readLock(dir),
+        texts: new Map(),
+        agentsText: undefined,
+        evidenceAt: undefined,
+        brief: briefOnDisk
+      }
+    }
+
+    let outText = ''
+    let errText = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
+      outText += String(t)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((t: string | Uint8Array) => {
+      errText += String(t)
+      return true
+    })
+    vi.stubEnv('KRUDO_AGREE_AT', '2026-12-11T10:00:00.000Z')
+
+    // Driven through the agent door (a host marker in the environment): fouls.
+    let briefId = await makeBrief()
+    vi.stubEnv('CLAUDECODE', '1')
+    const agentExit = (await agreeVerb.run([briefId, 'requirements', '--json'], dir)).exit
+    expect(agentExit, errText + outText).toBe(0)
+    expect(fouls(buildInput(briefId)).fouls.some((f) => f.rule === 'agreed-by-builder')).toBe(true)
+
+    // Driven through an elicitation (the harness put the question to the user): silent.
+    briefId = await makeBrief()
+    const elicited = await agreeVerb.run([briefId, 'requirements', '--json'], dir, {
+      channel: 'agent',
+      agreedBy: 'elicitation'
+    })
+    expect(elicited.exit, errText + outText).toBe(0)
+    expect(fouls(buildInput(briefId)).fouls.some((f) => f.rule === 'agreed-by-builder')).toBe(false)
   })
 })

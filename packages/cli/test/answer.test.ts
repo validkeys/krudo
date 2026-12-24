@@ -517,7 +517,7 @@ it('an ask verdict on a frozen brief keeps the requirements and the brief frozen
   expect(brief!.questions.map((q) => q.id)).toEqual(['q2'])
 })
 
-it('answering a brief that is past requirements redraws them: state goes back to requirements and pending gaps are passed over', async () => {
+it('answering a brief that is past requirements is refused: the state stays and the next step is generate', async () => {
   const pkg = makePackage()
   const replay = scratch()
   const redrawn = {
@@ -573,18 +573,17 @@ it('answering a brief that is past requirements redraws them: state goes back to
   writeDecisions([{ verdict: 'enough' }])
 
   const exit = await runAnswer([brief.id, 'Collapse this to the core: just the removal'], pkg)
-  expect(exit).toBe(0)
+  // The guard refuses: an agreed brief has its own next command, and running
+  // the Analyst on it would wipe agreed requirements.
+  expect(exit).toBe(1)
+  expect(stderr).toContain('"agreed" state')
+  expect(stderr).toContain(`krudo brief generate ${brief.id}`)
 
   const updated = readBrief(pkg, brief.id)
-  // The brief went back to requirements so the fresh list can be agreed.
-  expect(updated!.state).toBe('requirements')
-  // The Analyst's fresh list replaced the old one.
-  expect(updated!.requirements.map((r) => r.name)).toEqual(['A shopper can remove an item from the cart'])
-  // The stale pending proposal was passed over; settled history stays.
-  const proposals = updated!.proposals as Array<{ n: number; status: string; passedOverReason?: string }>
-  expect(proposals.find((p) => p.n === 1)?.status).toBe('passed-over')
-  expect(proposals.find((p) => p.n === 1)?.passedOverReason).toContain('redrawn')
+  // The brief is untouched: the state, the requirements and the proposals stay.
+  expect(updated!.state).toBe('agreed')
+  expect(updated!.requirements.map((r) => r.name)).toEqual(['Old requirement', 'Old requirement two'])
+  const proposals = updated!.proposals as Array<{ n: number; status: string }>
+  expect(proposals.find((p) => p.n === 1)?.status).toBe('pending')
   expect(proposals.find((p) => p.n === 2)?.status).toBe('agreed')
-  // The next step is agreeing the requirements.
-  expect(stdout).toContain(`krudo brief agree ${brief.id} requirements`)
 })

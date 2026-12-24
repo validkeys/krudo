@@ -44,6 +44,107 @@ Nothing is stubbed. The domain runs against real Postgres, the API executor spea
 
 Postgres is expected on `127.0.0.1:5432`; set `KRUDO_DATABASE_URL` to override. Create the database with `pnpm --filter @krudo/example-cart db:setup` and install Chromium with `pnpm --filter @krudo/example-cart exec playwright install chromium`. If a run fails to connect, check Postgres is up before anything else.
 
+## Selector rules
+
+**Selector priority order — follow this, do not deviate:**
+
+1. **Role + accessible name** — always first: `page.getByRole('button', { name: 'Add to cart' })`, `page.getByRole('textbox', { name: 'Quantity' })`. Every standard control (button, input, link, heading, dialog) has a role. Use it.
+2. **`data-testid`** — only when no semantic role exists. Product-scoped cart items (`[data-testid="remove-${product.id}"]`), status banners, chart containers. Never for buttons, inputs, or links.
+3. **CSS class or element type selectors** — never. `page.locator('.submit-btn')` or `page.locator('button')` is always wrong.
+
+**Locators are defined once, not reconstructed inline:**
+
+A locator string that appears more than once across `act` and `observe` belongs in a named constant at the top of the claim file.
+
+```ts
+// ❌ Wrong — same string in two places
+act: ...page.locator(`[data-testid="quantity-input-${product.id}"]`).fill('3')
+observe: ...page.locator(`[data-testid="quantity-input-${product.id}"]`).inputValue()
+
+// ✅ Correct — one definition, referenced twice
+const quantityInput = (productId: string) => `[data-testid="quantity-input-${productId}"]`
+act: ...page.locator(quantityInput(product.id)).fill('3')
+observe: ...page.locator(quantityInput(product.id)).inputValue()
+```
+
+For static selectors (no product ID), define as a plain string constant, not a function.
+
+## Interaction helpers
+
+**Extract repeated navigation and setup steps into named helpers in `krudo/helpers/`.**
+
+The same "navigate to product page → click Add to cart → navigate to cart" sequence appears across multiple claims. It belongs in a helper, not duplicated inline.
+
+```ts
+// krudo/helpers/browser.ts
+export const addProductToCart = (page: Page, origin: string, product: { slug: string }) =>
+  Effect.promise(async () => {
+    await page.goto(`${origin}/products/${product.slug}`)
+    await page.getByRole('button', { name: 'Add to cart' }).click()
+  })
+
+export const navigateToCart = (page: Page, origin: string) => Effect.promise(() => page.goto(`${origin}/cart`))
+```
+
+**Name helpers after user intent, not implementation:**
+
+- `addProductToCart` ✅ — describes what the user is doing
+- `clickAddButton` ❌ — describes a click, not the intent
+
+**When a helper is needed:**
+
+- The same 2+ steps appear in more than one claim's `act`
+- A sequence has a clear business name ("add item to cart", "sign in as user")
+
+**When inline is fine:**
+
+- A single `page.goto()` call
+- A step that only appears once
+
+## One proof per boundary
+
+Each claim proves one thing at the boundary best suited to observe it. Do not duplicate assertions across boundaries within the same claim.
+
+- A pure business rule (stock check, quantity validation) → `domain` only. The browser cannot observe a typed domain error; the domain cannot observe a page URL.
+- An HTTP contract (status code, response shape) → `api` only. Proving 401 at the browser and again at the API is redundant.
+- A visual outcome (element appears, counter updates) → `browser` only.
+
+The test that proves the rule at the right layer is the whole proof. A claim that proves the same thing twice, once at `api` and once at `browser`, is a maintenance burden — when the behaviour changes, two tests break.
+
+## Factory and given hygiene
+
+**Every value a claim asserts on must be set explicitly in the given that creates it.**
+
+The shared `cart` given seeds Coffee at 1250 (price in pence). A claim that asserts on the subtotal `£12.50` relies on that price. That is intentional — the given is the contract. Do not create a new product inline in `act` and then assert on its price.
+
+```ts
+// ❌ Wrong — price implicitly whatever createProduct defaults to
+act: ...const p = yield* createProduct({ name: 'Tea' })
+observe: ...assert.text(page.locator('[data-testid="subtotal"]'), /some price/)
+
+// ✅ Correct — given controls the value; claim asserts the known value
+// The claim uses the shared `cart` given (Coffee at 1250)
+observe: ...assert.text(page.locator('[data-testid="subtotal"]'), '£12.50')
+```
+
+If a claim needs a different price or stock status, declare a new `given` that sets it explicitly. Never read from a default and assert on an implicit value.
+
+## `data-testid` naming convention
+
+**Format:** `{semantic-role}-{product-or-entity-id}` for entity-scoped elements, `{semantic-role}` for singletons.
+
+| Element                      | Correct testid                                       | Wrong                           |
+| ---------------------------- | ---------------------------------------------------- | ------------------------------- |
+| Remove button for a product  | `remove-${product.id}`                               | `remove-btn`, `remove-button-1` |
+| Quantity input for a product | `quantity-input-${product.id}`                       | `qty`, `input-1`                |
+| Update form for a product    | `update-form-${product.id}`                          | `form`, `update`                |
+| Cart subtotal                | `cart-subtotal`                                      | `subtotal-value`, `price`       |
+| Cart item count in header    | _(use `#cart-count` id — already has a stable role)_ | `header-count`                  |
+
+**A `data-testid` must match exactly one element per page.** A testid that matches multiple elements (e.g. `remove-button` on every cart row) is a bug — scope it to the entity.
+
+**Add testids only when no semantic role exists.** The `#add` button on the product page is found by `getByRole('button', { name: 'Add to cart' })` — it needs no testid. The Remove button on a cart row has no accessible name tied to the specific product, so a scoped testid is correct.
+
 ## House rules
 
 - One requirement per file at the `krudo/` root, named `<NAMESPACE>-R.<slug>.ts`, exporting the requirement under a short camelCase name.
@@ -51,6 +152,41 @@ Postgres is expected on `127.0.0.1:5432`; set `KRUDO_DATABASE_URL` to override. 
 - `act` returns what `observe` consumes; `observe` holds every assertion. An `observe` that passes without `act` doing anything is refused as vacuous.
 - The claim's stable id is the feature slug plus the requirement's plain-text name, so the name in `requirement(...)` must be the agreed claim wording, word for word.
 - Any call that creates or resets shared state — including `createProduct`, `createUser`, and similar factories — must appear inside a `given`, never inline in `act` or `observe`.
+
+## Feature files
+
+Feature files live at `krudo/<NAMESPACE>-F.<slug>.feature.ts` and export the feature object that requirements attach to.
+
+### Call signature
+
+`feature()` takes a **name string** and an **options object** — not two strings:
+
+```ts
+import { context, feature } from '@krudo/core'
+import { Postgres } from './applications.js'
+
+export const Cart = feature('Shopping cart', {
+  code: 'CART-F.shopping-cart', // <NAMESPACE>-F.<slug> — matches the filename
+  namespace: 'CART', // uppercase prefix shared by all claim codes in this feature
+  applications: [Postgres as any] // array of application classes this feature runs against
+}).pipe(context('A shopper signs in and adds products to their cart.'))
+```
+
+This is taken directly from `CART-F.shopping-cart.feature.ts`.
+
+### Options
+
+| Field          | Type                 | Meaning                                                                                            |
+| -------------- | -------------------- | -------------------------------------------------------------------------------------------------- |
+| `code`         | `string`             | Stable identifier in the form `<NAMESPACE>-F.<slug>`. Must match the filename.                     |
+| `namespace`    | `string`             | Uppercase prefix for all claim codes under this feature (e.g. `"CART"` → codes like `CART-R.001`). |
+| `applications` | `ApplicationClass[]` | Application classes (e.g. `[Postgres as any]`) that executors declared on this feature may target. |
+
+After construction, pipe a one-sentence description with `.pipe(context('...'))`.
+
+### Invalid form
+
+`feature('Name', 'some-string')` is **not** a valid overload. The second argument must be the options object shown above. TypeScript will raise `TS2769` if a string is passed instead.
 
 ## Approval
 

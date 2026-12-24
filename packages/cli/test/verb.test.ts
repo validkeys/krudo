@@ -12,7 +12,7 @@ import { gapsVerb } from '../src/gaps.js'
 import { healVerb } from '../src/heal.js'
 import { reviewVerb } from '../src/review.js'
 import { inboxVerb } from '../src/inbox.js'
-import { verbs } from '../src/index.js'
+import { emitResponse, verbs } from '../src/index.js'
 
 // ---------------------------------------------------------------------------
 // Spy helpers — same pattern as cli.test.ts
@@ -69,6 +69,20 @@ describe('emit', () => {
     expect(stdout).toBe('')
   })
 
+  it('with json true and exit 2, nothing is written to stdout', () => {
+    run(
+      {
+        exit: 2,
+        result: { findings: [], unverified: [] },
+        text: '',
+        diagnostics: ['krudo: not a scope: "nope"']
+      },
+      true
+    )
+    expect(stdout).toBe('')
+    expect(stderr).toBe('krudo: not a scope: "nope"\n')
+  })
+
   it('returns the exit code 0', () => {
     expect(run({ exit: 0, result: {}, text: '', diagnostics: [] }, false)).toBe(0)
   })
@@ -79,6 +93,38 @@ describe('emit', () => {
 
   it('returns the exit code 2', () => {
     expect(run({ exit: 2, result: {}, text: '', diagnostics: [] }, false)).toBe(2)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// emitResponse
+// ---------------------------------------------------------------------------
+
+describe('emitResponse', () => {
+  it('with json true and exit 2, nothing is written to stdout', () => {
+    stdout = ''
+    stderr = ''
+    capture()
+    emitResponse(
+      {
+        exit: 2,
+        result: { findings: [], unverified: [] },
+        text: '',
+        diagnostics: ['krudo: not a scope: "nope"']
+      },
+      true
+    )
+    expect(stdout).toBe('')
+    expect(stderr).toBe('krudo: not a scope: "nope"\n')
+  })
+
+  it('with json true, exit 1 and an empty result, stdout is the wrapped error', () => {
+    stdout = ''
+    stderr = ''
+    capture()
+    emitResponse({ exit: 1, result: {}, text: 'krudo: no open brief', diagnostics: ['krudo: no open brief'] }, true)
+    const printed = JSON.parse(stdout) as { error?: unknown }
+    expect(printed.error).toBe('krudo: no open brief')
   })
 })
 
@@ -125,7 +171,7 @@ describe('Verb contract', () => {
 // ---------------------------------------------------------------------------
 
 describe('verbs registry', () => {
-  it('the names in verbs are exactly claims, lint, done, guard, brief, briefs, answer, agree, generate, gaps, heal, review, ai_check, ai_setup_rules, examples, claim-brief, claim-next, rule_lint, skill_list, skill_show, skill_lint, evidence_imports, evidence_callers, evidence_implementations, evidence_search, recall_search, the six design verbs, the seven change verbs and inbox_list, in that order', () => {
+  it('the names in verbs are exactly claims, lint, done, guard, brief, briefs, from-code, answer, agree, generate, gaps, heal, review, ai_check, ai_setup_rules, examples, claim-brief, claim_next, rule_lint, skill_list, skill_show, skill_lint, evidence_imports, evidence_callers, evidence_implementations, evidence_search, recall_search, the six design verbs, the seven change verbs and inbox_list, in that order', () => {
     expect(Object.keys(verbs)).toEqual([
       'claims',
       'lint',
@@ -133,6 +179,7 @@ describe('verbs registry', () => {
       'guard',
       'brief',
       'briefs',
+      'from-code',
       'answer',
       'agree',
       'generate',
@@ -143,7 +190,7 @@ describe('verbs registry', () => {
       'ai_setup_rules',
       'examples',
       'claim-brief',
-      'claim-next',
+      'claim_next',
       'rule_lint',
       'skill_list',
       'skill_show',

@@ -6,7 +6,7 @@ import { index } from './claims.js'
 import { readLatest } from './evidence.js'
 import { judge } from './done.js'
 import { makeClaimBrief, type ClaimBriefResult } from './claimbrief.js'
-import { good, quiet } from './style.js'
+import { good, quiet, bad } from './style.js'
 
 // ---------------------------------------------------------------------------
 // ClaimNextResult
@@ -20,6 +20,15 @@ export interface ClaimNextResult {
   readonly code?: string | undefined
   /** The full brief for the next claim, when found. */
   readonly brief?: ClaimBriefResult | undefined
+  /**
+   * When true, the evidence is stale (most unproven claims have never been run).
+   * Run `krudo run` to refresh before picking the next claim.
+   */
+  readonly staleEvidence?: boolean | undefined
+  /** Number of never-run claims, when staleEvidence is true. */
+  readonly neverRunCount?: number | undefined
+  /** Total unproven candidates, when staleEvidence is true. */
+  readonly totalCandidates?: number | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -106,6 +115,35 @@ export const makeClaimNext = (): {
       .filter(({ s }) => s > 0)
       .sort((a, b) => b.s - a.s)
 
+    // Detect stale evidence: when most unproven claims are never-run, the
+    // evidence file is from a filtered or old run. Picking a never-run claim
+    // wastes the agent's turn — it may already pass. Suggest a full run first.
+    const neverRunCount = candidates.filter(({ s }) => s === 1 || s === 101).length
+    const failedCount = candidates.filter(({ s }) => s === 10 || s === 110).length
+    const totalCandidates = candidates.length
+    const mostlyNeverRun = totalCandidates > 0 && neverRunCount > failedCount && neverRunCount > totalCandidates / 2
+    if (mostlyNeverRun) {
+      const msg = [
+        bad(`Evidence is stale: ${neverRunCount} of ${totalCandidates} unproven claims have never been run.`),
+        quiet(`Run the full test suite first so evidence is fresh:`),
+        quiet(`  krudo run`),
+        quiet(`Then call \`krudo claim next\` again to get the real next claim.`)
+      ].join('\n')
+      return {
+        exit: 0,
+        result: {
+          found: true,
+          staleEvidence: true,
+          neverRunCount,
+          totalCandidates,
+          code: undefined,
+          brief: undefined
+        },
+        text: msg,
+        diagnostics: []
+      }
+    }
+
     const next = candidates[0]?.cv
 
     if (!next) {
@@ -163,7 +201,7 @@ export const claimNextCmd: Command = makeClaimNext().cmd
 
 /** The `krudo claim next` verb (for the verb registry and daemon routing). */
 export const claimNextVerb: Verb<ClaimNextResult> = {
-  name: 'claim-next',
+  name: 'claim_next',
   daemon: 'prefer',
   run: async (args, cwd, _context) => {
     const { run } = makeClaimNext()

@@ -18,6 +18,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@aws-sdk/credential-providers": "^3.1195.0",
     "@effect/ai-amazon-bedrock": "4.2.1",
     "@effect/ai-anthropic": "4.2.1",
     "@effect/ai-openai": "4.2.1",

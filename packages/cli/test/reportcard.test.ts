@@ -102,14 +102,14 @@ describe('reportCard', () => {
   it('approvals are counted and each says where it came from, and one from an agent with no user behind it is the only kind signalled', () => {
     const brief = makeBrief({
       agreements: [
-        { type: 'requirements', by: 'alice', at: '2026-12-11T00:00:00Z', through: 'terminal', elicited: false },
-        { type: 'tests', by: 'alice', at: '2026-12-11T00:01:00Z', through: 'elicitation', elicited: true },
-        { type: 'proposal', by: 'agent-host', at: '2026-12-11T00:02:00Z', through: 'agent', elicited: false }
+        { type: 'requirements', by: 'alice', at: '2026-12-11T00:00:00Z', through: 'terminal' },
+        { type: 'tests', by: 'alice', at: '2026-12-11T00:01:00Z', through: 'elicitation' },
+        { type: 'change', by: 'agent-host', at: '2026-12-11T00:02:00Z', through: 'agent' }
       ]
-    } as any)
+    })
     const card = reportCard(brief, [])
     expect(card.approvals.total).toBe(3)
-    const signalled = card.approvals.entries.filter((e: any) => e.signalled)
+    const signalled = card.approvals.entries.filter((e) => e.signalled)
     expect(signalled).toHaveLength(1)
     expect(signalled[0]!.through).toBe('agent')
   })

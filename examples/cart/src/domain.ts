@@ -185,6 +185,11 @@ export const CartsLive = Layer.succeed(Carts, {
         )
       )
       if ((result.rowCount ?? 0) === 0) {
+        // Distinguish between unknown product and product not in cart.
+        const product = yield* maybe<ProductRow>('SELECT id FROM products WHERE id = $1', [productId])
+        if (product === null) {
+          return yield* new CartError({ reason: 'UNKNOWN_PRODUCT', message: `No product ${productId}` })
+        }
         return yield* new CartError({ reason: 'PRODUCT_NOT_IN_CART', message: `Product ${productId} is not in cart` })
       }
       return yield* cartOf(userId)

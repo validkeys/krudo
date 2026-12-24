@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Effect, Schema } from 'effect'
 import type { ModelRequest } from '@krudo/agents'
+import type * as KrudoAi from '@krudo/ai'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -22,7 +23,7 @@ let shouldFail = false
 let failMessage = ''
 
 vi.mock('@krudo/ai', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@krudo/ai')>()
+  const actual = await importOriginal<typeof KrudoAi>()
   return {
     ...actual,
     readConfig: () => ({ model: 'anthropic/claude-3-5-haiku', decisionModel: 'anthropic/claude-3-7-sonnet' }),

@@ -688,12 +688,16 @@ describe('krudo agree <brief> pass <n> (through agree.main)', () => {
     const briefId = await makeGapCheckBrief(pkg)
     const { read: readBriefFn } = await import('../src/briefstore.js')
 
+    const fixedAt = '2026-12-11T10:00:00.000Z'
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+
     const exit = await run([briefId, 'pass', '1', '--reason', 'Not worth a claim', '--json'], pkg)
     expect(exit).toBe(0)
 
     const updated = readBriefFn(pkg, briefId)
-    const proposals = updated!.proposals as Array<{ n: number; passedOverReason?: string }>
+    const proposals = updated!.proposals as Array<{ n: number; passedOverReason?: string; passedOverAt?: string }>
     expect(proposals.find((p) => p.n === 1)?.passedOverReason).toBe('Not worth a claim')
+    expect(proposals.find((p) => p.n === 1)?.passedOverAt).toBe(fixedAt)
   })
 
   it('a pass-over with a reason is remembered as a lesson: the gap, and why it was declined (F8)', async () => {
@@ -843,19 +847,47 @@ describe('krudo agree <brief> proposals (through agree.main)', () => {
     const briefId = await makeGapCheckBrief(pkg)
     const { read: readBriefFn } = await import('../src/briefstore.js')
 
+    const fixedAt = '2026-12-11T10:00:00.000Z'
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+
     const exit = await run([briefId, 'proposals', '1,3', '--pass', '2', '--reason', 'Not worth a claim', '--json'], pkg)
     expect(exit).toBe(0)
 
     const updated = readBriefFn(pkg, briefId)
-    const proposals = updated!.proposals as Array<{ n: number; status: string; passedOverReason?: string }>
+    const proposals = updated!.proposals as Array<{
+      n: number
+      status: string
+      passedOverReason?: string
+      passedOverAt?: string
+    }>
     expect(proposals.find((p) => p.n === 1)?.status).toBe('agreed')
     expect(proposals.find((p) => p.n === 3)?.status).toBe('agreed')
     expect(proposals.find((p) => p.n === 2)?.status).toBe('passed-over')
     expect(proposals.find((p) => p.n === 2)?.passedOverReason).toBe('Not worth a claim')
+    expect(proposals.find((p) => p.n === 2)?.passedOverAt).toBe(fixedAt)
 
     // Only the closed gaps became requirements.
     const names = updated!.requirements.map((r) => r.name)
     expect(names).toEqual(['A shopper can add an item', 'Gap one', 'Gap three'])
+  })
+
+  it('the passed-over time survives a second save-and-read of the brief', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn, save: saveBrief } = await import('../src/briefstore.js')
+
+    const fixedAt = '2026-12-11T10:00:00.000Z'
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+
+    const exit = await run([briefId, 'proposals', '--pass', '1', '--reason', 'x', '--json'], pkg)
+    expect(exit).toBe(0)
+
+    // Save the read brief straight back, then read it again: the timestamp must survive.
+    const firstRead = readBriefFn(pkg, briefId)!
+    saveBrief(pkg, firstRead)
+    const secondRead = readBriefFn(pkg, briefId)
+    const proposals = secondRead!.proposals as Array<{ n: number; passedOverAt?: string }>
+    expect(proposals.find((p) => p.n === 1)?.passedOverAt).toBe(fixedAt)
   })
 
   it('`--pass` with no close list passes only the named gaps over and writes no requirement', async () => {
@@ -1255,6 +1287,271 @@ describe('krudo agree <brief> change <n>', () => {
     const exit2 = await run([briefId, 'change', '1', '--json'], pkg)
     expect(exit2).toBe(1)
     expect(stderr + _stdout).toContain('no pending')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// brief.agreements — the four formal agreement paths record one entry (#13)
+// ---------------------------------------------------------------------------
+
+describe('brief agreements recorded by the four formal agreement paths', () => {
+  const fixedAt = '2026-12-11T10:00:00.000Z'
+
+  const makePackageForBrief = (): string => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    return dir
+  }
+
+  /** Reads the brief JSON straight off the disk, exactly as it was serialized. */
+  const readBriefJson = (pkg: string, id: string): Record<string, unknown> =>
+    JSON.parse(readFileSync(join(pkg, 'krudo', 'briefs', `${id}.json`), 'utf8')) as Record<string, unknown>
+
+  /** Asserts the brief on disk holds exactly one agreement entry with these fields. */
+  const expectOneAgreement = (updated: Record<string, unknown>, type: string, through: string): void => {
+    const agreements = updated['agreements'] as ReadonlyArray<Record<string, unknown>> | undefined
+    expect(agreements).toEqual([{ type, by: expect.any(String), at: fixedAt, through }])
+    expect(agreements![0]!.by).toBeTruthy()
+  }
+
+  it('the requirements agree appends one entry to the brief on disk', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'Let a shopper remove an item', new Date())
+    brief = {
+      ...brief,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can remove an item',
+          outcome: 'Item is gone',
+          givens: [],
+          placement: { feature: 'Cart', existing: false, reason: 'Not built' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: false
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, { channel: 'agent' })
+    expect(result.exit, stderr + _stdout).toBe(0)
+
+    expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'agent')
+  })
+
+  it('the rule narrowing agree appends one entry to the brief on disk', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    const brief = openBrief(pkg, 'A brief', new Date())
+    saveBrief(pkg, brief)
+
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+    const result = await agreeVerb.run(
+      [brief.id, 'rule', 'Every claim is proven at the browser', '--reason', 'No browser here yet', '--json'],
+      pkg,
+      { channel: 'agent' }
+    )
+    expect(result.exit, stderr + _stdout).toBe(0)
+
+    expectOneAgreement(readBriefJson(pkg, brief.id), 'rule', 'agent')
+  })
+
+  /** Creates a brief in proposed state with one placed claim file, ready to freeze. */
+  const makeProposedBrief = async (pkg: string): Promise<string> => {
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    writeFileSync(
+      join(pkg, 'krudo', 'SHOP-R.add-item.ts'),
+      `import { Effect } from 'effect'\nimport { executor, requirement } from '@krudo/core'\nclass F { static readonly _tag = 'F'; static readonly slug = 'f' }\nconst ft = F as unknown as import('@krudo/core').Feature<typeof F>\nclass App { static readonly key = 'App'; static readonly _tag = 'App' }\nconst at = App as unknown as import('@krudo/core').ServiceTag<typeof App, App>\nexport const addItem = requirement('A shopper can add an item', ft).pipe(\n  executor(at, {\n    act: Effect.gen(function* () { return yield* at }),\n    observe: (r) => Effect.gen(function* () { const { assert } = yield* at; yield* assert.deepEqual(r, true) })\n  })\n)\n`
+    )
+    let brief = openBrief(pkg, 'test brief', new Date())
+    brief = {
+      ...brief,
+      state: 'proposed' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item in cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ],
+      applied: ['krudo/SHOP-R.add-item.ts']
+    }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  it('the tests freeze appends one entry to the brief on disk', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+    const result = await agreeVerb.run([briefId, 'tests', '--json'], pkg, { channel: 'agent' })
+    expect(result.exit, stderr + _stdout).toBe(0)
+
+    expectOneAgreement(readBriefJson(pkg, briefId), 'tests', 'agent')
+  })
+
+  /** Creates a frozen brief with a lock entry and one pending change request. */
+  const makeFrozenBriefWithChange = async (pkg: string): Promise<string> => {
+    const { writeLock, LOCK_VERSION } = await import('../src/lock.js')
+    writeLock(pkg, {
+      version: LOCK_VERSION,
+      claims: {
+        'TEST-R.add-item': {
+          id: 'addItem',
+          file: 'krudo/TEST-R.add-item.ts',
+          hash: 'abc123',
+          name: 'A shopper can add an item',
+          givens: [],
+          registrations: ['Web'],
+          observes: [{ boundary: 'Web', hash: 'obs1', text: `assert.text(page.getByRole('status'), 'Added to cart')` }],
+          agreed: { by: 'alice', at: fixedAt, through: 'terminal' as const },
+          history: [],
+          notProven: []
+        }
+      }
+    })
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'Let a shopper manage their cart', new Date())
+    brief = {
+      ...brief,
+      state: 'frozen',
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item appears in the cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ],
+      changeRequests: [
+        {
+          n: 1,
+          status: 'pending',
+          claim: 'TEST-R.add-item',
+          claimName: 'A shopper can add an item',
+          newRequirement: 'A shopper can add an item using the new checkout button',
+          reason: 'Checkout was redesigned',
+          observeTexts: [{ boundary: 'Web', text: `assert.text(page.getByRole('status'), 'Added to cart')` }]
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  it('the change request agree appends one entry to the brief on disk', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeFrozenBriefWithChange(pkg)
+
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+    const result = await agreeVerb.run([briefId, 'change', '1', '--json'], pkg, { channel: 'agent' })
+    expect(result.exit, stderr + _stdout).toBe(0)
+
+    expectOneAgreement(readBriefJson(pkg, briefId), 'change', 'agent')
+  })
+
+  it('a brief saved before the field existed gets exactly one entry appended', async () => {
+    const pkg = makePackageForBrief()
+    // open() writes the pre-fix shape: no agreements key at all.
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = {
+      ...brief,
+      requirements: [
+        {
+          n: 1,
+          name: 'Req',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'F', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: false
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+    expect('agreements' in brief).toBe(false)
+
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, { channel: 'agent' })
+    expect(result.exit, stderr + _stdout).toBe(0)
+
+    expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'agent')
+  })
+
+  it('an agreement driven by a host marker env key is recorded through agent', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = {
+      ...brief,
+      requirements: [
+        {
+          n: 1,
+          name: 'Req',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'F', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: false
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+    vi.stubEnv('CLAUDECODE', '1')
+    const exit = await run([brief.id, 'requirements', '--json'], pkg)
+    expect(exit, stderr + _stdout).toBe(0)
+
+    expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'agent')
+  })
+
+  it('an agreement made through an elicitation is recorded through elicitation', async () => {
+    const pkg = makePackageForBrief()
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = {
+      ...brief,
+      requirements: [
+        {
+          n: 1,
+          name: 'Req',
+          outcome: 'x',
+          givens: [],
+          placement: { feature: 'F', existing: false, reason: 'r' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: false
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+
+    vi.stubEnv('KRUDO_AGREE_AT', fixedAt)
+    const result = await agreeVerb.run([brief.id, 'requirements', '--json'], pkg, {
+      channel: 'agent',
+      agreedBy: 'elicitation'
+    })
+    expect(result.exit, stderr + _stdout).toBe(0)
+
+    expectOneAgreement(readBriefJson(pkg, brief.id), 'requirements', 'elicitation')
   })
 })
 

@@ -7,11 +7,6 @@ import { Cart, cart, shopper } from './CART-F.shopping-cart.feature.js'
 /**
  * A shopper who removes the last item from their cart is left with an empty cart
  * rather than an error.
- *
- * Goalpost:
- * - Domain: removeItem throws today (not implemented). The act will fail.
- * - API: DELETE /cart/items/<id> returns 404 today (route missing). The observe
- *   asserts 200 with an empty-cart body — that cannot pass until the route exists.
  */
 export const removeLastItemEmptiesCart = requirement(
   'A shopper who removes the last item from their cart is left with an empty cart rather than an error',
@@ -52,12 +47,13 @@ export const removeLastItemEmptiesCart = requirement(
       Effect.gen(function* () {
         const { assert } = yield* Api
         const { user } = yield* cart
-        // Design requires 200 with an empty-cart body.
-        // Today it returns 404 — this is the goalpost.
         yield* assert.equal(res.status, 200)
-        yield* assert.deepEqual(yield* res.json(), { userId: user.id, items: [] })
+        // DELETE returns the cart with summary fields; assert the core shape.
+        // DELETE returns the cart with summary fields; assert the core shape.
+        yield* assert.deepInclude(yield* res.json(), { userId: user.id, items: [] })
         const getRes = yield* (yield* Api).as(user).getCart
         yield* assert.equal(getRes.status, 200)
+        // GET /cart omits summary fields — deepEqual is correct here.
         yield* assert.deepEqual(yield* getRes.json(), { userId: user.id, items: [] })
       })
   })

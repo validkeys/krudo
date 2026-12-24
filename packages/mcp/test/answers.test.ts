@@ -3,6 +3,7 @@ import { tools, type Tool } from '../src/tools.js'
 import {
   claimsAnswer,
   briefAnswer,
+  briefFromCodeAnswer,
   briefsAnswer,
   answerAnswer,
   agreeAnswer,
@@ -11,6 +12,9 @@ import {
   reviewAnswer,
   gapsAnswer,
   doneAnswer,
+  aiCheckAnswer,
+  aiSetupRulesAnswer,
+  examplesAnswer,
   unknownBrief,
   needsTheUser,
   notReady,
@@ -285,7 +289,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo done',
+      next: 'krudo_done',
       report: '',
       claims: [{ id: 'cart.i-can-add', feature: 'Cart', name: 'I can add', proven: true }]
     })
@@ -481,12 +485,272 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo heal <brief> <claim>',
+      next: 'Call krudo_claim_next to find what to implement next.',
       report: '',
       done: false,
       notDone: ['shop.r fails at api'],
       evidenceAt: '2026-12-14T00:00:00.000Z'
     })
     expectDeclaredShapeOnly('done', answer)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// aiCheckAnswer — exit 1 (gaps found) is the verb's normal answer
+// ---------------------------------------------------------------------------
+
+describe('aiCheckAnswer', () => {
+  it('keeps the sections rows and the verb next when gaps exist (the verb exits 1 for that)', () => {
+    // `krudo setup ai check` exits 1 whenever the rules page has gaps — that
+    // is its normal "here is what is missing" answer, not a failure.
+    const answer = aiCheckAnswer({
+      exit: 1,
+      result: {
+        page: 'krudo/AGENTS.md',
+        sections: [
+          { title: 'Executors', status: 'missing' },
+          { title: 'Never stubbed', status: 'empty' },
+          { title: 'Boundaries', status: 'ok' }
+        ],
+        gaps: 2,
+        next: 'Run krudo setup ai setup-rules to fill them through a guided interview.',
+        report: ''
+      },
+      text: 'krudo setup ai check: 2 sections of the rules page need writing.',
+      diagnostics: []
+    })
+    expect(isError(answer)).toBe(false)
+    expect(answer).toEqual({
+      next: 'Run krudo setup ai setup-rules to fill them through a guided interview.',
+      report: '',
+      gaps: 2,
+      sections: [
+        { title: 'Executors', status: 'missing' },
+        { title: 'Never stubbed', status: 'empty' },
+        { title: 'Boundaries', status: 'ok' }
+      ]
+    })
+    expectDeclaredShapeOnly('ai_check', answer)
+  })
+
+  it('keeps gaps 0 when the rules page is complete', () => {
+    const answer = aiCheckAnswer(
+      ok({
+        page: 'krudo/AGENTS.md',
+        sections: [
+          { title: 'Executors', status: 'ok' },
+          { title: 'Never stubbed', status: 'ok' }
+        ],
+        gaps: 0,
+        next: 'Nothing to do: every section of the rules page holds content.',
+        report: ''
+      })
+    )
+    expect(isError(answer)).toBe(false)
+    expect(answer).toEqual({
+      next: 'Nothing to do: every section of the rules page holds content.',
+      report: '',
+      gaps: 0,
+      sections: [
+        { title: 'Executors', status: 'ok' },
+        { title: 'Never stubbed', status: 'ok' }
+      ]
+    })
+    expectDeclaredShapeOnly('ai_check', answer)
+  })
+
+  it('a usage answer (exit 2) becomes a ToolError naming krudo setup ai check', () => {
+    const answer = aiCheckAnswer(usage('unknown flag: --deep'))
+    expect(isError(answer)).toBe(true)
+    expect((answer as ToolError).message).toBe('unknown flag: --deep')
+    expect((answer as ToolError).next).toBe('krudo setup ai check')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// aiSetupRulesAnswer — the rulesmith interview and its writes
+// ---------------------------------------------------------------------------
+
+describe('aiSetupRulesAnswer', () => {
+  it('an ask-mode result keeps the questions as {section, text} and the brief, state and gaps', () => {
+    const answer = aiSetupRulesAnswer(
+      ok({
+        page: 'krudo/AGENTS.md',
+        sections: [{ title: 'Executors', status: 'missing' }],
+        gaps: 4,
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        questions: [{ section: 'Executors', text: 'Which boundaries drive this app?' }],
+        next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+        report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
+      })
+    )
+    expect(isError(answer)).toBe(false)
+    expect(answer).toEqual({
+      next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      brief: 'b_a1b2c3d4e5f6',
+      state: 'requirements',
+      questions: [{ section: 'Executors', text: 'Which boundaries drive this app?' }],
+      gaps: 4
+    })
+    expectDeclaredShapeOnly('ai_setup_rules', answer)
+  })
+
+  it('a write-mode result keeps the written section titles', () => {
+    const answer = aiSetupRulesAnswer(
+      ok({
+        page: 'krudo/AGENTS.md',
+        sections: [{ title: 'Executors', status: 'ok' }],
+        gaps: 0,
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'closed',
+        written: ['Executors', 'Never stubbed'],
+        next: 'krudo setup ai check to confirm.',
+        report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
+      })
+    )
+    expect(isError(answer)).toBe(false)
+    expect(answer).toEqual({
+      next: 'krudo setup ai check to confirm.',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      brief: 'b_a1b2c3d4e5f6',
+      state: 'closed',
+      written: ['Executors', 'Never stubbed'],
+      gaps: 0
+    })
+    expectDeclaredShapeOnly('ai_setup_rules', answer)
+  })
+
+  it('a rulesmith refusal (exit 1 with diagnostics and an empty report) becomes a ToolError', () => {
+    const answer = aiSetupRulesAnswer({
+      exit: 1,
+      result: {},
+      text: '',
+      diagnostics: ['krudo: the rulesmith refused (1 attempt):\n  - no model configured']
+    })
+    expect(isError(answer)).toBe(true)
+    expect((answer as ToolError).message).toContain('rulesmith refused')
+    expect((answer as ToolError).next).toBe('krudo setup ai setup-rules')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// examplesAnswer — the verb signals not-found through exit 1 with no diagnostics
+// ---------------------------------------------------------------------------
+
+describe('examplesAnswer', () => {
+  it('a list result keeps the example rows and answers with an empty report and a static next', () => {
+    const answer = examplesAnswer(
+      ok({
+        examples: [
+          {
+            id: 'constrained-auth-and-error-shape',
+            title: 'Constrained auth',
+            tags: ['fulfilled', 'api'],
+            description: 'Refuse a login before checking the password.',
+            source: 'built-in'
+          }
+        ]
+      })
+    )
+    expect(isError(answer)).toBe(false)
+    expect(answer).toEqual({
+      next: 'Use the example as a style anchor when writing a new claim.',
+      report: '',
+      examples: [
+        {
+          id: 'constrained-auth-and-error-shape',
+          title: 'Constrained auth',
+          tags: ['fulfilled', 'api'],
+          description: 'Refuse a login before checking the password.',
+          source: 'built-in'
+        }
+      ]
+    })
+    expectDeclaredShapeOnly('examples', answer)
+  })
+
+  it('a get result answers the body', () => {
+    const answer = examplesAnswer(ok({ body: '# Constrained auth\n\nRefuse a login early.' }))
+    expect(isError(answer)).toBe(false)
+    expect(answer).toEqual({
+      next: 'Use the example as a style anchor when writing a new claim.',
+      report: '',
+      body: '# Constrained auth\n\nRefuse a login early.'
+    })
+    expectDeclaredShapeOnly('examples', answer)
+  })
+
+  it('a get-not-found (exit 1, empty diagnostics) becomes a ToolError whose message is the verb text', () => {
+    const answer = examplesAnswer({
+      exit: 1,
+      result: {},
+      text: 'No example with id "x".',
+      diagnostics: []
+    })
+    expect(isError(answer)).toBe(true)
+    expect((answer as ToolError).message).toBe('No example with id "x".')
+    expect((answer as ToolError).next).toBe('krudo setup examples')
+  })
+
+  it('a usage answer (exit 2) becomes a ToolError naming krudo setup examples', () => {
+    const answer = examplesAnswer(usage('krudo: --get requires an example id'))
+    expect(isError(answer)).toBe(true)
+    expect((answer as ToolError).message).toBe('krudo: --get requires an example id')
+    expect((answer as ToolError).next).toBe('krudo setup examples')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// briefFromCodeAnswer — the Archaeologist's extraction
+// ---------------------------------------------------------------------------
+
+describe('briefFromCodeAnswer', () => {
+  it('flattens requirements to {n, name}, keeps overlapping, and points at agreeing the requirements', () => {
+    const answer = briefFromCodeAnswer(
+      ok({
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'requirements',
+        requirements: [
+          {
+            n: 1,
+            name: 'A shopper can remove an item',
+            outcome: 'The item is gone',
+            givens: [],
+            placement: { feature: 'Shopping cart', existing: false, reason: 'Not built' },
+            behaviour: 'existing',
+            covers: [],
+            agreed: false
+          }
+        ],
+        overlapping: ['cart.i-can-add'],
+        filesRead: ['src/cart.ts'],
+        ruleOverrides: [],
+        report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
+      })
+    )
+    expect(isError(answer)).toBe(false)
+    expect(answer).toEqual({
+      next: 'krudo agree b_a1b2c3d4e5f6 requirements',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      brief: 'b_a1b2c3d4e5f6',
+      state: 'requirements',
+      requirements: [{ n: 1, name: 'A shopper can remove an item' }],
+      overlapping: ['cart.i-can-add']
+    })
+    expectDeclaredShapeOnly('brief_from_code', answer)
+  })
+
+  it('a failed verb (exit 1 with diagnostics and an empty report) becomes a ToolError naming krudo brief from-code', () => {
+    const answer = briefFromCodeAnswer({
+      exit: 1,
+      result: {},
+      text: '',
+      diagnostics: ['krudo: no package found']
+    })
+    expect(isError(answer)).toBe(true)
+    expect((answer as ToolError).message).toContain('no package found')
+    expect((answer as ToolError).next).toBe('krudo brief from-code')
   })
 })

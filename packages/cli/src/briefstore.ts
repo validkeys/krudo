@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AnalystOutput } from '@krudo/agents'
+import type { Through } from './lock.js'
 
 // ---------------------------------------------------------------------------
 // Brief state
@@ -157,6 +158,23 @@ export interface RuleNarrowing {
   }
 }
 
+/** One formal agreement recorded on a brief. */
+export interface BriefAgreement {
+  /** What was agreed: requirements, tests, change, or rule. */
+  readonly type: 'requirements' | 'tests' | 'change' | 'rule'
+  /** Who agreed (git identity or OS username). */
+  readonly by: string
+  /** ISO timestamp. */
+  readonly at: string
+  /**
+   * How the agreement was sent.
+   * - 'terminal': the user typed the command.
+   * - 'agent': called through the daemon or the MCP door without elicitation.
+   * - 'elicitation': the harness put the question to the user.
+   */
+  readonly through: Through
+}
+
 /**
  * A brief: the unit of work. Opens with the user's text and comes to hold
  * the agreed requirements, their placement, the frozen claims and every
@@ -275,6 +293,12 @@ export interface Brief {
    * before this was recorded.
    */
   readonly agentHost?: string
+  /**
+   * The formal agreements recorded on this brief, oldest first. Written by the
+   * four agreement paths in agree.ts; read by guard (agreed-by-builder) and the
+   * report card. Absent on briefs saved before this field existed.
+   */
+  readonly agreements?: ReadonlyArray<BriefAgreement> | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -365,7 +389,9 @@ export const open = (pkgPath: string, text: string, now: Date): Brief => {
   // find what changed since the work started.
   let baseCommit: string | undefined
   try {
-    baseCommit = execSync('git rev-parse HEAD', { cwd: pkgPath, encoding: 'utf8' }).trim() || undefined
+    baseCommit =
+      execSync('git rev-parse HEAD', { cwd: pkgPath, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() ||
+      undefined
   } catch {
     baseCommit = undefined
   }

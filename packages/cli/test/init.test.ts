@@ -9,7 +9,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs'
-import { execSync } from 'node:child_process'
+import { execSync, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -681,5 +681,24 @@ describe('setup init keeps krudo/designs/ out of the repository', () => {
     )
     const again = await jsonOf([], root)
     expect(again.result['gitignore']).toEqual({ path: '.gitignore', action: 'skipped' })
+  })
+})
+
+describe('the real binary — setup init outside a git repo', () => {
+  it('writes the files, exits 0 and prints nothing on stderr when there is no git repository', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'krudo-no-git-'))
+    try {
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'no-git' }) + '\n')
+      const result = spawnSync(
+        process.execPath,
+        [join(import.meta.dirname, '../bin/krudo.mjs'), 'setup', 'init', '--root', dir],
+        { encoding: 'utf8', cwd: dir }
+      )
+      expect(result.status).toBe(0)
+      expect(result.stderr).toBe('')
+      expect(existsSync(join(dir, '.agents', 'skills', 'krudo-done', 'SKILL.md'))).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

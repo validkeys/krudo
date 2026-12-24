@@ -24,6 +24,7 @@ export interface ApiClient {
 
 /** Drives the cart over HTTP, as a user with a session cookie or anonymously. */
 export interface ApiHandle {
+  readonly origin: string
   readonly as: (user: User) => ApiClient
   readonly anonymous: ApiClient
   readonly assert: ValueAssert
@@ -62,6 +63,7 @@ export const ApiLive = Layer.effect(
         call(`${SESSION_COOKIE}=${token}`, 'PATCH', `/cart/items/${productId}`, { quantity })
     })
     return {
+      origin,
       as: (user) => ({
         addItem: (productId, quantity) =>
           Effect.flatMap(sessions.create(user.id), (s) => signedIn(s.token).addItem(productId, quantity)),

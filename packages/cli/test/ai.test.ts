@@ -30,7 +30,7 @@ What is never stubbed. The few things that are, and how.
 
 ## Driving the app
 
-Where the handles and factories are. How to sign in as a user. How to seed data.
+Where the handles and factories are. How to sign in as a user. How to seed data. How to select elements.
 
 ## Environment
 
@@ -38,7 +38,7 @@ How to start everything, where it runs, and what to check when it is down.
 
 ## House rules
 
-This project's additions, each with a reason.
+This project's additions to the krudo rules, each with a reason.
 
 ## Approval
 

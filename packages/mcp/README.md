@@ -1,6 +1,6 @@
 # @krudo/mcp
 
-The second door: nine tools over stdio, into the same krudo commands.
+The second door: the krudo tools over stdio, into the same krudo commands.
 
 ```sh
 pnpm add -D @krudo/mcp
@@ -12,27 +12,30 @@ A harness whose agent works better with tools than with a shell gets the same
 verbs through this package. `krudo mcp` hands the verbs in; nothing here
 depends on any other krudo package. Transport and schemas only.
 
-Krudo serves thirty-six tools over stdio: the thirteen older tools and the twenty-three named by the vocabulary.
+## The tools
 
-## The thirteen older tools
+| Tool                    | What it does                                    | Reads only |
+| ----------------------- | ----------------------------------------------- | ---------- |
+| `krudo_claim_next`      | What should I implement next?                   | ✓          |
+| `krudo_claims`          | List what the product claims                    | ✓          |
+| `krudo_brief`           | Open a brief from the user's words              |            |
+| `krudo_brief_from_code` | Extract requirements from existing code         |            |
+| `krudo_briefs`          | Where were we?                                  | ✓          |
+| `krudo_answer`          | Send the user's words back to the Analyst       |            |
+| `krudo_agree`           | The user agrees requirements, tests or a change |            |
+| `krudo_generate`        | Write tests from the agreed requirements        |            |
+| `krudo_heal`            | Change act in one failing test                  |            |
+| `krudo_review`          | Am I on course?                                 | ✓          |
+| `krudo_gaps`            | Any gaps?                                       |            |
+| `krudo_done`            | Am I done?                                      | ✓          |
+| `krudo_ai_check`        | Are the testing rules complete?                 | ✓          |
+| `krudo_ai_setup_rules`  | Write the testing rules with the user           |            |
+| `krudo_examples`        | Example claims                                  | ✓          |
 
-| Tool             | What it does                                    | Reads only |
-| ---------------- | ----------------------------------------------- | ---------- |
-| `krudo_claims`   | List what the product claims                    | ✓          |
-| `krudo_brief`    | Open a brief from the user's words              |            |
-| `krudo_answer`   | Send the user's words back to the Analyst       |            |
-| `krudo_agree`    | The user agrees requirements, tests or a change |            |
-| `krudo_generate` | Write tests from the agreed requirements        |            |
-| `krudo_heal`     | Change act in one failing test                  |            |
-| `krudo_review`   | Am I on course?                                 | ✓          |
-| `krudo_gaps`     | Any gaps?                                       |            |
-| `krudo_done`     | Am I done?                                      | ✓          |
-
-The three that only read (`krudo_claims`, `krudo_review`, `krudo_done`) carry
-`readOnlyHint: true`. The others say `readOnlyHint: false`. `krudo_gaps` is not
-one of them: on a brief whose requirements are all agreed, it saves the gaps as
-pending proposals on the brief.
-`krudo_brief` is not idempotent: each call opens a new brief.
+Tools that only read carry `readOnlyHint: true`; the others say
+`readOnlyHint: false`. `krudo_gaps` is not read-only: on a brief whose
+requirements are all agreed, it saves the gaps as pending proposals on the
+brief. `krudo_brief` is not idempotent: each call opens a new brief.
 
 ## The instructions
 
