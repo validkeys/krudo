@@ -872,19 +872,15 @@ describe('krudo design assign', () => {
     const answer = await assigning.assign.run(['--json', '--root', root, id], root)
     expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
     expect(answer.result.design).toBe(id)
+    expect(answer.result.goal).toBe('Keep the domain clean')
+    expect(answer.result.agents).toEqual(['shipper'])
+    const tasksPath = `krudo/designs/${id}/tasks.md`
+    const tasksMd = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
+    const lineOf = (taskId: string): number =>
+      tasksMd.split('\n').findIndex((line) => line.startsWith(`- [ ] ${taskId} `)) + 1
     expect(answer.result.tasks).toEqual([
-      {
-        id: 'T1',
-        title: 'Declare the port',
-        paths: [{ path: 'internal/domain/order.go', new: false }],
-        assignee: 'shipper'
-      },
-      {
-        id: 'T2',
-        title: 'Write the test',
-        paths: [{ path: 'internal/domain/port_test.go', new: true }],
-        assignee: 'shipper'
-      }
+      { phase: 'Port', name: 'T1 Declare the port', assignee: 'shipper', path: tasksPath, line: lineOf('T1') },
+      { phase: 'Port', name: 'T2 Write the test', assignee: 'shipper', path: tasksPath, line: lineOf('T2') }
     ])
     const read = readDesign(root, id)
     expect(read.ok).toBe(true)
@@ -892,7 +888,6 @@ describe('krudo design assign', () => {
       expect(read.design.phases[0]!.tasks[0]).toMatchObject({ id: 'T1', assignee: 'shipper' })
       expect(read.design.phases[0]!.tasks[1]).toMatchObject({ id: 'T2', assignee: 'shipper' })
     }
-    const tasksMd = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
     expect(tasksMd).toContain('assignee: shipper')
     expect(tasksMd).toContain('T1 Declare the port — shipper')
     expect(answer.result.next).toContain('krudo change open')

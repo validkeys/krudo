@@ -212,18 +212,25 @@ const emptyReview = (): DesignReviewResult => ({
 
 /** One task of the assignment, as `design assign` answers it (decision 105). */
 export interface DesignAssignTask {
-  readonly id: string
-  readonly title: string
-  readonly paths: ReadonlyArray<{ readonly path: string; readonly new: boolean }>
+  /** The phase the task is in, as `tasks.md` orders it. */
+  readonly phase: string
+  /** The task, as the checklist line names it: the id and the title. */
+  readonly name: string
   readonly assignee: string
   readonly dependsOn?: ReadonlyArray<string> | undefined
   readonly claims?: ReadonlyArray<string> | undefined
+  /** The tasks file, relative to the krudo root. */
+  readonly path: string
+  /** The line the task sits on in that file. */
+  readonly line: number
 }
 
-/** What `design assign` answers (P8): the design, the tree it wrote to `tasks.md`, the next step. */
+/** What `design assign` answers (P8): the design, its goal, who builds what, the tree it wrote to `tasks.md`. */
 export interface DesignAssignResult {
   readonly design: string
   readonly state: DesignState
+  readonly goal?: string | undefined
+  readonly agents?: ReadonlyArray<string> | undefined
   readonly tasks: ReadonlyArray<DesignAssignTask>
   readonly next: string
   readonly report: string
@@ -1148,22 +1155,29 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       }
       const assigned = { ...design, phases: proposal.output!.phases }
       saveDesign(prepared.root, assigned)
+      const tasksFile = designFile(id, 'tasks.md')
+      const checklist = readFileSync(join(prepared.root, tasksFile), 'utf8').split('\n')
+      const lineOf = (taskId: string): number => checklist.findIndex((line) => line.startsWith(`- [ ] ${taskId} `)) + 1
       const tasks: ReadonlyArray<DesignAssignTask> = proposal.output!.phases.flatMap((phase) =>
         phase.tasks.map((task) => ({
-          id: task.id,
-          title: task.title,
-          paths: task.paths,
+          phase: phase.name,
+          name: `${task.id} ${task.title}`,
           assignee: task.assignee,
           ...(task.dependsOn === undefined || task.dependsOn.length === 0 ? {} : { dependsOn: task.dependsOn }),
-          ...(task.claims === undefined || task.claims.length === 0 ? {} : { claims: task.claims })
+          ...(task.claims === undefined || task.claims.length === 0 ? {} : { claims: task.claims }),
+          path: tasksFile,
+          line: lineOf(task.id)
         }))
       )
+      const builders = new Set(tasks.map((task) => task.assignee))
       const result: DesignAssignResult = {
         design: id,
         state: design.state,
+        goal: design.goal,
+        agents: roster.agents.map((agent) => agent.name).filter((name) => builders.has(name)),
         tasks,
         next: "Hand the tasks to their agents; accept a worker's diff only through krudo change open.",
-        report: designFile(id, 'tasks.md')
+        report: tasksFile
       }
       return { exit: 0, result, text: assignText(result), diagnostics: [] }
     }
@@ -1350,11 +1364,10 @@ const assignText = (result: DesignAssignResult): string => {
   const lines: Array<string> = [head(`design ${result.design}: assigned`), '']
   for (const task of result.tasks) {
     lines.push(
-      `  ${quiet(task.id)}  ${task.title} — ${good(task.assignee)}${
+      `  ${quiet(task.name)} — ${good(task.assignee)}  ${task.path}:${task.line}${
         task.dependsOn !== undefined && task.dependsOn.length > 0 ? ` (after ${task.dependsOn.join(', ')})` : ''
       }`
     )
-    for (const p of task.paths) lines.push(`      ${p.new ? 'new: ' : ''}${p.path}`)
   }
   lines.push('', `  next: ${result.next}`)
   return lines.join('\n')
