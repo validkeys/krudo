@@ -117,7 +117,7 @@ const startServer = async (
 // ---------------------------------------------------------------------------
 
 describe('the MCP server', () => {
-  it('listTools gives the thirteen legacy names in order, then the twenty-two vocabulary tools: thirty-five', async () => {
+  it('listTools gives the thirteen legacy names in order, then the twenty-three vocabulary tools: thirty-six', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -156,7 +156,8 @@ describe('the MCP server', () => {
         'krudo_change_review',
         'krudo_change_ask',
         'krudo_change_agree',
-        'krudo_change_reject'
+        'krudo_change_reject',
+        'krudo_inbox_list'
       ])
     } finally {
       await stop()
@@ -253,7 +254,7 @@ describe('the MCP server', () => {
     }
   }, 30_000)
 
-  it('the nineteen read-only tools are listed with readOnlyHint true', async () => {
+  it('the twenty read-only tools are listed with readOnlyHint true', async () => {
     const { client, stop } = await startServer()
     try {
       const { tools } = await client.listTools()
@@ -274,6 +275,7 @@ describe('the MCP server', () => {
         'krudo_evidence_imports',
         'krudo_evidence_search',
         'krudo_examples',
+        'krudo_inbox_list',
         'krudo_recall_search',
         'krudo_review',
         'krudo_rule_lint',

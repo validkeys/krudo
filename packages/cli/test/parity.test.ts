@@ -579,7 +579,7 @@ const polyglot = (): string => {
 }
 
 describe('one verb, three doors (P1): krudo rule lint over five languages', () => {
-  it('every door gives the same findings, in the five languages, and thirty-five tools are served', async () => {
+  it('every door gives the same findings, in the five languages, and thirty-six tools are served', async () => {
     const root = polyglot()
     const reference = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(reference.exit).toBe(1)
@@ -616,7 +616,7 @@ describe('one verb, three doors (P1): krudo rule lint over five languages', () =
     await client.connect(transport)
     try {
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(35)
+      expect(tools).toHaveLength(36)
       expect(tools.slice(13, 22).map((t) => t.name)).toEqual([
         'krudo_rule_lint',
         'krudo_skill_list',
@@ -1012,7 +1012,7 @@ describe('one verb, three doors (P1): krudo design open, list, lint, agree, revi
         expect(answer.structuredContent, tool).toEqual(reference.result)
       }
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(35)
+      expect(tools).toHaveLength(36)
       expect(tools.slice(22, 28).map((t) => t.name)).toEqual([
         'krudo_design_open',
         'krudo_design_list',
@@ -1219,8 +1219,8 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
         moduloChange(JSON.stringify(verb.result, null, 2))
       )
       const listed = (await client.listTools()).tools
-      expect(listed).toHaveLength(35)
-      expect(listed.slice(28).map((t) => t.name)).toEqual([
+      expect(listed).toHaveLength(36)
+      expect(listed.slice(28, 35).map((t) => t.name)).toEqual([
         'krudo_change_open',
         'krudo_change_list',
         'krudo_change_lint',

@@ -327,7 +327,7 @@ describe('the sources, the evidence verbs and recall search are documented where
   })
 
   it('the command table counts the tools the daemon mcp row says it serves', () => {
-    expect(read('packages/cli/README.md')).toContain('thirty-five tools')
+    expect(read('packages/cli/README.md')).toContain('thirty-six tools')
   })
 
   it('CONTRIBUTING names where the sources, the evidence verbs and the recall live', () => {
@@ -417,7 +417,7 @@ describe('the design noun is documented where it ships', () => {
     ]) {
       expect(mcp, name).toContain(name)
     }
-    expect(mcp).toContain('thirty-five')
+    expect(mcp).toContain('thirty-six')
     for (const file of ['designstore.ts', 'designgates.ts', 'design.ts', 'planner.ts']) {
       expect(read('CONTRIBUTING.md'), file).toContain(file)
     }
@@ -495,7 +495,7 @@ describe('the change noun is documented where it ships', () => {
     ]) {
       expect(mcp, name).toContain(name)
     }
-    expect(mcp).toContain('thirty-five')
+    expect(mcp).toContain('thirty-six')
     for (const file of ['changestore.ts', 'changegates.ts', 'change.ts', 'github.ts']) {
       expect(read('CONTRIBUTING.md'), file).toContain(file)
     }

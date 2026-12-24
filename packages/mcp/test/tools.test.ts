@@ -185,9 +185,10 @@ describe('the vocabulary tools (P6–P9)', () => {
       'krudo_change_review',
       'krudo_change_ask',
       'krudo_change_agree',
-      'krudo_change_reject'
+      'krudo_change_reject',
+      'krudo_inbox_list'
     ])
-    expect(vocabTools).toHaveLength(22)
+    expect(vocabTools).toHaveLength(23)
   })
 
   it('the registry refuses a user-gated tool that gives no question, as the door could not elicit for it', () => {
@@ -1290,5 +1291,71 @@ describe('the change tools', () => {
     }
     expect(reject.outputSchema.safeParse(rejected).success).toBe(true)
     expect(reject.outputSchema.safeParse({ ...rejected, state: 'agreed' }).success).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The inbox tool (I1–I3, P6–P9)
+// ---------------------------------------------------------------------------
+
+describe('the inbox tool', () => {
+  const list = vocabTools.find((t) => t.name === 'krudo_inbox_list')!
+
+  it('reads only, never calls a model, and its first line is the derived one', () => {
+    expect([list.verb, list.noun]).toEqual(['list', 'inbox'])
+    expect(list.annotations.readOnlyHint).toBe(true)
+    expect(list.userGate).toBe(false)
+    expect(list.description.split('\n')[0]).toBe('Reads. Never calls a model.')
+    expect(checkTool(list)).toEqual([])
+  })
+
+  it('its argument is the krudo root, as the command line takes it', () => {
+    expect(list.toArgs({ root: 'svc' })).toEqual(['--root', 'svc'])
+    expect(list.toArgs({})).toEqual([])
+    expect(list.inputSchema.safeParse({ root: 'svc' }).success).toBe(true)
+    expect(list.inputSchema.safeParse({}).success).toBe(true)
+    expect(list.inputSchema.safeParse({ root: 'svc', nope: 1 }).success).toBe(false)
+  })
+
+  it('the output accepts what the verb answers — rows with the item optional, the two rates, the invalid folders — and refuses what it never says', () => {
+    const row = {
+      noun: 'brief',
+      id: 'b_0123456789ab',
+      title: 'Add a remove button',
+      openedAt: '2026-12-23T10:00:00.000Z',
+      next: 'krudo brief agree b_0123456789ab requirements',
+      blocked: true
+    }
+    const itemRow = {
+      noun: 'design',
+      id: 'd_0123456789ab',
+      title: 'Let a shopper remove an item',
+      openedAt: '2026-12-23T10:00:00.000Z',
+      next: 'krudo design agree d_0123456789ab shape --pass 1 --reason "<why>"',
+      blocked: true,
+      item: { number: 1, kind: 'finding', gate: 'blast-radius', text: 'who calls removeItem could not be asked' }
+    }
+    const answer = {
+      rows: [row, itemRow],
+      rates: [
+        { noun: 'design', agreed: 2, firstPass: 1 },
+        { noun: 'change', agreed: 0, firstPass: 0 }
+      ],
+      invalid: [{ path: 'krudo/designs/junk', reason: 'no frontmatter' }],
+      next: 'krudo brief agree b_0123456789ab requirements',
+      report: ''
+    }
+    expect(list.outputSchema.safeParse(answer).success).toBe(true)
+    expect(list.outputSchema.safeParse({ ...answer, rows: [{ ...row, noun: 'briefs' }] }).success).toBe(false)
+    expect(
+      list.outputSchema.safeParse({ ...answer, rates: [{ noun: 'brief', agreed: 1, firstPass: 0 }] }).success
+    ).toBe(false)
+    expect(
+      list.outputSchema.safeParse({
+        ...answer,
+        rows: [{ ...itemRow, item: { ...itemRow.item, kind: 'maybe' } }]
+      }).success
+    ).toBe(false)
+    expect(list.outputSchema.safeParse({ next: 'x', report: '' }).success).toBe(true)
   })
 })

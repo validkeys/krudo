@@ -36,6 +36,7 @@ import {
   changeReview,
   changeVerbs
 } from './change.js'
+import { inboxList, inboxVerb } from './inbox.js'
 import {
   evidenceCallers,
   evidenceCallersVerb,
@@ -105,7 +106,8 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [changeVerbs.review.name]: changeVerbs.review,
   [changeVerbs.ask.name]: changeVerbs.ask,
   [changeVerbs.agree.name]: changeVerbs.agree,
-  [changeVerbs.reject.name]: changeVerbs.reject
+  [changeVerbs.reject.name]: changeVerbs.reject,
+  [inboxVerb.name]: inboxVerb
 }
 
 /**
@@ -208,7 +210,9 @@ export const commands: ReadonlyArray<Command> = [
   changeReview,
   changeAsk,
   changeAgree,
-  changeReject
+  changeReject,
+  // inbox group
+  inboxList
 ]
 
 // ---------------------------------------------------------------------------
@@ -300,6 +304,9 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('change agree', { verb: 'change_agree', cmd: changeAgree })
   map.set('change reject', { verb: 'change_reject', cmd: changeReject })
 
+  // inbox group
+  map.set('inbox list', { verb: 'inbox_list', cmd: inboxList })
+
   return map
 }
 
@@ -388,6 +395,8 @@ krudo change — what changed, and whether it may be agreed
   krudo change agree <id>        the user agrees the change (user only)
   krudo change reject <id>       the user rejects the change, with a reason (user only)
 
+krudo inbox — what is waiting on the user
+  krudo inbox list               one screen of everything waiting on the user, and the first-pass rate
 Flat shortcuts:
   krudo run                   run the tests with evidence on
   krudo done                  answer "am I done?" from the claims and the latest evidence
@@ -479,7 +488,12 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo change ask <id> "<question>" --at <path>:<lines>
                                             a question about a passage of the change, answered with citations
   krudo change agree <id>                    the user agrees the change; Only the user agrees
-  krudo change reject <id> --reason "<why>"  the user rejects the change, saying why`
+  krudo change reject <id> --reason "<why>"  the user rejects the change, saying why`,
+
+  inbox: `krudo inbox — what is waiting on the user
+
+  krudo inbox list              one screen of everything waiting on the user, each row with its next step;
+                                below the rows, the first-pass approval rate per noun`
 }
 
 // ---------------------------------------------------------------------------

@@ -12,7 +12,7 @@ A harness whose agent works better with tools than with a shell gets the same
 verbs through this package. `krudo mcp` hands the verbs in; nothing here
 depends on any other krudo package. Transport and schemas only.
 
-Krudo serves thirty-five tools over stdio: the thirteen older tools and the twenty-two named by the vocabulary.
+Krudo serves thirty-six tools over stdio: the thirteen older tools and the twenty-three named by the vocabulary.
 
 ## The thirteen older tools
 
@@ -88,6 +88,7 @@ so an agent can tell what a call costs from its name:
 | `krudo_change_ask`               | Is this passage within the contract? Calls the model once; citations that resolve at the head      | ✓          |
 | `krudo_change_agree`             | The user agrees the change; `--post` approves the pull request; gated like `krudo_agree`           |            |
 | `krudo_change_reject`            | The user rejects the change, with a reason; `--post` requests changes; gated like `krudo_agree`    |            |
+| `krudo_inbox_list`               | What is waiting on the user? Every row with its next step, and the first-pass rate; reads only     | ✓          |
 
 The last four ask a source. A repository names its sources in `krudo.config.ts`
 (`designs.sources`: `agentLsp`, real language servers, and `codebaseMemory`,

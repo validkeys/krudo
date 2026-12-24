@@ -1953,6 +1953,55 @@ const krudo_change_reject: Tool = {
   userQuestion: changeRejectQuestion
 }
 
+const krudo_inbox_list: Tool = vocabTool({
+  noun: 'inbox',
+  verb: 'list',
+  title: 'What is waiting on the user?',
+  more:
+    'One row per thing that waits for a decision or an answer — a brief to agree or to answer, a design to agree, a change to review or to decide — ' +
+    'and one row for every finding or unverified check a design or a change still holds, the pass-over of each being a decision of its own. ' +
+    'The user’s own decisions come first, then the oldest; a row carries blocked when only the user can do it. ' +
+    'Below the rows, the first-pass approval rate per noun. It reads and resolves nothing: no git, no gh.',
+  inputSchema: z.strictObject({
+    root: changeRoot
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    rows: z
+      .array(
+        z.object({
+          noun: z.enum(['brief', 'design', 'change']),
+          id: z.string(),
+          title: z.string(),
+          openedAt: z.string(),
+          next: z.string().describe('What to do next, as a command.'),
+          blocked: z.boolean().describe('True when only the user can do it.'),
+          item: z
+            .object({
+              number: z.number(),
+              kind: z.enum(['finding', 'unverified']),
+              gate: z.string(),
+              text: z.string()
+            })
+            .optional()
+            .describe('The open item the row stands for.')
+        })
+      )
+      .optional(),
+    rates: z
+      .array(
+        z.object({
+          noun: z.enum(['design', 'change']),
+          agreed: z.number(),
+          firstPass: z.number().describe('Agreed with no pass-over and no refusal or rejection on the ledger.')
+        })
+      )
+      .optional(),
+    invalid: z.array(z.object({ path: z.string(), reason: z.string() })).optional()
+  }),
+  toArgs: (args) => (typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : [])
+})
+
 /** The vocabulary tools, one per verb of a noun. Grows by slice; 26 in total at the end. */
 export const vocabTools: ReadonlyArray<Tool> = [
   krudo_rule_lint,
@@ -1976,7 +2025,8 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_change_review,
   krudo_change_ask,
   krudo_change_agree,
-  krudo_change_reject
+  krudo_change_reject,
+  krudo_inbox_list
 ]
 
 /** The thirteen tools that predate the vocabulary. They keep their names for now. */
