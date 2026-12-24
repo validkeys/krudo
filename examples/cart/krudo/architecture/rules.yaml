@@ -1,0 +1,16 @@
+version: v1alpha1
+layers:
+  - name: pages
+    include:
+      paths: ['src/pages.ts']
+    forbid_import:
+      - targets: ['src/db.ts', 'src/http.ts']
+        rationale: A page renders what the domain gives it; it never asks the database and never routes.
+        remediation: Add what the page needs to the domain module, and pass it in from the route
+  - name: domain
+    include:
+      paths: ['src/domain.ts']
+    forbid_import:
+      - targets: ['src/http.ts', 'src/pages.ts']
+        rationale: The domain knows its database port and nothing of its surfaces.
+        remediation: Keep the routes and the pages above the domain, never the other way round

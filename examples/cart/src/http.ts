@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { Context, Effect, Layer } from 'effect'
+import { Context, Data, Effect, Layer } from 'effect'
 import { Db } from './db.js'
 import {
   CartError,
@@ -79,9 +79,18 @@ const withTotal = (
     return { ...cart, subtotal, tax, total }
   })
 
+/** The client went away before its request was complete: nobody is left to answer, and nothing failed. */
+class ClientGone extends Data.TaggedError('ClientGone')<{}> {}
+
 const readJson = (req: IncomingMessage): Promise<Record<string, unknown>> =>
   new Promise((resolve, reject) => {
     let body = ''
+    // A client that goes away never ends the body, and its events may already have fired.
+    const gone = (): void => reject(new ClientGone())
+    if (req.aborted || req.destroyed) {
+      gone()
+      return
+    }
     req.on('data', (chunk) => {
       body += chunk
     })
@@ -92,6 +101,8 @@ const readJson = (req: IncomingMessage): Promise<Record<string, unknown>> =>
         reject(error)
       }
     })
+    req.on('aborted', gone)
+    req.on('close', gone)
   })
 
 const cookie = (req: IncomingMessage, name: string): string | null => {
@@ -237,7 +248,18 @@ const send = (res: ServerResponse) => (reply: Reply) => {
   res.end(reply.body)
 }
 
-const listen = (handle: (req: IncomingMessage, res: ServerResponse) => void, port = 0) =>
+/** What the server does when its scope closes: `begin` starts stopping, and `drain` settles once nothing is left being answered. */
+interface Stopping {
+  readonly begin: () => void
+  readonly drain: () => Promise<void>
+}
+
+/**
+ * Starts the server on `port` and stops it when the scope closes: nothing
+ * new is taken, every request still being answered finishes, and then the
+ * rest of the connections are closed.
+ */
+const listen = (handle: (req: IncomingMessage, res: ServerResponse) => void, stopping: Stopping, port = 0) =>
   Effect.acquireRelease(
     Effect.callback<ReturnType<typeof createServer>>((resume) => {
       const server = createServer(handle)
@@ -245,9 +267,15 @@ const listen = (handle: (req: IncomingMessage, res: ServerResponse) => void, por
       server.listen(port, '127.0.0.1')
     }),
     (server) =>
-      Effect.callback<void>((resume) => {
-        server.close(() => resume(Effect.void))
+      Effect.promise(async () => {
+        stopping.begin()
+        const closed = new Promise<void>((resolve) => server.close(() => resolve()))
+        // The database closes right after this release, and pg ends its connection under a query that is still running.
+        await stopping.drain()
+        // One turn of the event loop lets the last responses leave.
+        await new Promise<void>((resolve) => setImmediate(resolve))
         server.closeAllConnections()
+        await closed
       })
   ).pipe(
     Effect.flatMap((server) => {
@@ -276,17 +304,58 @@ export const serverLiveOnPort = (port = 0): Layer.Layer<Server, never, Db | Cart
         sessions: yield* Sessions,
         users: yield* Users
       }
-      const boundPort = yield* listen((req, res) => {
+      // Every request the server has taken and not finished answering, with
+      // the response it will send. The release waits for them.
+      const answering = new Map<ServerResponse, Promise<void>>()
+      let stopping = false
+      const handle = (req: IncomingMessage, res: ServerResponse): void => {
+        // A client is told not to send again on a connection the server answers while it is stopping.
+        if (stopping) res.shouldKeepAlive = false
+        let finished = (): void => {}
+        const pending = new Promise<void>((resolve) => {
+          finished = resolve
+        })
+        answering.set(res, pending)
         void Effect.runPromise(
           route(req, deps).pipe(
             Effect.provideService(Db, db),
             Effect.catchTag('CartError', (error) =>
               Effect.succeed(json(statusFor[error.reason], { reason: error.reason }))
             ),
-            Effect.map(send(res))
+            // A client that went away mid-request is the one defect that is no failure.
+            Effect.catchDefect((defect) => (defect instanceof ClientGone ? Effect.succeed(null) : Effect.die(defect))),
+            Effect.map((reply) => {
+              if (reply !== null) send(res)(reply)
+            }),
+            // Tells the release the request is answered, however it ended. The
+            // promise runPromise returns is left as it was, so a failure is
+            // still reported as one.
+            Effect.ensuring(
+              Effect.sync(() => {
+                finished()
+                answering.delete(res)
+              })
+            )
           )
         )
-      }, port)
+      }
+      const boundPort = yield* listen(
+        handle,
+        {
+          begin: () => {
+            stopping = true
+            for (const res of answering.keys()) res.shouldKeepAlive = false
+          },
+          drain: async () => {
+            // A request taken in the turn after the last one ended is seen too.
+            while (answering.size > 0) {
+              await Promise.all(answering.values())
+              await new Promise<void>((resolve) => setImmediate(resolve))
+            }
+          }
+        },
+        port
+      )
       return Layer.succeed(Server, { origin: `http://127.0.0.1:${boundPort}` })
     })
   )

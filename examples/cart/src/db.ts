@@ -12,6 +12,9 @@ export interface DbService {
 /** The database for the current registration: one connection, one schema. */
 export class Db extends Context.Service<Db, DbService>()('db') {}
 
+/** The first line of a statement, as an error names it: the statement's shape, never a value (values travel as parameters). */
+const headOf = (text: string): string => (text.trim().split('\n')[0] ?? '').slice(0, 80)
+
 const databaseUrl = process.env.KRUDO_DATABASE_URL ?? 'postgres://127.0.0.1:5432/krudo_example'
 
 const migrations = `
@@ -61,7 +64,14 @@ export const DbLive = Layer.unwrap(
     yield* run(`SET search_path TO ${schema}`)
     yield* run(migrations)
     return Layer.succeed(Db, {
-      query: (text, values) => client.query(text, values as unknown[] | undefined)
+      query: (text, values) =>
+        client.query(text, values as unknown[] | undefined).catch((error: unknown) => {
+          // pg keeps no statement on a failed query, and it replaces the error's
+          // stack with one frame: without the statement, "Connection terminated"
+          // does not say which query the connection ended under.
+          if (error instanceof Error) error.message = `${error.message} — while running: ${headOf(text)}`
+          throw error
+        })
     })
   })
 )

@@ -8,7 +8,7 @@
   "scripts": {
     "db:setup": "node scripts/db-setup.mjs",
     "dev": "tsx src/server.ts",
-    "test": "krudo run",
+    "test": "vitest run && krudo run",
     "test:browser": "krudo run --runner playwright",
     "typecheck": "tsc --noEmit"
   },
