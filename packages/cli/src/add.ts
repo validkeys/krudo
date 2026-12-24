@@ -6,7 +6,7 @@ import { readdirSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 
 import { parseArgs } from 'node:util'
 import { basename, dirname, join } from 'node:path'
 import { slug } from '@krudo/core'
-import { index, type DomainExport } from './claims.js'
+import { index, type DomainExport, type FeatureExport, type Index } from './claims.js'
 import { type Command, CliError, UsageError, out, runEffect } from './command.js'
 import { parseCode } from './codes.js'
 import { relativeTo, resolveWorkspace, type Workspace } from './workspace.js'
@@ -443,6 +443,60 @@ const featureContent = (name: string, link: Link | undefined, contextText: strin
 /** The namespace a found domain file dictates, or undefined when its name carries none. */
 const linkNamespace = (link: Link | undefined): string | undefined =>
   link === undefined ? undefined : parseCode(link.basename)?.namespace
+
+// ---------------------------------------------------------------------------
+// Feature lookup for krudo add requirement
+// ---------------------------------------------------------------------------
+
+/** Every indexed feature whose plain-text name matches exactly. */
+export const findFeatureByName = (indexed: Index, name: string): ReadonlyArray<FeatureExport> =>
+  indexed.features.filter((feature) => feature.name === name)
+
+/** What a resolved feature gives the generated requirement file. */
+interface FeatureTarget {
+  /** The feature file, as found or as given. */
+  readonly file: string
+  /** The export name the requirement file imports. */
+  readonly exportName: string
+  /** The namespace read from the feature file's name. */
+  readonly namespace: string
+}
+
+/**
+ * Resolves the feature a requirement attaches to. An explicit --feature-file
+ * wins over the lookup: the namespace comes from parseCode of its basename,
+ * and the export name from the indexed declaration in that file when there
+ * is one, else the PascalCase of the name (a documented simplification —
+ * prefer the lookup path when unsure). Without a file, the index is matched
+ * by exact name: one match is used; none or several are lookup failures that
+ * leave the disk untouched.
+ */
+export const requireFeatureFile = (indexed: Index, name: string, explicitFile: string | undefined): FeatureTarget => {
+  if (explicitFile !== undefined) {
+    const base = codeBasename(explicitFile)
+    const parsed = parseCode(base)
+    if (parsed === undefined) {
+      throw new CliError({ message: `cannot read a namespace from ${explicitFile} - pass --namespace <NS>` })
+    }
+    const inFile = findFeatureByName(indexed, name).find((feature) => codeBasename(feature.file) === base)
+    return { file: explicitFile, exportName: inFile?.export ?? toPascalCase(name), namespace: parsed.namespace }
+  }
+  const matches = findFeatureByName(indexed, name)
+  if (matches.length === 0) {
+    throw new CliError({ message: `feature '${name}' not found - run: krudo add feature "${name}"` })
+  }
+  if (matches.length > 1) {
+    throw new CliError({
+      message: `feature '${name}' is declared in ${matches.map((m) => m.file).join(', ')} - name one with --feature-file <path>`
+    })
+  }
+  const found = matches[0]!
+  const parsed = parseCode(codeBasename(found.file))
+  if (parsed === undefined) {
+    throw new CliError({ message: `cannot read a namespace from ${found.file} - pass --namespace <NS>` })
+  }
+  return { file: found.file, exportName: found.export, namespace: parsed.namespace }
+}
 
 /** The `krudo add feature` command — generates one complete feature file. */
 export const addFeature: Command = {

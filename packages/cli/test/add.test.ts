@@ -8,11 +8,14 @@ import {
   appendToBarrel,
   barrelLine,
   inferNamespace,
+  requireFeatureFile,
   resolveNamespace,
   toCamelCase,
   toPascalCase
 } from '../src/add.js'
-import { CliError, type Command, UsageError } from '../src/command.js'
+import { CliError, type Command, UsageError, runEffect } from '../src/command.js'
+import { index, type Index } from '../src/claims.js'
+import { resolveWorkspace } from '../src/workspace.js'
 
 let stdout = ''
 
@@ -46,6 +49,12 @@ const runAdd = async (cmd: Command, args: ReadonlyArray<string>, cwd: string): P
   stdout = ''
   capture()
   return cmd.main(args, cwd)
+}
+
+/** The real claim index of a package, built through resolveWorkspace and index. */
+const indexOf = async (pkg: string): Promise<Index> => {
+  const workspace = await runEffect(resolveWorkspace({ start: pkg, root: pkg }))
+  return runEffect(index(workspace))
 }
 
 describe('toPascalCase', () => {
@@ -453,5 +462,58 @@ describe('add feature', () => {
     expect(await runAdd(addFeature, ['Checkout', '--domain', 'Payments', '--dry-run'], pkg)).toBe(0)
     expect(stdout).toContain("export const Checkout = feature('Checkout', Payments)")
     expect(existsSync(join(pkg, 'krudo', 'CART-F.checkout.feature.ts'))).toBe(false)
+  })
+})
+
+describe('requireFeatureFile', () => {
+  it('returns the one feature whose name matches', async () => {
+    const pkg = makePackage()
+    await runAdd(addDomain, ['Payments', '--namespace', 'CART'], pkg)
+    await runAdd(addFeature, ['Checkout', '--domain', 'Payments'], pkg)
+    const target = requireFeatureFile(await indexOf(pkg), 'Checkout', undefined)
+    expect(target).toEqual({
+      file: 'krudo/CART-F.checkout.feature.ts',
+      exportName: 'Checkout',
+      namespace: 'CART'
+    })
+  })
+
+  it('lists every candidate file when two features share the name', async () => {
+    const pkg = makePackage()
+    await runAdd(addFeature, ['Checkout', '--namespace', 'CART'], pkg)
+    await runAdd(addFeature, ['Checkout', '--namespace', 'SHOP'], pkg)
+    const indexed = await indexOf(pkg)
+    let error: unknown
+    try {
+      requireFeatureFile(indexed, 'Checkout', undefined)
+    } catch (e) {
+      error = e
+    }
+    expect(error).toBeInstanceOf(CliError)
+    expect((error as CliError).message).toContain('CART-F.checkout.feature.ts')
+    expect((error as CliError).message).toContain('SHOP-F.checkout.feature.ts')
+    expect((error as CliError).message).toContain('--feature-file')
+  })
+
+  it('--feature-file picks one of several features and reads its namespace', async () => {
+    const pkg = makePackage()
+    await runAdd(addFeature, ['Checkout', '--namespace', 'CART'], pkg)
+    await runAdd(addFeature, ['Checkout', '--namespace', 'SHOP'], pkg)
+    const target = requireFeatureFile(await indexOf(pkg), 'Checkout', join(pkg, 'krudo', 'SHOP-F.checkout.feature.ts'))
+    expect(target.namespace).toBe('SHOP')
+    expect(target.exportName).toBe('Checkout')
+  })
+
+  it('errors with the run-first message when no feature exists', async () => {
+    const pkg = makePackage()
+    const empty: Index = { root: pkg, claims: [], features: [], errors: [], systems: [], domains: [] }
+    let error: unknown
+    try {
+      requireFeatureFile(empty, 'Checkout', undefined)
+    } catch (e) {
+      error = e
+    }
+    expect(error).toBeInstanceOf(CliError)
+    expect((error as CliError).message).toBe('feature \'Checkout\' not found - run: krudo add feature "Checkout"')
   })
 })
