@@ -69,6 +69,7 @@ const names = (): ReadonlyArray<string> => [
   'krudo-design',
   'krudo-done',
   'krudo-goalposts',
+  'krudo-inbox',
   'krudo-review',
   'krudo-rule-lint'
 ]
@@ -153,6 +154,12 @@ describe('krudo skill list', () => {
           copies: [{ source: 'built-in' }]
         },
         {
+          name: 'krudo-inbox',
+          description: shipped('krudo-inbox').description,
+          source: 'built-in',
+          copies: [{ source: 'built-in' }]
+        },
+        {
           name: 'krudo-review',
           description: shipped('krudo-review').description,
           source: 'built-in',
@@ -200,7 +207,7 @@ describe('krudo skill list', () => {
     const answer = await skillListVerb.run(['--root', root], root)
     const lines = answer.text.split('\n')
 
-    expect(lines[0]).toBe('10 skills:')
+    expect(lines[0]).toBe('11 skills:')
     const width = Math.max(...names().map((name) => name.length), 'ship-it'.length)
     const row = (name: string, source: string, where?: string): string =>
       `  ${name.padEnd(width)}  ${source.padEnd(8)}${where === undefined ? '' : `  ${where}`}`
@@ -225,7 +232,7 @@ describe('krudo skill list', () => {
     vi.stubEnv('KRUDO_SKILLS_HOME', join(root, 'no-user-skills'))
     const answer = await skillListVerb.run(['--root', root], root)
     expect(answer.text).not.toContain('not a skill')
-    expect(answer.text.split('\n')[0]).toBe('7 skills:')
+    expect(answer.text.split('\n')[0]).toBe('8 skills:')
   })
 
   it('takes no argument, and refuses an unknown option', async () => {
@@ -331,7 +338,7 @@ describe('krudo skill lint', () => {
     const answer = await skillLintVerb.run(['--root', root], root)
     expect(answer.exit).toBe(1)
     expect(answer.result).toEqual({
-      skills: 10,
+      skills: 11,
       findings: [
         {
           kind: 'file',
@@ -387,7 +394,7 @@ describe('krudo skill lint', () => {
       { slot: 'summarize', skill: 'mine', source: 'user', path: mine }
     ])
     const lines = answer.text.split('\n')
-    expect(lines[0]).toBe('Every skill file reads and every binding resolves: 10 skills, 2 bindings.')
+    expect(lines[0]).toBe('Every skill file reads and every binding resolves: 11 skills, 2 bindings.')
     expect(lines).toContain('  review     ship-it  repo    krudo/skills/ship-it/SKILL.md')
     expect(lines).toContain(`  summarize  mine     user    ${mine}`)
     expect(lines.at(-1)).toBe('next: Run krudo skill lint again after adding a skill or changing a binding.')
@@ -399,7 +406,7 @@ describe('krudo skill lint', () => {
     const answer = await skillLintVerb.run(['--root', root], root)
     expect(answer.exit).toBe(0)
     expect(answer.text.split('\n')[0]).toBe(
-      'Every skill file reads and every binding resolves: 10 skills, no bindings.'
+      'Every skill file reads and every binding resolves: 11 skills, no bindings.'
     )
     expect((answer.result as SkillLintResult).bindings).toEqual([])
   })

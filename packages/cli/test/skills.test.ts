@@ -27,7 +27,7 @@ describe('skill()', () => {
 })
 
 describe('skills', () => {
-  it('holds exactly seven skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build, krudo-rule-lint, krudo-design and krudo-review', () => {
+  it('holds exactly eight skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build, krudo-rule-lint, krudo-design, krudo-review and krudo-inbox', () => {
     expect(skills.map((s) => s.name)).toEqual([
       'krudo-done',
       'krudo-brief',
@@ -35,7 +35,8 @@ describe('skills', () => {
       'krudo-build',
       'krudo-rule-lint',
       'krudo-design',
-      'krudo-review'
+      'krudo-review',
+      'krudo-inbox'
     ])
   })
 

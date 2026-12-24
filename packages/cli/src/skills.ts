@@ -251,5 +251,29 @@ Then run \`krudo change review <id>\`: it says what the change does and names ev
 - Never edit the files under \`krudo/changes/\` to make a gate pass. Fix the code, and run \`krudo change lint <id>\` again.
 - Never call an unverified check clean. Name it to the user with what would verify it.`
     )
+  },
+  {
+    name: 'krudo-inbox',
+    description:
+      'Use to see what waits on the user before claiming work is done, and whenever work stalls. Runs `krudo inbox list`, reads the rows and the first-pass rate, and does only what an agent may.',
+    text: skill(
+      'krudo-inbox',
+      'Use to see what waits on the user before claiming work is done, and whenever work stalls. Runs `krudo inbox list`, reads the rows and the first-pass rate, and does only what an agent may.',
+      `## When to look
+
+Run \`krudo inbox list\` when work stalls and before you say you are done. It reads the briefs, the designs and the changes, and gives one row per thing that waits for a decision or an answer — a brief to agree or to answer, a design to agree, a change to review or to decide — and one row for every finding or unverified check a design or a change still holds. The user's own decisions come first, then what an agent may run; each oldest first. Below the rows it gives the first-pass approval rate per noun.
+
+## How to read it
+
+Each row says what to do next, as a command. A row with \`blocked\` is one only the user may act on: name it to the user, with the command it wants. A row without \`blocked\` you may run yourself — usually \`krudo change review\`.
+
+An item row is one finding or unverified check. A check that could not run is unverified and is never clean: it counts until what its reason names is there, or the user passes it over. Find the design or change the item belongs to and read its own screen: \`krudo design lint <id>\` or \`krudo change lint <id>\`.
+
+## Never
+
+- Never run a command a \`blocked\` row names. Only the user decides.
+- Never pass an item over on the user's behalf. Only the user passes.
+- Never call \`krudo inbox list\` a clean screen because it printed nothing; it reads, and what it reads is what is on disk.`
+    )
   }
 ]

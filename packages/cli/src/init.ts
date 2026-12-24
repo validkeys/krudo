@@ -52,8 +52,9 @@ export const init: Command = {
 Writes six kinds of file, each path relative to the krudo root:
 
   Skills          .agents/skills/<name>/SKILL.md
-                  Seven skills: krudo-done, krudo-brief, krudo-goalposts,
-                  krudo-build, krudo-rule-lint, krudo-design, krudo-review.
+                  Eight skills: krudo-done, krudo-brief, krudo-goalposts,
+                  krudo-build, krudo-rule-lint, krudo-design, krudo-review,
+                  krudo-inbox.
                   Every agent host that looks in .agents/skills reads them.
   Ignore          .gitignore at the krudo root gains **/krudo/designs/ and
                   **/krudo/changes/: a design and a change are local records
@@ -120,6 +121,7 @@ Example:
   created  .agents/skills/krudo-rule-lint/SKILL.md
   created  .agents/skills/krudo-design/SKILL.md
   created  .agents/skills/krudo-review/SKILL.md
+  created  .agents/skills/krudo-inbox/SKILL.md
   created  krudo/AGENTS.md
   created  AGENTS.md
   created  .mcp.json
@@ -133,6 +135,7 @@ Example:
   skipped  .agents/skills/krudo-rule-lint/SKILL.md
   skipped  .agents/skills/krudo-design/SKILL.md
   skipped  .agents/skills/krudo-review/SKILL.md
+  skipped  .agents/skills/krudo-inbox/SKILL.md
   skipped  krudo/AGENTS.md
   skipped  AGENTS.md
   skipped  .mcp.json
