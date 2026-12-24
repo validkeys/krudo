@@ -98,7 +98,7 @@ describe('readRoster', () => {
     const roster = readRoster(root)
     expect(roster.agents).toEqual([])
     expect(roster.invalid).toHaveLength(1)
-    expect(roster.invalid[0]!.file).toBe('krudo/agents/Shipper.md')
+    expect(roster.invalid[0]!.path).toBe('krudo/agents/Shipper.md')
     expect(roster.invalid[0]!.reason).toContain('lower-case')
   })
 
@@ -110,7 +110,7 @@ describe('readRoster', () => {
     write(root, 'krudo/agents/shipper.md', agentFile('shipper'))
     const roster = readRoster(root)
     expect(roster.agents.map((a) => a.name)).toEqual(['shipper'])
-    expect(roster.invalid.map((i) => i.file)).toEqual([
+    expect(roster.invalid.map((i) => i.path)).toEqual([
       'krudo/agents/badyaml.md',
       'krudo/agents/broken.md',
       'krudo/agents/unclosed.md'
@@ -132,7 +132,7 @@ describe('readRoster', () => {
     write(root, 'krudo/agents/skills.md', agentFile('skills', ['description: K.', 'skills: [1, 2]']))
     const roster = readRoster(root)
     expect(roster.agents).toEqual([])
-    expect(roster.invalid.map((i) => i.file)).toEqual([
+    expect(roster.invalid.map((i) => i.path)).toEqual([
       'krudo/agents/perm.md',
       'krudo/agents/skills.md',
       'krudo/agents/steps.md'
@@ -174,7 +174,7 @@ describe('readRoster', () => {
     write(root, 'krudo/agents/Bad.md', agentFile('Bad'))
     const roster = readRoster(root)
     expect(roster.agents.map((a) => a.name)).toEqual(['alpha', 'zebra'])
-    expect(roster.invalid.map((i) => i.file)).toEqual(['krudo/agents/Bad.md'])
+    expect(roster.invalid.map((i) => i.path)).toEqual(['krudo/agents/Bad.md'])
   })
 })
 
@@ -202,7 +202,7 @@ describe('roster list', () => {
     expect(answer.exit).toBe(0)
     expect(answer.result.agents.map((a: { name: string }) => a.name)).toEqual(['pilot', 'shipper'])
     expect(answer.result.agents[0]).toMatchObject({ runner: 'headless-agent' })
-    expect(answer.result.invalid.map((i: { file: string }) => i.file)).toEqual(['krudo/agents/Bad.md'])
+    expect(answer.result.invalid.map((i: { path: string }) => i.path)).toEqual(['krudo/agents/Bad.md'])
     expect(answer.result.next).toContain('roster lint')
     expect(answer.result.report).toBe('')
   })
@@ -301,7 +301,7 @@ describe('roster lint', () => {
     write(root, 'krudo/agents/shipper.md', agentFile('shipper', ['model: claude-sonnet-4-5']))
     const answer = await runVerb(rosterLintVerb, root)
     expect(answer.exit).toBe(1)
-    expect(answer.result.invalid.map((i: { file: string }) => i.file)).toEqual(['krudo/agents/broken.md'])
+    expect(answer.result.invalid.map((i: { path: string }) => i.path)).toEqual(['krudo/agents/broken.md'])
     expect(answer.result.findings).toEqual([
       { file: 'krudo/agents/shipper.md', check: 'description', text: 'the frontmatter has no description' }
     ])
