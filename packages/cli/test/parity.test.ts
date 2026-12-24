@@ -277,6 +277,10 @@ const runDoor = async (
   }
 }
 
+const binaryDoor = (argv: ReadonlyArray<string>, cwd: string): { exit: number; out: string; errOut: string } => {
+  throw new Error('not implemented')
+}
+
 // ---------------------------------------------------------------------------
 // Coverage
 // ---------------------------------------------------------------------------
@@ -335,6 +339,41 @@ describe('parity', () => {
         expect(daemonText.errOut).toBe(inProcessText.errOut)
       },
       120_000
+    )
+
+    it.each(tierA)(
+      '%s answers byte-for-byte identically through the real binary and in process',
+      async (verb) => {
+        // The meta-test above proves the tables cover the registry, so the
+        // cast cannot miss; the guard keeps a drift a loud error, not an
+        // undefined dereference.
+        const copy = copies[verb as keyof typeof copies]
+        if (copy === undefined) throw new Error(`no frozen fixture copy for verb "${verb}"`)
+        const args = argv[verb as keyof typeof argv](copy)
+
+        const binaryJson = binaryDoor([verb, '--json', ...args], copy)
+        const inProcessJson = await runDoor(verb, ['--json', ...args], copy, false)
+        const binaryText = binaryDoor([verb, ...args], copy)
+        const inProcessText = await runDoor(verb, args, copy, false)
+
+        // A non-zero exit or an empty stdout on either door fails the row: no
+        // vacuous passes.
+        expect(binaryJson.exit).toBe(0)
+        expect(inProcessJson.exit).toBe(0)
+        expect(binaryText.exit).toBe(0)
+        expect(inProcessText.exit).toBe(0)
+        expect(binaryJson.out.length).toBeGreaterThan(0)
+        expect(inProcessJson.out.length).toBeGreaterThan(0)
+        expect(binaryText.out.length).toBeGreaterThan(0)
+        expect(inProcessText.out.length).toBeGreaterThan(0)
+
+        // Raw string equality — no parse, no deep-equal.
+        expect(binaryJson.out).toBe(inProcessJson.out)
+        expect(binaryText.out).toBe(inProcessText.out)
+        expect(binaryJson.errOut).toBe(inProcessJson.errOut)
+        expect(binaryText.errOut).toBe(inProcessText.errOut)
+      },
+      240_000
     )
 
     it('a usage error answered through either door with --json prints nothing on stdout', async () => {
