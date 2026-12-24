@@ -3,9 +3,12 @@
  * Never mutate existing TypeScript files (triage decision D1).
  */
 import { readdirSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { UsageError } from './command.js'
+import { parseArgs } from 'node:util'
+import { dirname, join } from 'node:path'
+import { slug } from '@krudo/core'
+import { type Command, CliError, UsageError, out, runEffect } from './command.js'
 import { parseCode } from './codes.js'
+import { relativeTo, resolveWorkspace } from './workspace.js'
 
 /** The stable JSON result every `add` command prints under `--json`. Agents parse these five keys. */
 export interface AddResult {
@@ -131,4 +134,233 @@ export const appendToBarrel = (barrelPath: string, line: string): 'appended' | '
   const separator = content === '' || content.endsWith('\n') ? '' : '\n'
   writeFileSync(barrelPath, content + separator + line + '\n', 'utf8')
   return 'appended'
+}
+
+// ---------------------------------------------------------------------------
+// Command plumbing shared by the three add commands
+// ---------------------------------------------------------------------------
+
+/** The options every add command parses beyond the shared --root/--json. */
+interface AddArgs {
+  readonly positionals: ReadonlyArray<string>
+  readonly root: string | undefined
+  readonly json: boolean
+  readonly namespace: string | undefined
+  readonly context: string | undefined
+  readonly dryRun: boolean
+  /** `--system`, only on `add domain`. */
+  readonly system: string | undefined
+  /** `--domain`, only on `add feature`. */
+  readonly domain: string | undefined
+  /** `--domain-file`, only on `add feature`. */
+  readonly domainFile: string | undefined
+  /** `--feature`, only on `add requirement`. */
+  readonly feature: string | undefined
+  /** `--feature-file`, only on `add requirement`. */
+  readonly featureFile: string | undefined
+  /** `--outcome`, only on `add requirement`. */
+  readonly outcome: string | undefined
+}
+
+/** Parses an add command's arguments; malformed flags are usage errors. */
+const parseAdd = (
+  args: ReadonlyArray<string>,
+  options: NonNullable<Parameters<typeof parseArgs>[0]>['options']
+): AddArgs => {
+  let values: Record<string, string | boolean | undefined>
+  let positionals: ReadonlyArray<string>
+  try {
+    const parsed = parseArgs({ args: [...args], allowPositionals: true, options })
+    values = parsed.values as Record<string, string | boolean | undefined>
+    positionals = parsed.positionals
+  } catch (error) {
+    throw new UsageError({ message: error instanceof Error ? error.message : String(error) })
+  }
+  return {
+    positionals,
+    root: values['root'] as string | undefined,
+    json: values['json'] === true,
+    namespace: values['namespace'] as string | undefined,
+    context: values['context'] as string | undefined,
+    dryRun: values['dry-run'] === true,
+    system: values['system'] as string | undefined,
+    domain: values['domain'] as string | undefined,
+    domainFile: values['domain-file'] as string | undefined,
+    feature: values['feature'] as string | undefined,
+    featureFile: values['feature-file'] as string | undefined,
+    outcome: values['outcome'] as string | undefined
+  }
+}
+
+/** Escapes text for a single-quoted TypeScript string literal. */
+const tsString = (text: string): string => text.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, '\\n')
+
+/** One file the command is about to generate, and the barrel line that goes with it. */
+interface Plan {
+  readonly kind: AddResult['kind']
+  readonly name: string
+  readonly exportName: string
+  /** Absolute path of the file to write. */
+  readonly abs: string
+  /** The same path, relative to the package. */
+  readonly rel: string
+  readonly content: string
+  readonly barrel: string
+}
+
+/** Resolves the one package of the krudo root and its krudo folder. */
+const krudoDirOf = async (
+  root: string | undefined,
+  cwd: string
+): Promise<{ readonly pkgPath: string; readonly krudoDir: string }> => {
+  const workspace = await runEffect(resolveWorkspace({ start: cwd, root, target: undefined }))
+  const pkg = workspace.packages[0]
+  if (pkg === undefined) throw new CliError({ message: 'no package found' })
+  return { pkgPath: pkg.path, krudoDir: join(pkg.path, 'krudo') }
+}
+
+/**
+ * The shared tail of every add command: skip when the file exists (never
+ * rewriting it, D1), print the plan on --dry-run, or write the file, append
+ * the barrel line, and report. Resolves to the process exit code.
+ */
+const emit = async (args: AddArgs, plan: Plan, krudoDir: string, pkgPath: string): Promise<number> => {
+  const result = (action: AddResult['action']): AddResult => ({
+    action,
+    kind: plan.kind,
+    name: plan.name,
+    file: plan.rel,
+    export: plan.exportName
+  })
+
+  if (existsSync(plan.abs)) {
+    if (args.json) {
+      out(JSON.stringify(result('skipped')))
+    } else {
+      out(`${'skipped'.padEnd(8)} ${plan.rel} (already exists)`)
+    }
+    return 0
+  }
+
+  if (args.dryRun) {
+    if (args.json) {
+      out(JSON.stringify(result('dry-run')))
+    } else {
+      out(plan.rel)
+      out('')
+      out(plan.content.trimEnd())
+    }
+    return 0
+  }
+
+  mkdirSync(krudoDir, { recursive: true })
+  writeFileSync(plan.abs, plan.content, 'utf8')
+  const barrel = appendToBarrel(join(krudoDir, 'index.ts'), plan.barrel)
+
+  if (args.json) {
+    out(JSON.stringify(result('created')))
+  } else {
+    out(`${'created'.padEnd(8)} ${plan.rel}`)
+    if (barrel !== 'present') out(`${barrel.padEnd(8)} ${relativeTo(pkgPath, join(krudoDir, 'index.ts'))}`)
+  }
+  return 0
+}
+
+/** Alphabetizes the @krudo/core import specifiers and builds the import line. */
+const coreImport = (names: ReadonlyArray<string>): string =>
+  `import { ${[...names].sort().join(', ')} } from '@krudo/core'`
+
+// ---------------------------------------------------------------------------
+// krudo add domain
+// ---------------------------------------------------------------------------
+
+const domainOptions = {
+  root: { type: 'string' },
+  json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+  system: { type: 'string' },
+  namespace: { type: 'string' },
+  context: { type: 'string' },
+  'dry-run': { type: 'boolean' }
+} as const
+
+/** The complete `<NS>-F.<slug>.feature.ts` content for a domain, per the verified core signatures. */
+const domainContent = (name: string, systemName: string | undefined, contextText: string | undefined): string => {
+  const exportName = toPascalCase(name)
+  const lines: Array<string> = [
+    coreImport(
+      systemName === undefined
+        ? contextText === undefined
+          ? ['domain']
+          : ['context', 'domain']
+        : ['domain', 'system', ...(contextText === undefined ? [] : ['context'])]
+    ),
+    ''
+  ]
+  if (systemName !== undefined) {
+    lines.push(
+      `/** ${systemName}. */`,
+      `export const ${toPascalCase(systemName)} = system('${tsString(systemName)}')`,
+      ''
+    )
+  }
+  const parent = systemName === undefined ? '' : `, ${toPascalCase(systemName)}`
+  const pipe = contextText === undefined ? '' : `.pipe(context('${tsString(contextText)}'))`
+  lines.push(`/** ${name}. */`, `export const ${exportName} = domain('${tsString(name)}'${parent})${pipe}`)
+  return lines.join('\n') + '\n'
+}
+
+/** The `krudo add domain` command — generates one complete domain feature file. */
+export const addDomain: Command = {
+  name: 'domain',
+  summary: 'Generate a complete domain file in the krudo folder',
+  help: `krudo add domain: generate one complete domain file
+
+Writes krudo/<NS>-F.<slug>.feature.ts declaring the domain, ready to import
+and never touching an existing file. Re-running with the same name is safe:
+an existing file is skipped, not edited.
+
+The namespace is taken from --namespace, or inferred when every claim file in
+the krudo folder shares exactly one. Zero or several candidates: pass
+--namespace.
+
+Usage:
+  krudo add domain "<name>" [--system "<system>"] [--context "<text>"]
+                  [--namespace <NS>] [--dry-run] [--json] [--root <dir>]
+
+Options:
+  --system <name>      Declare the parent system in the same file and anchor the domain to it
+  --context <text>     One sentence of business background, piped on as context(...)
+  --namespace <NS>     The claim-code namespace, e.g. CART. Default: inferred from the krudo folder
+  --dry-run            Print what would be written; touch nothing
+  --json               Print { action, kind, name, file, export } instead of text
+  --root <dir>         The krudo root. Default: found upward from the current directory
+
+Exit codes: 0 created, skipped, or dry-run; 2 for a usage error (bad namespace, wrong arguments).
+
+Example:
+  $ krudo add domain "Payments" --system "Ecommerce Platform" --namespace CART
+  created   krudo/CART-F.payments.feature.ts
+  appended  krudo/index.ts`,
+
+  main: async (args, cwd) => {
+    const parsed = parseAdd(args, domainOptions)
+    if (parsed.positionals.length !== 1) {
+      throw new UsageError({ message: 'add domain takes exactly one domain name' })
+    }
+    const name = parsed.positionals[0]!
+    const { pkgPath, krudoDir } = await krudoDirOf(parsed.root, cwd)
+    const ns = resolveNamespace(parsed.namespace, krudoDir)
+    const basename = `${ns}-F.${slug(name)}.feature.ts`
+    const plan: Plan = {
+      kind: 'domain',
+      name,
+      exportName: toPascalCase(name),
+      abs: join(krudoDir, basename),
+      rel: relativeTo(pkgPath, join(krudoDir, basename)),
+      content: domainContent(name, parsed.system, parsed.context),
+      barrel: barrelLine(toPascalCase(name), `${ns}-F.${slug(name)}.feature`)
+    }
+    return emit(parsed, plan, krudoDir, pkgPath)
+  }
 }
