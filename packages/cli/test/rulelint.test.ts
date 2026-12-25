@@ -1238,6 +1238,18 @@ layers:
     // Only store.ts is imported; what the parent glob adds is the file nobody imports yet.
     expect(parentAnswer.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage/store.ts'])
     expect(parentAnswer.result.hints).toEqual([])
+    // The targets of a rule are taken together, and a Go file is matched by the folder itself:
+    // neither keeps a hint away unless every other file under the folder is matched.
+    const byTwo = linted(files, rules('"internal/storage", "internal/storage/store.ts", "internal/storage/extra.ts"'))
+    expect((await ruleLintVerb.run(['--json', '--root', byTwo], byTwo)).result.hints).toEqual([])
+    const withGo = linted(
+      { ...files, 'internal/storage/store.go': 'package storage\n\nvar X = 1\n' },
+      rules('"internal/storage", "internal/storage/**.ts"')
+    )
+    const withGoAnswer = await ruleLintVerb.run(['--json', '--root', withGo], withGo)
+    // Nothing imports the Go file; it only sits under the folder, where the glob does not reach it.
+    expect(withGoAnswer.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage/store.ts'])
+    expect(withGoAnswer.result.hints).toEqual([])
     const partly = linted(files, rules('"internal/storage", "internal/storage/store.ts"'))
     const partlyAnswer = await ruleLintVerb.run(['--json', '--root', partly], partly)
     expect(partlyAnswer.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage/store.ts'])
@@ -1261,8 +1273,8 @@ layers:
     const range = await ruleLintVerb.run(['--json', '--root', root, '--diff', 'main..feat'], root)
     expect(range.exit).toBe(0)
     expect(range.result.hints).toEqual([])
-    // Nor over one path: a hint claims something about the whole tree.
-    const scoped = await ruleLintVerb.run(['--json', '--root', root, 'internal/domain'], root)
+    // Nor over one path, even one that holds the folder: a hint claims something about the whole tree.
+    const scoped = await ruleLintVerb.run(['--json', '--root', root, 'internal'], root)
     expect(scoped.exit).toBe(0)
     expect(scoped.result.hints).toEqual([])
   })

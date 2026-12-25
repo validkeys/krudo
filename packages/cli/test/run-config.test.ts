@@ -166,12 +166,13 @@ const shown = (result: SpawnSyncReturns<string>): string =>
 describe('krudo run and krudo codes through the real binary', () => {
   it('a config that binds no runner is no usage error: krudo run says that nothing is bound, and writes nothing', () => {
     // Inside the test folder, where the fixture's claim files resolve @krudo/core.
-    const p = join(realpathSync(mkdtempSync(join(import.meta.dirname, '.no-runner-'))), 'pkg')
+    const scratchDir = realpathSync(mkdtempSync(join(import.meta.dirname, '.no-runner-')))
+    dirs.push(scratchDir)
+    const p = join(scratchDir, 'pkg')
     cpSync(join(import.meta.dirname, 'fixtures/workspace/packages/shop'), p, { recursive: true })
     // The fixture's one broken claim file is there for another test; here it would stop the run first.
     rmSync(join(p, 'features/broken.feature.ts'))
     writeFileSync(join(p, 'krudo.config.js'), 'export default { designs: {} };\n')
-    dirs.push(dirname(p))
     const result = krudo(['run', '--root', p], p)
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('krudo: nothing to run: no executor of the selected claims is bound to a runner')

@@ -92,7 +92,7 @@ export interface RuleLintResult {
   /** The violations already present at the baseline: kept on the record, never failing (A2). */
   readonly grandfathered: ReadonlyArray<Finding>
   readonly unverified: ReadonlyArray<UnverifiedFile>
-  /** Targets that name a folder alone, over a tree that holds files under it; a note, never a finding. */
+  /** Targets that name a folder alone, over files no other target of their rule matches; a note, never a finding. */
   readonly hints: ReadonlyArray<Hint>
   readonly coverage: ReadonlyArray<Coverage>
   readonly sources: ReadonlyArray<Source>
@@ -495,11 +495,11 @@ const empty: RuleLintResult = {
 
 /**
  * The forbid targets that name a folder, where the tree holds files under it
- * that no other target of the same rule matches. Such a target matches only
- * what resolves to that path (a Go or Python package, a Java or Kotlin star
- * import), never a file under the folder, so the rule is silently kept for
- * those files. Go files are left out: a Go import under the folder resolves
- * to the folder itself, which the target does match.
+ * that neither the target nor any other target of the same rule matches. Such
+ * a target matches only what resolves to that path (a Go or Python package, a
+ * Java or Kotlin star import), never a file under the folder, so the rule is
+ * silently kept for those files. A Go file is matched by the folder itself: a
+ * Go import under the folder resolves to the folder.
  */
 const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: string): ReadonlyArray<Hint> => {
   const hints: Array<Hint> = []
@@ -509,18 +509,16 @@ const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: 
       for (const target of forbid.targets) {
         if (target.includes('*')) continue
         const under = facts.filter((fact) => fact.path.startsWith(`${target}/`))
-        // Another target of the rule may already match every file under the folder, a glob or a parent.
-        if (
-          under.length === 0 ||
-          forbid.targets.some((other) => other !== target && under.every((fact) => matchGlobPath(other, fact.path)))
+        // The targets of the rule are taken together: a file is covered when any other target matches it.
+        const uncovered = under.filter(
+          (fact) =>
+            fact.language !== 'go' &&
+            !forbid.targets.some((other) => other !== target && matchGlobPath(other, fact.path))
         )
-          continue
+        if (under.length === 0 || uncovered.length === 0) continue
         const folder = statSync(join(root, target), { throwIfNoEntry: false })
         if (folder === undefined || !folder.isDirectory()) continue
-        const languages = [
-          ...new Set(under.filter((fact) => fact.language !== 'go').map((fact) => fact.language))
-        ].sort()
-        if (languages.length === 0) continue
+        const languages = [...new Set(uncovered.map((fact) => fact.language))].sort()
         const rule = ruleId(layer.name, target)
         if (seen.has(rule)) continue
         seen.add(rule)
@@ -795,10 +793,11 @@ A range goes with neither a path nor --baseline, and one whose revisions are
 the same, or that changes nothing, is a usage error.
 
 A target names what the resolver places: a Go import is a package directory,
-a TypeScript or Python import a file. Name both forms, or a parent. In a lint
-of the whole tree, a target that names a folder alone, over files no other
-target of its rule matches, comes back as a hint with the form to add: a note,
-never a finding.
+a TypeScript import a file, a Python import one or the other, and a Java or
+Kotlin star import the package directory. Name both forms, or a parent. In a
+lint of the whole tree, a target that names a folder alone, over files that
+neither it nor another target of its rule matches, comes back as a hint with
+the form to add: a note, never a finding.
 
 designs.languages in krudo.config.ts narrows the lint to the languages a
 repository counts; a file of another language is out of scope. Test files

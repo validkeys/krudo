@@ -368,7 +368,7 @@ Start here:
 Usage:
   krudo <group> <subcommand> [options]
   krudo run | krudo done              flat shortcuts for the most frequent commands
-  krudo --version | -v                 the version of this krudo, as the first argument
+  krudo --version | -v                the version of this krudo, as the first argument
 
 krudo brief — work in progress
   krudo brief "<text>"        open a new brief and run the Analyst

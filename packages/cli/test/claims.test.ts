@@ -235,7 +235,7 @@ it.effect('text says so when no claim file states a requirement, and says where 
       [
         'No claims yet: no claim file of this workspace states a requirement.',
         '',
-        'Start with krudo add feature "<name>", then krudo add requirement "<a sentence>" for each one.'
+        'Start with krudo add feature "<name>" --namespace <NS>, then krudo add requirement "<a sentence>" --feature "<name>" for each one.'
       ].join('\n')
     )
   })

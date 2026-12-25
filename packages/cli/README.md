@@ -384,10 +384,10 @@ Go package and not `internal/storage/store.ts`. Name both forms
 (`internal/storage` and `internal/storage/**`), or a parent (`internal/**`),
 to cover every language with one rule.
 
-**A target that names a folder alone** can never match the files under it. In
-a lint of the whole tree, each such target comes back as a `hint` naming the
-form to add, when no other target of its rule matches those files: a note,
-never a finding.
+**A target that names a folder alone** can never match the files under it,
+Go excepted. In a lint of the whole tree, each such target comes back as a
+`hint` naming the form to add, when files of another language sit under it
+that no other target of its rule matches: a note, never a finding.
 
 **A short import list** leaves a file `unverified` as a whole, and the reason
 says which: an error that holds or breaks an import is `unverified (parse
