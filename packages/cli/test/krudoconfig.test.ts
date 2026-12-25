@@ -88,6 +88,21 @@ describe('loadKrudoConfig', () => {
     await expect(loadKrudoConfig(dir, dir)).rejects.toThrow('KrudoConfig')
   })
 
+  it('a config that binds no runner loads: a project may use krudo for its architecture alone', async () => {
+    const dir = scratch()
+    writePkgJson(dir)
+    writeFileSync(
+      join(dir, 'krudo.config.js'),
+      'export default { designs: { sources: { codebaseMemory: { command: "codebase-memory-mcp" } } } };'
+    )
+    const result = await loadKrudoConfig(dir, dir)
+    expect('absent' in result).toBe(false)
+    if (!('absent' in result)) {
+      expect(result.config.runners).toBeUndefined()
+      expect(result.config.designs?.sources?.codebaseMemory?.command).toBe('codebase-memory-mcp')
+    }
+  })
+
   it('a config with a syntax error is refused, and the message keeps where the error is', async () => {
     const dir = scratch()
     writePkgJson(dir)

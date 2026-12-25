@@ -234,6 +234,16 @@ describe('roster list', () => {
 // ---------------------------------------------------------------------------
 
 describe('roster lint', () => {
+  it('says the roster is empty when no agent file is there', async () => {
+    const root = scratch()
+    const answer = await runVerb(rosterLintVerb, root)
+    expect(answer.exit).toBe(0)
+    expect(answer.text).toBe(
+      'The roster is empty: nothing to lint.\n\nAdd the first: krudo/agents/<name>.md — no code, description required.'
+    )
+    expect(answer.result.next).toBe('Add the first: krudo/agents/<name>.md')
+  })
+
   it('refuses a missing description', async () => {
     const root = scratch()
     write(root, 'krudo/agents/shipper.md', agentFile('shipper', ['model: claude-sonnet-4-5']))

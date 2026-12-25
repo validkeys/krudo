@@ -192,6 +192,17 @@ describe('krudo briefs', () => {
     expect(byId.get(closedId)!.next).toBe('— closed')
   })
 
+  it('names the package, not a dot, when the package is the krudo root', async () => {
+    const pkg = makePackage()
+    expect(await run([], pkg)).toBe(0)
+    expect(stdout).toContain('Briefs at @test/pkg: none yet.')
+
+    openBriefWith(pkg, 'A', '2026-12-10T09:00:00.000Z', (brief) => ({ ...brief, state: 'proposed' }))
+    expect(await run([], pkg)).toBe(0)
+    expect(stdout).toContain('Briefs at @test/pkg:')
+    expect(stdout).not.toContain('none yet')
+  })
+
   it('with no briefs, it says none yet and points at krudo brief', async () => {
     const pkg = makePackage()
 

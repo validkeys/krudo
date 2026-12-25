@@ -201,8 +201,12 @@ export const evidenceSourceNames: ReadonlyArray<EvidenceSourceName> = ['agentLsp
 export interface KrudoConfig {
   /** Application services to start once before any runner fires. */
   readonly services?: ReadonlyArray<ServiceBinding<any>>
-  /** Runner bindings: which runners own which executor tags. */
-  readonly runners: ReadonlyArray<RunnerBinding>
+  /**
+   * Runner bindings: which runners own which executor tags. Absent in a
+   * project that uses krudo for its architecture alone: `krudo run` then has
+   * nothing to run and says so.
+   */
+  readonly runners?: ReadonlyArray<RunnerBinding> | undefined
   /**
    * Per-agent trigger configuration. Unset agents run only when explicitly
    * invoked; free checks (guard) run at commit and stop by default.

@@ -94,6 +94,7 @@ it('the Planner is a judgment role named planner', () => {
   expect(planner.name).toBe('planner')
   expect(planner.kind).toBe('judgment')
   expect(planner.instructions).toContain('Planner')
+  expect(planner.instructions).toContain('A rule this design adds is no rule yet')
 })
 
 it('a task with no path is refused', () => {

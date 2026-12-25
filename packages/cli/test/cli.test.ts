@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,6 +37,14 @@ describe('dispatch', () => {
     expect(await run(['--help'], workspace)).toBe(0)
     for (const command of commands) expect(stdout).toContain(command.name)
     expect(stderr).toBe('')
+  })
+
+  it('answers --version and -v with the version of the package', async () => {
+    for (const flag of ['--version', '-v']) {
+      expect(await run([flag], workspace)).toBe(0)
+      expect(stdout).toBe(`krudo ${JSON.parse(readFileSync(join(here, '../package.json'), 'utf8')).version}\n`)
+      expect(stderr).toBe('')
+    }
   })
 
   it("shows a command's own help", async () => {

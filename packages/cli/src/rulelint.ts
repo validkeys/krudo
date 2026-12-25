@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { KrudoConfig } from '@krudo/core'
@@ -92,11 +92,21 @@ export interface RuleLintResult {
   /** The violations already present at the baseline: kept on the record, never failing (A2). */
   readonly grandfathered: ReadonlyArray<Finding>
   readonly unverified: ReadonlyArray<UnverifiedFile>
+  /** Targets that name a folder alone, over files no other target of their rule matches; a note, never a finding. */
+  readonly hints: ReadonlyArray<Hint>
   readonly coverage: ReadonlyArray<Coverage>
   readonly sources: ReadonlyArray<Source>
   readonly next: string
   /** A lint writes nothing, so there is no report. */
   readonly report: ''
+}
+
+/** A forbid target that cannot match the files under the folder it names, a Go file directly under it excepted. */
+export interface Hint {
+  /** The rule it belongs to, as a finding would name it. */
+  readonly rule: string
+  readonly target: string
+  readonly text: string
 }
 
 /** The facts of one file, as the extractor and the resolver produced them (F5). */
@@ -476,10 +486,52 @@ const empty: RuleLintResult = {
   findings: [],
   grandfathered: [],
   unverified: [],
+  hints: [],
   coverage: [],
   sources: [],
   next: '',
   report: ''
+}
+
+/**
+ * The forbid targets that name a folder, where the tree holds files under it
+ * that neither the target nor any other target of the same rule matches. Such
+ * a target matches only what resolves to that path (a Go or Python package, a
+ * Java or Kotlin star import), never a file under the folder, so the rule is
+ * silently kept for those files. A Go file directly under the folder is
+ * matched by the folder itself: a Go import of that package resolves to the
+ * folder.
+ */
+const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: string): ReadonlyArray<Hint> => {
+  const hints: Array<Hint> = []
+  const seen = new Set<string>()
+  for (const layer of rules.layers) {
+    for (const forbid of layer.forbidImport) {
+      for (const target of forbid.targets) {
+        if (target.includes('*')) continue
+        const under = facts.filter((fact) => fact.path.startsWith(`${target}/`))
+        // The targets of the rule are taken together: a file is covered when any other target matches it.
+        const uncovered = under.filter(
+          (fact) =>
+            fact.language !== 'go' &&
+            !forbid.targets.some((other) => other !== target && matchGlobPath(other, fact.path))
+        )
+        if (uncovered.length === 0) continue
+        const folder = statSync(join(root, target), { throwIfNoEntry: false })
+        if (folder === undefined || !folder.isDirectory()) continue
+        const languages = [...new Set(uncovered.map((fact) => fact.language))].sort()
+        const rule = ruleId(layer.name, target)
+        if (seen.has(rule)) continue
+        seen.add(rule)
+        hints.push({
+          rule,
+          target,
+          text: `${target} names a folder. It matches only an import that resolves to that path (a Go or Python package, a Java or Kotlin star import), never the ${languages.join(', ')} files under it; add "${target}/**" to match those.`
+        })
+      }
+    }
+  }
+  return hints
 }
 
 /**
@@ -562,12 +614,16 @@ export const lint = (options: LintOptions): LintAnswer => {
   const baselineKeys = new Set(baselineFindings.map(keyOf))
   const findings = headEval.findings.filter((f) => !baselineKeys.has(keyOf(f)))
   const grandfathered = headEval.findings.filter((f) => baselineKeys.has(keyOf(f)))
+  // A hint claims something about the whole tree, so it is made only when the whole tree was read.
+  const hints = diff === undefined && scope === '' ? folderTargetHints(parsed.rules, headFacts.facts, root) : []
   const next =
     findings.length > 0
       ? `Fix the ${count(findings.length, 'violation')} the lint named, then run krudo rule lint again.`
       : headEval.unverified.length > 0
         ? 'Nothing new violates the rules, but some files could not be evaluated; see coverage.'
-        : 'The architecture rules are kept. Run krudo rule lint again after moving code.'
+        : hints.length > 0
+          ? `A target names a folder alone: add to ${rulesRel} the form that matches the files under it, then run krudo rule lint again.`
+          : 'The architecture rules are kept. Run krudo rule lint again after moving code.'
 
   return {
     ok: true,
@@ -578,6 +634,7 @@ export const lint = (options: LintOptions): LintAnswer => {
       findings,
       grandfathered,
       unverified: headEval.unverified,
+      hints,
       coverage: headEval.coverage,
       sources,
       next
@@ -615,7 +672,7 @@ const baselineNote = (baseline: Baseline): string => {
     : `${revision} (merge-base with ${baseline.from})`
 }
 
-/** The text the command prints without `--json`: findings, grandfathered, the coverage line, then next. */
+/** The text the command prints without `--json`: findings, grandfathered, hints, the coverage line, then next. */
 export const textOf = (result: RuleLintResult): string => {
   const lines: Array<string> = []
   if (result.findings.length > 0) {
@@ -658,6 +715,7 @@ export const textOf = (result: RuleLintResult): string => {
     for (const f of result.grandfathered) lines.push(quiet(`  ${f.path}:${f.line}  ${f.rule}`))
     lines.push('')
   }
+  for (const hint of result.hints) lines.push(caution(`${hint.rule}: ${hint.text}`), '')
   lines.push(`${quiet('coverage:')} ${coverageLine(result.coverage, result.unverified)}`)
   lines.push(quiet(`baseline: ${baselineNote(result.baseline)}`))
   lines.push('', `${quiet('next:')} ${result.next}`)
@@ -736,7 +794,12 @@ A range goes with neither a path nor --baseline, and one whose revisions are
 the same, or that changes nothing, is a usage error.
 
 A target names what the resolver places: a Go import is a package directory,
-a TypeScript or Python import a file. Name both forms, or a parent.
+a TypeScript or JavaScript import a file, a Python import one or the other,
+and a Java or Kotlin type import the class file, a star import the package
+directory. Name both forms, or a parent. In a lint of the whole tree, a
+target that names a folder alone, over files that neither it nor another
+target of its rule matches, comes back as a hint with the form to add: a
+note, never a finding.
 
 designs.languages in krudo.config.ts narrows the lint to the languages a
 repository counts; a file of another language is out of scope. Test files

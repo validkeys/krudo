@@ -449,6 +449,14 @@ export const index = (workspace: Workspace, loader: Loader = load): Effect.Effec
 
 /** The claims as text, grouped by system › domain › feature › requirement. */
 export const format = (indexed: Index): string => {
+  // A claim file that is there and could not be loaded is an error, not an empty repository: the verb names it.
+  if (indexed.claims.length === 0 && indexed.errors.length === 0) {
+    return [
+      'No claims yet: no claim file of this workspace states a requirement.',
+      '',
+      'Start with krudo add feature "<name>" --namespace <NS>, then krudo add requirement "<a sentence>" --feature "<name>" for each one.'
+    ].join('\n')
+  }
   const lines: Array<string> = []
 
   // Group by dir first (package boundary), then by system/domain/feature tree.

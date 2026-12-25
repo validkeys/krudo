@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { type Command, CliError, err, messageOf, out, splitAt, UsageError } from './command.js'
 import { addDomain, addFeature, addRequirement } from './add.js'
 import { claims, claimsVerb } from './claims.js'
@@ -354,6 +355,9 @@ const dispatch = buildDispatch()
 // Help text
 // ---------------------------------------------------------------------------
 
+/** The version of this package, as `krudo --version` prints it. */
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
+
 const mainHelp = `krudo: the claims a codebase makes, and whether they hold
 
 Start here:
@@ -364,6 +368,7 @@ Start here:
 Usage:
   krudo <group> <subcommand> [options]
   krudo run | krudo done              flat shortcuts for the most frequent commands
+  krudo --version | -v                the version of this krudo, as the first argument
 
 krudo brief — work in progress
   krudo brief "<text>"        open a new brief and run the Analyst
@@ -684,6 +689,12 @@ export const main = async (argv: ReadonlyArray<string>, cwd: string = process.cw
   // No arguments or global help
   if (first === undefined || first === '--help' || first === '-h') {
     out(mainHelp)
+    return 0
+  }
+
+  // The version of this package
+  if (first === '--version' || first === '-v') {
+    out(`krudo ${version}`)
     return 0
   }
 

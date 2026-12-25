@@ -21,8 +21,8 @@ export type KrudoConfigResult = { readonly config: KrudoConfig; readonly file: s
  * Returns `{ absent: true }` when no config file is found.
  * Throws a `CliError` when a config file exists but cannot be loaded, its
  * default export is the old array format (with a migration message), or the
- * default export is not a valid `KrudoConfig` object — so a broken config is
- * never silently skipped.
+ * default export is not an object — so a broken config is never silently
+ * skipped. The fields of the object are not checked here.
  *
  * Every verb that needs the config reads it here; `loadConfig` in `run.ts`
  * delegates to this function.
@@ -62,9 +62,9 @@ export const loadKrudoConfig = async (pkgPath: string, root: string): Promise<Kr
         throw new CliError({ message: `${rel}: old array config format is no longer supported` })
       }
 
-      if (typeof cfg !== 'object' || cfg === null || !('runners' in cfg)) {
+      if (typeof cfg !== 'object' || cfg === null) {
         throw new CliError({
-          message: `could not load ${rel}: default export must be a KrudoConfig object with a 'runners' field`
+          message: `could not load ${rel}: default export must be a KrudoConfig object`
         })
       }
 

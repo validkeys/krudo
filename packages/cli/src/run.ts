@@ -76,7 +76,7 @@ const loadConfig = async (pkgPath: string, root: string): Promise<ConfigResult> 
   if ('absent' in result) return { absent: true }
   const { config } = result
   return {
-    bindings: config.runners,
+    bindings: config.runners ?? [],
     services: config.services ?? [],
     file: result.file
   }

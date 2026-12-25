@@ -127,6 +127,7 @@ done: every claim passes wherever it is registered, and none is vacuous
 ```
 
 - Every command takes `--json`, and `-h` for help written to be enough to work from without a skill.
+- `krudo --version`, or `krudo -v`, prints the version.
 - Exit codes: 0 when all is well, 1 when something needs attention, 2 for a usage error.
 - Results go to stdout and diagnostics to stderr, so stdout stays parseable.
 
@@ -383,6 +384,12 @@ Go package and not `internal/storage/store.ts`. Name both forms
 (`internal/storage` and `internal/storage/**`), or a parent (`internal/**`),
 to cover every language with one rule.
 
+**A target that names a folder alone** can never match the files under it,
+except a Go file directly under it. In a lint of the whole tree, each such
+target comes back as a `hint` naming the form to add, when files of another
+language sit under it that no other target of its rule matches: a note, never
+a finding.
+
 **A short import list** leaves a file `unverified` as a whole, and the reason
 says which: an error that holds or breaks an import is `unverified (parse
 error)`, and an import that names no module, as `import(name)` or
@@ -480,6 +487,9 @@ export default defineConfig({
   }
 })
 ```
+
+`runners` may be left out in a project that binds none yet: the config then
+serves the architecture alone, and `krudo run` says it has nothing to run.
 
 - **agent-lsp** wraps real language servers; **codebase-memory** is an
   approximated graph. Each is a `command` krudo starts in the krudo root and

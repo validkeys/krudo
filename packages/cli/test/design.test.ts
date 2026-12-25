@@ -702,8 +702,16 @@ describe('krudo design import', () => {
             name: 'Phase 1',
             goal: '',
             tasks: [
-              { id: '1.1', title: 'Declare the port in', paths: [{ path: 'internal/domain/order.go', new: false }] },
-              { id: '1.2', title: 'Write the test in', paths: [{ path: 'internal/domain/port_test.go', new: true }] }
+              {
+                id: '1.1',
+                title: 'Declare the port in internal/domain/order.go',
+                paths: [{ path: 'internal/domain/order.go', new: false }]
+              },
+              {
+                id: '1.2',
+                title: 'Write the test in internal/domain/port_test.go',
+                paths: [{ path: 'internal/domain/port_test.go', new: true }]
+              }
             ]
           }
         ]
@@ -841,9 +849,13 @@ describe('krudo design import', () => {
     expect(read.ok).toBe(true)
     if (read.ok) {
       expect(read.design.phases[0]!.tasks).toEqual([
-        { id: '1.1', title: 'Call after changes', paths: [{ path: 'internal/domain/order.go', new: false }] },
-        { id: '1.2', title: 'Read', paths: [{ path: 'go.mod', new: false }] },
-        { id: '1.3', title: 'Touch', paths: [] }
+        {
+          id: '1.1',
+          title: 'Call cart.total after internal/domain/order.go changes',
+          paths: [{ path: 'internal/domain/order.go', new: false }]
+        },
+        { id: '1.2', title: 'Read go.mod', paths: [{ path: 'go.mod', new: false }] },
+        { id: '1.3', title: 'Touch internal', paths: [] }
       ])
     }
   })

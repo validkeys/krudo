@@ -205,6 +205,8 @@ Example:
     })
 
     const at = relativeTo(workspace.root, pkg.path) || '.'
+    // In text, the package that is the krudo root itself is named, not shown as a dot.
+    const shown = relativeTo(workspace.root, pkg.path) || pkg.name
     const next =
       summaries[0] !== undefined && summaries[0].next !== '— closed' && summaries[0].next !== '— archived'
         ? summaries[0].next
@@ -212,8 +214,8 @@ Example:
 
     const text =
       summaries.length === 0
-        ? `Briefs at ${at}: none yet.\n\nStart one: ${cmd('krudo brief "<what you want>"')}`
-        : [head(`Briefs at ${at}:`), '', ...summaries.flatMap(briefLines)].join('\n').trimEnd()
+        ? `Briefs at ${shown}: none yet.\n\nStart one: ${cmd('krudo brief "<what you want>"')}`
+        : [head(`Briefs at ${shown}:`), '', ...summaries.flatMap(briefLines)].join('\n').trimEnd()
 
     return {
       exit: 0,
