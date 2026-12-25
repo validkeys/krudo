@@ -1195,9 +1195,9 @@ const krudo_recall_search: Tool = vocabTool({
   verb: 'search',
   title: 'What was decided before?',
   more:
-    'Searches the memory of record: the decisions and findings of the briefs, their report cards, and the lessons of the ' +
-    'memory file, and calls no model. Each hit names its kind, where it is and when; --tag keeps the search to the ' +
-    'briefs of one feature.',
+    'Searches the memory of record: the decisions and findings of the briefs, the designs and the changes, the report cards beside the ' +
+    'briefs, and the lessons of the memory file, and calls no model. Each hit names its kind, where it is and when; --tag keeps the ' +
+    'search to the briefs of one feature.',
   inputSchema: z.strictObject({
     query: z.string().min(1).describe('Words every hit must contain; a part of a word matches.'),
     tag: z
@@ -2080,8 +2080,10 @@ const krudo_inbox_list: Tool = vocabTool({
   title: 'What is waiting on the user?',
   more:
     'One row per thing that waits for a decision or an answer — a brief to agree or to answer, a design to agree, a change to review or to decide — ' +
-    'and one row for every finding or unverified check a design or a change still holds, the pass-over of each being a decision of its own. ' +
+    'and one row for every finding or unverified check a design or a change still holds. A finding waits on the user, who fixes it or passes it ' +
+    'over; an unverified check names the step that verifies it, which an agent may run. ' +
     'The user’s own decisions come first, then the oldest; a row carries blocked when only the user can do it. ' +
+    'Behind the rows, krudo_design_list, krudo_change_list and krudo_recall_search give each thing its state, its next step and the story of its decisions. ' +
     'Below the rows, the first-pass approval rate per noun. It reads and resolves nothing: no git, no gh.',
   inputSchema: z.strictObject({
     root: changeRoot

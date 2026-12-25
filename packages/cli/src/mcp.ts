@@ -46,7 +46,8 @@ Options:
   -h, --help   Show this help
 
 The instructions the harness receives open with two lines on what krudo is
-and where to start, then the five rules for builders:
+and where to start, then two on the questions krudo answers about code and
+about what was decided before, then the five rules for builders:
   1. Goalposts first
   2. Relay, never answer
   3. Never edit a claim
@@ -74,12 +75,17 @@ Example:
       throw new UsageError({ message: 'krudo daemon mcp takes no positional arguments' })
     }
 
-    // Two lines on what krudo is and where to start, then the five rules, one
-    // line each. The rules assume the builder already knows what krudo is,
-    // and a host lists tools by name alone.
+    // Two lines on what krudo is and where to start, two on the questions it
+    // answers, then the five rules, one line each. The rules assume the
+    // builder already knows what krudo is, and a host lists tools by name
+    // alone. The questions are named because an agent that is not told asks
+    // whatever other server it can reach, and a design or a change is then
+    // checked against evidence krudo never saw.
     const instructions = [
       'krudo is how this project tests: the user agrees the requirements, krudo writes the claims, and krudo_done says when they hold.',
       'Start every piece of work with krudo_brief before writing any code, and wait for the user to agree the requirements and the tests.',
+      'For a question about code, ask krudo first: krudo_evidence_callers says who calls a symbol, krudo_evidence_implementations what implements an interface, krudo_evidence_search where the symbols are, and krudo_evidence_imports where a file has its imports.',
+      'For what was decided before, and why, ask krudo_recall_search. These answers say what was verified, by which source and at which revision, and they are the evidence krudo_design_open, krudo_design_review and krudo_change_open hold the work to.',
       renderRules(builderRules)
     ].join('\n')
 

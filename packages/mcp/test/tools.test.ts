@@ -203,6 +203,17 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(vocabTools).toHaveLength(26)
   })
 
+  it('a host that lists tools by description can tell what the record tools answer: recall search covers designs and changes, and the inbox points behind its rows', () => {
+    const recall = vocabTools.find((t) => t.name === 'krudo_recall_search')!
+    expect(recall.description).toContain('designs')
+    expect(recall.description).toContain('changes')
+    const inbox = vocabTools.find((t) => t.name === 'krudo_inbox_list')!
+    for (const name of ['krudo_design_list', 'krudo_change_list', 'krudo_recall_search']) {
+      expect(inbox.description, name).toContain(name)
+    }
+    expect(inbox.description).not.toContain('a decision of its own')
+  })
+
   it('the registry refuses a user-gated tool that gives no question, as the door could not elicit for it', () => {
     for (const name of ['krudo_design_agree', 'krudo_change_agree', 'krudo_change_reject']) {
       const gated = vocabTools.find((t) => t.name === name)!

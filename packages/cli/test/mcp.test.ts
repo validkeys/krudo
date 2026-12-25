@@ -339,6 +339,30 @@ describe('krudo mcp through the real binary', () => {
     }
   }, 30_000)
 
+  it('the instructions claim the questions about code and about past decisions for the evidence and recall tools', async () => {
+    const pkg = makePackage()
+    const { client, stop } = await startMcpServer(pkg)
+    try {
+      const instructions = client.getInstructions() ?? ''
+      for (const word of [
+        'krudo_evidence_callers',
+        'who calls a symbol',
+        'krudo_evidence_implementations',
+        'krudo_evidence_search',
+        'krudo_evidence_imports',
+        'krudo_recall_search',
+        'what was decided',
+        'krudo_design_open',
+        'krudo_design_review',
+        'krudo_change_open'
+      ]) {
+        expect(instructions, word).toContain(word)
+      }
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
   it('krudo_claims answers the claims of that package', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)
