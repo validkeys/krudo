@@ -33,7 +33,7 @@ Under Vitest, `KRUDO_DECISION_REPLAY` answers `decide` from a file, the way `KRU
 
 ## Bedrock and the AWS environment
 
-Amazon Bedrock reads its region and credentials from the environment (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`). The stored key (from `krudo config ai:register amazon-bedrock`) is used as the bearer key for direct API access.
+Amazon Bedrock reads its region and credentials from the environment (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`). The stored key (from `krudo setup config ai:register amazon-bedrock`) is used as the bearer key for direct API access.
 
 ## Google
 

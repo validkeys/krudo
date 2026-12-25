@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod/v4'
-import { checkRegistry, checkTool, legacyTools, tools, vocabTools } from '../src/tools.js'
+import { checkRegistry, checkTool, legacyTools, tools, verbAnswer, vocabTools } from '../src/tools.js'
 import { contract, describeVerb, verbs } from '../src/vocab.js'
 
 const EXPECTED_NAMES = [
@@ -212,6 +212,37 @@ describe('the vocabulary tools (P6–P9)', () => {
       expect(inbox.description, name).toContain(name)
     }
     expect(inbox.description).not.toContain('a decision of its own')
+  })
+
+  it('krudo_change_review can answer what each role took, as attempts and seconds', () => {
+    const tool = vocabTools.find((t) => t.name === 'krudo_change_review')!
+    const effort = { summarizer: { attempts: 1, seconds: 0 }, reviewer: { attempts: 3, seconds: 40 } }
+    const parsed = tool.outputSchema.parse({ next: '', report: '', summary: 'What it does.', effort })
+    expect(parsed.effort).toEqual(effort)
+  })
+
+  it('a failed answer carries its own next step through the door, and the generic one only when it gave none', () => {
+    const step = 'krudo change review c_0123456789ab again; krudo setup config ai:show shows the model and its key'
+    const own = verbAnswer(
+      { exit: 1, result: { next: step, report: '' }, text: '', diagnostics: ['krudo: the review could not run'] },
+      'krudo change review'
+    )
+    expect(own).toEqual({ error: true, message: 'krudo: the review could not run', next: step })
+    const none = verbAnswer(
+      { exit: 1, result: { next: '', report: '' }, text: '', diagnostics: ['krudo: it failed'] },
+      'krudo change review'
+    )
+    expect(none).toEqual({ error: true, message: 'krudo: it failed', next: 'krudo change review' })
+    const usage = verbAnswer(
+      {
+        exit: 2,
+        result: { next: 'krudo rule lint evaluates every file against the architecture rules.', report: '' },
+        text: '',
+        diagnostics: ['krudo: no file at x']
+      },
+      'krudo evidence imports'
+    )
+    expect(usage).toEqual({ error: true, message: 'krudo: no file at x', next: 'krudo evidence imports' })
   })
 
   it('the registry refuses a user-gated tool that gives no question, as the door could not elicit for it', () => {

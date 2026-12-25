@@ -92,6 +92,18 @@ export interface ClaimsVerdict {
   readonly reasons: ReadonlyArray<string>
 }
 
+/** How much one role of a review was asked: how many times, and for how long, in seconds. */
+export interface RoleEffort {
+  readonly attempts: number
+  readonly seconds: number
+}
+
+/** What the two roles of a review took. A role that was never asked is absent. */
+export interface RoleEfforts {
+  readonly summarizer?: RoleEffort | undefined
+  readonly reviewer?: RoleEffort | undefined
+}
+
 /** The review of a change at a head (C6, C7, C13). */
 export interface ChangeReview {
   readonly at: string
@@ -104,6 +116,8 @@ export interface ChangeReview {
     readonly severity: 'error' | 'warning'
     readonly text: string
   }>
+  /** What each role took. Absent on a review written before it was recorded. */
+  readonly effort?: RoleEfforts | undefined
 }
 
 /** What the gates said at a head: written to `findings.json`. */
@@ -268,10 +282,20 @@ export const saveRun = (root: string, id: string, run: ChangeRun): string => {
   return file
 }
 
-/** Writes the review's summary to `summary.md`, atomically (C13). */
-export const saveSummary = (root: string, id: string, change: ChangeRecord, review: ChangeReview): string => {
+/**
+ * Writes the review's summary to `summary.md`, atomically (C13). With
+ * `unfinished`, the summary is one the Reviewer never judged: the file says
+ * so, and nothing counts it as a review.
+ */
+export const saveSummary = (
+  root: string,
+  id: string,
+  change: ChangeRecord,
+  review: ChangeReview,
+  unfinished?: string
+): string => {
   const file = join(changeDir(root, id), 'summary.md')
-  write(file, renderSummaryMd(change, review))
+  write(file, renderSummaryMd(change, review, unfinished))
   return file
 }
 
@@ -362,18 +386,31 @@ export const listChanges = (
 // ---------------------------------------------------------------------------
 
 /** `summary.md`: the change and the head it was reviewed at, what it does, and one digest per file of the diff. */
-export const renderSummaryMd = (change: ChangeRecord, review: ChangeReview): string => {
+export const renderSummaryMd = (change: ChangeRecord, review: ChangeReview, unfinished?: string): string => {
   const digests = new Map(review.digest.map((file) => [file.path, file.digest]))
+  const asked = (effort: RoleEffort): string =>
+    `${effort.attempts} time${effort.attempts === 1 ? '' : 's'}${effort.seconds > 0 ? ` in ${effort.seconds} s` : ''}`
   const lines: Array<string> = [
     `# Change ${change.id}: ${change.target.given}`,
     '',
-    `Reviewed at ${review.revision.slice(0, 7)} on ${review.at}.`,
-    '',
-    review.summary,
-    '',
-    '## Files',
-    ''
+    `${unfinished === undefined ? 'Reviewed' : 'Summarized'} at ${review.revision.slice(0, 7)} on ${review.at}.`
   ]
+  const { summarizer, reviewer } = review.effort ?? {}
+  if (summarizer !== undefined && reviewer !== undefined) {
+    lines.push(`The Summarizer was asked ${asked(summarizer)}; the Reviewer ${asked(reviewer)}.`)
+  } else if (summarizer !== undefined) {
+    lines.push(`The Summarizer was asked ${asked(summarizer)}.`)
+  } else if (reviewer !== undefined) {
+    lines.push(`The Reviewer was asked ${asked(reviewer)}.`)
+  }
+  lines.push('')
+  if (unfinished !== undefined) {
+    lines.push(
+      `**The review did not finish.** This is not a review: krudo change agree waits for one. ${unfinished}`,
+      ''
+    )
+  }
+  lines.push(review.summary, '', '## Files', '')
   for (const file of change.target.files) {
     lines.push(`- \`${file.path}\` (${file.status}): ${digests.get(file.path) ?? '(no digest)'}`)
   }

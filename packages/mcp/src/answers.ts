@@ -70,8 +70,8 @@ export const needsTheUser = (command: string): ToolError => ({
 /** No model is configured. The message names the command to run. */
 export const notReady = (): ToolError => ({
   error: true,
-  message: 'No model is configured. Run: krudo config ai:register <provider> <key>',
-  next: 'krudo config ai:register <provider> <key>'
+  message: 'No model is configured. Run: krudo setup config ai:register <provider>',
+  next: 'krudo setup config ai:register <provider>'
 })
 
 // ---------------------------------------------------------------------------
@@ -158,14 +158,20 @@ const errorMessage = (answer: VerbAnswer, fallback: string): string =>
  * Turns a failed VerbAnswer into a ToolError: exit 2 (usage error), or exit 1
  * with diagnostics and no report (a failed command rather than a normal
  * non-passing answer such as `onCourse: false` or a Healer change request).
- * Undefined when the answer is a normal one, passing or not.
+ * A failed command keeps the `next` the verb gave, when it gave one. A usage
+ * error takes the given fallback: what the verb leaves in `next` there is an
+ * explanation, not a step. Undefined when the answer is a normal one.
  */
 export const failureOf = (answer: VerbAnswer, next: string): ToolError | undefined => {
   if (answer.exit === 2) {
     return { error: true, message: errorMessage(answer, 'usage error'), next }
   }
   if (answer.exit === 1 && answer.diagnostics.length > 0 && reportFrom(answer.result) === '') {
-    return { error: true, message: errorMessage(answer, 'command failed'), next }
+    return {
+      error: true,
+      message: errorMessage(answer, 'command failed'),
+      next: stringFrom(answer.result, 'next') || next
+    }
   }
   return undefined
 }

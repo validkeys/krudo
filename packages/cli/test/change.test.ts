@@ -272,6 +272,7 @@ describe('krudo change lint and krudo change list', () => {
 // ---------------------------------------------------------------------------
 
 describe('krudo change review', () => {
+  const elsewhere = () => ({ path: 'internal/app/app.go', line: 3, severity: 'error' as const, text: 'Elsewhere.' })
   const opened = async (options: Parameters<typeof repo>[1] = {}) => {
     const { root } = repo({}, options)
     change(root, { 'internal/domain/order.go': SAVES })
@@ -363,14 +364,93 @@ describe('krudo change review', () => {
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed'])
   })
 
-  it('with no model the review is refused, exit 1, and nothing is written', async () => {
+  const refusedThreeTimes = (): ReturnType<typeof made> =>
+    made({
+      modelPort: port([
+        SUMMARY,
+        { findings: [elsewhere()] },
+        SUMMARY,
+        { findings: [elsewhere()] },
+        SUMMARY,
+        { findings: [elsewhere()] }
+      ])
+    })
+
+  it('with no model the review cannot run: exit 1, the text says no answer came, next names the retry and the config, no report is claimed, and no summary is written', async () => {
     const { root, id } = await opened()
     const { review } = made({ modelPort: failing() })
     const answer = await review.run(['--json', '--root', root, id], root)
     expect(answer.exit).toBe(1)
-    expect(answer.diagnostics.join('\n')).toContain('the review was refused (1 attempt):')
+    expect(answer.diagnostics.join('\n')).toMatch(
+      /^krudo: the review could not run: the Summarizer got no answer it could read \(1 attempt\)\n  - /m
+    )
     expect(answer.diagnostics.join('\n')).toContain('no model is configured')
+    expect(answer.diagnostics.join('\n')).not.toContain('the review was refused')
+    expect(answer.result.next).toBe(
+      `krudo change review ${id} again; krudo setup config ai:show shows the model and its key`
+    )
+    expect(answer.result.report).toBe('')
     expect(existsSync(join(changeDir(root, id), 'summary.md'))).toBe(false)
+  })
+
+  it('when the Reviewer refuses a change that has no review, the Summarizer’s answer is kept and marked as no review', async () => {
+    const { root, id } = await opened()
+    const answer = await refusedThreeTimes().review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics[0]).toMatch(/^krudo: the review was refused \(3 attempts\): the Reviewer\n  - /)
+    expect(answer.result.next).toBe(`krudo change review ${id}`)
+    expect(answer.result.report).toBe('')
+    expect(answer.result.summary).toBe('The domain learns to save.')
+    expect(answer.result.digest).toEqual([{ path: 'internal/domain/order.go', digest: 'Declares Save.' }])
+    expect(answer.result.effort).toMatchObject({ summarizer: { attempts: 1 }, reviewer: { attempts: 3 } })
+    expect(readRun(root, id)?.review).toBeUndefined()
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+    const summaryMd = readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')
+    expect(summaryMd).toContain('The domain learns to save.')
+    expect(summaryMd).toContain(
+      '**The review did not finish.** This is not a review: krudo change agree waits for one. The Reviewer refused (3 attempts):'
+    )
+    expect(summaryMd).toContain('\n  - "internal/app/app.go" is not a file of the diff')
+    expect(summaryMd).toContain('the Reviewer 3 times')
+    expect(summaryMd).not.toContain('Reviewed at')
+  })
+
+  it('when the Reviewer refuses and the change has a review, the last one and its summary.md stay', async () => {
+    const { root, id } = await opened()
+    const refused = refusedThreeTimes()
+    expect((await refused.review.run(['--json', '--root', root, id], root)).exit).toBe(1)
+    const unfinished = readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')
+    expect(unfinished).toContain('did not finish')
+    expect(
+      (await made({ modelPort: port([SUMMARY, REVIEW]) }).review.run(['--json', '--root', root, id], root)).exit
+    ).toBe(0)
+    const reviewed = readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')
+    expect(reviewed).not.toBe(unfinished)
+    expect((await refusedThreeTimes().review.run(['--json', '--root', root, id], root)).exit).toBe(1)
+    expect(readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')).toBe(reviewed)
+    expect(readRun(root, id)?.review?.summary).toBe('The domain learns to save.')
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed'])
+  })
+
+  it('the review records how many times each role was asked and how long each took', async () => {
+    const { root, id } = await opened()
+    const { review } = made({ modelPort: port([SUMMARY, REVIEW]) })
+    let now = 1_700_000_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 2500))
+    try {
+      const answer = await review.run(['--json', '--root', root, id], root)
+      expect(answer.exit).toBe(0)
+      expect(answer.result.effort).toMatchObject({ summarizer: { attempts: 1 }, reviewer: { attempts: 1 } })
+      const { summarizer, reviewer } = answer.result.effort!
+      expect(summarizer!.seconds).toBe(3)
+      expect(reviewer!.seconds).toBe(3)
+      expect(readRun(root, id)?.review?.effort).toEqual(answer.result.effort)
+      expect(readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')).toContain(
+        'The Summarizer was asked 1 time in 3 s; the Reviewer 1 time in 3 s.'
+      )
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('a head the repository does not hold refuses the review before any model is asked', async () => {

@@ -112,6 +112,21 @@ describe('runRole', () => {
     })
   )
 
+  it.effect(
+    'a refused Proposal says why: the model could not be asked, its answer could not be read, or the gate refused it',
+    () =>
+      Effect.gen(function* () {
+        const down: ModelPort = { ask: () => Effect.fail('the model is down') }
+        expect((yield* runRole(makeRole(), 'input', 'prompt', down)).cause).toBe('model')
+        const unreadable = makePort([{ wrong: 'field' }, { wrong: 'field' }, { wrong: 'field' }])
+        expect((yield* runRole(makeRole(), 'input', 'prompt', unreadable)).cause).toBe('answer')
+        const refusing = makeRole({ gate: () => ['Always refused'] })
+        const answered = makePort([{ value: 'a' }, { value: 'b' }, { value: 'c' }])
+        expect((yield* runRole(refusing, 'input', 'prompt', answered)).cause).toBe('gate')
+        expect((yield* runRole(makeRole(), 'input', 'prompt', makePort([{ value: 'good' }]))).cause).toBeUndefined()
+      })
+  )
+
   it.effect('the request of a judgment role says judgment', () =>
     Effect.gen(function* () {
       const kinds: Array<string> = []

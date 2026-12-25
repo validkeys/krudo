@@ -243,7 +243,7 @@ it('when the replay answer fails the gate and nothing follows, exit is 1 and rea
   expect(result.report).toBe('')
 })
 
-it('with no model set and no replay, exit is 1 and the result names krudo config ai:model', async () => {
+it('with no model set and no replay, exit is 1 and the result names krudo setup config ai:model', async () => {
   const pkg = makePackage()
   // An empty config home so no model is configured, whatever this machine
   // has in ~/.config/krudo/config.json. No network call is made.
@@ -253,8 +253,7 @@ it('with no model set and no replay, exit is 1 and the result names krudo config
     // With no model configured, it should return exit 1.
     const exit = await run(['A brief text'], pkg)
     expect(exit).toBe(1)
-    // The error should mention model, config, or provider.
-    expect(stderr + stdout).toMatch(/model|config|provider/)
+    expect(stderr + stdout).toMatch(/krudo setup config ai:model/)
   } finally {
     vi.unstubAllEnvs()
   }

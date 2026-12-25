@@ -224,9 +224,9 @@ describe('modelName', () => {
     expect(result).toBe('openai/gpt-test')
   })
 
-  it('with no model set, the message names krudo config ai:model', () => {
+  it('with no model set, the message names krudo setup config ai:model', () => {
     mockReadConfig.mockReturnValue({})
-    expect(() => modelName('default')).toThrow('krudo config ai:model')
+    expect(() => modelName('default')).toThrow('krudo setup config ai:model')
   })
 
   it('with a decision model set, decision returns the decision model', () => {
@@ -299,14 +299,14 @@ describe('modelFor', () => {
     expect(layer).toBeDefined()
   })
 
-  it('with no key for the provider, the message names krudo config ai:register and the provider', async () => {
+  it('with no key for the provider, the message names krudo setup config ai:register and the provider', async () => {
     mockReadConfig.mockReturnValue({ model: 'anthropic/claude-x' })
     mockGetCredential.mockResolvedValue(undefined)
     const exit = await Effect.runPromiseExit(modelFor('default'))
     expect(exit._tag).toBe('Failure')
     if (exit._tag === 'Failure') {
       const msg = exit.cause.toString()
-      expect(msg).toMatch(/krudo config ai:register/)
+      expect(msg).toMatch(/krudo setup config ai:register/)
       expect(msg).toMatch(/anthropic/)
     }
   })

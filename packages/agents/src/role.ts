@@ -97,6 +97,13 @@ export interface Proposal<O> {
   readonly reasons: ReadonlyArray<string>
   /** How many times the model was asked. */
   readonly attempts: number
+  /**
+   * Why a refused proposal was refused: `model` when nothing came back the
+   * role could read (the call failed, or the answer could not be decoded),
+   * `answer` when the answer failed the role's own schema, `gate` when the
+   * gate refused it. Undefined on a proposed output.
+   */
+  readonly cause?: 'model' | 'answer' | 'gate' | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -145,7 +152,13 @@ export const runRole = <I, O>(
       if (!askResult.ok) {
         // Port failed — give a refused proposal immediately.
         const msg = askResult.error instanceof Error ? askResult.error.message : String(askResult.error)
-        return { status: 'refused' as const, output: undefined, reasons: [msg], attempts: attempt }
+        return {
+          status: 'refused' as const,
+          output: undefined,
+          reasons: [msg],
+          attempts: attempt,
+          cause: 'model' as const
+        }
       }
 
       // Decode through the schema; catch synchronous errors.
@@ -162,7 +175,13 @@ export const runRole = <I, O>(
         // Decode failed: retry with the error message.
         const reason = decodeResult.error instanceof Error ? decodeResult.error.message : String(decodeResult.error)
         if (attempt >= maxAttempts) {
-          return { status: 'refused' as const, output: undefined, reasons: [reason], attempts: attempt }
+          return {
+            status: 'refused' as const,
+            output: undefined,
+            reasons: [reason],
+            attempts: attempt,
+            cause: 'answer' as const
+          }
         }
         const retryPrompt = `${basePrompt}\n\nPrevious answer was invalid: ${reason}\nPlease try again.`
         return yield* tryOnce(retryPrompt, attempt + 1)
@@ -174,7 +193,7 @@ export const runRole = <I, O>(
       const reasons = role.gate(output, input)
       if (reasons.length > 0) {
         if (attempt >= maxAttempts) {
-          return { status: 'refused' as const, output, reasons, attempts: attempt }
+          return { status: 'refused' as const, output, reasons, attempts: attempt, cause: 'gate' as const }
         }
         const refusalNote = `\n\nPrevious answer was refused. Reasons:\n${reasons.map((r) => `- ${r}`).join('\n')}\nPlease revise.`
         return yield* tryOnce(basePrompt + refusalNote, attempt + 1)

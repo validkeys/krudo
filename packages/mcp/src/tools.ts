@@ -1921,6 +1921,15 @@ const krudo_change_review: Tool = vocabTool({
       .optional()
       .describe('One digest per file of the diff.'),
     findings: z.array(changeFinding).optional().describe('The advisory findings, each anchored on a changed line.'),
+    effort: z
+      .object({
+        summarizer: z.object({ attempts: z.number(), seconds: z.number() }).optional(),
+        reviewer: z.object({ attempts: z.number(), seconds: z.number() }).optional()
+      })
+      .optional()
+      .describe(
+        'How many times each role was asked, and for how long in seconds; a role that was never asked is absent.'
+      ),
     ...changeBasis
   }),
   toArgs: (args) => {

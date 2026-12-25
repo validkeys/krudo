@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BriefAgreement } from './briefstore.js'
 import type { LockFile } from './lock.js'
@@ -336,7 +336,7 @@ export const fouls = (input: FoulsInput): FoulsResult => {
   }
 
   // ---------------------------------------------------------------------------
-  // stale-evidence: testing-layer or src file modified after evidence
+  // stale-evidence: testing-layer file modified after evidence
   // ---------------------------------------------------------------------------
 
   if (evidenceAt !== undefined) {
@@ -539,31 +539,6 @@ const runGuardOnWorkspace = async (
       }
     }
 
-    // Also scan .ts files under src/.
-    const srcDir = join(pkg.path, 'src')
-    if (existsSync(srcDir)) {
-      const scanDir = (dir: string): void => {
-        try {
-          for (const entry of readdirSync(dir, { withFileTypes: true })) {
-            const path = join(dir, entry.name)
-            if (entry.isDirectory()) scanDir(path)
-            else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
-              try {
-                const text = readFileSync(path, 'utf8')
-                const stat = statSync(path)
-                texts.set(path, { text, mtimeMs: stat.mtimeMs })
-              } catch {
-                /* skip */
-              }
-            }
-          }
-        } catch {
-          /* skip */
-        }
-      }
-      scanDir(srcDir)
-    }
-
     // Read lock and AGENTS.md.
     let lock = readLock(pkg.path)
     if (lock !== undefined) lockPresent = true
@@ -743,7 +718,7 @@ Fouls checked:
   implementation-check      SQL words in a string or a template, or an assertion
                             on a mock (toHaveBeenCalled...)
   tautology                 assert.equal(x, x) or expect(true): as calls
-  stale-evidence            A file changed after the evidence was recorded
+  stale-evidence            A testing-layer file changed after the evidence was recorded
 
 A stub is declared by adding a comment on the line above or the same line:
   // krudo-stub: <reason>

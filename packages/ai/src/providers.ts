@@ -7,7 +7,7 @@ export type Provider = 'anthropic' | 'openai' | 'openrouter' | 'amazon-bedrock' 
 /** Display name and base URL for each provider. */
 export interface ProviderMeta {
   readonly displayName: string
-  /** URL of the API key management page — shown during krudo config ai:register. */
+  /** URL of the API key management page — shown during krudo setup config ai:register. */
   readonly keysUrl: string
 }
 

@@ -1,4 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -498,6 +508,38 @@ describe('krudo guard command (through guard.main)', () => {
     writeFileSync(join(dir, 'krudo', 'exec.ts'), `import { it } from 'vitest'\nit.skip('x', () => {})\n`)
     await runGuard(['--root', dir], dir)
     expect(stdoutCapture).toContain('FOUL')
+  })
+
+  it('application code is not judged with the fouls of tests: SQL strings and a timer under src/ are no foul', async () => {
+    const { dir } = makePackage()
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    writeFileSync(
+      join(dir, 'src', 'app.ts'),
+      "export const listUsers = 'SELECT id, name FROM users'\nexport const wait = (fn: () => void): void => {\n  setTimeout(fn, 250)\n}\n"
+    )
+    const exit = await runGuard(['--root', dir, '--json'], dir)
+    expect(exit, stdoutCapture).toBe(0)
+  })
+
+  it('the example cart package, through the command as a developer runs it, has no foul, whatever evidence a run left beside it', async () => {
+    const evidence = join(exampleCart, 'krudo', 'evidence')
+    const aside = join(exampleCart, 'krudo', `evidence-${process.pid}`)
+    const hadEvidence = existsSync(evidence)
+    if (hadEvidence) renameSync(evidence, aside)
+    try {
+      const exit = await runGuard(['examples/cart', '--json'], repo)
+      expect(exit, stdoutCapture).toBe(0)
+    } finally {
+      if (hadEvidence) renameSync(aside, evidence)
+    }
+  })
+
+  it('a foul under krudo/ is still found through the command, and makes the exit 1', async () => {
+    const { dir } = makePackage()
+    writeFileSync(join(dir, 'krudo', 'exec.ts'), `import { it } from 'vitest'\nit.skip('x', () => {})\n`)
+    const exit = await runGuard(['--root', dir, '--json'], dir)
+    expect(exit).toBe(1)
+    expect(JSON.parse(stdoutCapture).fouls.map((foul: { rule: string }) => foul.rule)).toContain('skipped-test')
   })
 
   it('guard.help starts with "krudo guard:", names every foul rule, and says relative to the current directory', () => {
