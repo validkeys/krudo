@@ -500,6 +500,22 @@ describe('krudo guard command (through guard.main)', () => {
     expect(stdoutCapture).toContain('FOUL')
   })
 
+  it('application code is not judged with the fouls of tests: SQL strings and a timer under src/ are no foul', async () => {
+    const { dir } = makePackage()
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    writeFileSync(
+      join(dir, 'src', 'app.ts'),
+      "export const listUsers = 'SELECT id, name FROM users'\nexport const wait = (fn: () => void): void => {\n  setTimeout(fn, 250)\n}\n"
+    )
+    const exit = await runGuard(['--root', dir, '--json'], dir)
+    expect(exit, stdoutCapture).toBe(0)
+  })
+
+  it('the example cart package, through the command as a developer runs it, has no foul', async () => {
+    const exit = await runGuard(['examples/cart', '--json'], join(exampleCart, '..', '..'))
+    expect(exit, stdoutCapture).toBe(0)
+  })
+
   it('guard.help starts with "krudo guard:", names every foul rule, and says relative to the current directory', () => {
     expect(guard.help).toMatch(/^krudo claim guard:/m)
     expect(guard.help.toLowerCase()).toContain('relative to the current directory')
