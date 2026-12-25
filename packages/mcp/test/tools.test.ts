@@ -214,6 +214,13 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(inbox.description).not.toContain('a decision of its own')
   })
 
+  it('krudo_change_review can answer what each role took, as attempts and seconds', () => {
+    const tool = vocabTools.find((t) => t.name === 'krudo_change_review')!
+    const effort = { summarizer: { attempts: 1, seconds: 0 }, reviewer: { attempts: 3, seconds: 40 } }
+    const parsed = tool.outputSchema.parse({ next: '', report: '', summary: 'What it does.', effort })
+    expect(parsed.effort).toEqual(effort)
+  })
+
   it('the registry refuses a user-gated tool that gives no question, as the door could not elicit for it', () => {
     for (const name of ['krudo_design_agree', 'krudo_change_agree', 'krudo_change_reject']) {
       const gated = vocabTools.find((t) => t.name === name)!

@@ -363,14 +363,60 @@ describe('krudo change review', () => {
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed'])
   })
 
-  it('with no model the review is refused, exit 1, and nothing is written', async () => {
+  it('with no model the review cannot run: exit 1, the text says the Summarizer could not be asked, next names the config to look at, and nothing is written', async () => {
     const { root, id } = await opened()
     const { review } = made({ modelPort: failing() })
     const answer = await review.run(['--json', '--root', root, id], root)
     expect(answer.exit).toBe(1)
-    expect(answer.diagnostics.join('\n')).toContain('the review was refused (1 attempt):')
+    expect(answer.diagnostics.join('\n')).toMatch(
+      /^krudo: the review could not run: the Summarizer could not be asked \(1 attempt\)\n  - /
+    )
     expect(answer.diagnostics.join('\n')).toContain('no model is configured')
+    expect(answer.diagnostics.join('\n')).not.toContain('the review was refused')
+    expect(answer.result.next).toBe('krudo setup config ai:show')
     expect(existsSync(join(changeDir(root, id), 'summary.md'))).toBe(false)
+  })
+
+  it('when the Reviewer refuses a change that has no review, the Summarizer’s answer is kept and marked as no review', async () => {
+    const { root, id } = await opened()
+    const elsewhere = { path: 'internal/app/app.go', line: 3, severity: 'error' as const, text: 'Elsewhere.' }
+    const { review } = made({
+      modelPort: port([
+        SUMMARY,
+        { findings: [elsewhere] },
+        SUMMARY,
+        { findings: [elsewhere] },
+        SUMMARY,
+        { findings: [elsewhere] }
+      ])
+    })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics[0]).toMatch(/^krudo: the review was refused \(3 attempts\): the Reviewer\n  - /)
+    expect(answer.result.next).toBe(`krudo change review ${id}`)
+    expect(answer.result.summary).toBe('The domain learns to save.')
+    expect(answer.result.digest).toEqual([{ path: 'internal/domain/order.go', digest: 'Declares Save.' }])
+    expect(readRun(root, id)?.review).toBeUndefined()
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+    const summaryMd = readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')
+    expect(summaryMd).toContain('The domain learns to save.')
+    expect(summaryMd).toContain('did not finish')
+    expect(summaryMd).not.toContain('Reviewed at')
+  })
+
+  it('the review records how many times each role was asked and how long each took', async () => {
+    const { root, id } = await opened()
+    const { review } = made({ modelPort: port([SUMMARY, REVIEW]) })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.effort).toMatchObject({ summarizer: { attempts: 1 }, reviewer: { attempts: 1 } })
+    const { summarizer, reviewer } = answer.result.effort!
+    expect(summarizer!.seconds).toBeGreaterThanOrEqual(0)
+    expect(reviewer!.seconds).toBeGreaterThanOrEqual(0)
+    expect(readRun(root, id)?.review?.effort).toEqual(answer.result.effort)
+    expect(readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')).toContain(
+      'The Summarizer was asked 1 time; the Reviewer 1 time.'
+    )
   })
 
   it('a head the repository does not hold refuses the review before any model is asked', async () => {

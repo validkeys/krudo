@@ -16,6 +16,7 @@ import {
   type ContextLayers,
   type ExplainerInput,
   type ModelPort,
+  type Proposal,
   type ReviewerInput,
   type Role,
   type RuleOverride,
@@ -29,6 +30,8 @@ import {
   type ChangeItem,
   type ChangeRawItem,
   type ChangeRecord,
+  type RoleEffort,
+  type RoleEfforts,
   type ChangeReview,
   type ChangeState,
   type ChangeSummary,
@@ -118,6 +121,8 @@ export interface ChangeReviewResult extends ChangeGatesResult {
   readonly summary: string
   readonly digest: ReadonlyArray<{ readonly path: string; readonly digest: string }>
   readonly findings: ChangeReview['findings']
+  /** How many times each role was asked, and for how long. Absent when no role was asked. */
+  readonly effort?: RoleEfforts | undefined
 }
 
 /** What `change ask` answers. */
@@ -763,47 +768,94 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
           ranges
         }))
       }
-      // A refused role refuses the review; the gates are written and the last review stays as it was.
-      const refused = (
+      // A role that gives no judged answer ends the review: the gates are written and the last
+      // review stays as it was. A summary the Reviewer never judged is kept where there is no
+      // review to keep.
+      const asked = async <I, O>(
+        role: Role<I, O>,
+        input: I,
+        prompt: string
+      ): Promise<{ readonly proposal: Proposal<O>; readonly seconds: number }> => {
+        const started = Date.now()
+        const proposal = await Effect.runPromise(runRole(role, input, prompt, modelPort))
+        return { proposal, seconds: Math.round((Date.now() - started) / 1000) }
+      }
+      const effortOf = (answer: { readonly proposal: Proposal<unknown>; readonly seconds: number }): RoleEffort => ({
+        attempts: answer.proposal.attempts,
+        seconds: answer.seconds
+      })
+      const ended = (
         role: 'the Summarizer' | 'the Reviewer',
-        attempts: number,
-        reasons: ReadonlyArray<string>
+        answer: { readonly proposal: Proposal<unknown>; readonly seconds: number },
+        summary: Pick<ChangeReview, 'summary' | 'digest'>,
+        spent: RoleEfforts
       ): VerbResult<ChangeReviewResult> => {
-        writeRun(root, change.id, new Date().toISOString(), gateRun, gateRun.items, gateRun.passedOver, gateRun.review)
+        const { proposal } = answer
+        const noAnswer = proposal.cause === 'model'
+        const attempts = `${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}`
+        const why = noAnswer ? `could not be asked (${attempts})` : `refused (${attempts})`
+        const reasons = proposal.reasons.map((r) => `  - ${r}`).join('\n')
+        const at = new Date().toISOString()
+        if (role === 'the Reviewer' && gateRun.review === undefined) {
+          saveSummary(
+            root,
+            change.id,
+            change,
+            { at, revision: gateRun.revision, findings: [], ...summary },
+            `The Reviewer ${why}:\n${reasons}`
+          )
+        }
+        writeRun(root, change.id, at, gateRun, gateRun.items, gateRun.passedOver, gateRun.review)
         return {
           exit: 1,
           result: {
-            ...gatesResult(change, gateRun, '', changeFile(change.id, 'findings.json')),
-            summary: '',
-            digest: [],
-            findings: []
+            ...gatesResult(
+              change,
+              gateRun,
+              noAnswer ? 'krudo setup config ai:show' : `krudo change review ${change.id}`,
+              changeFile(change.id, 'findings.json')
+            ),
+            ...summary,
+            findings: [],
+            effort: spent
           },
           text: '',
           diagnostics: [
-            `krudo: the review was refused (${attempts} attempt${attempts === 1 ? '' : 's'}): ${role}\n${reasons.map((r) => `  - ${r}`).join('\n')}`
+            noAnswer
+              ? `krudo: the review could not run: ${role} could not be asked (${attempts})\n${reasons}`
+              : `krudo: the review was refused (${attempts}): ${role}\n${reasons}`
           ]
         }
       }
-      const summary = await Effect.runPromise(
-        runRole(
-          summarizer,
-          summarizerInput,
-          promptOf(prepared, summarizer, summarizerInput, renderSummarizerInput),
-          modelPort
+      const first = await asked(
+        summarizer,
+        summarizerInput,
+        promptOf(prepared, summarizer, summarizerInput, renderSummarizerInput)
+      )
+      if (first.proposal.status === 'refused') {
+        return ended('the Summarizer', first, { summary: '', digest: [] }, { summarizer: effortOf(first) })
+      }
+      const second = await asked(
+        reviewer,
+        reviewerInput,
+        promptOf(prepared, reviewer, reviewerInput, renderReviewerInput)
+      )
+      if (second.proposal.status === 'refused') {
+        return ended(
+          'the Reviewer',
+          second,
+          { summary: first.proposal.output!.summary, digest: first.proposal.output!.files },
+          { summarizer: effortOf(first), reviewer: effortOf(second) }
         )
-      )
-      if (summary.status === 'refused') return refused('the Summarizer', summary.attempts, summary.reasons)
-      const reviewed = await Effect.runPromise(
-        runRole(reviewer, reviewerInput, promptOf(prepared, reviewer, reviewerInput, renderReviewerInput), modelPort)
-      )
-      if (reviewed.status === 'refused') return refused('the Reviewer', reviewed.attempts, reviewed.reasons)
+      }
 
       const review: ChangeReview = {
         at: new Date().toISOString(),
         revision: gateRun.revision,
-        summary: summary.output!.summary,
-        digest: summary.output!.files,
-        findings: reviewed.output!.findings
+        summary: first.proposal.output!.summary,
+        digest: first.proposal.output!.files,
+        findings: second.proposal.output!.findings,
+        effort: { summarizer: effortOf(first), reviewer: effortOf(second) }
       }
       writeRun(root, change.id, review.at, gateRun, gateRun.items, gateRun.passedOver, review)
       saveSummary(root, change.id, change, review)
@@ -826,6 +878,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         summary: review.summary,
         digest: review.digest,
         findings: review.findings,
+        effort: review.effort,
         next: offCourse
           ? `Fix what the review named, then run krudo change review ${change.id} again.`
           : open
@@ -1501,8 +1554,12 @@ Summarizer says what the change does, with one digest per file of the diff
 and the Reviewer names every risk, missing test and drift it can see, each
 anchored at a line the diff changed and none where a blocking check already
 found one. The summary is written to krudo/changes/<id>/summary.md and the
-review to findings.json, at the head it ran against. A refused review
-replaces nothing.
+review to findings.json, at the head it ran against, with what each role took
+(attempts and seconds). A refused review replaces nothing: when the Reviewer
+gives no judged answer, the last review stays and the answer still carries the
+summary, which is written to summary.md, marked as no review, where the change
+has none. When the model could not be asked, the answer says so and names
+krudo setup config ai:show.
 
 ${ROOT_LINE}
 
@@ -1520,8 +1577,8 @@ Options:
 
 Exit codes:
   0  Reviewed: no advisory finding, no open item, nothing unverified
-  1  An advisory finding, an open item, a check that could not run, or the
-      review refused
+  1  An advisory finding, an open item, a check that could not run, the
+      review refused, or the model could not be asked
   2  Usage error`
 
 const askHelp = `krudo change ask: a question about a passage of the change

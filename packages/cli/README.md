@@ -767,6 +767,11 @@ gates: the **Summarizer** says what the change does, one digest per file of
 the diff (its gate: exactly the files of the diff, no path outside it cited),
 and the **Reviewer** names every risk, missing test and drift, each anchored
 at a line the diff changed and none where a blocking check already found one.
+A review records what each role took, attempts and seconds. When the Reviewer
+gives no judged answer, the review is not written and the last one stays; the
+answer still carries the summary, and where the change has no review the
+summary is written to `summary.md`, marked as no review. When the model could
+not be asked at all, the answer says so and names `krudo setup config ai:show`.
 **A question** (`krudo change ask <id> "<question>" --at <path>:<line>[-<line>]`)
 quotes a passage and gets an answer with citations that resolve at the head,
 and whether the passage matches the contract, conflicts with it or is outside
@@ -795,8 +800,8 @@ pnpm krudo change reject c_1a2b3c4d5e6f --reason "Save returns nil." --post
 **Exit codes:** `change open`: 0 every gate clean · 1 a finding or an
 unverified check (the change is written) · 2 usage, including a target that
 does not resolve. `change lint`: 0 · 1 · 2. `change review`: 0 nothing to
-report · 1 an advisory finding, an open item, a check that could not run, or
-the review refused · 2 usage. `change ask`: 0 answered · 1 refused · 2 usage.
+report · 1 an advisory finding, an open item, a check that could not run, the
+review refused, or the model could not be asked · 2 usage. `change ask`: 0 answered · 1 refused · 2 usage.
 `change agree`: 0 agreed · 1 refused, or agreed and not posted · 2 usage.
 `change reject`: 0 rejected · 1 rejected and not posted · 2 usage.
 
