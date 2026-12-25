@@ -1360,7 +1360,7 @@ const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => 
     const paths = citedPathsOf(rest, root).map((path) => ({ path, new: !existsSync(join(root, path)) }))
     const tail = /\s+—\s+([a-z0-9-]+)\s*$/.exec(rest)
     const withoutTail = tail === null ? rest : rest.slice(0, tail.index)
-    const numbered = withoutTail.replace(/`[^`]+`/g, '').replace(/^\d+(\.\d+)*[.)]?\s+/, '')
+    const numbered = withoutTail.replace(/`([^`]+)`/g, '$1').replace(/^\d+(\.\d+)*[.)]?\s+/, '')
     const title = (numbered.startsWith(`${id} `) ? numbered.slice(id.length + 1) : numbered)
       .replace(/\s{2,}/g, ' ')
       .trim()
