@@ -238,7 +238,9 @@ describe('roster lint', () => {
     const root = scratch()
     const answer = await runVerb(rosterLintVerb, root)
     expect(answer.exit).toBe(0)
-    expect(answer.text).toBe('The roster is empty: nothing to lint.')
+    expect(answer.text).toBe(
+      'The roster is empty: nothing to lint.\n\nAdd the first: krudo/agents/<name>.md — no code, description required.'
+    )
     expect(answer.result.next).toBe('Add the first: krudo/agents/<name>.md')
   })
 

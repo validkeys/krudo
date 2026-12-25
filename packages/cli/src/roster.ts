@@ -386,9 +386,9 @@ const listText = (result: RosterListResult, folder: string): string => {
   return lines.join('\n')
 }
 
-const lintText = (result: RosterLintResult, folder: string, agents: number): string => {
+const lintText = (result: RosterLintResult, folder: string, rel: string, agents: number): string => {
   if (agents === 0 && result.findings.length === 0 && result.invalid.length === 0) {
-    return 'The roster is empty: nothing to lint.'
+    return `The roster is empty: nothing to lint.\n\nAdd the first: ${rel}/<name>.md — no code, description required.`
   }
   if (result.findings.length === 0 && result.invalid.length === 0) {
     return 'The roster is clean: every agent reads.'
@@ -505,7 +505,7 @@ const makeLint = (): Command & { run: Verb<RosterLintResult>['run'] } => {
     return {
       exit: count === 0 ? 0 : 1,
       result,
-      text: lintText(result, folder, roster.agents.length),
+      text: lintText(result, folder, relativeTo(where.root, folder), roster.agents.length),
       diagnostics: []
     }
   }
