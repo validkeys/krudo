@@ -687,7 +687,7 @@ const krudo_rule_lint: Tool = vocabTool({
   more:
     'Evaluates the resolved imports of the krudo root against krudo/architecture/rules.yaml and reports the ' +
     'violations new since the baseline; the answer carries coverage per language, and a file krudo could not evaluate is unverified, never clean. ' +
-    'A target that names a folder alone, where files sit under it, is a hint: it cannot match their imports. ' +
+    'A target that names a folder alone, over files no other target of its rule matches, is a hint: it cannot match their imports; hints come only from a lint of the whole tree. ' +
     'With diff, only the files that differ between two revisions are read, at the head, measured from the base.',
   inputSchema: z.strictObject({
     root: z.string().optional().describe('The krudo root, relative to the current directory. Default: found upward.'),

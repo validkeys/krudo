@@ -1192,10 +1192,10 @@ layers:
     'internal/storage/store.ts': 'export const x = 1\n',
     'internal/domain/order.ts': "import { x } from '../storage/store.js'\nexport const y = x\n"
   }
-  const LINTED = (files: Record<string, string>, rulesFile: string = FOLDER_ONLY): string => repo(files, rulesFile)
+  const linted = (files: Record<string, string>, rulesFile: string = FOLDER_ONLY): string => repo(files, rulesFile)
 
   it('a TypeScript file under the folder is no finding, and the lint names the target and the form that would match', async () => {
-    const root = LINTED(TS_FILES)
+    const root = linted(TS_FILES)
     const answer = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(answer.exit).toBe(0)
     expect(answer.result.findings).toEqual([])
@@ -1203,30 +1203,68 @@ layers:
       {
         rule: 'domain/internal/storage',
         target: 'internal/storage',
-        text: 'internal/storage names a folder. It matches only an import that resolves to that path (a Go package), never the ts files under it; add "internal/storage/**" to match those.'
+        text: 'internal/storage names a folder. It matches only an import that resolves to that path (a Go or Python package, a Java or Kotlin star import), never the ts files under it; add "internal/storage/**" to match those.'
       }
     ])
     const text = await ruleLintVerb.run(['--root', root], root)
     expect(text.text).toContain('add "internal/storage/**" to match those')
+    expect(answer.result.next).toBe(
+      'A target names a folder alone: add to krudo/architecture/rules.yaml the form that matches the files under it, then run krudo rule lint again.'
+    )
+  })
+
+  it('a Python package import resolves to the folder, so the target matches it; the hint still names the files under the folder', async () => {
+    const root = linted({
+      'internal/storage/__init__.py': '',
+      'internal/storage/repo.py': 'X = 1\n',
+      'internal/domain/order.py': 'from ..storage.repo import X\nimport internal.storage\n'
+    })
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    // The package import resolves to the folder, so the target matches it and it is kept on the record;
+    // the import of the file under the folder resolves to that file, which the target misses.
+    expect(answer.result.grandfathered.map((f) => [f.line, f.imported])).toEqual([[2, 'internal/storage']])
+    expect(answer.result.hints.map((hint) => hint.text)).toEqual([
+      'internal/storage names a folder. It matches only an import that resolves to that path (a Go or Python package, a Java or Kotlin star import), never the python files under it; add "internal/storage/**" to match those.'
+    ])
+  })
+
+  it('no hint when another target of the rule already matches every file under the folder; the hint stays when a sibling names only one of them', async () => {
+    const rules = (targets: string): string =>
+      FOLDER_ONLY.replace('targets: ["internal/storage"]', `targets: [${targets}]`)
+    const files = { ...TS_FILES, 'internal/storage/extra.ts': 'export const z = 2\n' }
+    const parent = linted(files, rules('"internal/**", "internal/storage"'))
+    const parentAnswer = await ruleLintVerb.run(['--json', '--root', parent], parent)
+    // Only store.ts is imported; what the parent glob adds is the file nobody imports yet.
+    expect(parentAnswer.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage/store.ts'])
+    expect(parentAnswer.result.hints).toEqual([])
+    const partly = linted(files, rules('"internal/storage", "internal/storage/store.ts"'))
+    const partlyAnswer = await ruleLintVerb.run(['--json', '--root', partly], partly)
+    expect(partlyAnswer.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage/store.ts'])
+    expect(partlyAnswer.result.hints.map((hint) => hint.target)).toEqual(['internal/storage'])
   })
 
   it('no hint when the rule forbids what is under the folder too, when no file of a language that imports files sits under it, or over a range', async () => {
-    const bothRoot = LINTED(TS_FILES, BOTH_FORMS_OF_RULES)
+    const bothRoot = linted(TS_FILES, BOTH_FORMS_OF_RULES)
     const both = await ruleLintVerb.run(['--json', '--root', bothRoot], bothRoot)
     // Committed with the repository, so already at the baseline: kept on the record, not a finding.
     expect(both.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage/store.ts'])
     expect(both.result.hints).toEqual([])
-    const goRoot = LINTED({ 'internal/domain/order.go': GO_STORAGE })
+    const goRoot = linted({ 'internal/domain/order.go': GO_STORAGE })
     const goOnly = await ruleLintVerb.run(['--json', '--root', goRoot], goRoot)
     expect(goOnly.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage'])
     expect(goOnly.result.hints).toEqual([])
-    const root = LINTED(TS_FILES)
+    const root = linted(TS_FILES)
     git(root, 'checkout', '-q', '-b', 'feat')
     write(root, 'internal/storage/extra.ts', 'export const z = 2\n')
     commit(root, 'more')
     const range = await ruleLintVerb.run(['--json', '--root', root, '--diff', 'main..feat'], root)
     expect(range.exit).toBe(0)
     expect(range.result.hints).toEqual([])
+    // Nor over one path: a hint claims something about the whole tree.
+    const scoped = await ruleLintVerb.run(['--json', '--root', root, 'internal/domain'], root)
+    expect(scoped.exit).toBe(0)
+    expect(scoped.result.hints).toEqual([])
   })
 })
 
