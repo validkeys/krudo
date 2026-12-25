@@ -1181,10 +1181,11 @@ mcp` finds the project's own krudo without a global install.
   prompt per skill: `prompts/get` with a skill's name returns its body.
 
 The server's instructions open with two lines on what krudo is and where to
-start (begin with a brief, and wait for the user to agree), then the five rules
-for builders (Goalposts first; Relay,
+start (begin with a brief, and wait for the user to agree), then two on the
+questions krudo answers, about code and about what was decided before, then the
+five rules for builders (Goalposts first; Relay,
 never answer; Never edit a claim; Stay on course; Done is evidence) from the same
-source as the skills.
+source as the skills. The [MCP README](../mcp/README.md) quotes the four lines.
 
 ```sh
 # How a harness starts it (Claude Code reads .mcp.json)

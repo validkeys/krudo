@@ -2083,7 +2083,7 @@ const krudo_inbox_list: Tool = vocabTool({
     'and one row for every finding or unverified check a design or a change still holds. A finding waits on the user, who fixes it or passes it ' +
     'over; an unverified check names the step that verifies it, which an agent may run. ' +
     'The user’s own decisions come first, then the oldest; a row carries blocked when only the user can do it. ' +
-    'Behind the rows, krudo_design_list, krudo_change_list and krudo_recall_search give each thing its state, its next step and the story of its decisions. ' +
+    'Behind the rows, krudo_briefs, krudo_design_list and krudo_change_list give each brief, design and change its state and its next step, and krudo_recall_search tells what was decided in them, and why. ' +
     'Below the rows, the first-pass approval rate per noun. It reads and resolves nothing: no git, no gh.',
   inputSchema: z.strictObject({
     root: changeRoot

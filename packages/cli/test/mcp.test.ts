@@ -350,14 +350,17 @@ describe('krudo mcp through the real binary', () => {
         'krudo_evidence_implementations',
         'krudo_evidence_search',
         'krudo_evidence_imports',
+        'what a file imports',
         'krudo_recall_search',
-        'what was decided',
-        'krudo_design_open',
-        'krudo_design_review',
-        'krudo_change_open'
+        'what was decided'
       ]) {
         expect(instructions, word).toContain(word)
       }
+      const sentence = (instructions.split('\n').find((line) => line.includes('hold the work to')) ?? '').split('. ')[0]
+      expect(sentence).toContain('krudo names')
+      expect(sentence).not.toContain('krudo_recall_search')
+      const readme = readFileSync(join(import.meta.dirname, '../../mcp/README.md'), 'utf8')
+      for (const line of instructions.split('\n').slice(0, 4)) expect(readme, line).toContain(line)
     } finally {
       await stop()
     }

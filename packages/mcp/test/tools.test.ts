@@ -208,7 +208,7 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(recall.description).toContain('designs')
     expect(recall.description).toContain('changes')
     const inbox = vocabTools.find((t) => t.name === 'krudo_inbox_list')!
-    for (const name of ['krudo_design_list', 'krudo_change_list', 'krudo_recall_search']) {
+    for (const name of ['krudo_briefs', 'krudo_design_list', 'krudo_change_list', 'krudo_recall_search']) {
       expect(inbox.description, name).toContain(name)
     }
     expect(inbox.description).not.toContain('a decision of its own')

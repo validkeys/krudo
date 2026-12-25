@@ -48,6 +48,15 @@ krudo is how this project tests: the user agrees the requirements, krudo writes 
 Start every piece of work with krudo_brief before writing any code, and wait for the user to agree the requirements and the tests.
 ```
 
+Then two lines on the questions krudo answers, about code and about what
+was decided before, so that an agent asks krudo before any other server it
+can reach:
+
+```text
+For a question about code, ask krudo first: krudo_evidence_callers says who calls a symbol, krudo_evidence_implementations what implements an interface, krudo_evidence_search where the symbols are, and krudo_evidence_imports what a file imports and where each import resolves.
+The callers and the implementations krudo names are the evidence the gates of a design and of a change hold the work to. For what was decided before, and why, ask krudo_recall_search.
+```
+
 Then come the five rules for builders, from the same source as the skills:
 
 1. **Goalposts first** — Send the brief to krudo before implementing. The user
@@ -105,7 +114,8 @@ running). Without a source the answer is `unverified`, never clean; a stale
 source is too; when two sources disagree the language server wins and the
 disagreement is on the record. Every answer carries `coverage` and `sources`
 (what answered, at which revision, from which digest). `krudo_recall_search`
-reads the briefs and the memory file and calls no model.
+reads the decisions and findings of the briefs, the designs and the changes,
+their report cards, and the memory file, and calls no model.
 
 ## One prompt per skill
 
