@@ -101,7 +101,7 @@ export interface RuleLintResult {
   readonly report: ''
 }
 
-/** A forbid target that cannot match the files under the folder it names. */
+/** A forbid target that cannot match the files under the folder it names, a Go file directly under it excepted. */
 export interface Hint {
   /** The rule it belongs to, as a finding would name it. */
   readonly rule: string
@@ -498,8 +498,9 @@ const empty: RuleLintResult = {
  * that neither the target nor any other target of the same rule matches. Such
  * a target matches only what resolves to that path (a Go or Python package, a
  * Java or Kotlin star import), never a file under the folder, so the rule is
- * silently kept for those files. A Go file is matched by the folder itself: a
- * Go import under the folder resolves to the folder.
+ * silently kept for those files. A Go file directly under the folder is
+ * matched by the folder itself: a Go import of that package resolves to the
+ * folder.
  */
 const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: string): ReadonlyArray<Hint> => {
   const hints: Array<Hint> = []
@@ -515,7 +516,7 @@ const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: 
             fact.language !== 'go' &&
             !forbid.targets.some((other) => other !== target && matchGlobPath(other, fact.path))
         )
-        if (under.length === 0 || uncovered.length === 0) continue
+        if (uncovered.length === 0) continue
         const folder = statSync(join(root, target), { throwIfNoEntry: false })
         if (folder === undefined || !folder.isDirectory()) continue
         const languages = [...new Set(uncovered.map((fact) => fact.language))].sort()
@@ -793,11 +794,12 @@ A range goes with neither a path nor --baseline, and one whose revisions are
 the same, or that changes nothing, is a usage error.
 
 A target names what the resolver places: a Go import is a package directory,
-a TypeScript import a file, a Python import one or the other, and a Java or
-Kotlin star import the package directory. Name both forms, or a parent. In a
-lint of the whole tree, a target that names a folder alone, over files that
-neither it nor another target of its rule matches, comes back as a hint with
-the form to add: a note, never a finding.
+a TypeScript or JavaScript import a file, a Python import one or the other,
+and a Java or Kotlin type import the class file, a star import the package
+directory. Name both forms, or a parent. In a lint of the whole tree, a
+target that names a folder alone, over files that neither it nor another
+target of its rule matches, comes back as a hint with the form to add: a
+note, never a finding.
 
 designs.languages in krudo.config.ts narrows the lint to the languages a
 repository counts; a file of another language is out of scope. Test files

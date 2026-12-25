@@ -1242,12 +1242,10 @@ layers:
     // neither keeps a hint away unless every other file under the folder is matched.
     const byTwo = linted(files, rules('"internal/storage", "internal/storage/store.ts", "internal/storage/extra.ts"'))
     expect((await ruleLintVerb.run(['--json', '--root', byTwo], byTwo)).result.hints).toEqual([])
-    const withGo = linted(
-      { ...files, 'internal/storage/store.go': 'package storage\n\nvar X = 1\n' },
-      rules('"internal/storage", "internal/storage/**.ts"')
-    )
+    // repo() has already put a Go file directly under the folder.
+    const withGo = linted(files, rules('"internal/storage", "internal/storage/**.ts"'))
     const withGoAnswer = await ruleLintVerb.run(['--json', '--root', withGo], withGo)
-    // Nothing imports the Go file; it only sits under the folder, where the glob does not reach it.
+    // Nothing imports that Go file; it only sits under the folder, where the glob does not reach it.
     expect(withGoAnswer.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage/store.ts'])
     expect(withGoAnswer.result.hints).toEqual([])
     const partly = linted(files, rules('"internal/storage", "internal/storage/store.ts"'))
