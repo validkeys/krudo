@@ -115,7 +115,7 @@ source is too; when two sources disagree the language server wins and the
 disagreement is on the record. Every answer carries `coverage` and `sources`
 (what answered, at which revision, from which digest). `krudo_recall_search`
 reads the decisions and findings of the briefs, the designs and the changes,
-their report cards, and the memory file, and calls no model.
+the report cards beside the briefs, and the memory file, and calls no model.
 
 ## One prompt per skill
 

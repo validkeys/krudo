@@ -87,6 +87,7 @@ describe('skills', () => {
     for (const word of ['krudo design list', 'krudo change list', 'krudo recall search', 'what was decided']) {
       expect(text, word).toContain(word)
     }
+    expect(text).not.toContain('before you read any file')
   })
 
   it('every skill name is lower case with hyphens', () => {

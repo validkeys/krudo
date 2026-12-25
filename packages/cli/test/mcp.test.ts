@@ -361,6 +361,10 @@ describe('krudo mcp through the real binary', () => {
       expect(sentence).not.toContain('krudo_recall_search')
       const readme = readFileSync(join(import.meta.dirname, '../../mcp/README.md'), 'utf8')
       for (const line of instructions.split('\n').slice(0, 4)) expect(readme, line).toContain(line)
+      const cliReadme = readFileSync(join(import.meta.dirname, '../README.md'), 'utf8')
+      const stories = readFileSync(join(import.meta.dirname, '../../../docs/user-stories.yaml'), 'utf8')
+      for (const doc of [cliReadme, stories])
+        expect(doc, 'the questions krudo answers').toContain('the questions krudo answers')
     } finally {
       await stop()
     }
