@@ -62,9 +62,9 @@ export const loadKrudoConfig = async (pkgPath: string, root: string): Promise<Kr
         throw new CliError({ message: `${rel}: old array config format is no longer supported` })
       }
 
-      if (typeof cfg !== 'object' || cfg === null || !('runners' in cfg)) {
+      if (typeof cfg !== 'object' || cfg === null) {
         throw new CliError({
-          message: `could not load ${rel}: default export must be a KrudoConfig object with a 'runners' field`
+          message: `could not load ${rel}: default export must be a KrudoConfig object`
         })
       }
 

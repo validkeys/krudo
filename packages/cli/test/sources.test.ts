@@ -112,7 +112,7 @@ describe('designs.sources in krudo.config.ts', () => {
     // Another root: a module is loaded once per process, so a config rewritten in place would still read.
     // And a config vitest's transform refuses too: a syntax error would load here and not in the real binary.
     const elsewhere = scratch()
-    write(elsewhere, 'krudo.config.ts', 'export default { designs: {} }\n')
+    write(elsewhere, 'krudo.config.ts', 'export default 7\n')
     const broken = await designConfig(elsewhere)
     expect(broken.ok).toBe(false)
     expect(!broken.ok && broken.message).toContain('krudo.config.ts could not be loaded')

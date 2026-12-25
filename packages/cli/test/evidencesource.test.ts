@@ -469,7 +469,7 @@ describe('krudo evidence callers: the answer', () => {
   it('a config that cannot be loaded is a usage error before any source is started', async () => {
     // A fresh project: a module is loaded once per process, so a config rewritten in place would still read.
     const { root } = project()
-    write(root, 'krudo.config.ts', 'export default { designs: {} }\n')
+    write(root, 'krudo.config.ts', 'export default 7\n')
     const answer = await evidenceCallersVerb.run(['--root', root, 'total'], root)
     expect(answer.exit).toBe(2)
     expect(answer.diagnostics.join('\n')).toContain('krudo.config.ts could not be loaded')

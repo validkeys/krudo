@@ -481,6 +481,9 @@ export default defineConfig({
 })
 ```
 
+`runners` may be left out in a project that binds none yet: the config then
+serves the architecture alone, and `krudo run` says it has nothing to run.
+
 - **agent-lsp** wraps real language servers; **codebase-memory** is an
   approximated graph. Each is a `command` krudo starts in the krudo root and
   stops when it is done, or a `url` of a server krudo expects to be running
