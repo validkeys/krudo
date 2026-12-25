@@ -269,6 +269,8 @@ Each row says what to do next, as a command. A row with \`blocked\` is one only 
 
 An item row is one finding or unverified check. A check that could not run is unverified and is never clean: it counts until what its reason names is there, or the user passes it over. Find the design or change the item belongs to and read its own screen: \`krudo design lint <id>\` or \`krudo change lint <id>\`.
 
+Behind the rows: \`krudo design list\` and \`krudo change list\` give every design and change its state and its next step, and \`krudo recall search "<query>"\` finds what was decided before, and why — a pass-over with its reason, an agreement, a refusal. For the records of a brief, a design or a change, ask them rather than reading the files under \`krudo/\`: a row names the thing; these tell its story.
+
 ## Never
 
 - Never run a command a \`blocked\` row names. Only the user decides.

@@ -339,6 +339,37 @@ describe('krudo mcp through the real binary', () => {
     }
   }, 30_000)
 
+  it('the instructions claim the questions about code and about past decisions for the evidence and recall tools', async () => {
+    const pkg = makePackage()
+    const { client, stop } = await startMcpServer(pkg)
+    try {
+      const instructions = client.getInstructions() ?? ''
+      for (const word of [
+        'krudo_evidence_callers',
+        'who calls a symbol',
+        'krudo_evidence_implementations',
+        'krudo_evidence_search',
+        'krudo_evidence_imports',
+        'what a file imports',
+        'krudo_recall_search',
+        'what was decided'
+      ]) {
+        expect(instructions, word).toContain(word)
+      }
+      const sentence = (instructions.split('\n').find((line) => line.includes('hold the work to')) ?? '').split('. ')[0]
+      expect(sentence).toContain('krudo names')
+      expect(sentence).not.toContain('krudo_recall_search')
+      const readme = readFileSync(join(import.meta.dirname, '../../mcp/README.md'), 'utf8')
+      for (const line of instructions.split('\n').slice(0, 4)) expect(readme, line).toContain(line)
+      const cliReadme = readFileSync(join(import.meta.dirname, '../README.md'), 'utf8')
+      const stories = readFileSync(join(import.meta.dirname, '../../../docs/user-stories.yaml'), 'utf8')
+      for (const doc of [cliReadme, stories])
+        expect(doc, 'the questions krudo answers').toContain('the questions krudo answers')
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
   it('krudo_claims answers the claims of that package', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)

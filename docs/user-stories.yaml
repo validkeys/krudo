@@ -945,11 +945,13 @@ groups:
         description: >
           The MCP server's system instructions open with two lines: what krudo is, and
           that every piece of work starts with `krudo_brief` before any code and waits
-          for the user to agree the requirements and the tests. Then come the five rules
+          for the user to agree the requirements and the tests. Then come two lines on
+          the questions krudo answers, about code and about what was decided before, and
+          then the five rules
           for builders, word-for-word as rendered by `renderRules(builderRules)` from
           `packages/agents/src/rules.ts`. A diff between the instructions' rule text and
           `renderRules(builderRules)` is empty.
-          NOTE: Besides those two lines, the MCP instructions include only the five
+          NOTE: Besides those lines, the MCP instructions include only the five
           builder rules, not the four test rules. This is intentional per the current
           implementation.
         assertions:

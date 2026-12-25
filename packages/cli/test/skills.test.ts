@@ -82,6 +82,14 @@ describe('skills', () => {
     expect(text).toMatch(/Never call `krudo design agree`[^.]*\./)
   })
 
+  it('the krudo-inbox skill points from the rows to the tools that tell a thing its story', () => {
+    const text = skills.find((shipped) => shipped.name === 'krudo-inbox')!.text
+    for (const word of ['krudo design list', 'krudo change list', 'krudo recall search', 'what was decided']) {
+      expect(text, word).toContain(word)
+    }
+    expect(text).not.toContain('before you read any file')
+  })
+
   it('every skill name is lower case with hyphens', () => {
     for (const s of skills) {
       expect(s.name).toMatch(/^[a-z][a-z0-9-]*$/)
