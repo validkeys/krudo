@@ -426,7 +426,7 @@ describe('krudo change review', () => {
     ).toBe(0)
     const reviewed = readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')
     expect(reviewed).not.toBe(unfinished)
-    expect((await refused.review.run(['--json', '--root', root, id], root)).exit).toBe(1)
+    expect((await refusedThreeTimes().review.run(['--json', '--root', root, id], root)).exit).toBe(1)
     expect(readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')).toBe(reviewed)
     expect(readRun(root, id)?.review?.summary).toBe('The domain learns to save.')
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed'])

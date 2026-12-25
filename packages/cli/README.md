@@ -254,7 +254,7 @@ Compares every claim against `krudo/lock.json` and scans the testing layer for p
 - `retry` — `Effect.retry` written or called, `.retry()`, `retries: 3`, `let retries = 2`
 - `implementation-check` — SQL words in a string or a template, or an assertion on a mock (`toHaveBeenCalled…`)
 - `tautology` — `assert.equal(x, x)` or `expect(true)`
-- `stale-evidence` — a file changed after the evidence was recorded
+- `stale-evidence` — a testing-layer file changed after the evidence was recorded
 
 Every scan foul is read from the syntax tree, so it holds however it is
 written and a commented-out call, a word in a string or a regular expression

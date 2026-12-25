@@ -233,6 +233,16 @@ describe('the vocabulary tools (P6–P9)', () => {
       'krudo change review'
     )
     expect(none).toEqual({ error: true, message: 'krudo: it failed', next: 'krudo change review' })
+    const usage = verbAnswer(
+      {
+        exit: 2,
+        result: { next: 'krudo rule lint evaluates every file against the architecture rules.', report: '' },
+        text: '',
+        diagnostics: ['krudo: no file at x']
+      },
+      'krudo evidence imports'
+    )
+    expect(usage).toEqual({ error: true, message: 'krudo: no file at x', next: 'krudo evidence imports' })
   })
 
   it('the registry refuses a user-gated tool that gives no question, as the door could not elicit for it', () => {

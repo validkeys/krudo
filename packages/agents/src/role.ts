@@ -98,9 +98,10 @@ export interface Proposal<O> {
   /** How many times the model was asked. */
   readonly attempts: number
   /**
-   * Why a refused proposal was refused: `model` when the model could not be
-   * asked, `answer` when its answer could not be read, `gate` when the gate
-   * refused it. Undefined on a proposed output.
+   * Why a refused proposal was refused: `model` when nothing came back the
+   * role could read (the call failed, or the answer could not be decoded),
+   * `answer` when the answer failed the role's own schema, `gate` when the
+   * gate refused it. Undefined on a proposed output.
    */
   readonly cause?: 'model' | 'answer' | 'gate' | undefined
 }
