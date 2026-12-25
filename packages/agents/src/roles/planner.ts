@@ -143,7 +143,9 @@ Rules:
 - List the decisions you need from the user: the question, the options, and
   your recommendation.
 - Invent no path the project does not have unless you mark it new.
-- Invent no rule: an annotation is a rule id of the rules file. A rule this design adds is no rule yet: while the rules file does not hold it, cite none for that interface.
+- Invent no rule: an annotation is a rule id of the rules file.
+  A rule this design adds is no rule yet: while the rules file does not hold it,
+  cite none for that interface.
 
 Respond with valid JSON:
 {

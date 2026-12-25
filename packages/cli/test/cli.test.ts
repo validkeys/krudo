@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -42,7 +42,7 @@ describe('dispatch', () => {
   it('answers --version and -v with the version of the package', async () => {
     for (const flag of ['--version', '-v']) {
       expect(await run([flag], workspace)).toBe(0)
-      expect(stdout).toMatch(/^krudo \d+\.\d+\.\d+\n$/)
+      expect(stdout).toBe(`krudo ${JSON.parse(readFileSync(join(here, '../package.json'), 'utf8')).version}\n`)
       expect(stderr).toBe('')
     }
   })

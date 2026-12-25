@@ -368,6 +368,7 @@ Start here:
 Usage:
   krudo <group> <subcommand> [options]
   krudo run | krudo done              flat shortcuts for the most frequent commands
+  krudo --version | -v                 the version of this krudo, as the first argument
 
 krudo brief — work in progress
   krudo brief "<text>"        open a new brief and run the Analyst
@@ -458,8 +459,6 @@ Options, for every command:
   --root <dir>   The krudo root. Default: found upward from the current directory
   --json         Print JSON instead of text
   -h, --help     Show what a command does
-
-krudo --version (or -v) prints the version.
 
 Scope: the repository is one unit. krudo keeps one folder, krudo/, at its root,
 and every command works there. The root is the nearest directory upward that

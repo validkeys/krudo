@@ -196,6 +196,10 @@ describe('krudo briefs', () => {
     const pkg = makePackage()
     expect(await run([], pkg)).toBe(0)
     expect(stdout).toContain('Briefs at @test/pkg: none yet.')
+
+    openBriefWith(pkg, 'A', '2026-12-10T09:00:00.000Z', (brief) => ({ ...brief, state: 'proposed' }))
+    expect(await run([], pkg)).toBe(0)
+    expect(stdout).toContain('Briefs at @test/pkg:')
   })
 
   it('with no briefs, it says none yet and points at krudo brief', async () => {

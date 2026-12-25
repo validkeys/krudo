@@ -127,6 +127,7 @@ done: every claim passes wherever it is registered, and none is vacuous
 ```
 
 - Every command takes `--json`, and `-h` for help written to be enough to work from without a skill.
+- `krudo --version`, or `krudo -v`, prints the version.
 - Exit codes: 0 when all is well, 1 when something needs attention, 2 for a usage error.
 - Results go to stdout and diagnostics to stderr, so stdout stays parseable.
 
