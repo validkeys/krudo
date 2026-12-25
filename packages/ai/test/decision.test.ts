@@ -291,7 +291,7 @@ describe('decide: the structured question', () => {
     const result = await run(options())
 
     expect(result.ok).toBe(false)
-    expect(result.ok ? '' : result.message).toContain('krudo config ai:model')
+    expect(result.ok ? '' : result.message).toContain('krudo setup config ai:model')
     expect(fake.prompts).toEqual([])
   })
 })

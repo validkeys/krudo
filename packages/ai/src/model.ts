@@ -126,7 +126,7 @@ export const modelName = (name: ModelName): string => {
   const cfg = readConfig()
   if (name === 'decision' && cfg.decisionModel) return cfg.decisionModel
   if (cfg.model) return cfg.model
-  throw new Error('No model configured. Run: krudo config ai:model <provider/model-id>')
+  throw new Error('No model configured. Run: krudo setup config ai:model <provider/model-id>')
 }
 
 // ---------------------------------------------------------------------------
@@ -287,7 +287,7 @@ export const modelFor = (name: ModelName): Effect.Effect<Layer.Layer<LM.Language
     if (!key && provider !== 'amazon-bedrock' && provider !== 'google') {
       return yield* Effect.fail(
         new ModelError({
-          message: `No API key for ${provider}. Run: krudo config ai:register ${provider}`
+          message: `No API key for ${provider}. Run: krudo setup config ai:register ${provider}`
         })
       )
     }

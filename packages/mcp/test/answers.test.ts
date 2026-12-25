@@ -157,7 +157,8 @@ describe('ToolError helpers', () => {
 
   it('notReady names the config command', () => {
     const err = notReady()
-    expect(err.message).toContain('krudo config')
+    expect(err.message).toContain('krudo setup config ai:register')
+    expect(err.next).toBe('krudo setup config ai:register <provider>')
   })
 })
 

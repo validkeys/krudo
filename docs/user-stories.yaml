@@ -511,11 +511,11 @@ groups:
         title: Missing provider exits with actionable error
         description: >
           When no AI provider is registered and no replay file is set, any command that calls
-          a model exits 1 and prints the exact `krudo config ai:register` command that would
+          a model exits 1 and prints the exact `krudo setup config ai:register` command that would
           fix it.
         assertions:
           - Exit 1
-          - krudo config ai:register command appears in output
+          - krudo setup config ai:register command appears in output
 
       - id: QA-6.3
         title: Gate refuses and retries; three refusals exit 1

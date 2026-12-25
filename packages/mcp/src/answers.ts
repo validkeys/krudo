@@ -70,8 +70,8 @@ export const needsTheUser = (command: string): ToolError => ({
 /** No model is configured. The message names the command to run. */
 export const notReady = (): ToolError => ({
   error: true,
-  message: 'No model is configured. Run: krudo config ai:register <provider> <key>',
-  next: 'krudo config ai:register <provider> <key>'
+  message: 'No model is configured. Run: krudo setup config ai:register <provider>',
+  next: 'krudo setup config ai:register <provider>'
 })
 
 // ---------------------------------------------------------------------------

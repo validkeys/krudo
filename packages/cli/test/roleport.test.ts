@@ -107,7 +107,7 @@ it('a judgment role and a routine role are both asked with the default model', a
 it('a ModelError from ask becomes the port message (a failed Effect with the error string)', async () => {
   const { modelPort } = await import('../src/roleport.js')
   shouldFail = true
-  failMessage = 'No model configured. Run: krudo config ai:model <provider/model-id>'
+  failMessage = 'No model configured. Run: krudo setup config ai:model <provider/model-id>'
 
   const request: ModelRequest = {
     role: 'analyst',
