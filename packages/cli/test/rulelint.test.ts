@@ -1172,6 +1172,65 @@ layers:
 })
 
 // ---------------------------------------------------------------------------
+// A target that names a folder alone cannot match what is under it
+// ---------------------------------------------------------------------------
+
+describe('a target that names a folder alone cannot match the files under it: the lint says so', () => {
+  const FOLDER_ONLY = `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/storage"]
+        rationale: r
+        remediation: m
+`
+  const TS_FILES = {
+    'package.json': '{"name":"@x/mod","type":"module"}\n',
+    'tsconfig.json': '{ "compilerOptions": { "baseUrl": "." } }\n',
+    'internal/storage/store.ts': 'export const x = 1\n',
+    'internal/domain/order.ts': "import { x } from '../storage/store.js'\nexport const y = x\n"
+  }
+  const LINTED = (files: Record<string, string>, rulesFile: string = FOLDER_ONLY): string => repo(files, rulesFile)
+
+  it('a TypeScript file under the folder is no finding, and the lint names the target and the form that would match', async () => {
+    const root = LINTED(TS_FILES)
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.findings).toEqual([])
+    expect(answer.result.hints).toEqual([
+      {
+        rule: 'domain/internal/storage',
+        target: 'internal/storage',
+        text: 'internal/storage names a folder. It matches only an import that resolves to that path (a Go package), never the ts files under it; add "internal/storage/**" to match those.'
+      }
+    ])
+    const text = await ruleLintVerb.run(['--root', root], root)
+    expect(text.text).toContain('add "internal/storage/**" to match those')
+  })
+
+  it('no hint when the rule forbids what is under the folder too, when no file of a language that imports files sits under it, or over a range', async () => {
+    const bothRoot = LINTED(TS_FILES, BOTH_FORMS_OF_RULES)
+    const both = await ruleLintVerb.run(['--json', '--root', bothRoot], bothRoot)
+    // Committed with the repository, so already at the baseline: kept on the record, not a finding.
+    expect(both.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage/store.ts'])
+    expect(both.result.hints).toEqual([])
+    const goRoot = LINTED({ 'internal/domain/order.go': GO_STORAGE })
+    const goOnly = await ruleLintVerb.run(['--json', '--root', goRoot], goRoot)
+    expect(goOnly.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage'])
+    expect(goOnly.result.hints).toEqual([])
+    const root = LINTED(TS_FILES)
+    git(root, 'checkout', '-q', '-b', 'feat')
+    write(root, 'internal/storage/extra.ts', 'export const z = 2\n')
+    commit(root, 'more')
+    const range = await ruleLintVerb.run(['--json', '--root', root, '--diff', 'main..feat'], root)
+    expect(range.exit).toBe(0)
+    expect(range.result.hints).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
 // designs.languages scopes what the lint reads (§11, decision 27)
 // ---------------------------------------------------------------------------
 
