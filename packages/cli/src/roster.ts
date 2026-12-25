@@ -7,7 +7,7 @@ import type { Command } from './command.js'
 import { codeRoot } from './gitrev.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { resolveSkills } from './skillfiles.js'
-import { resolveWorkspace } from './workspace.js'
+import { relativeTo, resolveWorkspace } from './workspace.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 
 // ---------------------------------------------------------------------------
@@ -386,7 +386,10 @@ const listText = (result: RosterListResult, folder: string): string => {
   return lines.join('\n')
 }
 
-const lintText = (result: RosterLintResult, folder: string): string => {
+const lintText = (result: RosterLintResult, folder: string, agents: number): string => {
+  if (agents === 0 && result.findings.length === 0 && result.invalid.length === 0) {
+    return 'The roster is empty: nothing to lint.'
+  }
   if (result.findings.length === 0 && result.invalid.length === 0) {
     return 'The roster is clean: every agent reads.'
   }
@@ -492,12 +495,19 @@ const makeLint = (): Command & { run: Verb<RosterLintResult>['run'] } => {
       findings,
       invalid: roster.invalid,
       next:
-        count === 0
-          ? 'The roster is clean — design assign can name these agents.'
-          : `Fix the first: ${findings[0]?.text ?? roster.invalid[0]?.reason ?? ''}`,
+        count !== 0
+          ? `Fix the first: ${findings[0]?.text ?? roster.invalid[0]?.reason ?? ''}`
+          : roster.agents.length === 0
+            ? `Add the first: ${relativeTo(where.root, folder)}/<name>.md`
+            : 'The roster is clean — design assign can name these agents.',
       report: ''
     }
-    return { exit: count === 0 ? 0 : 1, result, text: lintText(result, folder), diagnostics: [] }
+    return {
+      exit: count === 0 ? 0 : 1,
+      result,
+      text: lintText(result, folder, roster.agents.length),
+      diagnostics: []
+    }
   }
   const cmd: Command = {
     name: 'roster lint',

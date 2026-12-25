@@ -39,6 +39,14 @@ describe('dispatch', () => {
     expect(stderr).toBe('')
   })
 
+  it('answers --version and -v with the version of the package', async () => {
+    for (const flag of ['--version', '-v']) {
+      expect(await run([flag], workspace)).toBe(0)
+      expect(stdout).toMatch(/^krudo \d+\.\d+\.\d+\n$/)
+      expect(stderr).toBe('')
+    }
+  })
+
   it("shows a command's own help", async () => {
     expect(await run(['claim', 'list', '--help'], workspace)).toBe(0)
     expect(stdout).toContain('krudo claim list')

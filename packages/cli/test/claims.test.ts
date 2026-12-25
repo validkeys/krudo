@@ -227,6 +227,15 @@ it.effect('a krudo root without feature files has no claims', () =>
   })
 )
 
+it.effect('text says so when no claim file states a requirement, and says where a claim starts', () =>
+  Effect.gen(function* () {
+    const w = yield* resolveWorkspace({ start: workspace, root: storeDir })
+    const text = format(yield* index(w))
+    expect(text).toContain('No claims yet: no claim file of this workspace states a requirement.')
+    expect(text).toContain('a krudo/*.feature.ts file')
+  })
+)
+
 it.effect('text lists the claims under their feature hierarchy', () =>
   Effect.gen(function* () {
     const w = yield* resolveWorkspace({ start: workspace, root: shopDir })

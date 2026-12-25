@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { type Command, CliError, err, messageOf, out, splitAt, UsageError } from './command.js'
 import { addDomain, addFeature, addRequirement } from './add.js'
 import { claims, claimsVerb } from './claims.js'
@@ -354,6 +355,9 @@ const dispatch = buildDispatch()
 // Help text
 // ---------------------------------------------------------------------------
 
+/** The version of this package, as `krudo --version` prints it. */
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
+
 const mainHelp = `krudo: the claims a codebase makes, and whether they hold
 
 Start here:
@@ -454,6 +458,8 @@ Options, for every command:
   --root <dir>   The krudo root. Default: found upward from the current directory
   --json         Print JSON instead of text
   -h, --help     Show what a command does
+
+krudo --version (or -v) prints the version.
 
 Scope: the repository is one unit. krudo keeps one folder, krudo/, at its root,
 and every command works there. The root is the nearest directory upward that
@@ -684,6 +690,12 @@ export const main = async (argv: ReadonlyArray<string>, cwd: string = process.cw
   // No arguments or global help
   if (first === undefined || first === '--help' || first === '-h') {
     out(mainHelp)
+    return 0
+  }
+
+  // The version of this package
+  if (first === '--version' || first === '-v') {
+    out(`krudo ${version}`)
     return 0
   }
 

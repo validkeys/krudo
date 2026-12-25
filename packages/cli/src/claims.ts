@@ -449,6 +449,13 @@ export const index = (workspace: Workspace, loader: Loader = load): Effect.Effec
 
 /** The claims as text, grouped by system › domain › feature › requirement. */
 export const format = (indexed: Index): string => {
+  if (indexed.claims.length === 0) {
+    return [
+      'No claims yet: no claim file of this workspace states a requirement.',
+      '',
+      'A claim starts in a krudo/*.feature.ts file: a feature(...) with its requirements.'
+    ].join('\n')
+  }
   const lines: Array<string> = []
 
   // Group by dir first (package boundary), then by system/domain/feature tree.
