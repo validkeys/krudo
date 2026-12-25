@@ -223,6 +223,8 @@ export const runGates = async (facts: GateFacts): Promise<GateRunResult> => {
 
   // D5: every interface names a file, and every annotation a rule of the rules file.
   const ids = ruleIdsOf(rules.rules)
+  // A rule a task of the design adds to the rules file is no rule yet: the gate still names it, and says why.
+  const editsRules = taskPaths(design).some((touched) => touched.path === defaultRulesPath)
   for (const iface of design.interfaces) {
     if (iface.path === '') {
       finding({
@@ -271,7 +273,11 @@ export const runGates = async (facts: GateFacts): Promise<GateRunResult> => {
           key: `interfaces:${iface.name}:rule:${rule}`,
           rule,
           severity: 'error',
-          text: `"${rule}" of interface "${iface.name}" names no rule of ${defaultRulesPath}`
+          text: `"${rule}" of interface "${iface.name}" names no rule of ${defaultRulesPath}${
+            editsRules
+              ? ', and a task of this design edits that file: an interface is held only to the rules the file holds'
+              : ''
+          }`
         })
       }
     }

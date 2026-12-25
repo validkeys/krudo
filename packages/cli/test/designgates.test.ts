@@ -235,6 +235,36 @@ describe('D5: every interface names a file and only rules of the rules file', ()
       'finding interfaces: "storage" of interface "Save" is not layer/target'
     ])
   })
+
+  it('when a task of the design edits the rules file, a rule the file does not hold yet is a finding, and the finding says why', async () => {
+    const root = goTree()
+    const run = await runGates(
+      facts(
+        root,
+        design({
+          interfaces: [iface({ name: 'Gate', rules: ['payments/src/http'] })],
+          phases: [
+            {
+              name: 'Charge',
+              goal: '',
+              tasks: [
+                {
+                  id: 'T4',
+                  title: 'Add the payments layer',
+                  paths: [{ path: 'krudo/architecture/rules.yaml', new: false }]
+                }
+              ]
+            }
+          ]
+        })
+      )
+    )
+    expect(
+      run.ok && texts(run.items.filter((item) => item.gate === 'interfaces' && item.text.includes('payments/src/http')))
+    ).toEqual([
+      'finding interfaces: "payments/src/http" of interface "Gate" names no rule of krudo/architecture/rules.yaml, and a task of this design edits that file: an interface is held only to the rules the file holds'
+    ])
+  })
 })
 
 // ---------------------------------------------------------------------------
