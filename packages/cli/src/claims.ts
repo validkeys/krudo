@@ -449,11 +449,12 @@ export const index = (workspace: Workspace, loader: Loader = load): Effect.Effec
 
 /** The claims as text, grouped by system › domain › feature › requirement. */
 export const format = (indexed: Index): string => {
-  if (indexed.claims.length === 0) {
+  // A claim file that is there and could not be loaded is an error, not an empty repository: the verb names it.
+  if (indexed.claims.length === 0 && indexed.errors.length === 0) {
     return [
       'No claims yet: no claim file of this workspace states a requirement.',
       '',
-      'A claim starts in a krudo/*.feature.ts file: a feature(...) with its requirements.'
+      'Start with krudo add feature "<name>", then krudo add requirement "<a sentence>" for each one.'
     ].join('\n')
   }
   const lines: Array<string> = []

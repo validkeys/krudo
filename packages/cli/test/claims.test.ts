@@ -231,9 +231,27 @@ it.effect('text says so when no claim file states a requirement, and says where 
   Effect.gen(function* () {
     const w = yield* resolveWorkspace({ start: workspace, root: storeDir })
     const text = format(yield* index(w))
-    expect(text).toContain('No claims yet: no claim file of this workspace states a requirement.')
-    expect(text).toContain('a krudo/*.feature.ts file')
+    expect(text).toBe(
+      [
+        'No claims yet: no claim file of this workspace states a requirement.',
+        '',
+        'Start with krudo add feature "<name>", then krudo add requirement "<a sentence>" for each one.'
+      ].join('\n')
+    )
   })
+)
+
+it.effect(
+  'text does not say "no claims yet" when a claim file is there but could not be loaded: the errors are the answer',
+  () =>
+    Effect.gen(function* () {
+      const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
+      const indexed = yield* index(w, () => Promise.reject(new Error('boom')))
+      expect(indexed.claims).toEqual([])
+      expect(indexed.errors.length).toBeGreaterThan(0)
+      // The verb names each file on stderr and exits 1; the text claims nothing.
+      expect(format(indexed)).toBe('')
+    })
 )
 
 it.effect('text lists the claims under their feature hierarchy', () =>
