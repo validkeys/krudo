@@ -98,7 +98,7 @@ export interface RoleEffort {
   readonly seconds: number
 }
 
-/** What the two roles of a review took. A role that never answered is absent. */
+/** What the two roles of a review took. A role that was never asked is absent. */
 export interface RoleEfforts {
   readonly summarizer?: RoleEffort | undefined
   readonly reviewer?: RoleEffort | undefined
@@ -396,16 +396,17 @@ export const renderSummaryMd = (change: ChangeRecord, review: ChangeReview, unfi
     `${unfinished === undefined ? 'Reviewed' : 'Summarized'} at ${review.revision.slice(0, 7)} on ${review.at}.`
   ]
   const { summarizer, reviewer } = review.effort ?? {}
-  if (summarizer !== undefined || reviewer !== undefined) {
-    const parts: Array<string> = []
-    if (summarizer !== undefined) parts.push(`The Summarizer was asked ${asked(summarizer)}`)
-    if (reviewer !== undefined) parts.push(`the Reviewer ${asked(reviewer)}`)
-    lines.push(`${parts.join('; ')}.`)
+  if (summarizer !== undefined && reviewer !== undefined) {
+    lines.push(`The Summarizer was asked ${asked(summarizer)}; the Reviewer ${asked(reviewer)}.`)
+  } else if (summarizer !== undefined) {
+    lines.push(`The Summarizer was asked ${asked(summarizer)}.`)
+  } else if (reviewer !== undefined) {
+    lines.push(`The Reviewer was asked ${asked(reviewer)}.`)
   }
   lines.push('')
   if (unfinished !== undefined) {
     lines.push(
-      `**The review did not finish.** ${unfinished} This is not a review: krudo change agree waits for one.`,
+      `**The review did not finish.** This is not a review: krudo change agree waits for one. ${unfinished}`,
       ''
     )
   }

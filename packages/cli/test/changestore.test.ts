@@ -226,4 +226,34 @@ describe('krudo change store', () => {
     renderSummaryMd(change({ id: newChangeId() }), reviewed().review!)
     expect(existsSync(join(fresh, 'krudo'))).toBe(false)
   })
+
+  it('summary.md says what each role took when the review records it, and says nothing about it when the review predates that', () => {
+    const legacy = renderSummaryMd(change(), reviewed().review!)
+    expect(legacy).not.toContain('was asked')
+    const both = renderSummaryMd(change(), {
+      ...reviewed().review!,
+      effort: { summarizer: { attempts: 1, seconds: 20 }, reviewer: { attempts: 3, seconds: 61 } }
+    })
+    expect(both).toContain('The Summarizer was asked 1 time in 20 s; the Reviewer 3 times in 61 s.')
+    const reviewerOnly = renderSummaryMd(change(), {
+      ...reviewed().review!,
+      effort: { reviewer: { attempts: 2, seconds: 0 } }
+    })
+    expect(reviewerOnly).toContain('The Reviewer was asked 2 times.')
+    expect(reviewerOnly).not.toContain('Summarizer was')
+  })
+
+  it('an unfinished summary is marked as no review before its reasons, and is never dated as reviewed', () => {
+    const text = renderSummaryMd(
+      change(),
+      { ...reviewed().review!, findings: [] },
+      'The Reviewer refused (3 attempts):\n  - "pkg/wire.go" is cited, and is not a file of the diff.'
+    )
+    expect(text).toContain(
+      '**The review did not finish.** This is not a review: krudo change agree waits for one. The Reviewer refused (3 attempts):'
+    )
+    expect(text).toContain('\n  - "pkg/wire.go" is cited')
+    expect(text).not.toContain('Reviewed at')
+    expect(text).toContain('Summarized at')
+  })
 })

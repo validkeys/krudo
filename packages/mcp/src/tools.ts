@@ -1928,7 +1928,7 @@ const krudo_change_review: Tool = vocabTool({
       })
       .optional()
       .describe(
-        'How many times each role was asked, and for how long in seconds; a role that never answered is absent.'
+        'How many times each role was asked, and for how long in seconds; a role that was never asked is absent.'
       ),
     ...changeBasis
   }),

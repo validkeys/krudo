@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod/v4'
-import { checkRegistry, checkTool, legacyTools, tools, vocabTools } from '../src/tools.js'
+import { checkRegistry, checkTool, legacyTools, tools, verbAnswer, vocabTools } from '../src/tools.js'
 import { contract, describeVerb, verbs } from '../src/vocab.js'
 
 const EXPECTED_NAMES = [
@@ -219,6 +219,20 @@ describe('the vocabulary tools (P6–P9)', () => {
     const effort = { summarizer: { attempts: 1, seconds: 0 }, reviewer: { attempts: 3, seconds: 40 } }
     const parsed = tool.outputSchema.parse({ next: '', report: '', summary: 'What it does.', effort })
     expect(parsed.effort).toEqual(effort)
+  })
+
+  it('a failed answer carries its own next step through the door, and the generic one only when it gave none', () => {
+    const step = 'krudo change review c_0123456789ab again; krudo setup config ai:show shows the model and its key'
+    const own = verbAnswer(
+      { exit: 1, result: { next: step, report: '' }, text: '', diagnostics: ['krudo: the review could not run'] },
+      'krudo change review'
+    )
+    expect(own).toEqual({ error: true, message: 'krudo: the review could not run', next: step })
+    const none = verbAnswer(
+      { exit: 1, result: { next: '', report: '' }, text: '', diagnostics: ['krudo: it failed'] },
+      'krudo change review'
+    )
+    expect(none).toEqual({ error: true, message: 'krudo: it failed', next: 'krudo change review' })
   })
 
   it('the registry refuses a user-gated tool that gives no question, as the door could not elicit for it', () => {

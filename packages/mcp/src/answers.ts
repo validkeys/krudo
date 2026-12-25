@@ -158,14 +158,16 @@ const errorMessage = (answer: VerbAnswer, fallback: string): string =>
  * Turns a failed VerbAnswer into a ToolError: exit 2 (usage error), or exit 1
  * with diagnostics and no report (a failed command rather than a normal
  * non-passing answer such as `onCourse: false` or a Healer change request).
- * Undefined when the answer is a normal one, passing or not.
+ * The failure's `next` is the answer's own when it gave one, else the given
+ * fallback. Undefined when the answer is a normal one, passing or not.
  */
 export const failureOf = (answer: VerbAnswer, next: string): ToolError | undefined => {
+  const step = stringFrom(answer.result, 'next') || next
   if (answer.exit === 2) {
-    return { error: true, message: errorMessage(answer, 'usage error'), next }
+    return { error: true, message: errorMessage(answer, 'usage error'), next: step }
   }
   if (answer.exit === 1 && answer.diagnostics.length > 0 && reportFrom(answer.result) === '') {
-    return { error: true, message: errorMessage(answer, 'command failed'), next }
+    return { error: true, message: errorMessage(answer, 'command failed'), next: step }
   }
   return undefined
 }

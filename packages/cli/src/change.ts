@@ -793,7 +793,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         const { proposal } = answer
         const noAnswer = proposal.cause === 'model'
         const attempts = `${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}`
-        const why = noAnswer ? `could not be asked (${attempts})` : `refused (${attempts})`
+        const why = noAnswer ? `got no answer it could read (${attempts})` : `refused (${attempts})`
         const reasons = proposal.reasons.map((r) => `  - ${r}`).join('\n')
         const at = new Date().toISOString()
         if (role === 'the Reviewer' && gateRun.review === undefined) {
@@ -801,20 +801,20 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
             root,
             change.id,
             change,
-            { at, revision: gateRun.revision, findings: [], ...summary },
+            { at, revision: gateRun.revision, findings: [], ...summary, effort: spent },
             `The Reviewer ${why}:\n${reasons}`
           )
         }
         writeRun(root, change.id, at, gateRun, gateRun.items, gateRun.passedOver, gateRun.review)
+        const next = noAnswer
+          ? `krudo change review ${change.id} again; krudo setup config ai:show shows the model and its key`
+          : openItems(gateRun.items).length > 0
+            ? nextFor(change.id, gateRun, false)
+            : `krudo change review ${change.id}`
         return {
           exit: 1,
           result: {
-            ...gatesResult(
-              change,
-              gateRun,
-              noAnswer ? 'krudo setup config ai:show' : `krudo change review ${change.id}`,
-              changeFile(change.id, 'findings.json')
-            ),
+            ...gatesResult(change, gateRun, next, ''),
             ...summary,
             findings: [],
             effort: spent
@@ -822,7 +822,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
           text: '',
           diagnostics: [
             noAnswer
-              ? `krudo: the review could not run: ${role} could not be asked (${attempts})\n${reasons}`
+              ? `krudo: the review could not run: ${role} ${why}\n${reasons}`
               : `krudo: the review was refused (${attempts}): ${role}\n${reasons}`
           ]
         }
@@ -1554,11 +1554,12 @@ Summarizer says what the change does, with one digest per file of the diff
 and the Reviewer names every risk, missing test and drift it can see, each
 anchored at a line the diff changed and none where a blocking check already
 found one. The summary is written to krudo/changes/<id>/summary.md and the
-review to findings.json, at the head it ran against, with what each role took
-(attempts and seconds). A refused review replaces nothing: when the Reviewer
-gives no judged answer, the last review stays and the answer still carries the
-summary, which is written to summary.md, marked as no review, where the change
-has none. When the model could not be asked, the answer says so and names
+review to findings.json, at the head it ran against. Both say what each role
+took: attempts, and seconds. A review that does not finish replaces nothing.
+When the Reviewer gives no judged answer, the last review stays, and the
+answer still carries the summary. Where the change has no review, that summary
+is written to summary.md, marked as no review. When no answer came from the
+model, the answer says so, and next names the review to run again and
 krudo setup config ai:show.
 
 ${ROOT_LINE}
@@ -1578,7 +1579,7 @@ Options:
 Exit codes:
   0  Reviewed: no advisory finding, no open item, nothing unverified
   1  An advisory finding, an open item, a check that could not run, the
-      review refused, or the model could not be asked
+      review refused, or no answer from the model
   2  Usage error`
 
 const askHelp = `krudo change ask: a question about a passage of the change

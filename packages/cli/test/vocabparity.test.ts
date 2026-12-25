@@ -1449,6 +1449,31 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
       await clientAsk.close().catch(() => {})
     }
   }, 180_000)
+
+  it('a review that could not run is a failure on every door, and the failure carries the reason', async () => {
+    const { root } = changeRoot()
+    const id = (await changeVerbs.open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
+    vi.stubEnv('KRUDO_CONFIG_HOME', join(scratch(), 'no-model-config'))
+    const verb = await changeVerbs.review.run(['--json', '--root', root, id], root)
+    expect(verb.exit).toBe(1)
+    expect(verb.diagnostics.join('\n')).toMatch(
+      /^krudo: the review could not run: the Summarizer got no answer it could read \(1 attempt\)/
+    )
+    expect(verb.result.next).toContain('krudo setup config ai:show')
+    const client = await mcpClient(root)
+    try {
+      const answer = await client.callTool({ name: 'krudo_change_review', arguments: { root, change: id } })
+      expect(answer.isError).toBe(true)
+      const text = (answer.content as Array<{ text?: string }>)[0]!.text
+      expect(text).toContain('got no answer it could read')
+      expect(text).toContain('No model configured')
+      expect(text).toContain('krudo setup config ai:model')
+      expect(text).toContain('krudo setup config ai:show')
+    } finally {
+      await client.close().catch(() => {})
+    }
+    expect(existsSync(join(root, 'krudo', 'changes', id, 'summary.md'))).toBe(false)
+  }, 90_000)
 })
 
 /** A change id and the folder it lives in differ from one run to the next; everything else must be the same on every door. */

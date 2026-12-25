@@ -336,7 +336,7 @@ export const fouls = (input: FoulsInput): FoulsResult => {
   }
 
   // ---------------------------------------------------------------------------
-  // stale-evidence: testing-layer or src file modified after evidence
+  // stale-evidence: testing-layer file modified after evidence
   // ---------------------------------------------------------------------------
 
   if (evidenceAt !== undefined) {
@@ -718,7 +718,7 @@ Fouls checked:
   implementation-check      SQL words in a string or a template, or an assertion
                             on a mock (toHaveBeenCalled...)
   tautology                 assert.equal(x, x) or expect(true): as calls
-  stale-evidence            A file changed after the evidence was recorded
+  stale-evidence            A testing-layer file changed after the evidence was recorded
 
 A stub is declared by adding a comment on the line above or the same line:
   // krudo-stub: <reason>
