@@ -203,6 +203,36 @@ describe('krudo briefs', () => {
     expect(stdout).not.toContain('none yet')
   })
 
+  it('the next step is the first brief that waits, not the newest that is closed or archived', async () => {
+    const pkg = makePackage()
+    // An older brief in requirements, waiting for the user.
+    const waitingId = openBriefWith(pkg, 'Waiting work', '2026-12-01T10:00:00.000Z', (b) => ({
+      ...b,
+      state: 'requirements',
+      rounds: [{ at: '2026-12-01T10:01:00.000Z', by: 'agent', text: 'Who can do this?', afterMs: 1000 }]
+    }))
+
+    // A closed newest: the command's next is still the older brief's.
+    openBriefWith(pkg, 'Closed work', '2026-12-16T09:00:00.000Z', (b) => ({ ...b, state: 'closed' }))
+    let exit = await run(['--json'], pkg)
+    expect(exit).toBe(0)
+    expect(result().briefs[0]!.next).toBe('— closed')
+    expect(result().next).toBe(`krudo brief answer ${waitingId} "<your words>"`)
+
+    // An archived newest behind --all: the same.
+    openBriefWith(pkg, 'Archived work', '2026-12-17T09:00:00.000Z', (b) => ({ ...b, archived: true }))
+    exit = await run(['--all', '--json'], pkg)
+    expect(exit).toBe(0)
+    expect(result().next).toBe(`krudo brief answer ${waitingId} "<your words>"`)
+
+    // Every listed brief closed or archived: opening a new one is the honest next step.
+    const quietPkg = makePackage()
+    openBriefWith(quietPkg, 'Finished work', '2026-12-18T09:00:00.000Z', (b) => ({ ...b, state: 'closed' }))
+    exit = await run(['--json'], quietPkg)
+    expect(exit).toBe(0)
+    expect(result().next).toBe('krudo brief "<what you want>"')
+  })
+
   it('with no briefs, it says none yet and points at krudo brief', async () => {
     const pkg = makePackage()
 
