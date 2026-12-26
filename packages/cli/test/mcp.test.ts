@@ -420,11 +420,23 @@ describe('krudo mcp through the real binary', () => {
       const structured = answer.structuredContent as { briefs?: Array<{ id: string }>; next?: string }
       expect(structured.briefs?.map((brief) => brief.id)).toEqual([ids['b']])
 
-      // The same answer the command line gives for the same package.
+      // The same answer the command line gives for the same package: every
+      // field the tool declares, not only the ids.
       const cli = spawnSync('node', [krudoBin, 'brief', 'list', '@test/b', '--json'], { cwd: a, encoding: 'utf8' })
       expect(cli.status).toBe(0)
-      const listed = JSON.parse(cli.stdout) as { briefs: Array<{ id: string }>; next: string }
-      expect(listed.briefs.map((brief) => brief.id)).toEqual(structured.briefs?.map((brief) => brief.id))
+      const listed = JSON.parse(cli.stdout) as {
+        briefs: Array<{ id: string; state: string; text: string; pendingGaps: number; next: string }>
+        next: string
+      }
+      expect(structured.briefs).toEqual(
+        listed.briefs.map((brief) => ({
+          id: brief.id,
+          state: brief.state,
+          text: brief.text,
+          pendingGaps: brief.pendingGaps,
+          next: brief.next
+        }))
+      )
       expect(listed.next).toBe(structured.next)
 
       // A name that is no package is refused through the door too.

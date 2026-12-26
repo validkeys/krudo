@@ -230,7 +230,12 @@ describe('krudo briefs', () => {
     // The text names the package that was asked for, and lists b's brief under it.
     await run(['@test/b'], a)
     expect(stdout).toContain('Briefs at @test/b:')
-    expect(stdout).toContain(`[proposed] Work in b`)
+    expect(stdout).toContain('[proposed] Work in b')
+
+    // A package that is named where no workspace exists at all is the
+    // environment's absence, not the argument's: exit 1, as without a name.
+    const nowhere = scratch()
+    expect(await run(['@test/b', '--json'], nowhere)).toBe(1)
 
     // A name that is no package of the workspace is a usage error.
     expect(await run(['no-such-package', '--json'], a)).toBe(2)
