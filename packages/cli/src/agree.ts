@@ -1782,7 +1782,7 @@ Example:
   $ krudo brief agree b_a1b2c3d4e5f6 tests
   Brief b_a1b2c3d4e5f6: tests frozen.
 
-  $ krudo agree --not-proven shop.r Api --reason "API not built yet" --owner "alice"
+  $ krudo claim agree --not-proven shop.r Api --reason "API not built yet" --owner "alice"
   recorded  shop.r at Api: not proven (API not built yet, owner: alice)`
 
 const claimAgreeHelp = `krudo claim agree: write the agreed state for the claims in scope, or agree a brief
