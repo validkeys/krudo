@@ -410,13 +410,24 @@ describe('the vocabulary tools (P6–P9)', () => {
       expect(schema.safeParse({ brief, what: 'proposal 0' }).success, name).toBe(false)
       expect(schema.safeParse({ brief, what: 'pass 0', reason: 'Not now' }).success, name).toBe(false)
     }
-    // Both tools that open a brief: a text of - would read the server, and one opening with - is read as an option.
-    for (const name of ['krudo_brief_open', 'krudo_brief']) {
+    // The tools that hand the user's words to a brief: a text of - would read the server, and one opening with - is read as an option.
+    for (const name of ['krudo_brief_open', 'krudo_brief', 'krudo_answer']) {
       const schema = tools.find((candidate) => candidate.name === name)!.inputSchema
-      expect(schema.safeParse({ text: '-' }).success, name).toBe(false)
-      expect(schema.safeParse({ text: '--file=/etc/passwd' }).success, name).toBe(false)
-      expect(schema.safeParse({ text: '- add a cart' }).success, name).toBe(false)
-      expect(schema.safeParse({ text: 'A cart that keeps its items' }).success, name).toBe(true)
+      const call = (text: string): Record<string, unknown> =>
+        name === 'krudo_answer' ? { brief: 'b_0123456789ab', text } : { text }
+      expect(schema.safeParse(call('-')).success, name).toBe(false)
+      expect(schema.safeParse(call('--file=/etc/passwd')).success, name).toBe(false)
+      expect(schema.safeParse(call('- add a cart')).success, name).toBe(false)
+      expect(schema.safeParse(call('A cart that keeps its items')).success, name).toBe(true)
+    }
+    // A package name never opens with a dash: there it would be read as an option, as `--file=<path>` was.
+    for (const tool of legacyTools) {
+      const shape = tool.inputSchema.shape as Record<string, z.ZodType | undefined>
+      if (shape['package'] === undefined) continue
+      // A complete call, so that only the package decides it.
+      const call = { package: '@test/pkg', text: 'A cart', brief: 'b_0123456789ab' }
+      expect(tool.inputSchema.safeParse({ ...call, package: '--file=/etc/passwd' }).success, tool.name).toBe(false)
+      expect(tool.inputSchema.safeParse(call).success, tool.name).toBe(true)
     }
     expect(
       tools

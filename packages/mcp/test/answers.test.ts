@@ -819,6 +819,8 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
     expect(declared('krudo_brief_list', { briefs: [], at: '.', next: 'krudo brief "<what you want>"' })).toMatchObject({
       next: 'krudo brief "<what you want>"'
     })
+    // A call that cannot be made says where the command is described, as a failed krudo claim list does.
+    expect(briefsAnswer(usage('x is not a directory')).next).toBe('krudo brief list --help')
     // The newest brief closed or archived: its own next is a dash, so the verb's next is the step to take.
     const closed = { ...brief, state: 'closed', next: '— closed', archived: true }
     expect(declared('krudo_brief_list', { briefs: [closed], at: '.', next: 'krudo brief "<what you want>"' })).toEqual({

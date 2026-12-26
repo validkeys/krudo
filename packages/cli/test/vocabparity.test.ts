@@ -323,6 +323,7 @@ describe('one verb, three doors (P1): krudo rule lint', () => {
       })
       const client = new Client({ name: 'test', version: '0.0.0' })
       await client.connect(transport)
+      await client.listTools()
       try {
         const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: { path: 'domain' } })
         expect(answer.isError).toBeFalsy()
@@ -351,6 +352,7 @@ describe('one verb, three doors (P1): krudo rule lint', () => {
     })
     const client = new Client({ name: 'test', version: '0.0.0' })
     await client.connect(transport)
+    await client.listTools()
     try {
       const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: {} })
       expect(answer.isError).toBe(true)
@@ -468,6 +470,7 @@ describe('one verb, three doors (P1): krudo skill list, skill show and skill lin
     const client = new Client({ name: 'test', version: '0.0.0' })
     await client.connect(transport)
     try {
+      await client.listTools()
       for (const { tool, args, firstLine, run } of skillCalls) {
         const reference = await run([...args, '--root', root], root)
         const answer = await client.callTool({
@@ -830,6 +833,7 @@ describe('one verb, three doors (P1): krudo evidence callers, implementations, s
     const client = new Client({ name: 'test', version: '0.0.0' })
     await client.connect(transport)
     try {
+      await client.listTools()
       for (const { tool, verb, input, args, run } of sourceCalls) {
         const reference = await run(['--root', root, ...args], root)
         const answer = await client.callTool({ name: tool, arguments: { root, ...input } })
