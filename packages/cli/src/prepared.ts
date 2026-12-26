@@ -52,7 +52,11 @@ export const actorOf = (root: string): string => {
   }
 }
 
-/** The brief a design or a change is for, looked for in every package of the workspace and in the krudo root. */
+/**
+ * The brief a design or a change is for, looked for in every package of the
+ * workspace and in the krudo root. A root that is no workspace has no briefs;
+ * a workspace that cannot be listed rejects, and the message stops the verb.
+ */
 export const briefOf = async (
   root: string,
   id: string
