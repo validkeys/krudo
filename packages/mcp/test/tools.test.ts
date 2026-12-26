@@ -1128,7 +1128,8 @@ describe('the design tools', () => {
             state: 'shape-agreed',
             brief: 'b_1',
             openedAt: '2026-12-22T10:00:00.000Z',
-            next: 'krudo design agree d_0123456789ab tasks'
+            next: 'krudo design agree d_0123456789ab tasks',
+            tasks: { done: 1, total: 2 }
           }
         ],
         invalid: [{ path: 'krudo/designs/x', reason: 'no frontmatter' }]
