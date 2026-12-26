@@ -78,7 +78,7 @@ const baseOutput = {
 const krudo_claims: Tool = {
   name: 'krudo_claims',
   title: 'What the product claims',
-  description: 'List what the product claims, with their status and any known gaps.',
+  description: 'List what the product claims, each with whether it is proven and any known gaps.',
   inputSchema: z.object({
     package: z.string().optional().describe('A package name or a path relative to the working directory.')
   }),
@@ -192,7 +192,8 @@ const krudo_briefs: Tool = {
 const krudo_answer: Tool = {
   name: 'krudo_answer',
   title: "Answer the Analyst's questions",
-  description: "Send the user's words back to the Analyst and get updated requirements and open questions.",
+  description:
+    "Send the user's words back and re-run the Analyst: you get updated requirements and open questions, or the next question about what it cannot determine from the brief alone. The words go as written; never answer for the user.",
   inputSchema: z.object({
     brief: z.string().describe('The brief id.'),
     text: z.string().describe("The user's answer text.")
@@ -250,7 +251,7 @@ const krudo_agree: Tool = {
   name: 'krudo_agree',
   title: 'The user agrees',
   description:
-    'Record that the user has agreed the requirements, tests, a proposal, a batch of gaps, or a change to a claim.',
+    "Record the user's agreement for one brief: its requirements, tests, a proposal, a batch of gaps, or a change to a claim. Only the user runs it.",
   inputSchema: z.object({
     brief: z.string().describe('The brief id.'),
     what: z
@@ -379,7 +380,7 @@ const krudo_review: Tool = {
   name: 'krudo_review',
   title: 'Am I on course?',
   description:
-    'Ask the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard rails of the latest open brief, and its report card.',
+    'Ask the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard rails of the brief, and its report card.',
   inputSchema: z.object({
     brief: z.string().describe('The brief id.')
   }),
@@ -1213,9 +1214,10 @@ const krudo_recall_search: Tool = vocabTool({
   verb: 'search',
   title: 'What was decided before?',
   more:
-    'Searches the memory of record: the decisions and findings of the briefs, the designs and the changes, the report cards beside the ' +
-    'briefs, and the lessons of the memory file, and calls no model. Each hit names its kind, where it is and when; --tag keeps the ' +
-    'search to the briefs of one feature.',
+    "Searches the memory of record: every brief's decisions and findings, every design's decisions and open findings, every change's " +
+    'decisions and open items, the report cards beside the briefs, and the lessons, findings and report cards of the memory file, and ' +
+    "calls no model. A decision is found by its reason and by what it was about, and a design's or a change's id is itself a query. " +
+    'Each hit names its kind, where it is and when; --tag keeps the search to the briefs of one feature.',
   inputSchema: z.strictObject({
     query: z.string().min(1).describe('Words every hit must contain; a part of a word matches.'),
     tag: z
@@ -1850,7 +1852,7 @@ const krudo_change_open: Tool = vocabTool({
   more:
     'Gathers the diff of a pull request, a branch or a range and runs the five blocking checks — the architecture rules, the guard fouls, the scope of the linked design, ' +
     'its interfaces at the head and krudo done for the linked brief — reading the tree at the head through git; a check that could not run is unverified, never clean. ' +
-    'The change is written under krudo/changes/<id>/. Only the user agrees it: krudo change agree.',
+    'The change is written under krudo/changes/<id>/. Only the user agrees or rejects it: krudo change agree, krudo change reject.',
   inputSchema: z.strictObject({
     root: changeRoot,
     target: z

@@ -203,10 +203,10 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(vocabTools).toHaveLength(26)
   })
 
-  it('a host that lists tools by description can tell what the record tools answer: recall search covers designs and changes, and the inbox points behind its rows', () => {
+  it('a host that lists tools by description can tell what the record tools answer: recall search covers designs and changes and says an id is a query, and the inbox points behind its rows', () => {
     const recall = vocabTools.find((t) => t.name === 'krudo_recall_search')!
-    expect(recall.description).toContain('designs')
-    expect(recall.description).toContain('changes')
+    expect(recall.description).toContain("every design's decisions")
+    expect(recall.description).toContain("every change's decisions")
     const inbox = vocabTools.find((t) => t.name === 'krudo_inbox_list')!
     for (const name of ['krudo_briefs', 'krudo_design_list', 'krudo_change_list', 'krudo_recall_search']) {
       expect(inbox.description, name).toContain(name)

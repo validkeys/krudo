@@ -48,21 +48,25 @@ const prose = new Set(['root', 'could', 'can', 'done for'])
  * checks below catch a dead reference, and these catch a description that
  * drops or flips a fact, as one did that left designs and changes out of
  * recall search. Compared without case, and across a line break.
+ *
+ * An anchor is a phrase, since a single word says little. When a help and its
+ * description change a phrase together, the anchor fails with "not in the
+ * help" until it is edited by hand: that is the moment to look at both texts.
  */
 const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
-  krudo_claims: ['claims'],
-  krudo_claim_next: ['uncovered', 'brief'],
+  krudo_claims: ['whether it is proven'],
+  krudo_claim_next: ['uncovered claim'],
   krudo_brief: ['brief', 'requirements', 'open questions'],
-  krudo_brief_from_code: ['archaeologist', 'requirements'],
+  krudo_brief_from_code: ['existing source files', 'archaeologist'],
   krudo_briefs: ['most recent first', 'command that resumes'],
-  krudo_answer: ['analyst', 'requirements'],
-  krudo_agree: ['requirements', 'tests'],
+  krudo_answer: ['re-run the analyst', 'cannot determine from the brief alone', 'as written'],
+  krudo_agree: ["record the user's agreement for one brief", 'only the user runs it'],
   krudo_generate: ['gap check', 'claims'],
   krudo_heal: ['healer', 'one failing test', 'promise'],
   krudo_review: ['fouls', 'guard rails', 'report card'],
   krudo_gaps: ['business situations', 'the whole product'],
-  krudo_done: ['claims', 'vacuous'],
-  krudo_ai_check: ['krudo/agents.md', 'author', 'missing'],
+  krudo_done: ['passes at every', 'is vacuous'],
+  krudo_ai_check: ['krudo/agents.md', 'author reads', 'still hold'],
   krudo_ai_setup_rules: ['guided interview', 'missing'],
   krudo_examples: ['example claims', 'search'],
   krudo_rule_lint: ['violations new since', 'unverified', 'coverage', 'whole tree'],
@@ -77,11 +81,12 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
   krudo_evidence_search: ['symbols whose name matches a query', 'files whose path matches', 'unverified'],
   krudo_recall_search: [
     'memory of record',
-    'briefs',
-    'designs',
-    'changes',
-    'report cards',
-    'memory file',
+    'open findings',
+    'open items',
+    'report cards beside the briefs',
+    'lessons, findings and report cards',
+    'what it was about',
+    'id is itself a query',
     'each hit names its kind'
   ],
   krudo_design_open: ['krudo/architecture/rules.yaml', 'krudo rule lint', 'unverified', 'krudo/designs/<id>'],
@@ -95,18 +100,17 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
   ],
   krudo_design_review: ['shape agreed', 'krudo/designs/<id>/findings.json', 'anchored'],
   krudo_design_import: ['proposal.md', 'design.md', 'tasks.md', 'each checklist item', 'krudo design open'],
-  krudo_design_assign: ['krudo/designs/<id>/tasks.md', 'krudo/agents', 'redesign', 'agreed'],
-  krudo_change_open: [
-    'five blocking',
-    'unverified',
-    'krudo/changes/<id>',
-    'only the user agrees',
-    'krudo change agree'
-  ],
+  krudo_design_assign: ['krudo/designs/<id>/tasks.md', 'krudo/agents', 'the task tree', 'redesign'],
+  krudo_change_open: ['five blocking', 'unverified', 'krudo/changes/<id>', 'krudo change agree, krudo change reject'],
   krudo_change_list: ['krudo/changes/', 'newest first', 'cannot be read', 'command that takes it further'],
   krudo_change_lint: ['five blocking', 'pass-over', 'krudo change agree', 'unverified', 'nothing is written'],
-  krudo_change_review: ['summarizer', 'reviewer', 'anchored', 'krudo/changes/<id>/summary.md'],
-  krudo_change_ask: ['--at', 'contract', 'citation', 'matches'],
+  krudo_change_review: [
+    'summarizer',
+    'reviewer',
+    'each anchored at a line the diff changed',
+    'one digest per file of the diff'
+  ],
+  krudo_change_ask: ['--at', 'a question about a passage of the change', 'every claim rests on a citation'],
   krudo_change_agree: [
     'recorded as refused',
     '--pass <n>',
@@ -135,17 +139,32 @@ const commandOf = (tool: DescribedTool): { readonly name: string; readonly help:
   return commandByName.get(name)
 }
 
-/** A path as a description and a help may each write it: with or without a trailing slash or a full stop. */
-
 /** A text as it is compared here: lower case, with every run of white space one space, since a help wraps its lines. */
 const flat = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ')
+
+/** A path as a description and a help may each write it: with or without a trailing slash or a full stop. */
 const path = (token: string): string => token.replace(/[.,;:]+$/, '').replace(/\/+$/, '')
 
-/** What a text says about the model: true when it says one is called, false when it says none is, undefined when it says nothing. Takes a text as `flat` gives it. */
+/**
+ * The ways a text says whether a model is called. A text may use only these:
+ * a help reworded to "the model is called" or "asks the model" would fail
+ * the check below, and should be reworded back or added here.
+ */
+const MODEL_STATEMENT =
+  /never calls a model|no model is called|calls no model|the model is called|asks the model|calls the model|calls a model/
+
+/** Every statement a text makes about the model, in order. Takes a text as `flat` gives it. */
+const modelStatements = (text: string): ReadonlyArray<string> =>
+  [...text.matchAll(new RegExp(MODEL_STATEMENT.source, 'g'))].map((match) => match[0])
+
+/** Whether one statement says a model is called. */
+const callsModel = (statement: string): boolean =>
+  statement !== 'never calls a model' && statement !== 'no model is called' && statement !== 'calls no model'
+
+/** What a text says about the model: true when it says one is called, false when it says none is, undefined when it says nothing. */
 const modelStatement = (text: string): boolean | undefined => {
-  const first = /never calls a model|no model is called|calls no model|calls the model|calls a model/g.exec(text)?.[0]
-  if (first === undefined) return undefined
-  return first === 'calls the model' || first === 'calls a model'
+  const first = modelStatements(text)[0]
+  return first === undefined ? undefined : callsModel(first)
 }
 
 describe('a tool description and the help of its command agree', () => {
@@ -155,8 +174,14 @@ describe('a tool description and the help of its command agree', () => {
     for (const tool of described) expect(commandOf(tool), tool.name).toBeDefined()
   })
 
-  it('every tool, and every one of its anchors, is covered', () => {
+  it('every tool is covered by at least one anchor that is a phrase', () => {
     expect(Object.keys(anchors).sort()).toEqual([...toolNames].sort())
+    for (const tool of described) {
+      expect(
+        (anchors[tool.name] ?? []).some((anchor) => anchor.includes(' ')),
+        tool.name
+      ).toBe(true)
+    }
   })
 
   it('every tool a description names is served', () => {
@@ -169,7 +194,7 @@ describe('a tool description and the help of its command agree', () => {
 
   it('every command a description names exists', () => {
     for (const tool of described) {
-      for (const match of flat(tool.description).matchAll(/(^|[^\\`\w])krudo ([a-z][\w-]*)(?: ([a-z][\w-]*))?/g)) {
+      for (const match of flat(tool.description).matchAll(/(^|[^\w])krudo ([a-z][\w-]*)(?: ([a-z][\w-]*))?/g)) {
         const one = match[2]!
         const two = match[3] === undefined ? undefined : `${match[2]} ${match[3]}`
         // Two words name a command, unless the first is one and the second is prose; a wrong second word is not forgiven.
@@ -220,14 +245,24 @@ describe('a tool description and the help of its command agree', () => {
   it('a description and its help never disagree about whether a model is called', () => {
     for (const tool of described) {
       const description = flat(tool.description)
-      const statements = [
-        ...description.matchAll(/never calls a model|no model is called|calls no model|calls the model|calls a model/g)
-      ]
-      const says = statements.map((match) => match[0] === 'calls the model' || match[0] === 'calls a model')
-      expect(new Set(says).size, `${tool.name} says both that a model is and is not called`).toBeLessThanOrEqual(1)
+      const sentences = description.split(/(?<=[.!?]) /)
+      // One sentence says one thing; another sentence may speak of another part ("the gates call no model").
+      for (const sentence of sentences) {
+        const says = modelStatements(sentence).map(callsModel)
+        expect(
+          new Set(says).size,
+          `${tool.name}: "${sentence}" says both that a model is and is not called`
+        ).toBeLessThanOrEqual(1)
+      }
       const ofDescription = modelStatement(description)
-      const ofHelp = modelStatement(flat(commandOf(tool)!.help))
       if (ofDescription === undefined) continue
+      // A sentence about the tool itself, with no other subject, says what the first line says.
+      for (const sentence of sentences.slice(1)) {
+        const first = modelStatements(sentence)[0]
+        if (first === undefined || !sentence.startsWith(first)) continue
+        expect(callsModel(first), `${tool.name}: "${sentence}" contradicts its first line`).toBe(ofDescription)
+      }
+      const ofHelp = modelStatement(flat(commandOf(tool)!.help))
       if (tool.noun !== undefined) expect(ofHelp, `${tool.name}: its help says nothing about the model`).toBeDefined()
       expect(ofHelp, `${tool.name}: description ${ofDescription ? 'calls' : 'does not call'} a model`).toBe(
         ofDescription
