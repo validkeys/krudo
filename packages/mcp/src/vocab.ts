@@ -103,12 +103,8 @@ export const annotationsFor = (
   return { readOnlyHint: c.readOnly, destructiveHint: false, idempotentHint: idempotent }
 }
 
-/**
- * The first line of a tool's description, derived from its verb. It always
- * says whether the verb calls a model. `open` needs to be told whether the
- * artifact it opens is a proposal.
- */
-export const describeVerb = (verb: Verb, proposal = true): string => {
+/** What a verb costs, as a clause: whether it calls a model, and for a user gate that only the user may run it. */
+const costOf = (verb: Verb, proposal: boolean): string => {
   const c = contract(verb)
   switch (c.callsModel) {
     case 'always':
@@ -120,16 +116,22 @@ export const describeVerb = (verb: Verb, proposal = true): string => {
     case 'proposal-only':
       return proposal ? 'Calls the model to propose the artifact.' : 'Never calls a model.'
     case 'never':
-      if (c.userGate) return "The user's decision. Only the user can run it. Never calls a model."
+      if (c.userGate) return 'Only the user can run it. Never calls a model.'
       if (verb === 'lint') return 'Deterministic checks, re-runnable at head. Never calls a model.'
-      if (verb === 'import') return 'Brings an external artifact in. Never calls a model.'
-      if (c.readOnly) {
-        return ['search', 'callers', 'implementations', 'imports'].includes(verb)
-          ? 'A question about code or memory. Never calls a model.'
-          : 'Reads. Never calls a model.'
-      }
       return 'Never calls a model.'
   }
+}
+
+/**
+ * The first line of a tool's description: the question the tool answers
+ * (its title), then what its verb costs. It always says whether the verb
+ * calls a model. `open` needs to be told whether the artifact it opens is a
+ * proposal. The question comes first because a host that lists tools by their
+ * first line cannot tell nine tools apart by "a question about code".
+ */
+export const describeVerb = (verb: Verb, question: string, proposal = true): string => {
+  const head = /[.?!]$/.test(question) ? question : `${question}.`
+  return `${head} ${costOf(verb, proposal)}`
 }
 
 // ---------------------------------------------------------------------------

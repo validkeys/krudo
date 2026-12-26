@@ -291,7 +291,7 @@ describe('the vocabulary tools (P6–P9)', () => {
     const tool = vocabTools[0]!
     const reasons = checkTool({ ...tool, description: 'Lints the architecture rules. Calls a model.' })
     expect(reasons.join('\n')).toContain('description')
-    expect(reasons.join('\n')).toContain(describeVerb('lint'))
+    expect(reasons.join('\n')).toContain(describeVerb('lint', tool.title))
   })
 
   it('the registry refuses a user gate that disagrees with the verb', () => {
@@ -338,18 +338,20 @@ describe('the vocabulary tools (P6–P9)', () => {
       expect(tool.annotations.readOnlyHint, tool.name).toBe(c.readOnly)
       expect(tool.readsOnly, tool.name).toBe(c.readOnly)
       expect(tool.userGate === true, tool.name).toBe(c.userGate)
-      expect(tool.description.split('\n')[0], tool.name).toBe(describeVerb(verb, tool.proposal))
+      expect(tool.description.split('\n')[0], tool.name).toBe(describeVerb(verb, tool.title, tool.proposal))
       expect(tool.name, tool.name).toBe(`krudo_${tool.noun}_${verb}`)
     }
   })
 
-  it("the first line of a tool's description is exactly the line its verb derives; the rest follows below it", () => {
+  it("the first line of a tool's description states its question and is exactly the line its verb derives; the rest follows below it", () => {
     const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
     const [first, ...rest] = lint.description.split('\n')
-    expect(first).toBe(describeVerb('lint'))
+    expect(first).toBe(
+      'Are the architecture rules kept? Deterministic checks, re-runnable at head. Never calls a model.'
+    )
     expect(rest.join('\n')).toContain('krudo/architecture/rules.yaml')
     // The registry refuses a first line that carries more than the derived line.
-    const extra = checkTool({ ...lint, description: `${describeVerb('lint')} and more` })
+    const extra = checkTool({ ...lint, description: `${describeVerb('lint', lint.title)} and more` })
     expect(extra.join('\n')).toContain('description')
   })
 
@@ -458,9 +460,11 @@ describe('the skill tools (S9, S10)', () => {
       expect(tool.readsOnly, tool.name).toBe(true)
       expect(tool.userGate, tool.name).toBe(false)
     }
-    expect(list.description.split('\n')[0]).toBe('Reads. Never calls a model.')
-    expect(show.description.split('\n')[0]).toBe('Reads. Never calls a model.')
-    expect(lint.description.split('\n')[0]).toBe(describeVerb('lint'))
+    expect(list.description.split('\n')[0]).toBe('Which skills can I use? Never calls a model.')
+    expect(show.description.split('\n')[0]).toBe('Read one skill. Never calls a model.')
+    expect(lint.description.split('\n')[0]).toBe(
+      'Are the skills and their bindings sound? Deterministic checks, re-runnable at head. Never calls a model.'
+    )
   })
 
   it('the descriptions say what each tool does, and name the roots', () => {
@@ -581,7 +585,7 @@ describe('the evidence tools (F12, F13)', () => {
     expect(imports.annotations.readOnlyHint).toBe(true)
     expect(imports.readsOnly).toBe(true)
     expect(imports.userGate).toBe(false)
-    expect(imports.description.split('\n')[0]).toBe(describeVerb('imports'))
+    expect(imports.description.split('\n')[0]).toBe('What does this file import? Never calls a model.')
     expect(imports.title).toBe('What does this file import?')
   })
 
@@ -653,7 +657,7 @@ describe('the source tools and the recall tool', () => {
   const implementations = vocabTools.find((t) => t.name === 'krudo_evidence_implementations')!
   const search = vocabTools.find((t) => t.name === 'krudo_evidence_search')!
   const recall = vocabTools.find((t) => t.name === 'krudo_recall_search')!
-  const question = 'A question about code or memory. Never calls a model.'
+  // Each states its own question: no two of them share a first line.
 
   it('each reads only, never calls a model, and says so in its first line', () => {
     expect([callers.verb, implementations.verb, search.verb, recall.verb]).toEqual([
@@ -666,8 +670,11 @@ describe('the source tools and the recall tool', () => {
       expect(tool.annotations.readOnlyHint, tool.name).toBe(true)
       expect(tool.readsOnly, tool.name).toBe(true)
       expect(tool.userGate, tool.name).toBe(false)
-      expect(tool.description.split('\n')[0], tool.name).toBe(question)
+      expect(tool.description.split('\n')[0], tool.name).toBe(describeVerb(tool.verb!, tool.title))
     }
+    expect(
+      new Set([callers, implementations, search, recall].map((tool) => tool.description.split('\n')[0])).size
+    ).toBe(4)
     expect([callers.title, implementations.title, search.title, recall.title]).toEqual([
       'Who calls this symbol?',
       'What implements this interface?',
@@ -912,17 +919,23 @@ describe('the design tools', () => {
     ])
     expect(list.annotations.readOnlyHint).toBe(true)
     expect(lint.annotations.readOnlyHint).toBe(true)
-    expect(list.description.split('\n')[0]).toBe('Reads. Never calls a model.')
-    expect(lint.description.split('\n')[0]).toBe('Deterministic checks, re-runnable at head. Never calls a model.')
-    expect(open.annotations.readOnlyHint).toBe(false)
-    expect(open.description.split('\n')[0]).toBe('Calls the model to propose the artifact.')
-    expect(review.description.split('\n')[0]).toBe(
-      'Calls the model: advisory roles say what it does and where the risks are.'
+    expect(list.description.split('\n')[0]).toBe('Which designs are there? Never calls a model.')
+    expect(lint.description.split('\n')[0]).toBe(
+      'Does the design still hold? Deterministic checks, re-runnable at head. Never calls a model.'
     )
-    expect(bring.description.split('\n')[0]).toBe('Brings an external artifact in. Never calls a model.')
+    expect(open.annotations.readOnlyHint).toBe(false)
+    expect(open.description.split('\n')[0]).toBe(
+      'What shape should this work take? Calls the model to propose the artifact.'
+    )
+    expect(review.description.split('\n')[0]).toBe(
+      'Do the tasks still deliver the agreed shape? Calls the model: advisory roles say what it does and where the risks are.'
+    )
+    expect(bring.description.split('\n')[0]).toBe('Bring an OpenSpec change in. Never calls a model.')
     expect(agree.userGate).toBe(true)
     expect(agree.annotations.readOnlyHint).toBe(false)
-    expect(agree.description.split('\n')[0]).toBe("The user's decision. Only the user can run it. Never calls a model.")
+    expect(agree.description.split('\n')[0]).toBe(
+      'The user agrees the design. Only the user can run it. Never calls a model.'
+    )
     for (const tool of [open, list, lint, review, bring]) expect(tool.userGate, tool.name).toBe(false)
   })
 
@@ -1061,7 +1074,7 @@ describe('the design tools', () => {
   })
 
   it('krudo_design_assign says it calls the model and writes the tasks, and takes the design only', () => {
-    expect(assign.description.split('\n')[0]).toBe('Calls the model to build the task tree.')
+    expect(assign.description.split('\n')[0]).toBe('Who builds each slice? Calls the model to build the task tree.')
     expect(assign.annotations.readOnlyHint).toBe(false)
     expect(assign.userGate).toBe(false)
     expect(assign.description).toContain('agreed tasks')
@@ -1103,8 +1116,10 @@ describe('the roster tools', () => {
   const lint = vocabTools.find((t) => t.name === 'krudo_roster_lint')!
 
   it('they read only, never call a model, and say what the roster is', () => {
-    expect(list.description.split('\n')[0]).toBe('Reads. Never calls a model.')
-    expect(lint.description.split('\n')[0]).toBe('Deterministic checks, re-runnable at head. Never calls a model.')
+    expect(list.description.split('\n')[0]).toBe('Who is on the roster? Never calls a model.')
+    expect(lint.description.split('\n')[0]).toBe(
+      'Does every agent say what it is for? Deterministic checks, re-runnable at head. Never calls a model.'
+    )
     for (const tool of [list, lint]) {
       expect(tool.annotations.readOnlyHint).toBe(true)
       expect(tool.userGate).toBe(false)
@@ -1229,20 +1244,24 @@ describe('the change tools', () => {
     ])
     // Opening a change never calls a model (C13): its derived line says so, unlike a design's.
     expect(open.annotations.readOnlyHint).toBe(false)
-    expect(open.description.split('\n')[0]).toBe('Never calls a model.')
+    expect(open.description.split('\n')[0]).toBe('What does this change break? Never calls a model.')
     for (const tool of [list, lint, ask]) expect(tool.annotations.readOnlyHint, tool.name).toBe(true)
-    expect(list.description.split('\n')[0]).toBe('Reads. Never calls a model.')
-    expect(lint.description.split('\n')[0]).toBe('Deterministic checks, re-runnable at head. Never calls a model.')
-    expect(ask.description.split('\n')[0]).toBe('Calls the model for a grounded answer with citations.')
+    expect(list.description.split('\n')[0]).toBe('Which changes are there? Never calls a model.')
+    expect(lint.description.split('\n')[0]).toBe(
+      'Is the change ready to agree? Deterministic checks, re-runnable at head. Never calls a model.'
+    )
+    expect(ask.description.split('\n')[0]).toBe(
+      'Is this passage within the contract? Calls the model for a grounded answer with citations.'
+    )
     expect(review.annotations.readOnlyHint).toBe(false)
     expect(review.description.split('\n')[0]).toBe(
-      'Calls the model: advisory roles say what it does and where the risks are.'
+      'What does the change do, and where are the risks? Calls the model: advisory roles say what it does and where the risks are.'
     )
     for (const gated of [agree, reject]) {
       expect(gated.userGate, gated.name).toBe(true)
       expect(gated.annotations.readOnlyHint, gated.name).toBe(false)
       expect(gated.description.split('\n')[0], gated.name).toBe(
-        "The user's decision. Only the user can run it. Never calls a model."
+        `${gated.title}. Only the user can run it. Never calls a model.`
       )
     }
     for (const tool of [open, list, lint, review, ask]) expect(tool.userGate, tool.name).toBe(false)
@@ -1462,7 +1481,7 @@ describe('the inbox tool', () => {
     expect([list.verb, list.noun]).toEqual(['list', 'inbox'])
     expect(list.annotations.readOnlyHint).toBe(true)
     expect(list.userGate).toBe(false)
-    expect(list.description.split('\n')[0]).toBe('Reads. Never calls a model.')
+    expect(list.description.split('\n')[0]).toBe('What is waiting on the user? Never calls a model.')
     expect(checkTool(list)).toEqual([])
   })
 

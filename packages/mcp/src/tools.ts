@@ -10,9 +10,10 @@ import { annotationsFor, contract, describeVerb, parseToolName, verbs, type Verb
  * in the order the command line takes them. Nothing here knows what a verb
  * does; it only knows how to spell a command line.
  *
- * A vocabulary tool (P6–P9) is built with `vocabTool`: its name, annotations
- * and the first line of its description derive from its verb, `checkTool`
- * refuses one that disagrees, and `answer` turns its verb's result into the
+ * A vocabulary tool (P6–P9) is built with `vocabTool`: its name and
+ * annotations derive from its verb, and the first line of its description is
+ * its title followed by what the verb costs; `checkTool` refuses one that
+ * disagrees, and `answer` turns its verb's result into the
  * tool's output. The thirteen legacy tools set none of these and keep the
  * door's own switch.
  */
@@ -644,17 +645,19 @@ const relativePath = z
   .describe('A path relative to the current directory (the krudo root, or a folder under it).')
 
 /**
- * Builds a vocabulary tool. The name, the annotations, `readsOnly`,
- * `userGate` and the first line of the description all derive from the verb;
- * what the tool specifically does follows on the next line. `checkTool`
- * refuses a tool where they disagree.
+ * Builds a vocabulary tool. The name, the annotations, `readsOnly` and
+ * `userGate` derive from the verb. The first line of the description is the
+ * tool's own question (its title), then what the verb costs, so that a host
+ * listing tools by their first line can tell them apart; what the tool
+ * specifically does follows on the next line. `checkTool` refuses a tool
+ * where they disagree.
  */
 export const vocabTool = (spec: VocabToolSpec): Tool => {
   const proposal = spec.proposal ?? true
   return {
     name: `krudo_${spec.noun}_${spec.verb}`,
     title: spec.title,
-    description: [describeVerb(spec.verb, proposal), spec.more].filter((part) => part !== '').join('\n'),
+    description: [describeVerb(spec.verb, spec.title, proposal), spec.more].filter((part) => part !== '').join('\n'),
     inputSchema: spec.inputSchema,
     outputSchema: spec.outputSchema,
     annotations: annotationsFor(spec.verb),
@@ -1300,10 +1303,9 @@ export const checkTool = (tool: Tool): ReadonlyArray<string> => {
   }
   if (tool.readsOnly !== c.readOnly) reasons.push(`${tool.name}: readsOnly disagrees with the verb "${verb}"`)
   if ((tool.userGate === true) !== c.userGate) reasons.push(`${tool.name}: userGate disagrees with the verb "${verb}"`)
-  if (tool.description.split('\n')[0] !== describeVerb(verb, tool.proposal ?? true)) {
-    reasons.push(
-      `${tool.name}: the first line of the description is not "${describeVerb(verb, tool.proposal ?? true)}"`
-    )
+  const firstLine = describeVerb(verb, tool.title, tool.proposal ?? true)
+  if (tool.description.split('\n')[0] !== firstLine) {
+    reasons.push(`${tool.name}: the first line of the description is not "${firstLine}"`)
   }
   if (tool.userGate === true && tool.userQuestion === undefined) {
     reasons.push(`${tool.name}: a user-gated tool gives no question to put to the user (P3)`)
