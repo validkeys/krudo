@@ -174,7 +174,11 @@ describe('the MCP server', () => {
         'krudo_change_ask',
         'krudo_change_agree',
         'krudo_change_reject',
-        'krudo_inbox_list'
+        'krudo_inbox_list',
+        'krudo_brief_open',
+        'krudo_brief_list',
+        'krudo_brief_agree',
+        'krudo_brief_review'
       ])
     } finally {
       await stop()
@@ -452,6 +456,7 @@ describe('the MCP server', () => {
       const readOnlyNames = readOnly.map((t) => t.name).sort()
       expect(readOnlyNames).toEqual([
         'krudo_ai_check',
+        'krudo_brief_list',
         'krudo_briefs',
         'krudo_change_ask',
         'krudo_change_lint',

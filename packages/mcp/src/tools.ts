@@ -2157,7 +2157,185 @@ const krudo_inbox_list: Tool = vocabTool({
   toArgs: (args) => (typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : [])
 })
 
-/** The vocabulary tools, one per verb of a noun. Grows by slice; 26 in total at the end. */
+// ---------------------------------------------------------------------------
+// The brief tools: the commands that open, list, agree and review a brief, in the vocabulary
+// ---------------------------------------------------------------------------
+
+const briefId = z
+  .string()
+  .regex(/^b_[0-9a-f]{12}$/)
+  .describe('The brief id, as krudo brief list names it.')
+const briefRoot = z
+  .string()
+  .optional()
+  .describe('The krudo root, relative to the current directory. Default: found upward.')
+
+/** What a brief agreement is for, as `krudo brief agree <brief> <what>` takes it. */
+const briefWhat = z
+  .enum(['requirements', 'tests'])
+  .or(
+    z
+      .string()
+      .regex(/^proposal \d+$/)
+      .describe('proposal <n>')
+  )
+  .or(
+    z
+      .string()
+      .regex(/^proposals( \d+(?:,\d+)*)?$/)
+      .describe('proposals [n,n] — bare proposals closes every pending gap')
+  )
+  .or(
+    z
+      .string()
+      .regex(/^pass \d+$/)
+      .describe('pass <n>')
+  )
+  .or(
+    z
+      .string()
+      .regex(/^change \d+$/)
+      .describe('change <n>')
+  )
+
+const briefOpenOutput = z.object({
+  ...baseOutput,
+  brief: z.string().optional().describe('The brief id.'),
+  state: z.string().optional().describe('The brief lifecycle state.'),
+  requirements: z
+    .array(z.object({ n: z.number(), name: z.string() }))
+    .optional()
+    .describe('Requirements proposed so far.'),
+  openQuestions: z
+    .array(
+      z.object({
+        id: z.string(),
+        text: z.string(),
+        options: z.array(z.object({ label: z.string(), description: z.string().optional() })).optional(),
+        recommended: z.string().optional()
+      })
+    )
+    .optional()
+    .describe('Open questions from the Analyst. The user answers with an option or in their own words.')
+})
+
+const krudo_brief_open: Tool = vocabTool({
+  noun: 'brief',
+  verb: 'open',
+  title: 'What should be built, and what does the Analyst still need to know?',
+  more:
+    "Opens a new brief from the user's words: the Analyst reads it, the dictionary and the codebase, and proposes requirements " +
+    'and open questions. Before the Analyst runs, krudo decides whether it knows enough to write requirements: if only the user ' +
+    'can supply what is missing, it asks for that instead of inventing requirements. Each call opens a new brief. A brief lives ' +
+    'in krudo/briefs/ at the krudo root and is never committed to git. Put the questions to the user as written, and return ' +
+    'their words with krudo brief answer; the user agrees the list with krudo brief agree.',
+  inputSchema: z.strictObject({
+    text: z.string().min(1).describe('The brief text, as the user gave it.'),
+    root: briefRoot
+  }),
+  outputSchema: briefOpenOutput,
+  toArgs: (args) => [
+    ...(typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : []),
+    String(args['text'])
+  ]
+})
+
+const krudo_brief_list: Tool = vocabTool({
+  noun: 'brief',
+  verb: 'list',
+  title: 'Which briefs are there?',
+  more:
+    'Every brief of the project, most recent first, with its state, its opening text, how many of its gaps are still pending, ' +
+    'and the command that resumes it; --all shows archived briefs too.',
+  inputSchema: z.strictObject({
+    all: z.boolean().optional().describe('Show archived briefs too. Archived briefs are never used by krudo.'),
+    root: briefRoot
+  }),
+  outputSchema: z.object({
+    ...baseOutput,
+    briefs: z
+      .array(
+        z.object({
+          id: z.string().describe('The brief id.'),
+          state: z.string().describe('The brief lifecycle state.'),
+          text: z.string().describe('The opening text the user gave.'),
+          pendingGaps: z.number().describe('How many gap proposals are still pending.'),
+          next: z.string().describe('The command that resumes this brief.'),
+          archived: z.boolean().optional()
+        })
+      )
+      .optional()
+      .describe('The briefs, most recent first.')
+  }),
+  toArgs: (args) => [
+    ...(typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : []),
+    ...(args['all'] === true ? ['--all'] : [])
+  ]
+})
+
+const krudo_brief_agree: Tool = {
+  ...vocabTool({
+    noun: 'brief',
+    verb: 'agree',
+    title: 'The user agrees the brief',
+    more:
+      "Only the user. Records the user's agreement for one brief: its requirements, tests, a proposal, a batch of gaps, a gap " +
+      'passed over, or a change to a claim, as krudo brief agree <brief> requirements does. The root form of that command, ' +
+      'krudo claim agree, freezes every claim in scope. Never run it for the user.',
+    inputSchema: z.strictObject({
+      root: briefRoot,
+      brief: briefId,
+      what: briefWhat.describe(
+        'Which agreement this is: requirements | tests | proposal <n> | proposals [n,n] | pass <n> | change <n>. Only the user agrees.'
+      ),
+      pass: z
+        .string()
+        .regex(/^\d+(?:,\d+)*$/)
+        .optional()
+        .describe('Proposal numbers to pass over, e.g. "2,5". With no close list, only these are passed over.'),
+      reason: z.string().optional().describe('Why the passed-over gaps are declined. Used with the pass forms.')
+    }),
+    outputSchema: z.object({
+      ...baseOutput,
+      brief: z.string().optional().describe('The brief id.'),
+      state: z.string().optional().describe('The brief lifecycle state after agreement.')
+    }),
+    toArgs: (args) => {
+      const a: string[] = []
+      if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+      if (typeof args['brief'] === 'string') a.push(args['brief'])
+      // "proposal 2" -> ['b_...', 'proposal', '2']; "requirements" -> ['b_...', 'requirements'].
+      if (typeof args['what'] === 'string') for (const part of args['what'].split(' ')) if (part !== '') a.push(part)
+      if (typeof args['pass'] === 'string' && args['pass'] !== '') a.push('--pass', args['pass'])
+      if (typeof args['reason'] === 'string' && args['reason'] !== '') a.push('--reason', args['reason'])
+      return a
+    }
+  }),
+  userQuestion: agreeQuestion
+}
+
+const krudo_brief_review: Tool = vocabTool({
+  noun: 'brief',
+  verb: 'review',
+  title: 'Is the work on course?',
+  more:
+    'Asks the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard ' +
+    'rails of the latest open brief, and its report card. The fouls need no model; the rails need one when something has ' +
+    'changed, and then the model is called. A change the Referee asks for is saved on the brief, and each foul is remembered.',
+  inputSchema: z.strictObject({ root: briefRoot, brief: briefId }),
+  outputSchema: z.object({
+    ...baseOutput,
+    brief: z.string().optional().describe('The brief id.'),
+    onCourse: z.boolean().optional().describe('Whether the work is on course.'),
+    findings: z.array(z.string()).optional().describe('Any findings that need attention.')
+  }),
+  toArgs: (args) => [
+    ...(typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : []),
+    ...(typeof args['brief'] === 'string' ? [args['brief']] : [])
+  ]
+})
+
+/** The vocabulary tools, one per verb of a noun. Grows by slice; 30 in total. */
 export const vocabTools: ReadonlyArray<Tool> = [
   krudo_rule_lint,
   krudo_skill_list,
@@ -2184,7 +2362,11 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_change_ask,
   krudo_change_agree,
   krudo_change_reject,
-  krudo_inbox_list
+  krudo_inbox_list,
+  krudo_brief_open,
+  krudo_brief_list,
+  krudo_brief_agree,
+  krudo_brief_review
 ]
 
 /** Extracts requirements from existing code and opens a brief. */

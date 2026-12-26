@@ -198,9 +198,13 @@ describe('the vocabulary tools (P6–P9)', () => {
       'krudo_change_ask',
       'krudo_change_agree',
       'krudo_change_reject',
-      'krudo_inbox_list'
+      'krudo_inbox_list',
+      'krudo_brief_open',
+      'krudo_brief_list',
+      'krudo_brief_agree',
+      'krudo_brief_review'
     ])
-    expect(vocabTools).toHaveLength(26)
+    expect(vocabTools).toHaveLength(30)
   })
 
   it('a host that lists tools by description can tell what the record tools answer: recall search covers designs and changes and says an id is a query, and the inbox points behind its rows', () => {
@@ -331,14 +335,46 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(reasons.join('\n')).toContain('the noun in the name is not the noun it carries')
   })
 
-  it('the 26 vocabulary tools have 26 titles and 26 first lines: a host listing tools can tell them apart', () => {
+  it('the 30 vocabulary tools have 30 titles and 30 first lines: a host listing tools can tell them apart', () => {
     const titles = vocabTools.map((tool) => tool.title)
     const firstLines = vocabTools.map((tool) => tool.description.split('\n')[0]!)
-    expect(vocabTools).toHaveLength(26)
-    expect(new Set(titles).size).toBe(26)
-    expect(new Set(firstLines).size).toBe(26)
+    expect(vocabTools).toHaveLength(30)
+    expect(new Set(titles).size).toBe(30)
+    expect(new Set(firstLines).size).toBe(30)
     for (const [at, tool] of vocabTools.entries()) {
       expect(firstLines[at]!.startsWith(titles[at]!), tool.name).toBe(true)
+    }
+  })
+
+  it("the brief commands are in the vocabulary: open, list, agree and review, each with its own first line; only agree is the user's", () => {
+    const briefs = vocabTools.filter((tool) => tool.noun === 'brief')
+    expect(briefs.map((tool) => [tool.name, tool.verb])).toEqual([
+      ['krudo_brief_open', 'open'],
+      ['krudo_brief_list', 'list'],
+      ['krudo_brief_agree', 'agree'],
+      ['krudo_brief_review', 'review']
+    ])
+    expect(briefs.map((tool) => tool.description.split('\n')[0])).toEqual([
+      'What should be built, and what does the Analyst still need to know? Calls the model to propose the artifact.',
+      'Which briefs are there? Never calls a model.',
+      'The user agrees the brief. Only the user can run it. Never calls a model.',
+      'Is the work on course? Calls the model: advisory roles say what it does and where the risks are.'
+    ])
+    for (const tool of briefs) expect(checkTool(tool), tool.name).toEqual([])
+    expect(briefs.filter((tool) => tool.userGate === true).map((tool) => tool.name)).toEqual(['krudo_brief_agree'])
+    expect(
+      briefs
+        .find((tool) => tool.name === 'krudo_brief_agree')!
+        .userQuestion?.({ brief: 'b_0123456789ab', what: 'tests' })
+    ).toBe('Do you, the user, agree tests of brief b_0123456789ab? Only the user agrees.')
+  })
+
+  it('krudo_brief_review writes, and so does the older krudo_review: neither is read-only', () => {
+    // The Referee's review saves a change it asks for on the brief, and remembers each foul.
+    for (const name of ['krudo_brief_review', 'krudo_review']) {
+      const tool = tools.find((candidate) => candidate.name === name)!
+      expect(tool.annotations.readOnlyHint, name).toBe(false)
+      expect(tool.readsOnly, name).toBe(false)
     }
   })
 
