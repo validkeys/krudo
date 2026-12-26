@@ -1147,6 +1147,34 @@ describe('krudo design assign', () => {
     }
   )
 
+  it('a claim file that cannot be loaded ends the assignment with the file and the message, and writes nothing', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    // A package.json makes the root a workspace whose claim files are read; one of them imports a module that is not there.
+    write(root, 'package.json', '{ "name": "@test/mod", "type": "module" }\n')
+    write(root, 'krudo/broken.feature.ts', "import './not-there.js'\n")
+    const before = unchanged(root, id)
+    const asked: string[] = []
+    const recording: ModelPort = {
+      ask: (request: ModelRequest) =>
+        Effect.sync(() => {
+          asked.push(request.prompt)
+          return ASSIGNMENT
+        })
+    }
+    const assigning = makeDesign({ runRole, modelPort: recording, ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    // The model is never asked, since the claims are read first.
+    expect(asked).toEqual([])
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('krudo/broken.feature.ts')
+    expect(answer.diagnostics.join('\n')).toContain('Cannot find module')
+    expect(answer.result.tasks).toEqual([])
+    expect(answer.result.design).toBe(id)
+    expect(answer.result.next).toBe(`Run krudo design assign ${id} again once the workspace can be read.`)
+    expect(unchanged(root, id)).toEqual(before)
+  })
+
   it('the assignment goes on the ledger, naming the agents; recall search finds it, and the first-pass rate does not move', async () => {
     const { root, id } = await agreedDesign()
     write(root, 'krudo/agents/shipper.md', SHIPPER)
