@@ -1836,7 +1836,11 @@ const changeTarget = z.object({
 
 const changeLinks = z.object({
   design: designId.optional().describe('The design the change is linked to.'),
-  brief: z.string().optional().describe('The brief the change is linked to, by id.')
+  brief: z.string().optional().describe('The brief the change is linked to, by id.'),
+  delivers: z
+    .array(z.string())
+    .optional()
+    .describe('The task ids of the design the change delivers; the gates held it to those tasks alone.')
 })
 
 /** One item of a change's gate run: a finding, or a check that could not run (decision 71). */
@@ -1924,6 +1928,7 @@ const krudo_change_open: Tool = vocabTool({
   more:
     'Gathers the diff of a pull request, a branch or a range and runs the five blocking checks — the architecture rules, the guard fouls, the scope of the linked design, ' +
     'its interfaces at the head and krudo done for the linked brief — reading the tree at the head through git; a check that could not run is unverified, never clean. ' +
+    'With delivers, the change names the tasks of the design it delivers, and the scope and contract checks hold it to those tasks alone. ' +
     'The change is written under krudo/changes/<id>/. Only the user agrees or rejects it: krudo change agree, krudo change reject.',
   inputSchema: z.strictObject({
     root: changeRoot,
@@ -1937,7 +1942,13 @@ const krudo_change_open: Tool = vocabTool({
     design: designId
       .optional()
       .describe('The design the change delivers; its tasks scope the diff and its interfaces are checked.'),
-    brief: z.string().optional().describe('The brief the change delivers, by id; krudo done is judged.')
+    brief: z.string().optional().describe('The brief the change delivers, by id; krudo done is judged.'),
+    delivers: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'The task ids of the design this change delivers, comma separated in krudo: --delivers T1,T3. Needs design. Refused before anything is written when it names a task the design does not have.'
+      )
   }),
   outputSchema: z.object({ ...baseOutput, ...changeHead, ...changeBasis }),
   toArgs: (args) => {
@@ -1945,6 +1956,8 @@ const krudo_change_open: Tool = vocabTool({
     if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
     if (typeof args['design'] === 'string' && args['design']) a.push('--design', args['design'])
     if (typeof args['brief'] === 'string' && args['brief']) a.push('--brief', args['brief'])
+    if (Array.isArray(args['delivers']) && args['delivers'].every((id) => typeof id === 'string') && args['delivers'].length > 0)
+      a.push('--delivers', (args['delivers'] as Array<string>).join(','))
     if (typeof args['target'] === 'string' && args['target']) a.push(args['target'])
     return a
   }
@@ -1968,6 +1981,7 @@ const krudo_change_list: Tool = vocabTool({
           state: changeState,
           design: designId.optional(),
           brief: z.string().optional(),
+          delivers: z.array(z.string()).optional().describe('The tasks of the design the change delivers.'),
           openedAt: z.string(),
           head: z.string().describe('The head the target was last resolved to.'),
           next: z.string()
