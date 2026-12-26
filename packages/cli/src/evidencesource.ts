@@ -69,8 +69,10 @@ export interface SearchResult extends Basis {
   readonly files: ReadonlyArray<FileHit>
 }
 
+// Both kinds of source, as the help states them (F10): a hint that showed only agent-lsp read as if the graph were not krudo's.
 const SOURCE_HINT =
-  "Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } }"
+  "Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
+  "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph; with both, the language server wins a disagreement."
 
 const basis = (): Basis => ({
   found: false,
