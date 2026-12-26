@@ -404,7 +404,7 @@ vacuous claim still passes with act replaced by a no-op. A claim that no
 executor ran is not done, and so is one an executor did not run this time
 although it had before.
 
-A foul found by krudo claim guard also keeps done false. Run "krudo guard" to see
+A foul found by krudo claim guard also keeps done false. Run "krudo claim guard" to see
 what it found.
 
 Usage:

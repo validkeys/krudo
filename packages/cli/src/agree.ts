@@ -1763,7 +1763,7 @@ ends: the named proposals are closed as requirements and the ones given to
 pending gap; with \`--pass\` and no numbers, it only passes the named gaps
 over. Nothing is applied unless every number is valid. Only the user runs it.
 
-The brief tests form freezes the claims that krudo generate placed.
+The brief tests form freezes the claims that krudo brief generate placed.
 Use after the gate accepted them. Only the user runs it. The next step is:
 krudo done.
 
@@ -1785,7 +1785,7 @@ Example:
   $ krudo brief agree b_a1b2c3d4e5f6 tests
   Brief b_a1b2c3d4e5f6: tests frozen.
 
-  $ krudo agree --not-proven shop.r Api --reason "API not built yet" --owner "alice"
+  $ krudo claim agree --not-proven shop.r Api --reason "API not built yet" --owner "alice"
   recorded  shop.r at Api: not proven (API not built yet, owner: alice)`,
   main: async (args, cwd) => {
     // Don't use the shared `parse()` here — it doesn't know about --not-proven, --reason, or --owner.
