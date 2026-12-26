@@ -240,8 +240,10 @@ const toolNames = new Set(described.map((tool) => tool.name))
 /**
  * Whether some prefix of the words — one `from` words long, then one longer,
  * then one longer still — is a registered command. One helper for every text
- * this file checks, so the MCP answers and the CLI helps cannot drift apart:
- * a stale name must fail both or neither.
+ * this file checks, so the command-name decision is written once. Each check
+ * still adds its own genre rules: an MCP answer instructs, so after a group
+ * its next word must make a command too; a help may say "krudo brief calls
+ * the model" and mean it, so a prefix here is enough.
  */
 const namesCommandFrom = (words: ReadonlyArray<string>, from: number): boolean =>
   [from, from + 1, from + 2].some((n) => commandByName.has(words.slice(0, n).join(' ')))
