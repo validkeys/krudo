@@ -1082,6 +1082,10 @@ describe('krudo design assign', () => {
         expect(answer.diagnostics.join('\n')).toContain('EACCES')
         expect(answer.diagnostics.join('\n')).toContain(`krudo design assign ${id} again`)
         expect(answer.result.tasks).toEqual([])
+        // The doors that read the result, not the diagnostics, get the design and the next step too.
+        expect(answer.result.design).toBe(id)
+        expect(answer.result.state).toBe('agreed')
+        expect(answer.result.next).toBe(`Run krudo design assign ${id} again once the workspace can be read.`)
       } finally {
         // The folder must be removable again when the scratch root is cleaned up.
         chmodSync(locked, 0o700)

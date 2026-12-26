@@ -153,11 +153,11 @@ export const drift = (input: DriftInput): ReadonlyArray<DriftFact> => {
  * Returns the files that changed since `baseCommit` (git diff --name-only),
  * plus untracked files, relative to `root`.
  *
- * When `baseCommit` is undefined or git is unavailable, returns an empty list.
- * This is the only place drift touches the world.
+ * When `baseCommit` is undefined, is not shaped like a git revision, or git is
+ * unavailable, returns an empty list. This is the only place drift touches the world.
  */
 export const gitChanged = (root: string, baseCommit: string | undefined): ReadonlyArray<string> => {
-  // A recorded base is a sha. Anything else is nothing to diff, and must not reach git: one argument can still be read as an option.
+  // A recorded base is a sha. Anything not shaped like a git revision is nothing to diff, and must not reach git: one argument can still be read as an option.
   if (!baseCommit || !BASE_COMMIT.test(baseCommit)) return []
   try {
     // Changed files since the base commit. It is one argument to git, never a shell command: it is read from a brief's file.

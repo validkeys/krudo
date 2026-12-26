@@ -48,13 +48,15 @@ it.effect('a target that is not a package is refused', () =>
   })
 )
 
-it.effect('a directory with no package.json above it is refused', () =>
+it.effect('a root that is no workspace at all is marked, so a caller may take it as an answer', () =>
   Effect.gen(function* () {
     const outside = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-')))
     try {
       const error = yield* Effect.flip(resolveWorkspace({ start: outside }))
       expect(error.message).toBe(`${outside} is not inside a git repository and has no package.json`)
-      // The same root, asked whether there is a workspace at all: there is none, which is an answer and not a failure.
+      // The refusal is marked, so a caller that has nothing to read takes it as an answer: found upward, or named as the root.
+      expect(error.noWorkspace === true).toBe(true)
+      expect(yield* resolveWorkspaceIfAny({ start: outside })).toBeUndefined()
       expect(yield* resolveWorkspaceIfAny({ start: outside, root: outside })).toBeUndefined()
     } finally {
       rmSync(outside, { recursive: true, force: true })

@@ -1113,13 +1113,12 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       try {
         claimIds = await claimIdsOf(cwd, parsed.root)
       } catch (error) {
+        const next = `Run krudo design assign ${id} again once the workspace can be read.`
         return {
           exit: 1,
-          result: emptyAssign(),
+          result: { ...emptyAssign(), design: id, state: design.state, next },
           text: '',
-          diagnostics: [
-            `krudo: the claims of the workspace could not be read: ${messageOf(error)}. Make the folder readable, then run krudo design assign ${id} again.`
-          ]
+          diagnostics: [`krudo: the claims of the workspace could not be read: ${messageOf(error)}. ${next}`]
         }
       }
       const input: OrchestratorInput = {
@@ -1685,8 +1684,8 @@ claim the workspace does not hold refuses the assignment. The Orchestrator
 assigns; it does not redesign: the tasks keep their ids, titles and paths.
 
 A design that is not agreed is refused: agree the shape and the tasks first.
-Writes the assignment to krudo/designs/<id>/tasks.md, and appends an
-assigned decision naming the agents to krudo/designs/<id>/decisions.jsonl. A worker's
+Writes the assignment to krudo/designs/<id>/tasks.md, and appends an assigned
+decision naming the agents to krudo/designs/<id>/decisions.jsonl. A worker's
 diff is accepted only through krudo change open — never applied directly.
 
 ${ROOT_LINE}
@@ -1704,8 +1703,9 @@ Options:
   -h, --help     Show what this command does
 
 Exit codes:
-  0  Assigned, and tasks.md written
-  1  Refused: the design is not agreed, the roster is empty, or the Orchestrator refused
+  0  Assigned: tasks.md written, and the assigned decision recorded
+  1  Refused: the design is not agreed, the roster is empty, the Orchestrator
+     refused, or the claims of the workspace could not be read
   2  Usage error
 
 Example:

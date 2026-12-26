@@ -205,7 +205,7 @@ describe('gitChanged takes the base commit as data, never as a shell command', (
     // A base commit is read from a brief's file. Through a shell, this would list the diff and then print a word as if it were a file.
     expect(gitChanged(root, 'HEAD; echo injected')).toEqual([])
     expect(gitChanged(root, 'HEAD')).toEqual(['b.ts'])
-    // One argument, but still one git would read as an option: a base commit is a sha, and anything else is nothing to diff.
+    // One argument, but still one git would read as an option: a base commit is a sha, and anything not shaped like a git revision is nothing to diff.
     const victim = join(root, 'victim.txt')
     writeFileSync(victim, 'keep me\n')
     expect(gitChanged(root, `--output=${victim}`)).toEqual([])
