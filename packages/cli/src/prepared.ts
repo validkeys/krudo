@@ -11,7 +11,7 @@ import { canonical, codeRoot } from './gitrev.js'
 import { allowedLanguages, designConfig } from './rulelint.js'
 import { sourcesOf, type ConfiguredSource } from './sources.js'
 import { type Language } from './syntax.js'
-import { resolveWorkspace } from './workspace.js'
+import { resolveWorkspaceIfAny } from './workspace.js'
 
 /** What every verb needs before it reads a design or a change: the krudo root, its config, and what the gates may ask. */
 export interface Prepared {
@@ -57,15 +57,13 @@ export const briefOf = async (
   root: string,
   id: string
 ): Promise<{ readonly ok: true; readonly brief: Brief } | { readonly ok: false; readonly message: string }> => {
-  try {
-    const workspace = await runEffect(resolveWorkspace({ start: root }))
-    const packages = [...new Set([...workspace.packages.map((pkg) => pkg.path), root])]
-    for (const pkg of packages) {
-      const brief = readBrief(pkg, id)
-      if (brief !== undefined) return { ok: true, brief }
-    }
-  } catch {
-    // A root with no workspace has no briefs.
+  // A root that is no workspace has no briefs; a workspace that cannot be
+  // listed is a failure the verb ends with, not "no brief".
+  const workspace = await runEffect(resolveWorkspaceIfAny({ start: root }))
+  const packages = [...new Set([...(workspace?.packages.map((pkg) => pkg.path) ?? []), root])]
+  for (const pkg of packages) {
+    const brief = readBrief(pkg, id)
+    if (brief !== undefined) return { ok: true, brief }
   }
   return { ok: false, message: `no brief ${id} under the krudo root` }
 }

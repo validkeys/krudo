@@ -58,7 +58,7 @@ import { loadRules, numberItems, openItems, runGates, type AskFn } from './desig
 import { ask as askEvidence } from './evidencefacts.js'
 import { canonical } from './gitrev.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
-import { artifactDocuments, memoryDocuments, searchDocuments } from './recallindex.js'
+import { artifactDocuments, memoryDocuments, searchDocuments, type RecallDocument } from './recallindex.js'
 import { memoryFilePath } from './repoid.js'
 import { lint, workingTree } from './rulelint.js'
 import { modelPort } from './roleport.js'
@@ -68,7 +68,7 @@ import { boundSkill, withSkill } from './skillfiles.js'
 import { sourceFiles } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
-import { relativeTo, resolveWorkspace, resolveWorkspaceIfAny } from './workspace.js'
+import { relativeTo, resolveWorkspaceIfAny } from './workspace.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -372,33 +372,37 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
 
   /** What was decided before that bears on the goal: the documents `recall search` reads, asked word by word. */
   const recallFor = async (root: string, goal: string): Promise<ReadonlyArray<string>> => {
+    // A root that is no workspace has nothing to recall; a workspace that cannot
+    // be listed is a failure the verb ends with, not silence.
+    const workspace = await runEffect(resolveWorkspaceIfAny({ start: root }))
+    const packages = [...new Set([...(workspace?.packages.map((pkg) => pkg.path) ?? []), root])]
+    let memory: ReadonlyArray<RecallDocument> = []
     try {
-      const workspace = await runEffect(resolveWorkspace({ start: root }))
-      const packages = [...new Set([...workspace.packages.map((pkg) => pkg.path), root])]
-      const documents = [
-        ...packages.flatMap((pkg) => artifactDocuments(pkg, (path) => relativeTo(root, path))),
-        ...(memoryDocuments(await runEffect(memoryFilePath(root)))?.documents ?? [])
-      ]
-      const words = [
-        ...new Set(
-          goal
-            .toLowerCase()
-            .split(/[^a-z0-9]+/)
-            .filter((word) => word.length >= 4)
-        )
-      ].slice(0, 8)
-      const seen = new Map<string, string>()
-      for (const word of words) {
-        for (const hit of searchDocuments(documents, word, undefined)) {
-          const { title, text, path } = hit.document
-          const key = `${path}\n${title}`
-          if (!seen.has(key)) seen.set(key, `${title}: ${text} (${path})`)
-        }
-      }
-      return [...seen.values()].slice(0, 8)
+      memory = memoryDocuments(await runEffect(memoryFilePath(root)))?.documents ?? []
     } catch {
-      return []
+      // A memory that cannot be read contributes nothing.
     }
+    const documents = [
+      ...packages.flatMap((pkg) => artifactDocuments(pkg, (path) => relativeTo(root, path))),
+      ...memory
+    ]
+    const words = [
+      ...new Set(
+        goal
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((word) => word.length >= 4)
+      )
+    ].slice(0, 8)
+    const seen = new Map<string, string>()
+    for (const word of words) {
+      for (const hit of searchDocuments(documents, word, undefined)) {
+        const { title, text, path } = hit.document
+        const key = `${path}\n${title}`
+        if (!seen.has(key)) seen.set(key, `${title}: ${text} (${path})`)
+      }
+    }
+    return [...seen.values()].slice(0, 8)
   }
 
   /** The Planner's prompt (decision 48): the role with its skill, the project rules, the code map, the architecture and the lint, and the brief. */
