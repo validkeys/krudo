@@ -142,9 +142,10 @@ const confirmJsonSchema = {
 
 /** The command a gated tool stands for: what the user is told to type in a terminal when the door cannot ask them (P3). */
 const commandOf = (tool: Tool, args: ReadonlyArray<string>): string =>
-  tool.noun === undefined || tool.verb === undefined
+  (tool.noun === undefined || tool.verb === undefined
     ? `krudo agree ${args.join(' ')}`
-    : `krudo ${tool.noun} ${tool.verb} ${args.join(' ')}`.trimEnd()
+    : `krudo ${tool.noun} ${tool.verb} ${args.join(' ')}`
+  ).trimEnd()
 
 /** The answer of a tool that needs the user: an error the agent surfaces, never works around. */
 const needsTheUserResponse = (command: string) => {
@@ -209,9 +210,10 @@ export const serveMcp = async (options: ServeOptions): Promise<void> => {
           },
           async (args: Record<string, unknown>, ctx) => {
             // Any tool marked userGate puts its question to the user before the verb
-            // runs as the user's word (P3). The verb is called once as an agent first (below). With elicitation, the user's word travels
-            // with the call; declined, cancelled or unsupported, the answer is
-            // needsTheUser and the verb never runs as the user.
+            // runs as the user's word (P3). Before the question, the verb is called
+            // once as an agent, to look the record up. With elicitation, the user's
+            // word travels with the call; declined, cancelled or unsupported, the
+            // answer is needsTheUser and the verb never runs as the user.
             const verbArgs = tool.toArgs(args)
             if (tool.userGate === true && tool.userQuestion !== undefined) {
               const command = commandOf(tool, verbArgs)

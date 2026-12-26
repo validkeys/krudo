@@ -47,7 +47,7 @@ export interface Tool {
   readonly proposal?: boolean | undefined
   /** True when only the user may run this tool: the door elicits before running it with the user's word (P3). */
   readonly userGate?: boolean | undefined
-  /** The question the door puts to the user before a gated tool runs, from its arguments. Required when `userGate` is set (P3). */
+  /** The question the door puts to the user before a gated tool runs with the user's word, from its arguments. Required when `userGate` is set (P3). */
   readonly userQuestion?: ((args: Record<string, unknown>) => string) | undefined
   /** The pure answer for this tool from its verb's result. Unset on a legacy tool. */
   readonly answer?: ((answer: VerbAnswer) => unknown) | undefined
@@ -245,7 +245,7 @@ const agreeQuestion = (args: Record<string, unknown>): string => {
  * The input says which agreement it is: `requirements`, `tests`,
  * `proposal <n>`, the `proposals [n,n]` batch, `pass <n>`, or `change <n>`.
  * The toArgs maps each form to the command line the verb parses.
- * Only the user agrees: the door puts the question to them before this tool runs (P3).
+ * Only the user agrees: the door puts the question to them before this tool runs with the user's word (P3).
  */
 const krudo_agree: Tool = {
   name: 'krudo_agree',

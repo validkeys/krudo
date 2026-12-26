@@ -920,7 +920,8 @@ describe('the user gate of any tool marked userGate (P3)', () => {
       expect(answer.isError).toBe(true)
       const content = answer.content as Array<{ text?: string }>
       expect(content[0]!.text).toContain('no design d_000000000000')
-      expect(JSON.parse(content[0]!.text!)).toMatchObject({ error: true })
+      // The next is the command without its arguments, as for any usage error through the door.
+      expect(JSON.parse(content[0]!.text!)).toMatchObject({ error: true, next: 'krudo design agree' })
       expect(JSON.parse(content[0]!.text!)).not.toMatchObject({ blocked: true })
       expect(asked()).toEqual([])
       expect(calls()).toEqual([{ name: 'krudo_design_agree', context: { channel: 'agent' } }])
