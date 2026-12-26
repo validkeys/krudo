@@ -18,7 +18,7 @@ import type { Evidence, Row } from '../src/evidencefacts.js'
 import { makeDesign, designVerbs } from '../src/design.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 import { type AskFn } from '../src/designgates.js'
-import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun } from '../src/designstore.js'
+import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun, tickTasks } from '../src/designstore.js'
 import { inboxVerb } from '../src/inbox.js'
 import { recallSearchVerb, type RecallResult } from '../src/recall.js'
 
@@ -389,6 +389,17 @@ describe('krudo design lint and krudo design list', () => {
     ])
     expect(answer.result.report).toBe('')
     expect(answer.text).toContain(`d_${id.slice(2)}  proposed`)
+  })
+
+  it('design list says how many tasks are done, next to the goal (D1)', async () => {
+    const { root, id } = await opened()
+    const { list } = verbs()
+    // The proposal of the fixture has two tasks, both open.
+    const before = await list.run(['--root', root], root)
+    expect(before.text).toContain('(tasks 0/2)')
+    expect(tickTasks(root, id, ['T1'])).toEqual({ ok: true, ticked: ['T1'] })
+    const after = await list.run(['--root', root], root)
+    expect(after.text).toContain('(tasks 1/2)')
   })
 })
 

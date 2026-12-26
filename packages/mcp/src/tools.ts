@@ -1506,7 +1506,7 @@ const krudo_design_list: Tool = vocabTool({
   title: 'Which designs are there?',
   more:
     'Every design under krudo/designs/, newest first, with its state and the command that takes it further; ' +
-    'a folder that cannot be read is named with the reason.',
+    'each names how many of its tasks are done. A folder that cannot be read is named with the reason.',
   inputSchema: z.strictObject({ root: designRoot }),
   outputSchema: z.object({
     ...baseOutput,
@@ -1518,7 +1518,8 @@ const krudo_design_list: Tool = vocabTool({
           state: designState,
           brief: z.string().optional(),
           openedAt: z.string(),
-          next: z.string()
+          next: z.string(),
+          tasks: z.object({ done: z.number(), total: z.number() })
         })
       )
       .optional(),

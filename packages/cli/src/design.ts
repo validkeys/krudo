@@ -1370,7 +1370,9 @@ const listText = (result: DesignListResult): string => {
   const lines: Array<string> = [head(`${result.designs.length} design${result.designs.length === 1 ? '' : 's'}`)]
   for (const design of result.designs) {
     lines.push(
-      `  ${design.id}  ${design.state.padEnd(13)}${design.goal}${design.brief === undefined ? '' : quiet(`  (brief ${design.brief})`)}`,
+      `  ${design.id}  ${design.state.padEnd(13)}${design.goal}${
+        design.brief === undefined ? '' : quiet(`  (brief ${design.brief})`)
+      }${design.tasks.total === 0 ? '' : quiet(`  (tasks ${design.tasks.done}/${design.tasks.total})`)}`,
       quiet(`    next: ${design.next}`)
     )
   }

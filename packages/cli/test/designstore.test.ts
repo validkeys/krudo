@@ -291,10 +291,25 @@ describe('design list', () => {
       ['d_0123456789ab', 'proposed', 'krudo design agree d_0123456789ab shape']
     ])
     expect(listed.designs[1]!.brief).toBe('b_111111111111')
+    // The checklist's progress: nothing done yet, both tasks counted.
+    expect(listed.designs.map((d) => d.tasks)).toEqual([
+      { done: 0, total: 2 },
+      { done: 0, total: 2 }
+    ])
     expect(listed.invalid).toEqual([
       { path: 'krudo/designs/d_cccccccccccc', reason: 'krudo/designs/d_cccccccccccc/design.md is not there' }
     ])
     expect(nextOf({ id: 'd_x', state: 'shape-agreed' })).toBe('krudo design agree d_x tasks')
+  })
+
+  it('the done count of the list is the checklist: a ticked task is done, and ticking changes the count', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    tickTasks(root, 'd_0123456789ab', ['T1'])
+    const listed = listDesigns(root)
+    expect(listed.designs[0]!.tasks).toEqual({ done: 1, total: 2 })
+    tickTasks(root, 'd_0123456789ab', ['T2'])
+    expect(listDesigns(root).designs[0]!.tasks).toEqual({ done: 2, total: 2 })
   })
 
   it('no folder is no design and no invalid entry', () => {

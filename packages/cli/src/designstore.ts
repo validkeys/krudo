@@ -487,6 +487,8 @@ export interface DesignSummary {
   readonly openedAt: string
   /** What to do next, as a command. */
   readonly next: string
+  /** How many of the design's tasks are done, and how many there are (D1): the checklist's progress. */
+  readonly tasks: { readonly done: number; readonly total: number }
 }
 
 /** What a design waits for, as a command. */
@@ -529,7 +531,11 @@ export const listDesigns = (
       state: read.design.state,
       ...(read.design.brief !== undefined ? { brief: read.design.brief } : {}),
       openedAt: read.design.openedAt,
-      next: nextOf(read.design)
+      next: nextOf(read.design),
+      tasks: {
+        done: read.design.phases.reduce((done, phase) => done + phase.tasks.filter((task) => task.done === true).length, 0),
+        total: read.design.phases.reduce((total, phase) => total + phase.tasks.length, 0)
+      }
     })
   }
   designs.sort((a, b) => b.openedAt.localeCompare(a.openedAt) || a.id.localeCompare(b.id))
