@@ -266,7 +266,8 @@ ${roots}
 
 Every skill is listed with the copy that resolves, its description, and the
 copies it shadows. Read one in full with krudo skill show <name>. A file that
-is not a skill is counted at the end; krudo skill lint says why.
+is not a skill is counted at the end; krudo skill lint says why. No model is
+called.
 
 Usage:
   krudo skill list [--root <dir>] [--json]
@@ -291,7 +292,8 @@ Example:
 const showHelp = `krudo skill show: read one skill
 
 Prints the body of the skill, with its frontmatter stripped. A name in
-several roots resolves to the first; --json also names every copy.
+several roots resolves to the first; --json also names every copy. No model
+is called.
 
 ${roots}
 
@@ -321,7 +323,8 @@ format: it opens with a frontmatter block, the block is valid YAML, and it
 names the skill (lower-case letters, digits and hyphens, the same as its
 folder) and describes it. Every skills.<slot> in krudo.config.ts is checked
 against the skills that resolve. Each finding names the file to fix and says
-why. A file that is not a skill never hides another skill.
+why. A file that is not a skill never hides another skill. No model is
+called, and nothing is written.
 
 ${roots}
 

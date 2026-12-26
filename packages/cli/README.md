@@ -221,7 +221,7 @@ pnpm krudo init
 
 It writes six kinds of file:
 
-- **Skills** — `.agents/skills/<name>/SKILL.md`: one per skill krudo ships (`krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint`, `krudo-design`, `krudo-review`), and no other name. Owned by krudo and updated when the text changes; see [krudo skill](#krudo-skill).
+- **Skills** — `.agents/skills/<name>/SKILL.md`: one per skill krudo ships (`krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint`, `krudo-evidence`, `krudo-design`, `krudo-review`, `krudo-inbox`), and no other name. Owned by krudo and updated when the text changes; see [krudo skill](#krudo-skill).
 - **Project rules** — `krudo/AGENTS.md` at the krudo root, one file. Written once; the project fills in its own content. Never overwritten.
 - **Pointer** — `AGENTS.md` at the krudo root, with a managed block that names `krudo/AGENTS.md` and says to read it before writing tests.
 - **Hooks** (with `--hooks`) — `.claude/settings.json`: the Claude Code stop hook. It runs `krudo done` and blocks Claude from stopping when the work is not done.
@@ -566,11 +566,14 @@ and `krudo_evidence_search` are the same verbs, read-only.
 
 `krudo recall search "<query>"` searches the memory of record and calls
 no model (F8). Artifacts are the memory: what a repository decided is in
-the files krudo already writes, and a search reads them.
+the files krudo already writes, and a search reads them. Every word of a query
+must be in a document, so search for a few; and the id of a design or a change
+is itself a query, listing that record's decisions and open findings.
 
 - **decision** — a brief: a gap the user passed over (with the reason), a gap
   agreed, a rule narrowed, an agreement on the record; a design and a change:
-  every decision of their ledger, with its reason.
+  every decision of their ledger, with its reason and what it was about (the
+  item, the target or the goal it names).
 - **finding** — a brief's last refusal and its change requests; a foul
   `krudo brief review` remembered; a design's open gate findings; a change's
   open items and the findings of its review.
@@ -851,12 +854,12 @@ A skill is a folder with a `SKILL.md`: frontmatter with a `name` and a `descript
 
 **Four roots, first match wins.** A name in several roots resolves to the first, and `krudo skill list` names every copy:
 
-| Precedence | Root                                 | Owner                                                                                                                   |
-| ---------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| 1          | `krudo/skills/<name>/SKILL.md`       | The repository, for krudo. Overrides a shipped skill by name                                                            |
-| 2          | `.agents/skills/`, `.claude/skills/` | The host repository. Read only                                                                                          |
-| 3          | Built-ins in the binary (`built-in`) | krudo: `krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint`, `krudo-design`, `krudo-review` |
-| 4          | `~/.config/krudo/skills/`            | You. `KRUDO_SKILLS_HOME` names another folder for it: the one that holds the skill folders                              |
+| Precedence | Root                                 | Owner                                                                                                                                                    |
+| ---------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1          | `krudo/skills/<name>/SKILL.md`       | The repository, for krudo. Overrides a shipped skill by name                                                                                             |
+| 2          | `.agents/skills/`, `.claude/skills/` | The host repository. Read only                                                                                                                           |
+| 3          | Built-ins in the binary (`built-in`) | krudo: `krudo-done`, `krudo-brief`, `krudo-goalposts`, `krudo-build`, `krudo-rule-lint`, `krudo-evidence`, `krudo-design`, `krudo-review`, `krudo-inbox` |
+| 4          | `~/.config/krudo/skills/`            | You. `KRUDO_SKILLS_HOME` names another folder for it: the one that holds the skill folders                                                               |
 
 krudo writes only `krudo-*` skills under `.agents/skills/`, which is what `krudo setup init` does. It never writes `.claude/skills/` or a skill of another name.
 

@@ -600,8 +600,19 @@ describe('the help of setup init agrees with what it writes', () => {
       expect(init.help, skill.name).toContain(skill.name)
       expect(init.help, skill.name).toContain(`.agents/skills/${skill.name}/SKILL.md`)
     }
-    const words = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight']
+    const words = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
     expect(init.help).toContain(`${words[skills.length]} skills`)
+    // Both examples of the output list every skill: one as created, one as skipped.
+    for (const skill of skills) {
+      expect(
+        init.help.match(new RegExp(`created  \\.agents/skills/${skill.name}/SKILL\\.md`, 'g')),
+        skill.name
+      ).toHaveLength(1)
+      expect(
+        init.help.match(new RegExp(`skipped  \\.agents/skills/${skill.name}/SKILL\\.md`, 'g')),
+        skill.name
+      ).toHaveLength(1)
+    }
   })
 })
 

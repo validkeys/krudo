@@ -249,8 +249,12 @@ describe('krudo evidence callers: the answer', () => {
       }
     ])
     expect(result.coverage).toEqual([{ language: 'ts', files: 7, sources: [] }])
+    // Both kinds of source, as the command's help states them: a language server, or a graph.
     expect(result.next).toBe(
-      `Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } }`
+      'Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: ' +
+        "'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
+        "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph; with both, the language " +
+        'server wins a disagreement.'
     )
     expect(answer.text.split('\n')[0]).toBe('callers of total: nothing could verify it')
     expect(answer.text).toContain('unverified: no source is configured — verified by a source in designs.sources')

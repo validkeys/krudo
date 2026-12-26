@@ -254,7 +254,65 @@ describe('krudo recall search: the answer', () => {
     expect(none.exit).toBe(0)
     expect((none.result as RecallResult).hits).toEqual([])
     expect(none.text).toContain('recall "zebra": nothing found')
-    expect(none.text).toContain('next: Try another word, or a feature name with --tag: krudo recall search "zebra".')
+    // The next step names a query that can find something, never the one that just missed.
+    expect(none.text).toContain(
+      'next: No document holds that word. Try another word a decision would use, a feature name with --tag, or the id of a design or a change.'
+    )
+  })
+
+  it('a miss with several words says every word must be there, and suggests fewer', async () => {
+    const { root } = root_()
+    const miss = await run(['--json', '--root', root, 'stock zebra'], root)
+    expect((miss.result as RecallResult).hits).toEqual([])
+    expect((miss.result as RecallResult).next).toBe(
+      'No document holds every word of the query. Search fewer words, or one: krudo recall search "stock". For the decisions of one design or change, search its id.'
+    )
+  })
+
+  it('a miss suggests a word that finds something by itself, never one that misses', async () => {
+    const { root } = root_()
+    const miss = await run(['--json', '--root', root, 'zebra stock'], root)
+    expect((miss.result as RecallResult).next).toBe(
+      'No document holds every word of the query. Search fewer words, or one: krudo recall search "stock". For the decisions of one design or change, search its id.'
+    )
+    const none = await run(['--json', '--root', root, 'zebra moon'], root)
+    expect((none.result as RecallResult).next).toBe(
+      'No document holds every word of the query, and no word of it finds anything alone. Try another word a decision would use, or the id of a design or change.'
+    )
+  })
+
+  it('a blank query is a usage error, not a search that finds nothing', async () => {
+    const { root } = root_()
+    for (const blank of ['', '   ']) {
+      const answer = await run(['--json', '--root', root, blank], root)
+      expect(answer.exit).toBe(2)
+      expect(answer.diagnostics.join('\n')).toContain('recall search takes words to search for')
+    }
+  })
+
+  it('in text, a refusal that names many items keeps its reason and who decided in view: what it is about comes last', async () => {
+    const { root } = root_({ brief: false, card: false, memory: false })
+    recordChange(root, 'c_0123456789ab', {
+      at: '2026-12-23T11:00:00.000Z',
+      actor: 'Kay',
+      channel: 'elicitation',
+      decision: 'agree refused',
+      reason: 'no source on this machine',
+      targets: [
+        'branch:feat/order-total',
+        'guard:no-sleep-in-tests:examples/cart/krudo/executors/cart.execute.ts:12',
+        'rules:domain/internal/storage:internal/domain/order.go:3',
+        'scope:src/app/checkout.ts:drift',
+        'contract:OrderTotal:unverified',
+        'claims:SHOP-R.cart-total:unverified',
+        'review:none:abcdefabcdefabcdefabcdefabcdefabcdefabcd'
+      ]
+    })
+    const answer = await run(['--root', root, 'no source on this machine'], root)
+    // The hit's title is one line; what it says is the line under it, cut at 160 characters by the text door.
+    const lines = answer.text.split('\n')
+    const line = lines[lines.findIndex((text) => text.endsWith(': agree refused')) + 1]!
+    expect(line).toContain('agree refused: no source on this machine (Kay, elicitation), about branch:feat/order-total')
   })
 
   it('several words must all be there; a part of a word matches', async () => {
@@ -436,7 +494,8 @@ describe('krudo recall search: the answer', () => {
       [
         'decision',
         'change c_0123456789ab: rejected',
-        'rejected: Save returns nil for every key (Kay, elicitation)',
+        // What the decision was about is part of what it says, since it is part of what is searched.
+        'rejected: Save returns nil for every key (Kay, elicitation), about pr:12',
         '2026-12-23T11:05:00.000Z'
       ]
     ])
@@ -455,6 +514,72 @@ describe('krudo recall search: the answer', () => {
     expect(findings.hits.map((h) => h.kind).sort()).toEqual(['decision', 'finding'])
     const open = (await run(['--json', '--root', root, 'imports internal/storage'], root)).result as RecallResult
     expect(open.hits.map((h) => [h.kind, h.title])).toEqual([['finding', 'change c_0123456789ab: rules finding']])
+  })
+
+  it("a decision of a design or a change is found by what it is about, and a record's id lists its story", async () => {
+    const { root } = root_({ brief: false, card: false, memory: false })
+    saveDesign(root, {
+      id: 'd_0123456789ab',
+      goal: "Keep a shopper's cart across restarts",
+      openedAt: '2026-12-20T09:12:04.000Z',
+      baseCommit: 'none',
+      source: 'import',
+      state: 'proposed',
+      summary: 'One file per cart.',
+      decisions: [],
+      interfaces: [],
+      phases: []
+    })
+    record(root, 'd_0123456789ab', {
+      at: '2026-12-20T09:12:04.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'imported',
+      targets: ["Keep a shopper's cart across restarts"]
+    })
+    record(root, 'd_0123456789ab', {
+      at: '2026-12-20T09:40:51.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'passed over',
+      reason: 'its callers will be asked once a source is configured',
+      targets: ['blast-radius:save:unverified']
+    })
+    recordChange(root, 'c_fedcba987654', {
+      at: '2026-12-21T10:31:44.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'rejected',
+      reason: 'the tax is rounded per item on this branch',
+      targets: ['branch:feat/order-total']
+    })
+    // Words that are only in what a decision is about: the goal of an imported design, the item passed over, the target of a change.
+    const goal = (await run(['--json', '--root', root, 'restarts'], root)).result as RecallResult
+    expect(goal.hits.map((h) => [h.title, h.text])).toEqual([
+      ['design d_0123456789ab: imported', "imported (Kay, terminal), about Keep a shopper's cart across restarts"]
+    ])
+    const item = (await run(['--json', '--root', root, 'unverified'], root)).result as RecallResult
+    expect(item.hits.map((h) => h.text)).toEqual([
+      'passed over: its callers will be asked once a source is configured (Kay, terminal), about blast-radius:save:unverified'
+    ])
+    const branch = (await run(['--json', '--root', root, 'order-total'], root)).result as RecallResult
+    expect(branch.hits.map((h) => [h.title, h.text])).toEqual([
+      [
+        'change c_fedcba987654: rejected',
+        'rejected: the tax is rounded per item on this branch (Kay, terminal), about branch:feat/order-total'
+      ]
+    ])
+    // An id names one record: its decisions, and nothing of another record's.
+    const story = (await run(['--json', '--root', root, 'd_0123456789ab'], root)).result as RecallResult
+    expect(story.hits.map((h) => h.title)).toEqual([
+      'design d_0123456789ab: imported',
+      'design d_0123456789ab: passed over'
+    ])
+  })
+
+  it("the help says a decision is found by what it is about, and that a record's id is itself a query", () => {
+    expect(recallSearch.help).toContain('what it was about')
+    expect(recallSearch.help).toContain("A design's or a change's id is itself a query")
   })
 
   it('without a memory file the briefs are the memory; without briefs there is nothing to find', async () => {

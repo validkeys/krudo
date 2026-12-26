@@ -1438,7 +1438,8 @@ No model is called. The target's files are read at its head, and the five
 blocking gates run. A check that could not run is unverified, never clean.
 The change is written under krudo/changes/<id>/ as target.json (the target
 and its files), findings.json (what the gates said) and decisions.jsonl
-(append-only). krudo change review adds summary.md.
+(append-only). krudo change review adds summary.md. Only the user agrees or
+rejects it: krudo change agree, krudo change reject.
 
 ${GATES}
 

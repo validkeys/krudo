@@ -243,7 +243,9 @@ describe('one verb, three doors (P1): krudo rule lint', () => {
     try {
       const listed = (await client.listTools()).tools.find((t) => t.name === 'krudo_rule_lint')
       expect(listed?.annotations?.readOnlyHint).toBe(true)
-      expect(listed?.description).toMatch(/^Deterministic checks, re-runnable at head\. Never calls a model\./)
+      expect(listed?.description).toMatch(
+        /^Are the architecture rules kept\? Deterministic checks, re-runnable at head\. Never calls a model\./
+      )
       const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: { root } })
       expect(answer.isError).toBeFalsy()
       expect(answer.structuredContent).toEqual(verb.result)
@@ -386,16 +388,28 @@ const skillsProject = (): string => {
   return root
 }
 
-// Each skill verb with the first line its tool's description derives from the verb (P8).
-const reads = 'Reads. Never calls a model.'
+// Each skill verb with the first line of its tool's description: its question, then what the verb costs (P8).
 const skillCalls = [
-  { tool: 'krudo_skill_list', verb: 'skill_list', args: [], firstLine: reads, run: skillListVerb.run },
-  { tool: 'krudo_skill_show', verb: 'skill_show', args: ['ship-it'], firstLine: reads, run: skillShowVerb.run },
+  {
+    tool: 'krudo_skill_list',
+    verb: 'skill_list',
+    args: [],
+    firstLine: 'Which skills can I use? Never calls a model.',
+    run: skillListVerb.run
+  },
+  {
+    tool: 'krudo_skill_show',
+    verb: 'skill_show',
+    args: ['ship-it'],
+    firstLine: 'Read one skill. Never calls a model.',
+    run: skillShowVerb.run
+  },
   {
     tool: 'krudo_skill_lint',
     verb: 'skill_lint',
     args: [],
-    firstLine: 'Deterministic checks, re-runnable at head. Never calls a model.',
+    firstLine:
+      'Are the skills and their bindings sound? Deterministic checks, re-runnable at head. Never calls a model.',
     run: skillLintVerb.run
   }
 ]
@@ -461,7 +475,7 @@ describe('one verb, three doors (P1): krudo skill list, skill show and skill lin
         })
         expect(answer.isError, tool).toBeFalsy()
         expect(answer.structuredContent, tool).toEqual(reference.result)
-        // The first line of the description is the one the verb derives.
+        // The first line of the description is the tool's question, then what its verb costs.
         const listed = (await client.listTools()).tools.find((t) => t.name === tool)!
         expect(listed.description?.split('\n')[0], tool).toBe(firstLine)
         expect(listed.annotations?.readOnlyHint, tool).toBe(true)
@@ -548,7 +562,7 @@ describe('one verb, three doors (P1): krudo evidence imports', () => {
     try {
       const listed = (await client.listTools()).tools.find((t) => t.name === 'krudo_evidence_imports')!
       expect(listed.annotations?.readOnlyHint).toBe(true)
-      expect(listed.description?.split('\n')[0]).toBe('A question about code or memory. Never calls a model.')
+      expect(listed.description?.split('\n')[0]).toBe('What does this file import? Never calls a model.')
       const answer = await client.callTool({
         name: 'krudo_evidence_imports',
         arguments: { root, path: 'src/app/order.ts' }
@@ -820,9 +834,11 @@ describe('one verb, three doors (P1): krudo evidence callers, implementations, s
         const answer = await client.callTool({ name: tool, arguments: { root, ...input } })
         expect(answer.isError, tool).toBeFalsy()
         expect(answer.structuredContent, tool).toEqual(reference.result)
-        // The first line of the description is the one the verb derives (P8).
+        // The first line of the description is the tool's own question, then what its verb costs (P8).
         const listed = (await client.listTools()).tools.find((t) => t.name === tool)!
-        expect(listed.description?.split('\n')[0], tool).toBe('A question about code or memory. Never calls a model.')
+        expect(listed.description?.split('\n')[0], tool).toBe(
+          `${vocabTools.find((t) => t.name === tool)!.title} Never calls a model.`
+        )
         expect(listed.annotations?.readOnlyHint, tool).toBe(true)
         expect(verb, tool).toBe(tool.replace(/^krudo_/, ''))
       }
@@ -1276,7 +1292,7 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
       ])
       expect(listed.find((t) => t.name === 'krudo_change_open')?.annotations?.readOnlyHint).toBe(false)
       expect(listed.find((t) => t.name === 'krudo_change_open')?.description?.split('\n')[0]).toBe(
-        'Never calls a model.'
+        'What does this change break? Never calls a model.'
       )
     } finally {
       await client.close().catch(() => {})

@@ -74,16 +74,17 @@ Then come the five rules for builders, from the same source as the skills:
 
 The server serves 41 tools: the 15 legacy ones above and 26 vocabulary tools.
 
-New tools are named `krudo_<noun>_<verb>` with a verb from a closed list, and
-their annotations and the first line of their description derive from the verb,
-so an agent can tell what a call costs from its name:
+New tools are named `krudo_<noun>_<verb>` with a verb from a closed list. Their
+annotations derive from the verb, and the first line of each description is the
+tool's own question followed by what the verb costs, so an agent can tell from
+a listing what a tool answers and what a call costs:
 
 | Tool                             | What it does                                                                                       | Reads only |
 | -------------------------------- | -------------------------------------------------------------------------------------------------- | ---------- |
 | `krudo_rule_lint`                | Are the architecture rules kept? Imports against the rules file                                    | ✓          |
 | `krudo_skill_list`               | Which skills can I use? Every copy, and the one that resolves                                      | ✓          |
 | `krudo_skill_show`               | Read one skill: its body, with the frontmatter stripped                                            | ✓          |
-| `krudo_skill_lint`               | Are the skill files and their bindings sound?                                                      | ✓          |
+| `krudo_skill_lint`               | Are the skills and their bindings sound?                                                           | ✓          |
 | `krudo_roster_list`              | Who is on the roster? Every agent file under `krudo/agents/`, and every one it cannot read         | ✓          |
 | `krudo_roster_lint`              | Does every agent say what it is for? Description, edit glob, skill                                 | ✓          |
 | `krudo_evidence_imports`         | What does this file import? Each import with where it resolves, read in process                    | ✓          |

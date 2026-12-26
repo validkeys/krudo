@@ -10,10 +10,11 @@ import { annotationsFor, contract, describeVerb, parseToolName, verbs, type Verb
  * in the order the command line takes them. Nothing here knows what a verb
  * does; it only knows how to spell a command line.
  *
- * A vocabulary tool (P6–P9) is built with `vocabTool`: its name, annotations
- * and the first line of its description derive from its verb, `checkTool`
- * refuses one that disagrees, and `answer` turns its verb's result into the
- * tool's output. The thirteen legacy tools set none of these and keep the
+ * A vocabulary tool (P6–P9) is built with `vocabTool`: its name and
+ * annotations derive from its verb, and the first line of its description is
+ * its title followed by what the verb costs; `checkTool` refuses one that
+ * disagrees, and `answer` turns its verb's result into the
+ * tool's output. The fifteen legacy tools set none of these and keep the
  * door's own switch.
  */
 export interface Tool {
@@ -77,7 +78,7 @@ const baseOutput = {
 const krudo_claims: Tool = {
   name: 'krudo_claims',
   title: 'What the product claims',
-  description: 'List what the product claims, with their status and any known gaps.',
+  description: 'List what the product claims, each with whether it is proven.',
   inputSchema: z.object({
     package: z.string().optional().describe('A package name or a path relative to the working directory.')
   }),
@@ -191,7 +192,8 @@ const krudo_briefs: Tool = {
 const krudo_answer: Tool = {
   name: 'krudo_answer',
   title: "Answer the Analyst's questions",
-  description: "Send the user's words back to the Analyst and get updated requirements and open questions.",
+  description:
+    "Send the user's words back and re-run the Analyst: you get updated requirements and open questions, or the next question about what it cannot determine from the brief alone. The words go as written; never answer for the user.",
   inputSchema: z.object({
     brief: z.string().describe('The brief id.'),
     text: z.string().describe("The user's answer text.")
@@ -249,7 +251,7 @@ const krudo_agree: Tool = {
   name: 'krudo_agree',
   title: 'The user agrees',
   description:
-    'Record that the user has agreed the requirements, tests, a proposal, a batch of gaps, or a change to a claim.',
+    "Record the user's agreement for one brief: its requirements, tests, a proposal, a batch of gaps, a gap passed over, or a change to a claim. Only the user runs it.",
   inputSchema: z.object({
     brief: z.string().describe('The brief id.'),
     what: z
@@ -377,7 +379,8 @@ const krudo_heal: Tool = {
 const krudo_review: Tool = {
   name: 'krudo_review',
   title: 'Am I on course?',
-  description: 'Ask the Referee whether the work so far follows the rules and matches the agreed requirements.',
+  description:
+    'Ask the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard rails of the brief, and its report card.',
   inputSchema: z.object({
     brief: z.string().describe('The brief id.')
   }),
@@ -565,8 +568,9 @@ const krudo_examples: Tool = {
 export interface VocabToolSpec {
   readonly noun: string
   readonly verb: Verb
+  /** The question the tool answers. It opens the description, followed by what the verb costs. */
   readonly title: string
-  /** The rest of the description, after the line the verb derives. */
+  /** The rest of the description, after the first line: what the tool specifically does. */
   readonly more: string
   /** For `open`: whether the artifact is a proposal. Default true. */
   readonly proposal?: boolean | undefined
@@ -644,17 +648,19 @@ const relativePath = z
   .describe('A path relative to the current directory (the krudo root, or a folder under it).')
 
 /**
- * Builds a vocabulary tool. The name, the annotations, `readsOnly`,
- * `userGate` and the first line of the description all derive from the verb;
- * what the tool specifically does follows on the next line. `checkTool`
- * refuses a tool where they disagree.
+ * Builds a vocabulary tool. The name, the annotations, `readsOnly` and
+ * `userGate` derive from the verb. The first line of the description is the
+ * tool's own question (its title), then what the verb costs, so that a host
+ * listing tools by their first line can tell them apart; what the tool
+ * specifically does follows on the next line. `checkTool` refuses a tool
+ * where they disagree.
  */
 export const vocabTool = (spec: VocabToolSpec): Tool => {
   const proposal = spec.proposal ?? true
   return {
     name: `krudo_${spec.noun}_${spec.verb}`,
     title: spec.title,
-    description: [describeVerb(spec.verb, proposal), spec.more].filter((part) => part !== '').join('\n'),
+    description: [describeVerb(spec.verb, spec.title, proposal), spec.more].filter((part) => part !== '').join('\n'),
     inputSchema: spec.inputSchema,
     outputSchema: spec.outputSchema,
     annotations: annotationsFor(spec.verb),
@@ -1208,9 +1214,11 @@ const krudo_recall_search: Tool = vocabTool({
   verb: 'search',
   title: 'What was decided before?',
   more:
-    'Searches the memory of record: the decisions and findings of the briefs, the designs and the changes, the report cards beside the ' +
-    'briefs, and the lessons of the memory file, and calls no model. Each hit names its kind, where it is and when; --tag keeps the ' +
-    'search to the briefs of one feature.',
+    "Searches the memory of record: every brief's decisions and findings, every design's decisions and open findings, every change's " +
+    'decisions, open items and review findings, the report cards beside the briefs, and the lessons, findings and report cards of the memory ' +
+    'file, and ' +
+    "calls no model. A decision is found by its reason and by what it was about, and a design's or a change's id is itself a query. " +
+    'Each hit names its kind, where it is and when; --tag keeps the search to the briefs of one feature.',
   inputSchema: z.strictObject({
     query: z.string().min(1).describe('Words every hit must contain; a part of a word matches.'),
     tag: z
@@ -1269,8 +1277,9 @@ const krudo_recall_search: Tool = vocabTool({
 /**
  * The registry check (P9). Returns every reason a tool is refused; an empty
  * list accepts it. A name must be `krudo_<noun>_<verb>` with a verb from the
- * vocabulary, and the annotations, `readsOnly`, `userGate` and the first
- * line of the description must agree with that verb.
+ * vocabulary, and the annotations, `readsOnly` and `userGate` must agree
+ * with that verb, and the first line of the description must be the title
+ * followed by what the verb costs.
  */
 export const checkTool = (tool: Tool): ReadonlyArray<string> => {
   const reasons: string[] = []
@@ -1300,10 +1309,9 @@ export const checkTool = (tool: Tool): ReadonlyArray<string> => {
   }
   if (tool.readsOnly !== c.readOnly) reasons.push(`${tool.name}: readsOnly disagrees with the verb "${verb}"`)
   if ((tool.userGate === true) !== c.userGate) reasons.push(`${tool.name}: userGate disagrees with the verb "${verb}"`)
-  if (tool.description.split('\n')[0] !== describeVerb(verb, tool.proposal ?? true)) {
-    reasons.push(
-      `${tool.name}: the first line of the description is not "${describeVerb(verb, tool.proposal ?? true)}"`
-    )
+  const firstLine = describeVerb(verb, tool.title, tool.proposal ?? true)
+  if (tool.description.split('\n')[0] !== firstLine) {
+    reasons.push(`${tool.name}: the first line of the description is not "${firstLine}"`)
   }
   if (tool.userGate === true && tool.userQuestion === undefined) {
     reasons.push(`${tool.name}: a user-gated tool gives no question to put to the user (P3)`)
@@ -1845,7 +1853,7 @@ const krudo_change_open: Tool = vocabTool({
   more:
     'Gathers the diff of a pull request, a branch or a range and runs the five blocking checks — the architecture rules, the guard fouls, the scope of the linked design, ' +
     'its interfaces at the head and krudo done for the linked brief — reading the tree at the head through git; a check that could not run is unverified, never clean. ' +
-    'The change is written under krudo/changes/<id>/. Only the user agrees it: krudo change agree.',
+    'The change is written under krudo/changes/<id>/. Only the user agrees or rejects it: krudo change agree, krudo change reject.',
   inputSchema: z.strictObject({
     root: changeRoot,
     target: z

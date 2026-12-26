@@ -230,6 +230,7 @@ describe('krudo mcp through the real binary', () => {
         'krudo-build',
         'krudo-design',
         'krudo-done',
+        'krudo-evidence',
         'krudo-goalposts',
         'krudo-inbox',
         'krudo-review',
