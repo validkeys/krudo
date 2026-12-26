@@ -215,6 +215,18 @@ describe('roster list', () => {
     expect(answer.result.next).toContain('krudo/agents')
   })
 
+  it('names the folder designs.roster names, in the empty-roster text and next', async () => {
+    const root = scratch()
+    write(root, 'package.json', '{"name":"@test/roster-config","type":"module"}\n')
+    write(root, 'krudo.config.ts', "export default { runners: [], designs: { roster: 'docs/agents' } }\n")
+    const answer = await runVerb(rosterListVerb, root, ['--root', root])
+    expect(answer.exit).toBe(0)
+    expect(answer.text).toContain('docs/agents/<name>.md')
+    expect(answer.text).not.toContain('krudo/agents')
+    expect(answer.result.next).toContain('docs/agents/<name>.md')
+    expect(answer.result.next).not.toContain('krudo/agents')
+  })
+
   it('takes --root and refuses a missing one with exit 2', async () => {
     const root = scratch()
     write(root, 'krudo/agents/shipper.md', agentFile('shipper'))

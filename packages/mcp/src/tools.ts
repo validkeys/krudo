@@ -1755,7 +1755,7 @@ const krudo_roster_list: Tool = vocabTool({
   verb: 'list',
   title: 'Who is on the roster?',
   more:
-    'Every agent file under krudo/agents/ (R1): one entry per agent krudo can read — its name, its description, ' +
+    'Every agent file under krudo/agents/ — or the folder designs.roster names (R1): one entry per agent krudo can read — its name, its description, ' +
     'its runner and permissions, the skills it is bound to — and every file it cannot read, with the reason, ' +
     'never fatal to another agent (R2). No model is called; it is the answer `design assign` assigns the agreed tasks to.',
   inputSchema: z.strictObject({ root: rosterRoot }),
