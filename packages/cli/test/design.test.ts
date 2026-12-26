@@ -463,6 +463,15 @@ describe('krudo design agree', () => {
     expect(shape.result.state).toBe('agreed')
   })
 
+  it('an agent asking about a design that is not there gets the usage error, not a refusal: the record is checked before the gate (R9)', async () => {
+    const root = repo()
+    const { agree } = agreeing()
+    const agent = await agree.run(['--json', '--root', root, 'd_0123456789ab', 'shape'], root, { channel: 'agent' })
+    expect(agent.exit).toBe(2)
+    expect(agent.diagnostics.join('\n')).toContain('no design d_0123456789ab')
+    expect(agent.result).not.toMatchObject({ blocked: true })
+  })
+
   it('a design opened through an agent channel records how it was opened', async () => {
     const root = repo()
     const { open } = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })

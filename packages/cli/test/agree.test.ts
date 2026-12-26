@@ -1728,8 +1728,24 @@ describe('a blocked agree is not silent at the text door (F3)', () => {
 
   it('the design agree says why on stderr', async () => {
     const { designVerbs } = await import('../src/design.js')
+    const { saveDesign } = await import('../src/designstore.js')
     const dir = scratch2()
-    const answer = await designVerbs.agree.run(['--root', dir, 'd_0123456789ab'], dir, { channel: 'agent' })
+    // A real design: the gate comes after the record (decision 113), so the refusal is about who agrees.
+    saveDesign(dir, {
+      id: 'd_0123456789ab',
+      goal: 'Keep the domain clean',
+      openedAt: '2026-12-22T10:00:00.000Z',
+      baseCommit: 'none',
+      source: 'planner',
+      state: 'proposed',
+      summary: 'Tidy.',
+      decisions: [],
+      interfaces: [],
+      phases: []
+    })
+    const answer = await designVerbs.agree.run(['--root', dir, 'd_0123456789ab', 'shape'], dir, {
+      channel: 'agent'
+    })
     expect(answer.exit).toBe(1)
     expect(answer.result).toMatchObject({ blocked: true })
     expect(answer.diagnostics.join('\n')).toContain('Only the user agrees')
@@ -1737,7 +1753,28 @@ describe('a blocked agree is not silent at the text door (F3)', () => {
 
   it('the change agree and the change reject say why on stderr', async () => {
     const { changeVerbs } = await import('../src/change.js')
+    const { saveTarget } = await import('../src/changestore.js')
     const dir = scratch2()
+    // A change is loaded together with the architecture rules.
+    mkdirSync(join(dir, 'krudo', 'architecture'), { recursive: true })
+    writeFileSync(
+      join(dir, 'krudo', 'architecture', 'rules.yaml'),
+      'version: v1alpha1\nlayers:\n  - name: domain\n    include:\n      paths: ["internal/domain/**"]\n    forbid_import:\n      - targets: ["internal/storage"]\n        rationale: The domain depends only on its own ports.\n        remediation: Declare a port and wire it in internal/app\n'
+    )
+    saveTarget(dir, {
+      id: 'c_0123456789ab',
+      openedAt: '2026-12-22T11:00:00.000Z',
+      state: 'opened',
+      target: {
+        given: 'branch:feat/save',
+        kind: 'branch',
+        base: 'a'.repeat(40),
+        head: 'b'.repeat(40),
+        baseLabel: 'main',
+        headLabel: 'feat/save',
+        files: []
+      }
+    })
     const agree = await changeVerbs.agree.run(['--root', dir, 'c_0123456789ab'], dir, { channel: 'agent' })
     expect(agree.exit).toBe(1)
     expect(agree.result).toMatchObject({ blocked: true })

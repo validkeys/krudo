@@ -716,6 +716,22 @@ describe('krudo change agree and krudo change reject', () => {
     expect(later.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
   })
 
+  it('an agent asking about a change that is not there gets the usage error, for both decisions: the record is checked before the gate (R9)', async () => {
+    const { root } = repo()
+    const { agree, reject } = deciding()
+    const answers = [
+      await agree.run(['--json', '--root', root, 'c_0123456789ab'], root, { channel: 'agent' }),
+      await reject.run(['--json', '--root', root, 'c_0123456789ab', '--reason', 'Not yet.'], root, {
+        channel: 'agent'
+      })
+    ]
+    for (const agent of answers) {
+      expect(agent.exit).toBe(2)
+      expect(agent.diagnostics.join('\n')).toContain('no change c_0123456789ab')
+      expect(agent.result).not.toMatchObject({ blocked: true })
+    }
+  })
+
   it('change reject needs a reason, records it, and a rejected change can be agreed once its author addressed it', async () => {
     const { root, id } = await reviewed()
     const { reject, agree } = deciding()

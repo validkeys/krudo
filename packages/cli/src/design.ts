@@ -640,15 +640,6 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   const agreeVerb: Verb<DesignAgreeResult> = {
     name: 'design_agree',
     run: async (args, cwd, context) => {
-      // R9: only the user agrees. An agent's call is refused before anything reads.
-      if (!forTheUser(context)) {
-        return {
-          exit: 1,
-          result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
-          text: '',
-          diagnostics: agentAgreeDiagnostics()
-        }
-      }
       let parsed: Parsed
       try {
         parsed = parse(args)
@@ -668,6 +659,16 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (!prepared.ok) return usage(emptyAgree(), prepared.message)
       const read = readDesign(prepared.root, id)
       if (!read.ok) return usage(emptyAgree(), read.message)
+      // R9: only the user agrees. An agent's call is refused once its arguments and its record are
+      // checked, and before anything is written: an id that is not there is a usage error to anyone.
+      if (!forTheUser(context)) {
+        return {
+          exit: 1,
+          result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
+          text: '',
+          diagnostics: agentAgreeDiagnostics()
+        }
+      }
       const rules = loadRules(prepared.root)
       if (!rules.ok) return usage(emptyAgree(), rules.message)
       const now = () => new Date().toISOString()
