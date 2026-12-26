@@ -474,7 +474,7 @@ Usage:
   krudo brief from-code [package] [--entry <file>]... [--files <path>]... [--feature <name>] [--hint "<text>"]
 
 Reads one or more existing source files and runs the Archaeologist to extract
-requirements that describe what the code already does. Opens a brief in the
+requirements that describe what the code already does. Calls the model once. Opens a brief in the
 'requirements' state, populated with the extracted requirements, ready for
   krudo brief agree <id> requirements
   krudo brief generate <id>

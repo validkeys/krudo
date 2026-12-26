@@ -1620,7 +1620,7 @@ not yet claimed. You settle them in one batch with
 \`krudo brief agree <brief> proposals 1,3 --pass 2,5\` (bare \`proposals\` closes
 every gap; \`--pass\` names the ones to decline). When every gap is settled,
 the Author writes the claims and their executors, following the project's
-own patterns.
+own patterns. Calls the model twice: the Critic, then the Author.
 
 The gate checks every test: lint must be clean, a new test must fail before
 the feature exists, and an existing one must pass and must not be vacuous.

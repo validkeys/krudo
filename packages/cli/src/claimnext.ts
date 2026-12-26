@@ -40,7 +40,7 @@ const help = `krudo claim next: find and show the next uncovered claim to work o
 Reads existing evidence (no test run) and picks the first claim that is not
 fully proven. Constrained claims are prioritised over fulfilled ones, and
 failing claims over never-run ones. Emits the full claim brief for the chosen
-claim so an agent can start work immediately.
+claim so an agent can start work immediately. No model is called.
 
 Usage:
   krudo claim next [--root <path>] [--json]

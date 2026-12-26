@@ -167,7 +167,7 @@ export const makeGaps = (
 The Critic reads what the product claims, the dictionary of the product and its
 boundaries, and names the business situations nobody has claimed yet. Each gap
 is one sentence a business person would say, with its kind, the feature it
-belongs to and why it matters.
+belongs to and why it matters. Calls the model once.
 
 You choose what it judges:
   krudo claim gaps                  the whole product: every claim

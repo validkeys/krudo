@@ -640,7 +640,7 @@ export const answerCmd: Command = {
 
 The Analyst asks what it cannot determine from the brief alone. You answer
 round by round. The main agent relays the words as written; it never answers
-for you.
+for you. Calls the model once.
 
 Before the Analyst runs again, krudo decides whether it now knows enough to
 write requirements. If the code would supply what is missing, krudo reads the
