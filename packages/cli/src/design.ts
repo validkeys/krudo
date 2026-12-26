@@ -68,7 +68,7 @@ import { boundSkill, withSkill } from './skillfiles.js'
 import { sourceFiles } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
-import { relativeTo, resolveWorkspace } from './workspace.js'
+import { relativeTo, resolveWorkspace, resolveWorkspaceIfAny } from './workspace.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1014,14 +1014,14 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   }
 
   /**
-   * The claim ids of the workspace, for R6's gate. A root that resolves to no
-   * workspace holds none. A workspace whose claim files cannot be read is not
-   * read as holding none: that failure ends the verb with its message, since
-   * the gate would otherwise refuse every claim a task names and send the
-   * reader after the brief (#47).
+   * The claim ids of the workspace, for R6's gate. A root that is no
+   * workspace holds none. A workspace that cannot be listed, or whose claim
+   * files cannot be read, is not read as holding none: that failure is thrown
+   * for the verb to end with, since the gate would otherwise refuse every
+   * claim a task names and send the reader after the brief.
    */
   const claimIdsOf = async (cwd: string, root: string | undefined): Promise<ReadonlyArray<string>> => {
-    const workspace = await runEffect(resolveWorkspace({ start: cwd, root })).catch(() => undefined)
+    const workspace = await runEffect(resolveWorkspaceIfAny({ start: cwd, root }))
     if (workspace === undefined) return []
     return (await runEffect(claimIndex(workspace))).claims.map((claim) => claim.id)
   }
@@ -1109,11 +1109,24 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         edit: agent.permissions?.edit ?? [],
         ...(agent.description === '' ? {} : { description: agent.description })
       }))
+      let claimIds: ReadonlyArray<string>
+      try {
+        claimIds = await claimIdsOf(cwd, parsed.root)
+      } catch (error) {
+        return {
+          exit: 1,
+          result: emptyAssign(),
+          text: '',
+          diagnostics: [
+            `krudo: the claims of the workspace could not be read: ${messageOf(error)}. Make the folder readable, then run krudo design assign ${id} again.`
+          ]
+        }
+      }
       const input: OrchestratorInput = {
         goal: design.goal,
         phases: design.phases,
         roster: agents,
-        claimIds: await claimIdsOf(cwd, parsed.root)
+        claimIds
       }
       const proposal = await Effect.runPromise(runRole(orchestrator, input, assignPrompt(prepared, input), modelPort))
       if (proposal.status === 'refused') {
@@ -1148,7 +1161,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         }))
       )
       const builders = new Set(tasks.map((task) => task.assignee))
-      // The assignment changes what the agents will build, so it goes on the ledger after the write, naming the agents (#48).
+      // The assignment changes what the agents will build, so it goes on the ledger after the write, naming the agents.
       record(prepared.root, id, {
         at: new Date().toISOString(),
         actor: actorOf(prepared.root),

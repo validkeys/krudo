@@ -1061,8 +1061,11 @@ describe('krudo design assign', () => {
     expect(prompts[0]).toContain('## The claims of the brief\n\nNone.')
   })
 
-  it.skipIf(process.platform === 'win32')(
-    'a workspace whose claim files cannot be read ends the assignment with that failure, and writes nothing (#47)',
+  const unchanged = (root: string, id: string): ReadonlyArray<string> =>
+    ['tasks.md', 'decisions.jsonl'].map((file) => readFileSync(designDir(root, id) + '/' + file, 'utf8'))
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a workspace whose claim files cannot be read ends the assignment with that failure and a next step, and writes nothing',
     async () => {
       const { root, id } = await agreedDesign()
       write(root, 'krudo/agents/shipper.md', SHIPPER)
@@ -1070,18 +1073,53 @@ describe('krudo design assign', () => {
       write(root, 'package.json', '{ "name": "@test/mod", "type": "module" }\n')
       const locked = join(root, 'locked')
       mkdirSync(locked)
-      chmodSync(locked, 0o000)
-      const before = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
+      const before = unchanged(root, id)
       const assigning = makeDesign({ runRole, modelPort: port([ASSIGNMENT]), ask: serving() })
+      chmodSync(locked, 0o000)
       try {
-        await expect(assigning.assign.run(['--json', '--root', root, id], root)).rejects.toThrow(
-          /EACCES|permission denied/
-        )
+        const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+        expect(answer.exit).toBe(1)
+        expect(answer.diagnostics.join('\n')).toContain('EACCES')
+        expect(answer.diagnostics.join('\n')).toContain(`krudo design assign ${id} again`)
+        expect(answer.result.tasks).toEqual([])
       } finally {
         // The folder must be removable again when the scratch root is cleaned up.
         chmodSync(locked, 0o700)
       }
-      expect(readFileSync(designDir(root, id) + '/tasks.md', 'utf8')).toBe(before)
+      expect(unchanged(root, id)).toEqual(before)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a workspace that cannot be listed is a failure too, and is not read as a root that holds no claims',
+    async () => {
+      const { root, id } = await agreedDesign()
+      write(root, 'krudo/agents/shipper.md', SHIPPER)
+      // A workspace file makes the root a workspace of packages; one package cannot be listed.
+      write(root, 'pnpm-workspace.yaml', "packages:\n  - 'pkgs/*'\n")
+      const locked = join(root, 'pkgs', 'locked')
+      mkdirSync(locked, { recursive: true })
+      const before = unchanged(root, id)
+      const asked: string[] = []
+      const recording: ModelPort = {
+        ask: (request: ModelRequest) =>
+          Effect.sync(() => {
+            asked.push(request.prompt)
+            return ASSIGNMENT
+          })
+      }
+      const assigning = makeDesign({ runRole, modelPort: recording, ask: serving() })
+      chmodSync(locked, 0o000)
+      try {
+        const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+        // The model is never asked, since the claims are read first.
+        expect(asked).toEqual([])
+        expect(answer.exit).toBe(1)
+        expect(answer.diagnostics.join('\n')).toContain(`krudo design assign ${id} again`)
+      } finally {
+        chmodSync(locked, 0o700)
+      }
+      expect(unchanged(root, id)).toEqual(before)
     }
   )
 

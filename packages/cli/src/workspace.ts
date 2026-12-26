@@ -6,7 +6,12 @@ import { gitTopLevel } from './git.js'
 
 export class WorkspaceError extends Data.TaggedError('WorkspaceError')<{
   readonly message: string
+  /** True when the root is no workspace at all (neither a workspace file, a package, nor a git repository above it): an answer, not a failure. */
+  readonly noWorkspace?: true | undefined
 }> {}
+
+/** Thrown where a root turns out to be no workspace; `attempt` marks the error so a caller may take it as an answer. */
+class NoWorkspace extends Error {}
 
 /** A package of the workspace: a directory with a `package.json`. */
 export interface WorkspacePackage {
@@ -90,7 +95,7 @@ const findRoot = (start: string): Root => {
     // is where krudo keeps its one folder.
     const gitTop = gitTopLevel(start)
     if (gitTop !== undefined) return { root: gitTop, globs: [] }
-    throw new Error(`${start} is not inside a git repository and has no package.json`)
+    throw new NoWorkspace(`${start} is not inside a git repository and has no package.json`)
   }
   return { root: nearestPackage, globs: [] }
 }
@@ -102,7 +107,7 @@ const atRoot = (dir: string): Root => {
   if (existsSync(join(dir, 'package.json'))) return { root: dir, globs: [] }
   // The explicit override keeps its hard requirement: no git fallback, since
   // the caller named the root and should say a directory that holds it.
-  throw new Error(
+  throw new NoWorkspace(
     `${dir} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
   )
 }
@@ -227,7 +232,10 @@ const namedRoot = (target: string, from: string, base: string, all: ReadonlyArra
 }
 
 const toWorkspaceError = (error: unknown): WorkspaceError =>
-  new WorkspaceError({ message: error instanceof Error ? error.message : String(error) })
+  new WorkspaceError({
+    message: error instanceof Error ? error.message : String(error),
+    ...(error instanceof NoWorkspace ? { noWorkspace: true as const } : {})
+  })
 
 const attempt = <A>(f: () => A): Effect.Effect<A, WorkspaceError> => Effect.try({ try: f, catch: toWorkspaceError })
 
@@ -261,6 +269,23 @@ export const resolveWorkspace = (options: ResolveOptions = {}): Effect.Effect<Wo
           : start
     return { root, packages: [packageAt(root)] }
   })
+
+/**
+ * The workspace at `options`, or undefined when the root is no workspace at
+ * all: neither a workspace file, a package, nor a git repository above it. A
+ * caller that has none of a workspace's things to read takes that as an
+ * answer. Any other failure, a folder that cannot be listed for one, is still
+ * the caller's to end with.
+ */
+export const resolveWorkspaceIfAny = (
+  options: ResolveOptions = {}
+): Effect.Effect<Workspace | undefined, WorkspaceError> =>
+  resolveWorkspace(options).pipe(
+    Effect.catchIf(
+      (error) => error.noWorkspace === true,
+      () => Effect.succeed(undefined)
+    )
+  )
 
 // The value types that make a file a claims file when imported from @krudo/core.
 // A file that imports only `slug` or only types is not a claims file.
