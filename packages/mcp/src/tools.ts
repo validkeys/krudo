@@ -1944,10 +1944,11 @@ const krudo_change_open: Tool = vocabTool({
       .describe('The design the change delivers; its tasks scope the diff and its interfaces are checked.'),
     brief: z.string().optional().describe('The brief the change delivers, by id; krudo done is judged.'),
     delivers: z
-      .array(z.string())
+      .array(z.string().min(1))
+      .min(1)
       .optional()
       .describe(
-        'The task ids of the design this change delivers, comma separated in krudo: --delivers T1,T3. Needs design. Refused before anything is written when it names a task the design does not have.'
+        'The task ids of the design this change delivers, comma separated in krudo: --delivers T1,T3. Needs design. Refused before anything is written when it names a task the design does not have, or when the list is empty.'
       )
   }),
   outputSchema: z.object({ ...baseOutput, ...changeHead, ...changeBasis }),

@@ -859,7 +859,9 @@ holds. A finding waits on the user, who fixes it or passes it over with a
 reason; an unverified check names the step that verifies it, which an agent
 may run. The user's own decisions come first, then what an agent may run;
 each oldest first. A row carries `blocked` when only the user may act on it.
-Below the rows it gives the first-pass approval rate per noun: how many of
+A change opened with `--delivers` shows only what its run holds: the work of
+the tasks it does not deliver is no one's decision here. Below the rows it
+gives the first-pass approval rate per noun: how many of
 the agreed designs and changes were agreed with no pass-over and no refusal
 or rejection on the ledger. It reads and resolves nothing — no git, no gh —
 and never calls a model.

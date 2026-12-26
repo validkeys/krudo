@@ -1373,6 +1373,12 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
       expect(refused.isError).toBe(true)
       const content = refused.content as Array<{ text?: string }>
       expect(content[0]!.text).toContain('T9 is not a task of design d_0123456789ab (its tasks: T1, T2)')
+      // An empty list is refused at the door: the tool takes at least one task id.
+      const empty = await client.callTool({
+        name: 'krudo_change_open',
+        arguments: { root, target: 'branch:feat', design: 'd_0123456789ab', delivers: [] }
+      })
+      expect(empty.isError).toBe(true)
     } finally {
       await client.close().catch(() => {})
     }
