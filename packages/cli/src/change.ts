@@ -54,7 +54,7 @@ import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { loadRules, numberItems, openItems, type AskFn } from './designgates.js'
-import { readDesign, type Design, type PassOver } from './designstore.js'
+import { readDesign, tickTasks, type Design, type PassOver } from './designstore.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { gh, type GhPort } from './github.js'
 import { canonical, changedLines, codeRoot, diffByFile, revParse } from './gitrev.js'
@@ -76,10 +76,11 @@ export interface ChangeDeps {
   readonly gh: GhPort
 }
 
-/** The design and the brief a change is linked to, by id. */
+/** The design and the brief a change is linked to, by id, and the tasks it delivers (D1). */
 export interface Links {
   readonly design?: string | undefined
   readonly brief?: string | undefined
+  readonly delivers?: ReadonlyArray<string> | undefined
 }
 
 /** A gate's standing in one run. */
@@ -215,6 +216,7 @@ interface Parsed {
   readonly root: string | undefined
   readonly design: string | undefined
   readonly brief: string | undefined
+  readonly delivers: string | undefined
   readonly pass: string | undefined
   readonly reason: string | undefined
   readonly at: string | undefined
@@ -233,6 +235,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
         root: { type: 'string' },
         design: { type: 'string' },
         brief: { type: 'string' },
+        delivers: { type: 'string' },
         pass: { type: 'string' },
         reason: { type: 'string' },
         at: { type: 'string' },
@@ -245,6 +248,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       root: values.root,
       design: values.design,
       brief: values.brief,
+      delivers: values.delivers,
       pass: values.pass,
       reason: values.reason,
       at: values.at,
@@ -346,6 +350,41 @@ const DIFF_CAP = 200_000
 /** `path:line` or `path:line-line`, as `--at` takes it. */
 const PASSAGE = /^(.+?):(\d+)(?:-(\d+))?$/
 
+/**
+ * The task ids `--delivers` names, checked against the linked design before
+ * anything is written and before any gate runs (D1). A repeated id is refused,
+ * not collapsed: the list is the change's word about what it delivers, and a
+ * word said twice is a mistake, not an emphasis.
+ */
+const deliversOf = (
+  parsed: Parsed,
+  design: Design | undefined
+):
+  | { readonly ok: true; readonly delivers: ReadonlyArray<string> | undefined }
+  | { readonly ok: false; readonly message: string } => {
+  if (parsed.delivers === undefined) return { ok: true, delivers: undefined }
+  if (design === undefined)
+    return { ok: false, message: '--delivers needs --design: name the design whose tasks the change delivers' }
+  const ids = parsed.delivers.split(',').map((id) => id.trim())
+  if (ids.some((id) => id === ''))
+    return { ok: false, message: '--delivers takes comma-separated task ids: --delivers T1,T3' }
+  const seen = new Set<string>()
+  for (const id of ids) {
+    if (seen.has(id)) return { ok: false, message: `--delivers names ${id} twice` }
+    seen.add(id)
+  }
+  const known = new Set(design.phases.flatMap((phase) => phase.tasks.map((task) => task.id)))
+  const unknown = ids.find((id) => !known.has(id))
+  if (unknown !== undefined) {
+    const all = [...known].join(', ')
+    return {
+      ok: false,
+      message: `${unknown} is not a task of design ${design.id}${all === '' ? '' : ` (its tasks: ${all})`}`
+    }
+  }
+  return { ok: true, delivers: ids }
+}
+
 // ---------------------------------------------------------------------------
 // makeChange
 // ---------------------------------------------------------------------------
@@ -429,6 +468,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       changeId: change.id,
       target: resolved.target,
       design,
+      delivers: change.delivers,
       brief,
       review: last?.review,
       withReview,
@@ -452,7 +492,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
 
   const linksView = (change: ChangeRecord): Links => ({
     ...(change.design === undefined ? {} : { design: change.design }),
-    ...(change.brief === undefined ? {} : { brief: change.brief })
+    ...(change.brief === undefined ? {} : { brief: change.brief }),
+    ...(change.delivers === undefined ? {} : { delivers: change.delivers })
   })
 
   /** What a run is written as. */
@@ -596,6 +637,9 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       if (!rules.ok) return usage(emptyGates(), rules.message)
       const linked = await linksOf(prepared.root, parsed.design, parsed.brief)
       if (!linked.ok) return usage(emptyGates(), linked.message)
+      // D1: what the change delivers is checked before anything is written and before any gate runs.
+      const delivers = deliversOf(parsed, linked.design)
+      if (!delivers.ok) return usage(emptyGates(), delivers.message)
       const resolved = await resolveTarget(prepared.root, given, gh)
       if (!resolved.ok) return usage(emptyGates(), resolved.message)
       // No model is in any of this (C13): the gates read the tree, the rules and the sources.
@@ -605,6 +649,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         changeId: id,
         target: resolved.target,
         design: linked.design,
+        delivers: delivers.delivers,
         brief: linked.brief,
         review: undefined,
         withReview: false,
@@ -620,7 +665,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         state: 'opened',
         target: resolved.target,
         design: linked.design?.id,
-        brief: linked.brief?.id
+        brief: linked.brief?.id,
+        ...(delivers.delivers === undefined ? {} : { delivers: delivers.delivers })
       }
       const run: Run = {
         ...gates,
@@ -1122,6 +1168,12 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       // The record keeps the target as it was resolved now: a branch or a pull request may have moved since it was opened.
       saveTarget(root, { ...change, state: 'agreed', target })
       record(root, change.id, { at: now(), actor, channel, decision: 'agreed', targets: [target.given] })
+      // D1: what this change delivered is done — the checklist says so. Best
+      // effort, and only after the agreement is on disk: a refused agreement
+      // ticks nothing, and a design that does not read ticks nothing.
+      if (change.delivers !== undefined && change.design !== undefined) {
+        tickTasks(root, change.design, change.delivers)
+      }
       let posted: boolean | undefined
       let postError: string | undefined
       if (parsed.post) {
@@ -1284,7 +1336,8 @@ const gatesText = (result: ChangeGatesResult): string => {
   const lines: Array<string> = [`change ${result.change} ${result.state}: ${targetLine(result.target)}`, '']
   const links = [
     result.links.design === undefined ? '' : `design ${result.links.design}`,
-    result.links.brief === undefined ? '' : `brief ${result.links.brief}`
+    result.links.brief === undefined ? '' : `brief ${result.links.brief}`,
+    ...(result.links.delivers === undefined ? [] : [`delivers ${result.links.delivers.join(', ')}`])
   ].filter((link) => link !== '')
   if (links.length > 0) lines.push(quiet(`linked to ${links.join(' and ')}`), '')
   lines.push(`${quiet('gates:')} ${gatesLine(result.gates)}`)
@@ -1319,7 +1372,8 @@ const listText = (result: ChangeListResult): string => {
   for (const change of result.changes) {
     const links = [
       change.design === undefined ? '' : `design ${change.design}`,
-      change.brief === undefined ? '' : `brief ${change.brief}`
+      change.brief === undefined ? '' : `brief ${change.brief}`,
+      ...(change.delivers === undefined ? [] : [`delivers ${change.delivers.join(', ')}`])
     ].filter((link) => link !== '')
     lines.push(
       `  ${change.id}  ${change.state.padEnd(9)}${change.target}${links.length === 0 ? '' : quiet(`  (${links.join(', ')})`)}`,
@@ -1430,7 +1484,10 @@ fouls of krudo claim guard over the diff's test files, its claims and krudo's
 own wiring), scope (with a linked design, every
 changed path is one its tasks touch), contract (with a linked design, every
 interface is implemented at the head, asked of the sources of
-designs.sources) and claims (with a linked brief, krudo done passes). krudo's
+designs.sources) and claims (with a linked brief, krudo done passes). With
+--delivers the change names the tasks of the design it delivers, and scope
+and contract read those tasks alone: work another task will do is not this
+change's drift, and its interfaces are not this change's contract. krudo's
 own records (krudo/briefs, designs, changes, evidence and proposals) are
 never drift: no task lists them. A gate whose link is absent is not linked:
 not a check that ran. A check that could
@@ -1454,7 +1511,7 @@ ${TARGETS}
 ${ROOT_LINE}
 
 Usage:
-  krudo change open <target> [--design <id>] [--brief <id>] [--root <dir>] [--json]
+  krudo change open <target> [--design <id>] [--brief <id>] [--delivers <ids>] [--root <dir>] [--json]
   krudo change open --help
 
 Arguments:
@@ -1464,6 +1521,9 @@ Options:
   --design <id>    The design the change delivers; its tasks scope the diff
                    and its interfaces are checked at the head
   --brief <id>     The brief the change delivers; krudo done is judged
+  --delivers <ids> The tasks of the linked design this change delivers,
+                   comma separated (--delivers T1,T3); the gates hold the
+                   change to those tasks alone
   --root <dir>     The krudo root
   --json           Print JSON instead of text
   -h, --help       Show what this command does

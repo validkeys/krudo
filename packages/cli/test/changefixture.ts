@@ -237,6 +237,58 @@ const theDesign = (root: string): Design => {
   return read.design
 }
 
+/**
+ * A design of nine tasks, saved under the root: T1 owns the order file the
+ * tests change, and T2 to T9 own files of their own, each with an interface —
+ * the many-workers story one change answers for one task of.
+ */
+const saveNineTaskDesign = (root: string): Design => {
+  const others = Array.from({ length: 8 }, (_, i) => i + 2)
+  const design: Design = {
+    id: 'd_0123456789ab',
+    goal: 'Let the domain save',
+    openedAt: '2026-12-23T10:00:00.000Z',
+    baseCommit: 'none',
+    source: 'planner',
+    state: 'agreed',
+    summary: 'The domain saves.',
+    decisions: [],
+    interfaces: [
+      {
+        name: 'Save',
+        signature: 'Save(key string): Promise<void>',
+        path: 'internal/domain/order.go',
+        new: false,
+        callers: 0,
+        rules: []
+      },
+      ...others.map((n) => ({
+        name: `Next${n}`,
+        signature: `Next${n}(key string): Promise<void>`,
+        path: `internal/domain/t${n}.go`,
+        new: true,
+        rules: []
+      }))
+    ],
+    phases: [
+      {
+        name: 'All',
+        goal: '',
+        tasks: [
+          { id: 'T1', title: 'Save', paths: [{ path: 'internal/domain/order.go', new: false }] },
+          ...others.map((n) => ({
+            id: `T${n}`,
+            title: `Next ${n}`,
+            paths: [{ path: `internal/domain/t${n}.go`, new: true }]
+          }))
+        ]
+      }
+    ]
+  }
+  saveDesign(root, design)
+  return design
+}
+
 const BRIEF = {
   id: 'b_0123456789ab',
   package: '@x/mod',
@@ -385,6 +437,7 @@ export {
   noGh,
   port,
   repo,
+  saveNineTaskDesign,
   saveTheDesign,
   scriptedAsk,
   scratch,

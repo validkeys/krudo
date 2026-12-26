@@ -1307,6 +1307,77 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
     }
   }, 240_000)
 
+  it('open with delivers names the tasks on the verb and MCP alike: the input maps to --delivers, the links carry it back, and the refusal is the same', async () => {
+    const { root } = changeRoot()
+    // A design of two tasks: the change touches the file of T1 only.
+    saveDesign(root, {
+      id: 'd_0123456789ab',
+      goal: 'Let the domain save',
+      openedAt: '2026-12-23T10:00:00.000Z',
+      baseCommit: 'none',
+      source: 'planner',
+      state: 'agreed',
+      summary: 'The domain saves.',
+      decisions: [],
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          rules: []
+        },
+        {
+          name: 'Next',
+          signature: 'Next(key string): Promise<void>',
+          path: 'internal/domain/next.go',
+          new: true,
+          rules: []
+        }
+      ],
+      phases: [
+        {
+          name: 'All',
+          goal: '',
+          tasks: [
+            { id: 'T1', title: 'Save', paths: [{ path: 'internal/domain/order.go', new: false }] },
+            { id: 'T2', title: 'Next', paths: [{ path: 'internal/domain/next.go', new: true }] }
+          ]
+        }
+      ]
+    })
+    const verb = await changeVerbs.open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'],
+      root
+    )
+    // No source is configured, so the contract check of T1 cannot run: the change still is written.
+    expect(verb.exit).toBe(1)
+    expect(verb.result.links).toEqual({ design: 'd_0123456789ab', delivers: ['T1'] })
+    expect(verb.result.contract.map((c) => [c.interface, c.status])).toEqual([['Save', 'unverified']])
+
+    const client = await mcpClient(root)
+    try {
+      const answer = await client.callTool({
+        name: 'krudo_change_open',
+        arguments: { root, target: 'branch:feat', design: 'd_0123456789ab', delivers: ['T1'] }
+      })
+      expect(answer.isError).toBeFalsy()
+      expect(moduloChange(JSON.stringify(answer.structuredContent, null, 2))).toBe(
+        moduloChange(JSON.stringify(verb.result, null, 2))
+      )
+      // The refusal through MCP is the refusal of the CLI, before anything is written.
+      const refused = await client.callTool({
+        name: 'krudo_change_open',
+        arguments: { root, target: 'branch:feat', design: 'd_0123456789ab', delivers: ['T9'] }
+      })
+      expect(refused.isError).toBe(true)
+      const content = refused.content as Array<{ text?: string }>
+      expect(content[0]!.text).toContain('T9 is not a task of design d_0123456789ab (its tasks: T1, T2)')
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 120_000)
+
   it('a refused agree and a reject are the same on the verb, the CLI, the daemon and the real binary through it; through MCP the two decisions never run as the word of the user', async () => {
     const { root } = changeRoot()
     const opened = await changeVerbs.open.run(['--json', '--root', root, 'branch:feat'], root)

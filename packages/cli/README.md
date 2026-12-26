@@ -93,7 +93,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `evidence search`          | Symbols by name from the sources, and the files of the krudo root by path, keyword and fuzzy                                                                                                        |
 | `recall search`            | What was decided before, and why: decisions, findings, report cards and lessons; no model                                                                                                           |
 | `design open`              | The Planner proposes the shape of the work: interfaces, phases and tasks; four code gates check it                                                                                                  |
-| `design list`              | Every design, with its state and its next step                                                                                                                                                      |
+| `design list`              | Every design, with its state, its next step, and how many tasks are done                                                                                                                            |
 | `design lint`              | The four code gates again at the head; no model, nothing written                                                                                                                                    |
 | `design agree`             | The user agrees the shape, or the tasks, passing an item over with a reason when one is named (user only)                                                                                           |
 | `design review`            | The tasks against the agreed shape at the head; calls the model once                                                                                                                                |
@@ -697,7 +697,8 @@ pnpm krudo design assign d_1a2b3c4d5e6f
 ```
 
 **The rest.** `krudo design list` names every design with its state and its
-next step. `krudo design lint <id>` runs the gates again at the head and
+next step, and, beside the goal, how many of its tasks the checklist marks
+done (`tasks 1/3`): what the changes agreed under it have delivered so far. `krudo design lint <id>` runs the gates again at the head and
 writes nothing. `krudo design review <id>`, once the shape is agreed, calls
 the model once more: the Planner, as a reviewer, reads the design and what the
 head shows of it — which paths of each task are there, whether each interface
@@ -756,12 +757,27 @@ guard` and the `krudo evidence` verbs use:
 - `scope` (C3): with a linked design (`--design <id>`), every changed path is
   one its agreed tasks touch; anything else is drift. krudo's own records
   (`krudo/briefs`, `designs`, `changes`, `evidence`, `proposals`) are never
-  drift: no task lists them.
+  drift: no task lists them. With `--delivers`, a task the change does not
+  deliver is work another change will do: its paths are not this change's
+  drift.
 - `contract` (C4): with a linked design, every interface is implemented at
   the head, asked of the sources of `designs.sources`: the symbol is located
-  in the file the design names.
+  in the file the design names. With `--delivers`, only the interfaces of the
+  delivered tasks are asked of.
 - `claims` (C5): with a linked brief (`--brief <id>`), `krudo done` passes
   over the working tree; `claimsBeforeCode` is reported beside it.
+
+With `--delivers <ids>` the change names the tasks of the linked design it
+delivers (`--delivers T1,T3`, comma separated). The list is recorded on the
+change beside the design and brief links, and what a change delivers shows
+wherever its links show: `krudo change list`, `krudo change lint`,
+`krudo change review`, `krudo change agree` and the MCP answers. It is
+refused — before anything is written and before any gate runs — when it
+names a task the linked design does not have, when no design is linked, when
+the list is empty, or when it names an id twice. With `--delivers`, scope
+and contract read the delivered tasks alone: a change delivering `T1` of
+nine answers for `T1`'s contract, and the work of the other eight tasks is
+not its drift.
 
 A gate whose design or brief is absent is `not-linked`: not a check that ran.
 A check that could not run is **`unverified`**, never clean — no source
@@ -803,7 +819,10 @@ review exists at the head — unless you pass an item over with
 always says why. With `--post` the decision reaches the pull request
 (`gh pr review --approve`, or `--request-changes`); it is recorded first,
 and when `gh` fails the answer says so. On MCP the door puts the question to you
-through elicitation, as it does for `krudo_agree`.
+through elicitation, as it does for `krudo_agree`. A change agreed with
+`--delivers` ticks its tasks in the design's checklist: `tasks.md` shows
+`- [x]` for each delivered task, and only for those — a refused agreement
+ticks nothing.
 
 ```sh
 pnpm krudo change open branch:feat/save --design d_1a2b3c4d5e6f --brief b_1a2b3c4d5e6f
