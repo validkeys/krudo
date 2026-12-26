@@ -1,6 +1,4 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { userInfo } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
@@ -25,10 +23,9 @@ import {
   type PlannerPhase,
   type RuleOverride
 } from '@krudo/agents'
-import type { KrudoConfig } from '@krudo/core'
 import { howSent, forTheUser, AGENT_AGREE_NEXT, agentAgreeDiagnostics } from './agree.js'
 import { type Rules, defaultRulesPath } from './archrules.js'
-import { type Brief, read as readBrief } from './briefstore.js'
+import { type Brief } from './briefstore.js'
 import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { codeMap } from './codemap.js'
 import { err, messageOf, runEffect, type Command, UsageError } from './command.js'
@@ -59,19 +56,19 @@ import { type ChangeRawItem, type ContractStatus } from './changestore.js'
 import { contractOf } from './changegates.js'
 import { loadRules, numberItems, openItems, runGates, type AskFn } from './designgates.js'
 import { ask as askEvidence } from './evidencefacts.js'
-import { canonical, codeRoot } from './gitrev.js'
+import { canonical } from './gitrev.js'
+import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { artifactDocuments, memoryDocuments, searchDocuments } from './recallindex.js'
 import { memoryFilePath } from './repoid.js'
-import { allowedLanguages, designConfig, lint, workingTree } from './rulelint.js'
+import { lint, workingTree } from './rulelint.js'
 import { modelPort } from './roleport.js'
 import { readRoster, rosterFolder } from './roster.js'
 import { index as claimIndex } from './claims.js'
 import { boundSkill, withSkill } from './skillfiles.js'
-import { sourcesOf, type ConfiguredSource } from './sources.js'
-import { sourceFiles, type Language } from './syntax.js'
+import { sourceFiles } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
-import { relativeTo, resolveWorkspace } from './workspace.js'
+import { relativeTo, resolveWorkspace, resolveWorkspaceIfAny } from './workspace.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -289,64 +286,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
   }
 }
 
-/** What every verb needs before it reads a design or a change: the krudo root, its config, and what the gates may ask. */
-export interface Prepared {
-  readonly root: string
-  readonly config: KrudoConfig | undefined
-  readonly languages: ReadonlyArray<Language> | undefined
-  readonly configured: ReadonlyArray<ConfiguredSource>
-}
-
-/** Finds the krudo root and reads what the gates need from its config; a message stops the verb before anything else (decision 27). */
-export const prepareRoot = async (
-  cwd: string,
-  rootArg: string | undefined
-): Promise<({ readonly ok: true } & Prepared) | { readonly ok: false; readonly message: string }> => {
-  const here = canonical(cwd)
-  const root = canonical(codeRoot(here, rootArg))
-  const allowed = await allowedLanguages(root)
-  if (!allowed.ok) return allowed
-  const config = await designConfig(root)
-  if (!config.ok) return config
-  const sources = sourcesOf(config.config)
-  if (!sources.ok) return sources
-  return { ok: true, root, config: config.config, languages: allowed.languages, configured: sources.sources }
-}
-
-/** The git identity, else the OS username: who made a decision. */
-export const actorOf = (root: string): string => {
-  try {
-    return (
-      execFileSync('git', ['config', 'user.name'], {
-        cwd: root,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore']
-      }).trim() || userInfo().username
-    )
-  } catch {
-    return userInfo().username
-  }
-}
-
 const short = (revision: string): string => (revision === 'none' ? 'none' : revision.slice(0, 7))
-
-/** The brief a design or a change is for, looked for in every package of the workspace and in the krudo root. */
-export const briefOf = async (
-  root: string,
-  id: string
-): Promise<{ readonly ok: true; readonly brief: Brief } | { readonly ok: false; readonly message: string }> => {
-  try {
-    const workspace = await runEffect(resolveWorkspace({ start: root }))
-    const packages = [...new Set([...workspace.packages.map((pkg) => pkg.path), root])]
-    for (const pkg of packages) {
-      const brief = readBrief(pkg, id)
-      if (brief !== undefined) return { ok: true, brief }
-    }
-  } catch {
-    // A root with no workspace has no briefs.
-  }
-  return { ok: false, message: `no brief ${id} under the krudo root` }
-}
 
 // ---------------------------------------------------------------------------
 // The gates, numbered and remembered
@@ -1073,14 +1013,17 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
     return `${buildContext(layers, overrides)}\n\n${renderOrchestratorInput(input)}`
   }
 
-  /** The claim ids of the workspace, for R6's gate; a workspace that does not resolve holds none. */
+  /**
+   * The claim ids of the workspace, for R6's gate. A root that is no
+   * workspace holds none. A workspace that cannot be listed, or whose claim
+   * files cannot be read, is not read as holding none: that failure is thrown
+   * for the verb to end with, since the gate would otherwise refuse every
+   * claim a task names and send the reader after the brief.
+   */
   const claimIdsOf = async (cwd: string, root: string | undefined): Promise<ReadonlyArray<string>> => {
-    try {
-      const workspace = await runEffect(resolveWorkspace({ start: cwd, root }))
-      return (await runEffect(claimIndex(workspace))).claims.map((claim) => claim.id)
-    } catch {
-      return []
-    }
+    const workspace = await runEffect(resolveWorkspaceIfAny({ start: cwd, root }))
+    if (workspace === undefined) return []
+    return (await runEffect(claimIndex(workspace))).claims.map((claim) => claim.id)
   }
 
   /**
@@ -1113,7 +1056,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
 
   const assignVerb: Verb<DesignAssignResult> = {
     name: 'design_assign',
-    run: async (args, cwd) => {
+    run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
         parsed = parse(args)
@@ -1166,11 +1109,23 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         edit: agent.permissions?.edit ?? [],
         ...(agent.description === '' ? {} : { description: agent.description })
       }))
+      let claimIds: ReadonlyArray<string>
+      try {
+        claimIds = await claimIdsOf(cwd, parsed.root)
+      } catch (error) {
+        const next = `Run krudo design assign ${id} again once the workspace can be read.`
+        return {
+          exit: 1,
+          result: { ...emptyAssign(), design: id, state: design.state, next },
+          text: '',
+          diagnostics: [`krudo: the claims of the workspace could not be read: ${messageOf(error)}. ${next}`]
+        }
+      }
       const input: OrchestratorInput = {
         goal: design.goal,
         phases: design.phases,
         roster: agents,
-        claimIds: await claimIdsOf(cwd, parsed.root)
+        claimIds
       }
       const proposal = await Effect.runPromise(runRole(orchestrator, input, assignPrompt(prepared, input), modelPort))
       if (proposal.status === 'refused') {
@@ -1205,6 +1160,14 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         }))
       )
       const builders = new Set(tasks.map((task) => task.assignee))
+      // The assignment changes what the agents will build, so it goes on the ledger after the write, naming the agents.
+      record(prepared.root, id, {
+        at: new Date().toISOString(),
+        actor: actorOf(prepared.root),
+        channel: howSent(context),
+        decision: 'assigned',
+        targets: [...builders]
+      })
       const result: DesignAssignResult = {
         design: id,
         state: design.state,
@@ -1721,7 +1684,8 @@ claim the workspace does not hold refuses the assignment. The Orchestrator
 assigns; it does not redesign: the tasks keep their ids, titles and paths.
 
 A design that is not agreed is refused: agree the shape and the tasks first.
-Writes the assignment to krudo/designs/<id>/tasks.md. A worker's
+Writes the assignment to krudo/designs/<id>/tasks.md, and appends an assigned
+decision naming the agents to krudo/designs/<id>/decisions.jsonl. A worker's
 diff is accepted only through krudo change open — never applied directly.
 
 ${ROOT_LINE}
@@ -1739,8 +1703,9 @@ Options:
   -h, --help     Show what this command does
 
 Exit codes:
-  0  Assigned, and tasks.md written
-  1  Refused: the design is not agreed, the roster is empty, or the Orchestrator refused
+  0  Assigned: tasks.md written, and the assigned decision recorded
+  1  Refused: the design is not agreed, the roster is empty, the Orchestrator
+     refused, or the claims of the workspace could not be read
   2  Usage error
 
 Example:

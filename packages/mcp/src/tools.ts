@@ -1618,7 +1618,8 @@ const krudo_design_assign: Tool = vocabTool({
   title: 'Who builds each slice?',
   more:
     'Calls the orchestrator to assign the agreed tasks to the roster (R1, R6): it returns the task tree with an ' +
-    'assignee and dependsOn per task, and writes it to krudo/designs/<id>/tasks.md (R4). The orchestrator may not ' +
+    'assignee and dependsOn per task, and writes it to krudo/designs/<id>/tasks.md (R4); an assigned decision naming ' +
+    'the agents is appended to krudo/designs/<id>/decisions.jsonl. The orchestrator may not ' +
     'redesign: every agreed task must be assigned, none invented, no path changed, and the R6 gate in code refuses ' +
     'a drifted answer. It needs agents under krudo/agents/ — see krudo_roster_list.',
   inputSchema: z.strictObject({ root: designRoot, design: designId }),

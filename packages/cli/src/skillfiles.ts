@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import type { SkillBindings, SkillSlot } from '@krudo/core'
+import { frontmatterOf } from './frontmatter.js'
 import { skills } from './skills.js'
 
 // ---------------------------------------------------------------------------
@@ -68,17 +69,6 @@ export type ReadSkill =
 
 /** A skill name, as the Agent Skills standard writes it: lower-case letters, digits and single hyphens. */
 const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/
-
-/** The frontmatter of a SKILL.md, and what follows it; undefined when the file has no closed frontmatter block. */
-const frontmatterOf = (text: string): { readonly fields: string; readonly body: string } | undefined => {
-  // The block opens the file with a line that is only `---`, and closes with a line that is only `---` or `...`.
-  const open = /^---[^\S\n]*\r?\n/.exec(text)
-  if (open === null) return undefined
-  const rest = text.slice(open[0].length)
-  const close = /^(?:---|\.\.\.)[^\S\n]*$/m.exec(rest)
-  if (close === null) return undefined
-  return { fields: rest.slice(0, close.index), body: rest.slice(close.index + close[0].length).trim() }
-}
 
 /** Reads a SKILL.md: its name and description from the frontmatter, and the body under it. */
 export const readSkill = (text: string, place: SkillPlace): ReadSkill => {

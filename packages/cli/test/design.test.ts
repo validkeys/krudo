@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Effect } from 'effect'
@@ -10,6 +19,8 @@ import { makeDesign, designVerbs } from '../src/design.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 import { type AskFn } from '../src/designgates.js'
 import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun } from '../src/designstore.js'
+import { inboxVerb } from '../src/inbox.js'
+import { recallSearchVerb, type RecallResult } from '../src/recall.js'
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -1028,6 +1039,116 @@ describe('krudo design assign', () => {
     expect(tasksMd).toContain('assignee: shipper')
     expect(tasksMd).toContain('T1 Declare the port — shipper')
     expect(answer.result.next).toContain('krudo change open')
+  })
+
+  it('a root that is no workspace holds no claims: the assignment goes through, and the prompt names no claims', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    // Neither a package.json nor a workspace file: the root resolves to no workspace, which holds no claims.
+    expect(existsSync(join(root, 'package.json'))).toBe(false)
+    const prompts: string[] = []
+    const recording: ModelPort = {
+      ask: (request: ModelRequest) =>
+        Effect.sync(() => {
+          prompts.push(request.prompt)
+          return ASSIGNMENT
+        })
+    }
+    const assigning = makeDesign({ runRole, modelPort: recording, ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(answer.result.agents).toEqual(['shipper'])
+    expect(prompts[0]).toContain('## The claims of the brief\n\nNone.')
+  })
+
+  const unchanged = (root: string, id: string): ReadonlyArray<string> =>
+    ['tasks.md', 'decisions.jsonl'].map((file) => readFileSync(designDir(root, id) + '/' + file, 'utf8'))
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a workspace whose claim files cannot be read ends the assignment with that failure and a next step, and writes nothing',
+    async () => {
+      const { root, id } = await agreedDesign()
+      write(root, 'krudo/agents/shipper.md', SHIPPER)
+      // A package.json makes the root a workspace whose claim files are read; one folder of it cannot be.
+      write(root, 'package.json', '{ "name": "@test/mod", "type": "module" }\n')
+      const locked = join(root, 'locked')
+      mkdirSync(locked)
+      const before = unchanged(root, id)
+      const assigning = makeDesign({ runRole, modelPort: port([ASSIGNMENT]), ask: serving() })
+      chmodSync(locked, 0o000)
+      try {
+        const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+        expect(answer.exit).toBe(1)
+        expect(answer.diagnostics.join('\n')).toContain('EACCES')
+        expect(answer.diagnostics.join('\n')).toContain(`krudo design assign ${id} again`)
+        expect(answer.result.tasks).toEqual([])
+        // The doors that read the result, not the diagnostics, get the design and the next step too.
+        expect(answer.result.design).toBe(id)
+        expect(answer.result.state).toBe('agreed')
+        expect(answer.result.next).toBe(`Run krudo design assign ${id} again once the workspace can be read.`)
+      } finally {
+        // The folder must be removable again when the scratch root is cleaned up.
+        chmodSync(locked, 0o700)
+      }
+      expect(unchanged(root, id)).toEqual(before)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'a workspace that cannot be listed is a failure too, and is not read as a root that holds no claims',
+    async () => {
+      const { root, id } = await agreedDesign()
+      write(root, 'krudo/agents/shipper.md', SHIPPER)
+      // A workspace file makes the root a workspace of packages; one package cannot be listed.
+      write(root, 'pnpm-workspace.yaml', "packages:\n  - 'pkgs/*'\n")
+      const locked = join(root, 'pkgs', 'locked')
+      mkdirSync(locked, { recursive: true })
+      const before = unchanged(root, id)
+      const asked: string[] = []
+      const recording: ModelPort = {
+        ask: (request: ModelRequest) =>
+          Effect.sync(() => {
+            asked.push(request.prompt)
+            return ASSIGNMENT
+          })
+      }
+      const assigning = makeDesign({ runRole, modelPort: recording, ask: serving() })
+      chmodSync(locked, 0o000)
+      try {
+        const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+        // The model is never asked, since the claims are read first.
+        expect(asked).toEqual([])
+        expect(answer.exit).toBe(1)
+        expect(answer.diagnostics.join('\n')).toContain(`krudo design assign ${id} again`)
+      } finally {
+        chmodSync(locked, 0o700)
+      }
+      expect(unchanged(root, id)).toEqual(before)
+    }
+  )
+
+  it('the assignment goes on the ledger, naming the agents; recall search finds it, and the first-pass rate does not move', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const assigning = makeDesign({ runRole, modelPort: port([ASSIGNMENT]), ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.targets])).toEqual([
+      ['opened', ['Keep the domain clean']],
+      ['shape agreed', ['shape']],
+      ['tasks agreed', ['tasks']],
+      ['assigned', ['shipper']]
+    ])
+    // Recall search and the inbox resolve a workspace; the fixture is a Go module, so it is given a package.json first.
+    write(root, 'package.json', '{ "name": "@test/mod", "type": "module" }\n')
+    const recalled = await recallSearchVerb.run(['--json', '--root', root, 'assigned'], root)
+    expect((recalled.result as RecallResult).hits.map((hit) => [hit.kind, hit.title, hit.text])).toContainEqual([
+      'decision',
+      `design ${id}: assigned`,
+      'assigned (Kay, terminal), about shipper'
+    ])
+    const inbox = await inboxVerb.run(['--root', root], root)
+    expect(inbox.text).toContain('first-pass designs 1/1')
   })
 
   it('a proposal that rewords a task title or a phase changes no agreed word: the design keeps its own and gains the assignment', async () => {

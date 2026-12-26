@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
 import { parse as parseYaml } from 'yaml'
 import type { Command } from './command.js'
+import { frontmatterOf } from './frontmatter.js'
 import { codeRoot } from './gitrev.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { resolveSkills } from './skillfiles.js'
@@ -62,16 +63,6 @@ const NAME = /^[a-z0-9-]+$/
 export const rosterFolder = (root: string, roster?: string | undefined): string => {
   if (roster === undefined || roster === '') return join(root, 'krudo', 'agents')
   return isAbsolute(roster) ? roster : join(root, roster)
-}
-
-/** The frontmatter of an agent file, and what follows it; undefined when the file has no closed frontmatter block. */
-const frontmatterOf = (text: string): { readonly fields: string; readonly body: string } | undefined => {
-  const open = /^---[^\S\n]*\r?\n/.exec(text)
-  if (open === null) return undefined
-  const rest = text.slice(open[0].length)
-  const close = /^(?:---|\.\.\.)[^\S\n]*$/m.exec(rest)
-  if (close === null) return undefined
-  return { fields: rest.slice(0, close.index), body: rest.slice(close.index + close[0].length).trim() }
 }
 
 /** A string array the frontmatter holds; undefined when the field is absent, a reason when it is the wrong shape. */
@@ -220,7 +211,8 @@ export interface RosterListResult {
   readonly agents: ReadonlyArray<RosterListAgent>
   readonly invalid: ReadonlyArray<InvalidAgentFile>
   readonly next: string
-  readonly report: string
+  /** A list writes nothing. */
+  readonly report: ''
 }
 
 /** One refusal of `roster lint` (R2). */
@@ -235,7 +227,8 @@ export interface RosterLintResult {
   readonly findings: ReadonlyArray<RosterFinding>
   readonly invalid: ReadonlyArray<InvalidAgentFile>
   readonly next: string
-  readonly report: string
+  /** A lint writes nothing. */
+  readonly report: ''
 }
 
 /** The root as the two verbs take it: `--root`, found upward, else the git top. */

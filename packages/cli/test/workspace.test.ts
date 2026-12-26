@@ -1,11 +1,17 @@
 import { execSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect as vitestExpect, it as vitestIt } from 'vitest'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
-import { claimBelongsToPackage, claimFiles, relativeTo, resolveWorkspace } from '../src/workspace.js'
+import {
+  claimBelongsToPackage,
+  claimFiles,
+  relativeTo,
+  resolveWorkspace,
+  resolveWorkspaceIfAny
+} from '../src/workspace.js'
 
 const fixtures = join(import.meta.dirname, 'fixtures')
 const workspace = join(fixtures, 'workspace')
@@ -40,6 +46,41 @@ it.effect('a target that is not a package is refused', () =>
     const error = yield* Effect.flip(resolveWorkspace({ start: workspace, target: 'nowhere' }))
     expect(error.message).toBe(`nowhere is not a package of ${workspace}`)
   })
+)
+
+it.effect('a root that is no workspace at all is marked, so a caller may take it as an answer', () =>
+  Effect.gen(function* () {
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-')))
+    try {
+      const error = yield* Effect.flip(resolveWorkspace({ start: outside }))
+      expect(error.message).toBe(`${outside} is not inside a git repository and has no package.json`)
+      // The refusal is marked, so a caller that has nothing to read takes it as an answer: found upward, or named as the root.
+      expect(error.noWorkspace === true).toBe(true)
+      expect(yield* resolveWorkspaceIfAny({ start: outside })).toBeUndefined()
+      expect(yield* resolveWorkspaceIfAny({ start: outside, root: outside })).toBeUndefined()
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
+  })
+)
+
+vitestIt.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a workspace whose packages cannot be listed fails, and is not read as the absence of a workspace',
+  async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-ws-')))
+    dirs.push(dir)
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), "packages:\n  - 'pkgs/*'\n")
+    const locked = join(dir, 'pkgs', 'locked')
+    mkdirSync(locked, { recursive: true })
+    chmodSync(locked, 0o000)
+    try {
+      const failure = await Effect.runPromise(Effect.flip(resolveWorkspaceIfAny({ start: dir, root: dir })))
+      expect(failure.message).toMatch(/EACCES|permission denied/)
+    } finally {
+      // The folder must be removable again when the scratch root is cleaned up.
+      chmodSync(locked, 0o700)
+    }
+  }
 )
 
 it.effect('a directory with no package.json above it is refused', () =>

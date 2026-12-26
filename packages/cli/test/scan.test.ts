@@ -89,6 +89,21 @@ describe('scan: implementation-check', () => {
     const findings = scan('test.ts', text)
     expect(findings.some((f) => f.rule === 'implementation-check')).toBe(true)
   })
+
+  it('a krudo-impl reason excuses SQL on the line above it or on the same line, and a mock assertion too; an empty one does not', () => {
+    const sql = "const rows = db.query('SELECT * FROM users')"
+    const above = scan('db.test.ts', `// krudo-impl: the database layer is what is under test\n${sql}\n`)
+    expect(above).toEqual([])
+    const same = scan('db.test.ts', `${sql} // krudo-impl: the query wrapper is what is under test\n`)
+    expect(same).toEqual([])
+    const assertion = scan(
+      'db.test.ts',
+      `// krudo-impl: the repository's query is the contract\nexpect(query).toHaveBeenCalledWith('SELECT 1')\n`
+    )
+    expect(assertion).toEqual([])
+    const reasonless = scan('db.test.ts', `// krudo-impl:\n${sql}\n`)
+    expect(reasonless.map((f) => [f.rule, f.line])).toEqual([['implementation-check', 2]])
+  })
 })
 
 describe('scan: tautology', () => {
@@ -335,6 +350,29 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
 // ---------------------------------------------------------------------------
 
 describe('scan reads sleep, retry and implementation-check as syntax trees', () => {
+  it('a krudo-impl reason excuses SQL in a template on the line above it or on any line it is written over', () => {
+    const above = [
+      '// krudo-impl: the report is what is under test',
+      'const sql = `',
+      '  SELECT',
+      '  *',
+      '  FROM users',
+      '`'
+    ].join('\n')
+    expect(linesOf('a.test.ts', above, 'implementation-check')).toEqual([])
+    const inside = [
+      'const sql = `',
+      '  SELECT',
+      '  * // krudo-impl: the report is what is under test',
+      '  FROM users',
+      '`'
+    ].join('\n')
+    expect(linesOf('a.test.ts', inside, 'implementation-check')).toEqual([])
+    const unjustified = ['const sql = `', '  SELECT', '  *', '  FROM users', '`'].join('\n')
+    // Unjustified, the template is reported where it starts.
+    expect(linesOf('a.test.ts', unjustified, 'implementation-check')).toEqual([1])
+  })
+
   it('a sleep is a call on anything, however it is written; never a word in a comment, a string, a regular expression or a name', () => {
     const text = [
       'const a = Effect.sleep(100)',
@@ -392,6 +430,16 @@ describe('scan reads sleep, retry and implementation-check as syntax trees', () 
       'const word = SELECT'
     ].join('\n')
     expect(linesOf('a.test.ts', text, 'implementation-check')).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('under a parse error the lines excuse SQL with a krudo-impl reason, as the tree does', () => {
+    const excused = scan(
+      'a.test.ts',
+      "f<typeof import('./m')>(0)\nconst q = 'SELECT 1' // krudo-impl: the database layer is what is under test\n"
+    ).map((f) => f.rule)
+    expect(excused).not.toContain('implementation-check')
+    const foul = scan('a.test.ts', "f<typeof import('./m')>(0)\nconst q = 'SELECT 1'\n").map((f) => f.rule)
+    expect(foul).toContain('implementation-check')
   })
 
   it('the line patterns stay as the floor under a parse error, for all six fouls', () => {

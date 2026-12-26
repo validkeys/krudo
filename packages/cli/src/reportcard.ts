@@ -155,8 +155,10 @@ export const reportCard = (
 
   // The ledgers of the linked designs and changes (L2): every decision on the
   // record is an approval, typed <noun> <decision>, signalled through an agent.
+  // An assignment is not one: it says who builds what, and would count once more on every assign.
   for (const group of linked) {
     for (const d of group.decisions) {
+      if (d.decision === 'assigned') continue
       const through = (['terminal', 'agent', 'elicitation'] as const).includes(d.channel as ApprovalThrough)
         ? (d.channel as ApprovalThrough)
         : 'terminal'

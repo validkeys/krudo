@@ -520,6 +520,16 @@ describe('krudo inbox list — the rate', () => {
     ])
   })
 
+  it('an assignment on the ledger is neither a pass-over nor a refusal: the design stays first-pass', async () => {
+    const dir = root()
+    saveDesign(dir, design({ id: 'd_aaaaaaaaaaaa', state: 'agreed', goal: 'Clean' }))
+    recordDesign(dir, 'd_aaaaaaaaaaaa', decision('shape agreed', ['shape']))
+    recordDesign(dir, 'd_aaaaaaaaaaaa', decision('tasks agreed', ['tasks']))
+    recordDesign(dir, 'd_aaaaaaaaaaaa', decision('assigned', ['shipper']))
+    const { result } = await run(['--json', '--root', dir], dir)
+    expect(result.rates[0]).toEqual({ noun: 'design', agreed: 1, firstPass: 1 })
+  })
+
   it('an empty root reads 0/0, and the text names both rows on one line', async () => {
     const dir = root()
     const { run: verb } = makeInbox()

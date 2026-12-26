@@ -6,7 +6,7 @@ import type { Coverage, Source } from './codefacts.js'
 import type { Design, GateItem, GateName, GateStatus, InterfaceCallers, PassOver, RawItem } from './designstore.js'
 import { gateNames } from './designstore.js'
 import type { AskOptions, Evidence, Row } from './evidencefacts.js'
-import { evaluate, factsOf, isTestFile, krudoConfigFile, workingTree, type FileFacts } from './rulelint.js'
+import { evaluate, factsOf, isKrudoOwn, isTestFile, workingTree, type FileFacts } from './rulelint.js'
 import type { ConfiguredSource } from './sources.js'
 import { type Language } from './syntax.js'
 
@@ -86,9 +86,7 @@ const ruleIdsOf = (rules: Rules): ReadonlySet<string> => {
 // ---------------------------------------------------------------------------
 
 /** A file that is never an importer under the layer rules: krudo's own wiring, or a test file. */
-const isKrudoOwn = (path: string): boolean => path === krudoConfigFile || path.startsWith('krudo/')
-
-const isExempt = (path: string): boolean => path === krudoConfigFile || path.startsWith('krudo/') || isTestFile(path)
+const isExempt = (path: string): boolean => isKrudoOwn(path) || isTestFile(path)
 
 /**
  * The cycles among resolved imports that pass through a touched file. An

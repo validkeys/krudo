@@ -98,7 +98,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `design agree`             | The user agrees the shape, or the tasks, passing an item over with a reason when one is named (user only)                                                                                           |
 | `design review`            | The tasks against the agreed shape at the head; calls the model once                                                                                                                                |
 | `design import`            | Bring an OpenSpec change in as a design; the same code gates; no model                                                                                                                              |
-| `design assign`            | The orchestrator assigns the agreed tasks to the roster; the R6 gate refuses a redesign; writes tasks.md                                                                                            |
+| `design assign`            | The orchestrator assigns the agreed tasks to the roster; the R6 gate refuses a redesign; writes tasks.md and an assigned decision                                                                   |
 | `roster list`              | Every agent file under `krudo/agents/`, and every one krudo cannot read; no model                                                                                                                   |
 | `roster lint`              | The one gate of the roster: a description, an edit glob the path matches read, a skill that resolves; no model                                                                                      |
 | `change open`              | Gathers the diff of a pull request, a branch or a range and runs the five blocking checks; no model                                                                                                 |
@@ -264,7 +264,7 @@ five in TypeScript and JavaScript, where the tests are written on `it`,
 `expect`, `vi` and `assert`. A file that does not parse is read by its lines
 too, so nothing that was a foul stops being one.
 
-**Declaring a justified stub:** add a `krudo-stub: <reason>` comment on the line above or the same line; a justified sleep takes `krudo-wait: <reason>`. A stub in a boundary that `krudo/AGENTS.md` marks "never stubbed" is still a foul, whatever the comment says.
+**Declaring a justified stub:** add a `krudo-stub: <reason>` comment on the line above or the same line; a justified sleep takes `krudo-wait: <reason>`, and SQL or an assertion on a mock in a test of the database layer takes `krudo-impl: <reason>`. A stub in a boundary that `krudo/AGENTS.md` marks "never stubbed" is still a foul, whatever the comment says.
 
 **Exit codes:** 0 when clean, 1 when there is a foul, 2 for a usage error.
 
@@ -705,7 +705,8 @@ file it is `elsewhere`, and a source that knows no such symbol says `missing`.
 `krudo design assign
 <id>` calls the model once — the Orchestrator — to assign the agreed tasks to
 the roster under `krudo/agents/`; the R6 gate in code refuses a task invented,
-a task missing or a path changed, and the answer is written to `tasks.md`. `krudo roster list`
+a task missing or a path changed, and the answer is written to `tasks.md`, with an `assigned`
+decision naming the agents appended to `decisions.jsonl`. `krudo roster list`
 names every agent file and every one krudo cannot read; `krudo roster lint`
 is the one gate of the roster. An agent's `permissions.edit` may be empty —
 a legal roster file — but then no task can be assigned to it, because no

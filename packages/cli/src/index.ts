@@ -539,7 +539,7 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo design agree <id> shape|tasks         the user agrees the shape, or the tasks; Only the user agrees
   krudo design review <id>                    the tasks against the agreed shape at the head
   krudo design import <folder>                bring an OpenSpec change in as a design; no model
-  krudo design assign <id>                    the orchestrator assigns the agreed tasks to the roster; writes tasks.md`,
+  krudo design assign <id>                    the orchestrator assigns the agreed tasks to the roster; writes tasks.md and the assigned decision`,
 
   roster: `krudo roster — who is on the roster
 

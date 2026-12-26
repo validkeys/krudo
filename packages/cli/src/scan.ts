@@ -35,17 +35,26 @@ const stripLineComment = (line: string): [code: string, comment: string | undefi
   return [line.slice(0, idx), line.slice(idx)]
 }
 
-/** True when a line carries a justified krudo-stub or krudo-wait comment, with a reason after the marker. */
-const hasReason = (line: string, kind: 'stub' | 'sleep'): boolean => {
-  const marker = kind === 'stub' ? 'krudo-stub:' : 'krudo-wait:'
+/** A rule a reason on a comment can excuse, and the marker that carries the reason: krudo-stub, krudo-wait or krudo-impl. */
+type Excusable = 'stub' | 'sleep' | 'implementation-check'
+
+const MARKER: Readonly<Record<Excusable, string>> = {
+  stub: 'krudo-stub:',
+  sleep: 'krudo-wait:',
+  'implementation-check': 'krudo-impl:'
+}
+
+/** True when a line carries the rule's marker with a reason after it. */
+const hasReason = (line: string, kind: Excusable): boolean => {
+  const marker = MARKER[kind]
   const trimmed = line.trim()
   if (!trimmed.includes(marker)) return false
   const after = trimmed.slice(trimmed.indexOf(marker) + marker.length).trim()
   return after.length > 0
 }
 
-/** True when a line (or the previous line) carries a justified krudo-stub or krudo-wait comment. */
-const isJustified = (lines: ReadonlyArray<string>, lineIdx: number, kind: 'stub' | 'sleep'): boolean => {
+/** True when a line (or the previous line) carries the rule's marker with a reason. */
+const isJustified = (lines: ReadonlyArray<string>, lineIdx: number, kind: Excusable): boolean => {
   const [, comment] = stripLineComment(lines[lineIdx] ?? '')
   if (comment !== undefined && hasReason(comment, kind)) return true
   return lineIdx > 0 && hasReason(lines[lineIdx - 1] ?? '', kind)
@@ -274,8 +283,8 @@ const RULE_ORDER: Readonly<Record<ScanRule, number>> = {
   tautology: 5
 }
 
-/** A stub or a sleep is excused by a krudo-stub or krudo-wait reason on the line above it, or on one of the lines it is written over. */
-const excused = (lines: ReadonlyArray<string>, node: SyntaxNode, kind: 'stub' | 'sleep'): boolean => {
+/** A stub, a sleep or an implementation check is excused by its marker's reason on the line above it, or on one of the lines it is written over. */
+const excused = (lines: ReadonlyArray<string>, node: SyntaxNode, kind: Excusable): boolean => {
   const first = node.startPosition.row
   if (first > 0 && hasReason(lines[first - 1] ?? '', kind)) return true
   for (let i = first; i <= node.endPosition.row; i++) {
@@ -302,8 +311,10 @@ const followedByMatcher = (node: SyntaxNode): boolean => {
  * Every foul is read from the syntax tree, so each holds however it is
  * written and wherever a comment, a string or a regular expression holds the
  * same words (F6). `skipped-test` is read in every language krudo reads; the
- * other five in TypeScript and JavaScript. The line patterns are the floor
- * under the tree: a file that does not parse is read by both (decision 81).
+ * other five in TypeScript and JavaScript. A stub, a sleep or an
+ * implementation check has its reason on a comment: krudo-stub, krudo-wait
+ * or krudo-impl. The line patterns are the floor under the tree: a file that
+ * does not parse is read by both (decision 81).
  */
 export const scan = (file: string, text: string): ReadonlyArray<Finding> => {
   const language = languageOf(file)
@@ -324,6 +335,7 @@ export const scan = (file: string, text: string): ReadonlyArray<Finding> => {
       const node = match.captures.find((capture) => capture.name === 'foul')!.node
       if (rule === 'stub' && excused(lines, node, 'stub')) continue
       if (rule === 'sleep' && excused(lines, node, 'sleep')) continue
+      if (rule === 'implementation-check' && excused(lines, node, 'implementation-check')) continue
       if (rule === 'tautology' && followedByMatcher(node)) continue
       add(rule, node.startPosition.row + 1)
     }
@@ -341,7 +353,7 @@ export const scan = (file: string, text: string): ReadonlyArray<Finding> => {
       if (hit(STUB_PATTERNS) && !isJustified(lines, i, 'stub')) add('stub', lineNum)
       if (hit(SLEEP_PATTERNS) && !isJustified(lines, i, 'sleep')) add('sleep', lineNum)
       if (hit(RETRY_PATTERNS)) add('retry', lineNum)
-      if (hit(IMPL_PATTERNS)) add('implementation-check', lineNum)
+      if (hit(IMPL_PATTERNS) && !isJustified(lines, i, 'implementation-check')) add('implementation-check', lineNum)
       if (hit(TAUTOLOGY_PATTERNS)) add('tautology', lineNum)
     }
   }

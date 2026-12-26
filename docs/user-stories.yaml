@@ -281,7 +281,8 @@ groups:
                     immediately preceding line. A stub targeting a boundary listed in
                     krudo/AGENTS.md as never-stubbed is a foul regardless.
             sleep — suppressed by a `krudo-wait:` comment.
-            retry, implementation-check, tautology, skipped-test — no suppression path exists.
+            implementation-check — suppressed by a `krudo-impl: <reason>` comment, the same way.
+            retry, tautology, skipped-test — no suppression path exists.
           Additional semantics:
             stale-evidence fires when a source file is modified after evidence was recorded.
             answered-by-builder fires when a builder agent calls `krudo answer` (not the user).
@@ -296,6 +297,8 @@ groups:
           - krudo-stub comment (same line or prior line) suppresses stub foul
           - krudo-stub comment does not suppress stub on a never-stubbed boundary
           - krudo-wait comment suppresses sleep foul
+          - krudo-impl comment (same line or prior line) suppresses implementation-check foul
+          - krudo-impl comment with no reason does not suppress it
           - retry has no suppression mechanism
           - stale-evidence fires on source file changed after evidence recorded
           - answered-by-builder fires on builder-sourced answers

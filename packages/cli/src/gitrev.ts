@@ -22,6 +22,9 @@ const git = (root: string, args: ReadonlyArray<string>): string | undefined => {
 
 const SHA = /^[0-9a-f]{40}$/
 
+/** A git revision as krudo takes one from a caller: a sha, a branch or a tag. No shell metacharacter, so it is safe as one argument. */
+export const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+
 /** The commit a revision names, or undefined when the revision does not exist or this is not a git repository. */
 export const revParse = (root: string, revision: string): string | undefined => {
   const out = git(root, ['rev-parse', '--verify', '--quiet', `${revision}^{commit}`])?.trim()

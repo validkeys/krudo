@@ -195,6 +195,24 @@ describe('reportCard', () => {
     })
   })
 
+  it("an assignment on a design's ledger is not an approval: it says who builds what, and would count once more on every assign", () => {
+    const brief = makeBrief()
+    const linked = [
+      {
+        noun: 'design' as const,
+        id: 'd_0123456789ab',
+        decisions: [
+          { at: '2026-12-11T01:00:00Z', actor: 'alice', channel: 'terminal' as const, decision: 'shape agreed' },
+          { at: '2026-12-11T01:30:00Z', actor: 'builder', channel: 'agent' as const, decision: 'assigned' },
+          { at: '2026-12-11T02:30:00Z', actor: 'builder', channel: 'agent' as const, decision: 'assigned' }
+        ]
+      }
+    ]
+    const card = reportCard(brief, [], linked)
+    expect(card.approvals.total).toBe(1)
+    expect(card.approvals.entries.map((entry) => entry.type)).toEqual(['design shape agreed'])
+  })
+
   it('with no linked decisions the card is as before', () => {
     const brief = makeBrief()
     expect(reportCard(brief, []).approvals.total).toBe(0)

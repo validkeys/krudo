@@ -24,6 +24,7 @@ import {
   mergeBase,
   readBlob,
   readWorktree,
+  REVISION,
   revParse,
   underRoot,
   worktreeFiles
@@ -157,7 +158,7 @@ const jvmTest = (path: string): boolean => /(?:Test|Tests|TestCase|IT)\.(?:java|
 export const krudoConfigFile = 'krudo.config.ts'
 
 /** krudo's own wiring at the krudo root: the config binds the runners, and `krudo/` holds the testing layer. Both import the whole application on purpose. */
-const krudoOwn = (path: string): boolean => path === krudoConfigFile || path.startsWith('krudo/')
+export const isKrudoOwn = (path: string): boolean => path === krudoConfigFile || path.startsWith('krudo/')
 
 /** Files that legitimately wire everything, so are never importers: the test files a framework collects, by language. */
 const testFileOf: Readonly<Record<Language, (path: string) => boolean>> = {
@@ -255,7 +256,7 @@ export const evaluate = (rules: Rules, files: ReadonlyArray<FileFacts>, context:
         continue
       }
       resolved++
-      if (krudoOwn(file.path) || testFileOf[file.language](file.path)) continue
+      if (isKrudoOwn(file.path) || testFileOf[file.language](file.path)) continue
       const target = imported.resolution.kind === 'path' ? imported.resolution.path : imported.resolution.specifier
       for (const layer of rules.layers) {
         if (!layerClaims(layer, file, context)) continue
@@ -725,8 +726,6 @@ export const textOf = (result: RuleLintResult): string => {
 // ---------------------------------------------------------------------------
 // The verb and the command
 // ---------------------------------------------------------------------------
-
-const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 
 /** Reads a range as `--diff` takes it: `<a>..<b>`, two revisions and nothing else (decision 66). */
 const rangeOf = (given: string): { readonly base: string; readonly head: string } | undefined => {
