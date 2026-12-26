@@ -52,7 +52,7 @@ import {
 import { resolveTarget, runChangeGates } from './changegates.js'
 import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
-import { actorOf, briefOf, prepareRoot, type Prepared } from './design.js'
+import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { loadRules, numberItems, openItems, type AskFn } from './designgates.js'
 import { readDesign, type Design, type PassOver } from './designstore.js'
 import { ask as askEvidence } from './evidencefacts.js'

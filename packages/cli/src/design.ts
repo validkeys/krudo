@@ -1,6 +1,4 @@
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { userInfo } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
@@ -25,10 +23,9 @@ import {
   type PlannerPhase,
   type RuleOverride
 } from '@krudo/agents'
-import type { KrudoConfig } from '@krudo/core'
 import { howSent, forTheUser, AGENT_AGREE_NEXT, agentAgreeDiagnostics } from './agree.js'
 import { type Rules, defaultRulesPath } from './archrules.js'
-import { type Brief, read as readBrief } from './briefstore.js'
+import { type Brief } from './briefstore.js'
 import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { codeMap } from './codemap.js'
 import { err, messageOf, runEffect, type Command, UsageError } from './command.js'
@@ -59,16 +56,16 @@ import { type ChangeRawItem, type ContractStatus } from './changestore.js'
 import { contractOf } from './changegates.js'
 import { loadRules, numberItems, openItems, runGates, type AskFn } from './designgates.js'
 import { ask as askEvidence } from './evidencefacts.js'
-import { canonical, codeRoot } from './gitrev.js'
+import { canonical } from './gitrev.js'
+import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { artifactDocuments, memoryDocuments, searchDocuments } from './recallindex.js'
 import { memoryFilePath } from './repoid.js'
-import { allowedLanguages, designConfig, lint, workingTree } from './rulelint.js'
+import { lint, workingTree } from './rulelint.js'
 import { modelPort } from './roleport.js'
 import { readRoster, rosterFolder } from './roster.js'
 import { index as claimIndex } from './claims.js'
 import { boundSkill, withSkill } from './skillfiles.js'
-import { sourcesOf, type ConfiguredSource } from './sources.js'
-import { sourceFiles, type Language } from './syntax.js'
+import { sourceFiles } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { relativeTo, resolveWorkspace } from './workspace.js'
@@ -289,64 +286,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
   }
 }
 
-/** What every verb needs before it reads a design or a change: the krudo root, its config, and what the gates may ask. */
-export interface Prepared {
-  readonly root: string
-  readonly config: KrudoConfig | undefined
-  readonly languages: ReadonlyArray<Language> | undefined
-  readonly configured: ReadonlyArray<ConfiguredSource>
-}
-
-/** Finds the krudo root and reads what the gates need from its config; a message stops the verb before anything else (decision 27). */
-export const prepareRoot = async (
-  cwd: string,
-  rootArg: string | undefined
-): Promise<({ readonly ok: true } & Prepared) | { readonly ok: false; readonly message: string }> => {
-  const here = canonical(cwd)
-  const root = canonical(codeRoot(here, rootArg))
-  const allowed = await allowedLanguages(root)
-  if (!allowed.ok) return allowed
-  const config = await designConfig(root)
-  if (!config.ok) return config
-  const sources = sourcesOf(config.config)
-  if (!sources.ok) return sources
-  return { ok: true, root, config: config.config, languages: allowed.languages, configured: sources.sources }
-}
-
-/** The git identity, else the OS username: who made a decision. */
-export const actorOf = (root: string): string => {
-  try {
-    return (
-      execFileSync('git', ['config', 'user.name'], {
-        cwd: root,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore']
-      }).trim() || userInfo().username
-    )
-  } catch {
-    return userInfo().username
-  }
-}
-
 const short = (revision: string): string => (revision === 'none' ? 'none' : revision.slice(0, 7))
-
-/** The brief a design or a change is for, looked for in every package of the workspace and in the krudo root. */
-export const briefOf = async (
-  root: string,
-  id: string
-): Promise<{ readonly ok: true; readonly brief: Brief } | { readonly ok: false; readonly message: string }> => {
-  try {
-    const workspace = await runEffect(resolveWorkspace({ start: root }))
-    const packages = [...new Set([...workspace.packages.map((pkg) => pkg.path), root])]
-    for (const pkg of packages) {
-      const brief = readBrief(pkg, id)
-      if (brief !== undefined) return { ok: true, brief }
-    }
-  } catch {
-    // A root with no workspace has no briefs.
-  }
-  return { ok: false, message: `no brief ${id} under the krudo root` }
-}
 
 // ---------------------------------------------------------------------------
 // The gates, numbered and remembered

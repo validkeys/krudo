@@ -329,7 +329,7 @@ const readText = (file: string): string | undefined => {
 }
 
 /** Reads one file's frontmatter, or says which file could not be read. */
-const frontmatterOf = (
+const readFrontmatter = (
   file: string,
   named: string
 ): { readonly ok: true; readonly data: Record<string, unknown> } | { readonly ok: false; readonly message: string } => {
@@ -346,11 +346,11 @@ export const readDesign = (root: string, id: string): DesignRead => {
   if (!DESIGN_ID.test(id)) return { ok: false, message: `"${id}" is not a design id (d_ and twelve hex characters)` }
   const dir = designDir(root, id)
   if (!existsSync(dir)) return { ok: false, message: `no design ${id} under the krudo root` }
-  const head = frontmatterOf(join(dir, 'design.md'), `krudo/designs/${id}/design.md`)
+  const head = readFrontmatter(join(dir, 'design.md'), `krudo/designs/${id}/design.md`)
   if (!head.ok) return head
-  const iface = frontmatterOf(join(dir, 'interfaces.md'), `krudo/designs/${id}/interfaces.md`)
+  const iface = readFrontmatter(join(dir, 'interfaces.md'), `krudo/designs/${id}/interfaces.md`)
   if (!iface.ok) return iface
-  const tasks = frontmatterOf(join(dir, 'tasks.md'), `krudo/designs/${id}/tasks.md`)
+  const tasks = readFrontmatter(join(dir, 'tasks.md'), `krudo/designs/${id}/tasks.md`)
   if (!tasks.ok) return tasks
   const d = head.data
   const state = d['state']

@@ -16,10 +16,10 @@ import { type Design, nextOf as designNext } from './designstore.js'
 import { loadRules, type AskFn } from './designgates.js'
 import { verdictOf } from './done.js'
 import { fouls, type FoulsInput } from './guard.js'
-import { defaultBranch, diffNames, headSha, mergeBaseOf, revParse } from './gitrev.js'
+import { REVISION, defaultBranch, diffNames, headSha, mergeBaseOf, revParse } from './gitrev.js'
 import { gh, type GhPort } from './github.js'
 import { parseLock, type LockFile } from './lock.js'
-import { isTestFile, lint, treeAt, type Tree } from './rulelint.js'
+import { isKrudoOwn, isTestFile, lint, treeAt, type Tree } from './rulelint.js'
 import { reportCard } from './reportcard.js'
 import { readClaimSource, type ClaimSource } from './source.js'
 import type { ConfiguredSource } from './sources.js'
@@ -68,8 +68,6 @@ export interface ChangeRawRun {
 
 /** What the blocking gates came to: the run at the head, or the message that stopped them. */
 export type ChangeGateResult = ({ readonly ok: true } & ChangeRawRun) | { readonly ok: false; readonly message: string }
-
-const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 
 const short = (revision: string): string => (revision === 'none' ? 'none' : revision.slice(0, 7))
 
@@ -230,9 +228,6 @@ export const resolveTarget = async (root: string, given: string, ghPort: GhPort 
 // ---------------------------------------------------------------------------
 // The gates (C1–C5, C9)
 // ---------------------------------------------------------------------------
-
-/** A file that is never code: krudo's own wiring and records (decision 29). */
-const isKrudoOwn = (path: string): boolean => path === 'krudo.config.ts' || path.startsWith('krudo/')
 
 /** krudo's own records, the folders `.gitignore` keeps out of the repository: no task lists them, so committed ones are never drift (found by the dogfood). */
 const KRUDO_RECORDS: ReadonlyArray<string> = [
