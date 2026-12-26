@@ -818,7 +818,10 @@ review exists at the head — unless you pass an item over with
 always says why. With `--post` the decision reaches the pull request
 (`gh pr review --approve`, or `--request-changes`); it is recorded first,
 and when `gh` fails the answer says so. On MCP the door puts the question to you
-through elicitation, as it does for `krudo_agree`.
+through elicitation, as it does for `krudo_agree`. A change agreed with
+`--delivers` ticks its tasks in the design's checklist: `tasks.md` shows
+`- [x]` for each delivered task, and only for those — a refused agreement
+ticks nothing.
 
 ```sh
 pnpm krudo change open branch:feat/save --design d_1a2b3c4d5e6f --brief b_1a2b3c4d5e6f

@@ -790,6 +790,33 @@ describe('krudo change agree and krudo change reject', () => {
     expect(later.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
   })
 
+  it('agree ticks the task it delivered, and nothing else; a refused agreement ticks nothing', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (
+      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'], root)
+    ).result.change
+    const tasksText = () => readFileSync(join(root, 'krudo', 'designs', 'd_0123456789ab', 'tasks.md'), 'utf8')
+    expect(tasksText()).toContain('- [ ] T1 Save')
+    expect(tasksText()).toContain('- [ ] T2 Next 2')
+    // Refused while the review check is open: nothing is ticked.
+    const { agree } = deciding()
+    const refused = await agree.run(['--json', '--root', root, id], root)
+    expect(refused.exit).toBe(1)
+    expect(tasksText()).toContain('- [ ] T1 Save')
+    // Reviewed, then agreed: T1 alone is ticked.
+    const { review } = made({ modelPort: port([SUMMARY, REVIEW]), ask: serving() })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const agreed = await agree.run(['--json', '--root', root, id], root)
+    expect(agreed.exit).toBe(0)
+    expect(agreed.result.agreed).toBe(true)
+    expect(tasksText()).toContain('- [x] T1 Save')
+    expect(tasksText()).toContain('- [ ] T2 Next 2')
+    expect(tasksText()).toContain('- [ ] T9 Next 9')
+  })
+
   it('an agent asking about a change that is not there gets the usage error, for both decisions: the record is checked before the gate (R9)', async () => {
     const { root } = repo()
     const { agree, reject } = deciding()

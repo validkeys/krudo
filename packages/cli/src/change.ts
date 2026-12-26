@@ -54,7 +54,7 @@ import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { loadRules, numberItems, openItems, type AskFn } from './designgates.js'
-import { readDesign, type Design, type PassOver } from './designstore.js'
+import { readDesign, tickTasks, type Design, type PassOver } from './designstore.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { gh, type GhPort } from './github.js'
 import { canonical, changedLines, codeRoot, diffByFile, revParse } from './gitrev.js'
@@ -1166,6 +1166,12 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       // The record keeps the target as it was resolved now: a branch or a pull request may have moved since it was opened.
       saveTarget(root, { ...change, state: 'agreed', target })
       record(root, change.id, { at: now(), actor, channel, decision: 'agreed', targets: [target.given] })
+      // D1: what this change delivered is done — the checklist says so. Best
+      // effort, and only after the agreement is on disk: a refused agreement
+      // ticks nothing, and a design that does not read ticks nothing.
+      if (change.delivers !== undefined && change.design !== undefined) {
+        tickTasks(root, change.design, change.delivers)
+      }
       let posted: boolean | undefined
       let postError: string | undefined
       if (parsed.post) {

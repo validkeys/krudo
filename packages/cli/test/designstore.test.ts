@@ -16,6 +16,7 @@ import {
   record,
   saveDesign,
   saveGateRun,
+  tickTasks,
   type Design
 } from '../src/designstore.js'
 
@@ -105,6 +106,60 @@ describe('a design is written as five files and reads back the same', () => {
     expect(tasks).toContain('- [ ] T1 Add the endpoint')
     expect(tasks).toContain('`src/app/cart.ts`')
     expect(tasks).toContain('new: `src/app/RemoveButton.tsx`')
+  })
+
+  it('a task done in the frontmatter reads back done and renders ticked; an open task renders unticked', () => {
+    const root = scratch()
+    saveDesign(
+      root,
+      design({
+        phases: [
+          {
+            name: 'Remove',
+            goal: 'A shopper can take an item out.',
+            tasks: [
+              { id: 'T1', title: 'Add the endpoint', paths: [{ path: 'src/app/cart.ts', new: false }], done: true },
+              { id: 'T2', title: 'Add the button', paths: [{ path: 'src/app/RemoveButton.tsx', new: true }] }
+            ]
+          }
+        ]
+      })
+    )
+    const read = readDesign(root, 'd_0123456789ab')
+    expect(read.ok && read.design.phases[0]?.tasks[0]?.done).toBe(true)
+    expect(read.ok && read.design.phases[0]?.tasks[1]?.done).toBeUndefined()
+    const tasks = readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')
+    expect(tasks).toContain('- [x] T1 Add the endpoint')
+    expect(tasks).toContain('- [ ] T2 Add the button')
+  })
+
+  it('tickTasks ticks only the named tasks, and writes only tasks.md', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const dir = join(designsDir(root), 'd_0123456789ab')
+    const designMd = readFileSync(join(dir, 'design.md'), 'utf8')
+    const interfacesMd = readFileSync(join(dir, 'interfaces.md'), 'utf8')
+    const ticked = tickTasks(root, 'd_0123456789ab', ['T2'])
+    expect(ticked).toEqual({ ok: true, ticked: ['T2'] })
+    expect(readFileSync(join(dir, 'design.md'), 'utf8')).toBe(designMd)
+    expect(readFileSync(join(dir, 'interfaces.md'), 'utf8')).toBe(interfacesMd)
+    expect(readFileSync(join(dir, 'tasks.md'), 'utf8')).toContain('- [x] T2 Add the button')
+    const read = readDesign(root, 'd_0123456789ab')
+    expect(read.ok && read.design.phases[0]?.tasks.map((t) => [t.id, t.done])).toEqual([
+      ['T1', undefined],
+      ['T2', true]
+    ])
+  })
+
+  it('an id the design does not have is a message, and nothing is written', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const before = readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')
+    expect(tickTasks(root, 'd_0123456789ab', ['T9'])).toEqual({
+      ok: false,
+      message: 'T9 is not a task of design d_0123456789ab'
+    })
+    expect(readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')).toBe(before)
   })
 
   it('the ledger appends and is never rewritten, across a reopen', () => {
