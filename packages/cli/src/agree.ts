@@ -1707,16 +1707,13 @@ const runNotProven = async (args: ReadonlyArray<string>, cwd: string): Promise<V
 // Command
 // ---------------------------------------------------------------------------
 
-/** `krudo agree`: freeze the claims in scope as the agreed state. */
-export const agree: Command = {
-  name: 'agree',
-  summary: 'Write the agreed state for the claims in scope',
-  help: `krudo claim agree: write the agreed state for the claims in scope, or agree a brief
-
-The root form freezes every claim in scope. Only the user runs it.
-The brief forms record the user's agreement for one brief's requirements or rules.
-No model is called.
-
+/**
+ * One body serves both spellings of the command: the dispatch routes
+ * `brief agree` and `claim agree` to the same verb. Each help opens with the
+ * name its reader asked about and names the other spelling, so the reader
+ * is never told the name of another command.
+ */
+const agreeBody = `
 Scope is the krudo root: the repository is one unit, and krudo keeps one
 folder, krudo/, at its root. A krudo folder kept deeper down is found from
 inside it.
@@ -1786,8 +1783,30 @@ Example:
   Brief b_a1b2c3d4e5f6: tests frozen.
 
   $ krudo agree --not-proven shop.r Api --reason "API not built yet" --owner "alice"
-  recorded  shop.r at Api: not proven (API not built yet, owner: alice)`,
-  main: async (args, cwd) => {
+  recorded  shop.r at Api: not proven (API not built yet, owner: alice)`
+
+const claimAgreeHelp = `krudo claim agree: write the agreed state for the claims in scope, or agree a brief
+
+The root form freezes every claim in scope. Only the user runs it.
+The brief forms record the user's agreement for one brief's requirements or rules.
+No model is called.
+${agreeBody}`
+
+const briefAgreeHelp = `krudo brief agree: agree requirements, rules, proposals, pass, or tests for one brief
+
+The brief forms record the user's agreement for one brief. Only the user runs them.
+The root form, krudo claim agree, is the other name of this command: it freezes
+every claim in scope. Only the user runs it.
+No model is called.
+${agreeBody}`
+
+/**
+ * Both spellings run the same verb. A usage error prints the help of the
+ * name the reader asked about, not the other spelling's help.
+ */
+const agreeMain =
+  (help: string) =>
+  async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
     // Don't use the shared `parse()` here — it doesn't know about --not-proven, --reason, or --owner.
     const json = args.includes('--json')
     try {
@@ -1795,10 +1814,25 @@ Example:
       return emit(result, json)
     } catch (e) {
       if (e instanceof UsageError) {
-        err(`krudo: ${e.message}\n\n${agree.help}`)
+        err(`krudo: ${e.message}\n\n${help}`)
         return 2
       }
       throw e
     }
   }
+
+/** `krudo claim agree`: freeze the claims in scope as the agreed state. */
+export const agree: Command = {
+  name: 'agree',
+  summary: 'Write the agreed state for the claims in scope',
+  help: claimAgreeHelp,
+  main: agreeMain(claimAgreeHelp)
+}
+
+/** `krudo brief agree`: record the user's agreement for one brief. */
+export const briefAgree: Command = {
+  name: 'brief agree',
+  summary: 'Agree requirements, rules, proposals, pass, or tests for one brief',
+  help: briefAgreeHelp,
+  main: agreeMain(briefAgreeHelp)
 }
