@@ -144,6 +144,54 @@ describe('krudo change open', () => {
     expect(noBrief.diagnostics.join('\n')).toContain('no brief b_000000000000')
   })
 
+  it('--delivers is recorded with the change, and refused before anything is written: no design, an empty list, an unknown task, a repeated id (D1)', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open, lint, list } = made()
+    const delivered = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'],
+      root
+    )
+    const id = delivered.result.change
+    expect(delivered.exit).toBe(0)
+    expect(delivered.result.links).toEqual({ design: 'd_0123456789ab', delivers: ['T1'] })
+    expect(readChange(root, id)).toMatchObject({ ok: true, change: { design: 'd_0123456789ab', delivers: ['T1'] } })
+    expect(delivered.text).toContain('linked to design d_0123456789ab and delivers T1')
+    // What it delivers stays on the record wherever its links show.
+    expect((await lint.run(['--json', '--root', root, id], root)).result.links).toEqual({
+      design: 'd_0123456789ab',
+      delivers: ['T1']
+    })
+    const listed = await list.run(['--json', '--root', root], root)
+    expect(listed.result.changes.find((c) => c.id === id)?.delivers).toEqual(['T1'])
+
+    const folders = join(root, 'krudo', 'changes')
+    const before = readdirSync(folders).length
+    const noDesign = await open.run(['--json', '--root', root, 'branch:feat', '--delivers', 'T1'], root)
+    expect(noDesign.exit).toBe(2)
+    expect(noDesign.diagnostics.join('\n')).toContain('--delivers needs --design')
+    const blank = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', '  '],
+      root
+    )
+    expect(blank.exit).toBe(2)
+    expect(blank.diagnostics.join('\n')).toContain('--delivers takes comma-separated task ids')
+    const unknown = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1,T9'],
+      root
+    )
+    expect(unknown.exit).toBe(2)
+    expect(unknown.diagnostics.join('\n')).toContain('T9 is not a task of design d_0123456789ab (its tasks: T1)')
+    const twice = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1,T1'],
+      root
+    )
+    expect(twice.exit).toBe(2)
+    expect(twice.diagnostics.join('\n')).toContain('--delivers names T1 twice')
+    expect(readdirSync(folders)).toHaveLength(before)
+  })
+
   it('pr:<n> is read through gh and the pull request is kept', async () => {
     const { root } = repo()
     change(root, { 'internal/domain/order.go': SAVES })
