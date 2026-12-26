@@ -566,7 +566,9 @@ and `krudo_evidence_search` are the same verbs, read-only.
 
 `krudo recall search "<query>"` searches the memory of record and calls
 no model (F8). Artifacts are the memory: what a repository decided is in
-the files krudo already writes, and a search reads them.
+the files krudo already writes, and a search reads them. Every word of a query
+must be in a document, so search for a few; and the id of a design or a change
+is itself a query, listing that record's decisions and open findings.
 
 - **decision** — a brief: a gap the user passed over (with the reason), a gap
   agreed, a rule narrowed, an agreement on the record; a design and a change:

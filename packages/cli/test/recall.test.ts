@@ -269,6 +269,52 @@ describe('krudo recall search: the answer', () => {
     )
   })
 
+  it('a miss suggests a word that finds something by itself, never one that misses', async () => {
+    const { root } = root_()
+    const miss = await run(['--json', '--root', root, 'zebra stock'], root)
+    expect((miss.result as RecallResult).next).toBe(
+      'No document holds every word of the query. Search fewer words, or one: krudo recall search "stock". For the decisions of one design or change, search its id.'
+    )
+    const none = await run(['--json', '--root', root, 'zebra moon'], root)
+    expect((none.result as RecallResult).next).toBe(
+      'No document holds every word of the query, and no word of it finds anything alone. Try another word a decision would use, or the id of a design or change.'
+    )
+  })
+
+  it('a blank query is a usage error, not a search that finds nothing', async () => {
+    const { root } = root_()
+    for (const blank of ['', '   ']) {
+      const answer = await run(['--json', '--root', root, blank], root)
+      expect(answer.exit).toBe(2)
+      expect(answer.diagnostics.join('\n')).toContain('recall search takes words to search for')
+    }
+  })
+
+  it('in text, a refusal that names many items keeps its reason and who decided in view: what it is about comes last', async () => {
+    const { root } = root_({ brief: false, card: false, memory: false })
+    recordChange(root, 'c_0123456789ab', {
+      at: '2026-12-23T11:00:00.000Z',
+      actor: 'Kay',
+      channel: 'elicitation',
+      decision: 'agree refused',
+      reason: 'no source on this machine',
+      targets: [
+        'branch:feat/order-total',
+        'guard:no-sleep-in-tests:examples/cart/krudo/executors/cart.execute.ts:12',
+        'rules:domain/internal/storage:internal/domain/order.go:3',
+        'scope:src/app/checkout.ts:drift',
+        'contract:OrderTotal:unverified',
+        'claims:SHOP-R.cart-total:unverified',
+        'review:none:abcdefabcdefabcdefabcdefabcdefabcdefabcd'
+      ]
+    })
+    const answer = await run(['--root', root, 'no source on this machine'], root)
+    // The hit's title is one line; what it says is the line under it, cut at 160 characters by the text door.
+    const lines = answer.text.split('\n')
+    const line = lines[lines.findIndex((text) => text.endsWith(': agree refused')) + 1]!
+    expect(line).toContain('agree refused: no source on this machine (Kay, elicitation), about branch:feat/order-total')
+  })
+
   it('several words must all be there; a part of a word matches', async () => {
     const { root } = root_()
     const both = (await run(['--json', '--root', root, 'stock inventory'], root)).result as RecallResult
@@ -449,7 +495,7 @@ describe('krudo recall search: the answer', () => {
         'decision',
         'change c_0123456789ab: rejected',
         // What the decision was about is part of what it says, since it is part of what is searched.
-        'rejected: Save returns nil for every key, about pr:12 (Kay, elicitation)',
+        'rejected: Save returns nil for every key (Kay, elicitation), about pr:12',
         '2026-12-23T11:05:00.000Z'
       ]
     ])
@@ -510,17 +556,17 @@ describe('krudo recall search: the answer', () => {
     // Words that are only in what a decision is about: the goal of an imported design, the item passed over, the target of a change.
     const goal = (await run(['--json', '--root', root, 'restarts'], root)).result as RecallResult
     expect(goal.hits.map((h) => [h.title, h.text])).toEqual([
-      ['design d_0123456789ab: imported', "imported, about Keep a shopper's cart across restarts (Kay, terminal)"]
+      ['design d_0123456789ab: imported', "imported (Kay, terminal), about Keep a shopper's cart across restarts"]
     ])
     const item = (await run(['--json', '--root', root, 'unverified'], root)).result as RecallResult
     expect(item.hits.map((h) => h.text)).toEqual([
-      'passed over: its callers will be asked once a source is configured, about blast-radius:save:unverified (Kay, terminal)'
+      'passed over: its callers will be asked once a source is configured (Kay, terminal), about blast-radius:save:unverified'
     ])
     const branch = (await run(['--json', '--root', root, 'order-total'], root)).result as RecallResult
     expect(branch.hits.map((h) => [h.title, h.text])).toEqual([
       [
         'change c_fedcba987654: rejected',
-        'rejected: the tax is rounded per item on this branch, about branch:feat/order-total (Kay, terminal)'
+        'rejected: the tax is rounded per item on this branch (Kay, terminal), about branch:feat/order-total'
       ]
     ])
     // An id names one record: its decisions, and nothing of another record's.

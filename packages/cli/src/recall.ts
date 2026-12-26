@@ -65,14 +65,17 @@ const NOTHING = 'Give words to search for: krudo recall search "<query>".'
 
 /**
  * What to do when nothing was found. Every word of a query must be in a
- * document, so a query of several words finds less than one of them; the
- * next step names a query that can find something, never the one that missed.
+ * document, so a query of several words finds less than one of them: the next
+ * step names the first of its words that finds something alone, when one does.
  */
-const nothingFor = (query: string): string => {
+const nothingFor = (query: string, wordsThatFindAlone: ReadonlyArray<string>): string => {
   const words = query.split(/\s+/).filter((word) => word !== '')
-  return words.length > 1
-    ? `No document holds every word of the query. Search fewer words, or one: krudo recall search "${words[0]}". For the decisions of one design or change, search its id.`
-    : 'No document holds that word. Try another word a decision would use, a feature name with --tag, or the id of a design or a change.'
+  const word = wordsThatFindAlone[0]
+  if (words.length === 1)
+    return 'No document holds that word. Try another word a decision would use, a feature name with --tag, or the id of a design or a change.'
+  return word === undefined
+    ? 'No document holds every word of the query, and no word of it finds anything alone. Try another word a decision would use, or the id of a design or change.'
+    : `No document holds every word of the query. Search fewer words, or one: krudo recall search "${word}". For the decisions of one design or change, search its id.`
 }
 
 const empty: RecallResult = {
@@ -191,7 +194,8 @@ const recallHelp = `krudo recall search: what was decided before, and why
 Searches the memory of record (F8): every brief's decisions (a gap the user
 passed over, with the reason; a gap agreed; a rule narrowed) and findings,
 every design's decisions and open gate findings under krudo/designs/, every
-change's decisions and open items under krudo/changes/, the
+change's decisions, open items and review findings under krudo/changes/, the
+
 report cards beside the briefs, and the lessons, findings and report cards
 the memory server wrote to this repository's memory.jsonl. A decision is
 found by its reason and by what it was about: the item, the target or the goal
@@ -266,6 +270,7 @@ export const recallSearchVerb: Verb<RecallResult> = {
     if (parsed.help) return { exit: 0, result: empty, text: recallHelp, diagnostics: [] }
     if (parsed.positionals.length !== 1) return usage('recall search takes one query')
     const query = parsed.positionals[0]!
+    if (query.trim() === '') return usage('recall search takes words to search for')
     if (parsed.tag !== undefined && parsed.tag.trim() === '') return usage('--tag takes a feature')
 
     const workspace = await workspaceOf(cwd, parsed.root)
@@ -315,7 +320,15 @@ export const recallSearchVerb: Verb<RecallResult> = {
               recordOf('artifacts', query, headSha(root) ?? 'none', artifacts),
               ...(memory.length > 0 ? [recordOf('memory', query, 'none', memory)] : [])
             ],
-      next: hits.length > 0 ? FOUND.replace('<query>', query) : nothingFor(query),
+      next:
+        hits.length > 0
+          ? FOUND.replace('<query>', query)
+          : nothingFor(
+              query,
+              query
+                .split(/\s+/)
+                .filter((word) => word !== '' && searchDocuments(documents, word, parsed.tag).length > 0)
+            ),
       report: ''
     }
     return { exit: unverified.length > 0 ? 1 : 0, result, text: textOf(result), diagnostics: [] }
