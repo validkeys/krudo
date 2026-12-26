@@ -14,7 +14,7 @@ import { annotationsFor, contract, describeVerb, parseToolName, verbs, type Verb
  * annotations derive from its verb, and the first line of its description is
  * its title followed by what the verb costs; `checkTool` refuses one that
  * disagrees, and `answer` turns its verb's result into the
- * tool's output. The thirteen legacy tools set none of these and keep the
+ * tool's output. The fifteen legacy tools set none of these and keep the
  * door's own switch.
  */
 export interface Tool {
@@ -378,7 +378,8 @@ const krudo_heal: Tool = {
 const krudo_review: Tool = {
   name: 'krudo_review',
   title: 'Am I on course?',
-  description: 'Ask the Referee whether the work so far follows the rules and matches the agreed requirements.',
+  description:
+    'Ask the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard rails of the latest open brief, and its report card.',
   inputSchema: z.object({
     brief: z.string().describe('The brief id.')
   }),
@@ -566,8 +567,9 @@ const krudo_examples: Tool = {
 export interface VocabToolSpec {
   readonly noun: string
   readonly verb: Verb
+  /** The question the tool answers. It opens the description, followed by what the verb costs. */
   readonly title: string
-  /** The rest of the description, after the line the verb derives. */
+  /** The rest of the description, after the first line: what the tool specifically does. */
   readonly more: string
   /** For `open`: whether the artifact is a proposal. Default true. */
   readonly proposal?: boolean | undefined
@@ -1272,8 +1274,9 @@ const krudo_recall_search: Tool = vocabTool({
 /**
  * The registry check (P9). Returns every reason a tool is refused; an empty
  * list accepts it. A name must be `krudo_<noun>_<verb>` with a verb from the
- * vocabulary, and the annotations, `readsOnly`, `userGate` and the first
- * line of the description must agree with that verb.
+ * vocabulary, and the annotations, `readsOnly` and `userGate` must agree
+ * with that verb, and the first line of the description must be the title
+ * followed by what the verb costs.
  */
 export const checkTool = (tool: Tool): ReadonlyArray<string> => {
   const reasons: string[] = []

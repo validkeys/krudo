@@ -784,7 +784,8 @@ import that names no module (import(name)), leaves the file so. A violation
 present at the baseline is grandfathered: only violations new since then
 fail. The baseline line says how it was chosen, and the JSON's baseline.how
 says the same: (merge-base with <branch>), (given with --baseline),
-(given with --diff), or none — every violation is new.
+(given with --diff), or none — every violation is new. No model is called,
+and nothing is written.
 
 With --diff <a>..<b> only the files that differ between the two revisions
 are read, each as the head committed it, and the base of the range is the
