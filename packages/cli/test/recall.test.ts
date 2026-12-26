@@ -254,7 +254,19 @@ describe('krudo recall search: the answer', () => {
     expect(none.exit).toBe(0)
     expect((none.result as RecallResult).hits).toEqual([])
     expect(none.text).toContain('recall "zebra": nothing found')
-    expect(none.text).toContain('next: Try another word, or a feature name with --tag: krudo recall search "zebra".')
+    // The next step names a query that can find something, never the one that just missed.
+    expect(none.text).toContain(
+      'next: No document holds that word. Try another word a decision would use, a feature name with --tag, or the id of a design or a change.'
+    )
+  })
+
+  it('a miss with several words says every word must be there, and suggests fewer', async () => {
+    const { root } = root_()
+    const miss = await run(['--json', '--root', root, 'stock zebra'], root)
+    expect((miss.result as RecallResult).hits).toEqual([])
+    expect((miss.result as RecallResult).next).toBe(
+      'No document holds every word of the query. Search fewer words, or one: krudo recall search "stock". For the decisions of one design or change, search its id.'
+    )
   })
 
   it('several words must all be there; a part of a word matches', async () => {
@@ -437,7 +449,7 @@ describe('krudo recall search: the answer', () => {
         'decision',
         'change c_0123456789ab: rejected',
         // What the decision was about is part of what it says, since it is part of what is searched.
-        'rejected, about pr:12: Save returns nil for every key (Kay, elicitation)',
+        'rejected: Save returns nil for every key, about pr:12 (Kay, elicitation)',
         '2026-12-23T11:05:00.000Z'
       ]
     ])
@@ -487,7 +499,7 @@ describe('krudo recall search: the answer', () => {
       reason: 'its callers will be asked once a source is configured',
       targets: ['blast-radius:save:unverified']
     })
-    recordChange(root, 'c_0123456789ab', {
+    recordChange(root, 'c_fedcba987654', {
       at: '2026-12-21T10:31:44.000Z',
       actor: 'Kay',
       channel: 'terminal',
@@ -502,13 +514,13 @@ describe('krudo recall search: the answer', () => {
     ])
     const item = (await run(['--json', '--root', root, 'unverified'], root)).result as RecallResult
     expect(item.hits.map((h) => h.text)).toEqual([
-      'passed over, about blast-radius:save:unverified: its callers will be asked once a source is configured (Kay, terminal)'
+      'passed over: its callers will be asked once a source is configured, about blast-radius:save:unverified (Kay, terminal)'
     ])
     const branch = (await run(['--json', '--root', root, 'order-total'], root)).result as RecallResult
     expect(branch.hits.map((h) => [h.title, h.text])).toEqual([
       [
-        'change c_0123456789ab: rejected',
-        'rejected, about branch:feat/order-total: the tax is rounded per item on this branch (Kay, terminal)'
+        'change c_fedcba987654: rejected',
+        'rejected: the tax is rounded per item on this branch, about branch:feat/order-total (Kay, terminal)'
       ]
     ])
     // An id names one record: its decisions, and nothing of another record's.

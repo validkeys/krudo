@@ -294,16 +294,22 @@ export const designDocuments = (root: string, ofRoot: (path: string) => string):
             targets?: unknown
           }
           if (typeof decision.decision !== 'string') continue
+          const kind = decision.decision
           const why = typeof decision.reason === 'string' ? `: ${decision.reason}` : ''
           // What the decision is about is searched with its reason: "what was decided about this branch" has to find the rejection.
-          const about = Array.isArray(decision.targets) ? decision.targets.filter((t) => typeof t === 'string') : []
+          // It follows the reason, since an agreement refused on many items names them all and the text door cuts what is long.
+          const targets = Array.isArray(decision.targets)
+            ? decision.targets.filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+            : []
+          // "shape agreed" about "shape" says nothing: a target the decision itself names is left out.
+          const about = targets.filter((target) => !kind.includes(target))
           const subject = about.length === 0 ? '' : `, about ${about.join(', ')}`
           const who =
             typeof decision.actor === 'string' ? ` (${decision.actor}, ${String(decision.channel ?? 'terminal')})` : ''
           documents.push({
             kind: 'decision',
             title: `design ${name}: ${decision.decision}`,
-            text: `${decision.decision}${subject}${why}${who}`,
+            text: `${kind}${why}${subject}${who}`,
             path: ofRoot(ledger),
             at: typeof decision.at === 'string' ? decision.at : undefined,
             tags: []
@@ -359,16 +365,22 @@ export const changeDocuments = (root: string, ofRoot: (path: string) => string):
             targets?: unknown
           }
           if (typeof decision.decision !== 'string') continue
+          const kind = decision.decision
           const why = typeof decision.reason === 'string' ? `: ${decision.reason}` : ''
           // What the decision is about is searched with its reason: "what was decided about this branch" has to find the rejection.
-          const about = Array.isArray(decision.targets) ? decision.targets.filter((t) => typeof t === 'string') : []
+          // It follows the reason, since an agreement refused on many items names them all and the text door cuts what is long.
+          const targets = Array.isArray(decision.targets)
+            ? decision.targets.filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+            : []
+          // "shape agreed" about "shape" says nothing: a target the decision itself names is left out.
+          const about = targets.filter((target) => !kind.includes(target))
           const subject = about.length === 0 ? '' : `, about ${about.join(', ')}`
           const who =
             typeof decision.actor === 'string' ? ` (${decision.actor}, ${String(decision.channel ?? 'terminal')})` : ''
           documents.push({
             kind: 'decision',
             title: `change ${name}: ${decision.decision}`,
-            text: `${decision.decision}${subject}${why}${who}`,
+            text: `${kind}${why}${subject}${who}`,
             path: ofRoot(ledger),
             at: typeof decision.at === 'string' ? decision.at : undefined,
             tags: []

@@ -570,7 +570,8 @@ the files krudo already writes, and a search reads them.
 
 - **decision** — a brief: a gap the user passed over (with the reason), a gap
   agreed, a rule narrowed, an agreement on the record; a design and a change:
-  every decision of their ledger, with its reason.
+  every decision of their ledger, with its reason and what it was about (the
+  item, the target or the goal it names).
 - **finding** — a brief's last refusal and its change requests; a foul
   `krudo brief review` remembered; a design's open gate findings; a change's
   open items and the findings of its review.

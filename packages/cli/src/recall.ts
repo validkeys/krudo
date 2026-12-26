@@ -61,7 +61,19 @@ export interface RecallResult {
 }
 
 const FOUND = 'Read what a hit names, or narrow the query: krudo recall search "<query>" --tag <feature>.'
-const NOTHING = 'Try another word, or a feature name with --tag: krudo recall search "<query>".'
+const NOTHING = 'Give words to search for: krudo recall search "<query>".'
+
+/**
+ * What to do when nothing was found. Every word of a query must be in a
+ * document, so a query of several words finds less than one of them; the
+ * next step names a query that can find something, never the one that missed.
+ */
+const nothingFor = (query: string): string => {
+  const words = query.split(/\s+/).filter((word) => word !== '')
+  return words.length > 1
+    ? `No document holds every word of the query. Search fewer words, or one: krudo recall search "${words[0]}". For the decisions of one design or change, search its id.`
+    : 'No document holds that word. Try another word a decision would use, a feature name with --tag, or the id of a design or a change.'
+}
 
 const empty: RecallResult = {
   query: '',
@@ -303,7 +315,7 @@ export const recallSearchVerb: Verb<RecallResult> = {
               recordOf('artifacts', query, headSha(root) ?? 'none', artifacts),
               ...(memory.length > 0 ? [recordOf('memory', query, 'none', memory)] : [])
             ],
-      next: hits.length > 0 ? FOUND.replace('<query>', query) : NOTHING.replace('<query>', query),
+      next: hits.length > 0 ? FOUND.replace('<query>', query) : nothingFor(query),
       report: ''
     }
     return { exit: unverified.length > 0 ? 1 : 0, result, text: textOf(result), diagnostics: [] }
