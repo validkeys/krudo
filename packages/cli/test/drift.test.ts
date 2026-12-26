@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { execSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { drift, gitChanged, type DriftInput } from '../src/drift.js'
@@ -194,7 +194,7 @@ describe('gitChanged stderr suppression (real child process)', () => {
   })
 })
 
-describe('gitChanged takes the base commit as data, never as a shell command (#50)', () => {
+describe('gitChanged takes the base commit as data, never as a shell command', () => {
   it('shell characters in a base commit run nothing: git refuses the revision and nothing is listed', () => {
     const root = scratch()
     execSync('git init -q -b main', { cwd: root })
@@ -205,5 +205,10 @@ describe('gitChanged takes the base commit as data, never as a shell command (#5
     // A base commit is read from a brief's file. Through a shell, this would list the diff and then print a word as if it were a file.
     expect(gitChanged(root, 'HEAD; echo injected')).toEqual([])
     expect(gitChanged(root, 'HEAD')).toEqual(['b.ts'])
+    // One argument, but still one git would read as an option: a base commit is a sha, and anything else is nothing to diff.
+    const victim = join(root, 'victim.txt')
+    writeFileSync(victim, 'keep me\n')
+    expect(gitChanged(root, `--output=${victim}`)).toEqual([])
+    expect(readFileSync(victim, 'utf8')).toBe('keep me\n')
   })
 })

@@ -1,6 +1,13 @@
 import { execFileSync, execSync } from 'node:child_process'
 import type { Brief } from './briefstore.js'
 
+/**
+ * A git revision as krudo takes one from a caller, as gitrev's REVISION has
+ * it. Written out again because a test loads this module with node alone, so
+ * it imports nothing of krudo.
+ */
+const BASE_COMMIT = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+
 // ---------------------------------------------------------------------------
 // DriftInput
 // ---------------------------------------------------------------------------
@@ -150,9 +157,10 @@ export const drift = (input: DriftInput): ReadonlyArray<DriftFact> => {
  * This is the only place drift touches the world.
  */
 export const gitChanged = (root: string, baseCommit: string | undefined): ReadonlyArray<string> => {
-  if (!baseCommit) return []
+  // A recorded base is a sha. Anything else is nothing to diff, and must not reach git: one argument can still be read as an option.
+  if (!baseCommit || !BASE_COMMIT.test(baseCommit)) return []
   try {
-    // Changed files since the base commit. It is one argument to git, never a shell command: it is read from a brief's file (#50).
+    // Changed files since the base commit. It is one argument to git, never a shell command: it is read from a brief's file.
     const changed = execFileSync('git', ['diff', '--name-only', baseCommit], {
       cwd: root,
       encoding: 'utf8',

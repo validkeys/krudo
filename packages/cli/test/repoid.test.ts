@@ -1,4 +1,5 @@
-import { mkdtempSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
@@ -94,6 +95,21 @@ describe('memoryFile', () => {
     expect(file).toContain('github.com')
   })
 })
+
+// ---------------------------------------------------------------------------
+// A repository with no origin
+// ---------------------------------------------------------------------------
+
+it.skipIf(process.platform === 'win32')(
+  'with no origin, the first remote is named however it is named: its name is one argument to git, never a shell command',
+  async () => {
+    const root = realpathSync(tmpDir)
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root })
+    // Through a shell, "a&b" would run one command in the background and another after it.
+    execFileSync('git', ['remote', 'add', 'a&b', 'https://example.com/up.git'], { cwd: root })
+    expect(await Effect.runPromise(gitRemote(root))).toBe('https://example.com/up.git')
+  }
+)
 
 // ---------------------------------------------------------------------------
 // This repository has a remote; its key is a stable literal
