@@ -1025,9 +1025,8 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
     const workspace = await runEffect(resolveWorkspaceIfAny({ start: cwd, root }))
     if (workspace === undefined) return []
     const indexed = await runEffect(claimIndex(workspace))
-    // A claim file that fails to load leaves its claims out of the index. The
-    // gate would refuse every claim a task names from it and send the reader
-    // after the brief, so the verb ends here, naming the file and the message.
+    // A claim file that fails to load leaves its claims out of the index, so
+    // silence here is not absence: the verb ends, naming the file and message.
     if (indexed.errors.length > 0) {
       const detail = indexed.errors.map((error) => `${error.file}: ${error.message}`).join('; ')
       throw new Error(`a claim file cannot be loaded: ${detail}`)
