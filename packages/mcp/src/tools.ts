@@ -45,7 +45,7 @@ export interface Tool {
   readonly verb?: Verb | undefined
   /** For `open`: whether the artifact is a proposal (a model is called). */
   readonly proposal?: boolean | undefined
-  /** True when only the user may run this tool: the door elicits before running (P3). */
+  /** True when only the user may run this tool: the door elicits before running it with the user's word (P3). */
   readonly userGate?: boolean | undefined
   /** The question the door puts to the user before a gated tool runs, from its arguments. Required when `userGate` is set (P3). */
   readonly userQuestion?: ((args: Record<string, unknown>) => string) | undefined

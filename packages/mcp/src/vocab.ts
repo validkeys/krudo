@@ -55,7 +55,7 @@ export interface VerbContract {
   readonly readOnly: boolean
   /** Whether a call with this verb calls a model. */
   readonly callsModel: CallsModel
-  /** True when only the user may run it: the tool elicits before running (P3). */
+  /** True when only the user may run it: the tool elicits before running it with the user's word (P3). */
   readonly userGate: boolean
 }
 

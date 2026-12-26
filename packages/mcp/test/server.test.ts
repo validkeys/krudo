@@ -893,7 +893,18 @@ describe('the user gate of any tool marked userGate (P3)', () => {
       {
         krudo_design_agree: {
           exit: 2,
-          result: { design: 'd_000000000000', part: 'shape', agreed: false, state: 'proposed', next: '', report: '' },
+          result: {
+            design: '',
+            part: 'shape',
+            agreed: false,
+            state: 'proposed',
+            items: [],
+            gates: [],
+            coverage: [],
+            sources: [],
+            next: '',
+            report: ''
+          },
           text: '',
           diagnostics: ['krudo: no design d_000000000000 under the krudo root']
         }

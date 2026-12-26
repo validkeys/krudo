@@ -472,6 +472,17 @@ describe('krudo design agree', () => {
     expect(agent.result).not.toMatchObject({ blocked: true })
   })
 
+  it('an agent is not refused before the design can be agreed at all: a missing rules file is a usage error too, and nothing is written', async () => {
+    const { root, id } = await opened()
+    rmSync(join(root, 'krudo/architecture/rules.yaml'))
+    const { agree } = agreeing()
+    const agent = await agree.run(['--json', '--root', root, id, 'shape'], root, { channel: 'agent' })
+    expect(agent.exit).toBe(2)
+    expect(agent.diagnostics.join('\n')).toContain('no rules file')
+    expect(agent.result).not.toMatchObject({ blocked: true })
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+  })
+
   it('a design opened through an agent channel records how it was opened', async () => {
     const root = repo()
     const { open } = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })

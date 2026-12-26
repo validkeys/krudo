@@ -659,6 +659,8 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (!prepared.ok) return usage(emptyAgree(), prepared.message)
       const read = readDesign(prepared.root, id)
       if (!read.ok) return usage(emptyAgree(), read.message)
+      const rules = loadRules(prepared.root)
+      if (!rules.ok) return usage(emptyAgree(), rules.message)
       // R9: only the user agrees. An agent's call is refused once its arguments and its record are
       // checked, and before anything is written: an id that is not there is a usage error to anyone.
       if (!forTheUser(context)) {
@@ -669,8 +671,6 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           diagnostics: agentAgreeDiagnostics()
         }
       }
-      const rules = loadRules(prepared.root)
-      if (!rules.ok) return usage(emptyAgree(), rules.message)
       const now = () => new Date().toISOString()
       const actor = actorOf(prepared.root)
       const channel = howSent(context)

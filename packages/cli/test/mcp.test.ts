@@ -789,7 +789,8 @@ layers:
     try {
       for (const [name, args, missing] of [
         ['krudo_design_agree', { design: 'd_000000000000', part: 'shape' }, 'no design d_000000000000'],
-        ['krudo_change_agree', { change: 'c_000000000000' }, 'no change c_000000000000']
+        ['krudo_change_agree', { change: 'c_000000000000' }, 'no change c_000000000000'],
+        ['krudo_change_reject', { change: 'c_000000000000', reason: 'No.' }, 'no change c_000000000000']
       ] as const) {
         const answer = await client.callTool({ name, arguments: args })
         expect(answer.isError, name).toBe(true)
@@ -797,6 +798,25 @@ layers:
         expect(content[0]!.text, name).toContain(missing)
         expect(JSON.parse(content[0]!.text!), name).not.toMatchObject({ blocked: true })
       }
+      expect(asked).toBe(0)
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('nor is the user asked about a design that cannot be agreed: one with no rules file', async () => {
+    const { root, id } = designed()
+    rmSync(join(root, 'krudo', 'architecture', 'rules.yaml'))
+    let asked = 0
+    const { client, stop } = await startMcpServerWithElicitation(root, () => {
+      asked += 1
+      return { action: 'accept' as const, content: { confirmed: true } }
+    })
+    try {
+      const answer = await client.callTool({ name: 'krudo_design_agree', arguments: { design: id, part: 'shape' } })
+      expect(answer.isError).toBe(true)
+      const content = answer.content as Array<{ text?: string }>
+      expect(content[0]!.text).toContain('no rules file')
       expect(asked).toBe(0)
     } finally {
       await stop()

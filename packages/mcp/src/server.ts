@@ -209,7 +209,7 @@ export const serveMcp = async (options: ServeOptions): Promise<void> => {
           },
           async (args: Record<string, unknown>, ctx) => {
             // Any tool marked userGate puts its question to the user before the verb
-            // runs as the user's word (P3). With elicitation, the user's word travels
+            // runs as the user's word (P3). The verb is called once as an agent first (below). With elicitation, the user's word travels
             // with the call; declined, cancelled or unsupported, the answer is
             // needsTheUser and the verb never runs as the user.
             const verbArgs = tool.toArgs(args)
@@ -217,15 +217,16 @@ export const serveMcp = async (options: ServeOptions): Promise<void> => {
               const command = commandOf(tool, verbArgs)
               try {
                 // The record is looked up before the user is asked. Called as an agent, a verb whose
-                // gate comes after its record checks answers a usage error for an id that is not there
-                // (R9, decision 113), and that is returned without a question. Anything else goes on
-                // to the user: the verb stopped at its gate, or keeps its gate first.
+                // gate comes after its record checks answers a usage error for a call that cannot be
+                // made (an id that is not there; R9, decision 113), and that is returned without a
+                // question. Anything else goes on to the user: the verb stopped at its gate, keeps its
+                // gate first, or failed in some other way.
                 const lookup = await call(tool.name, verbArgs, cwd, { channel: 'agent' })
-                const refused = lookup.exit === 2 ? failureOf(lookup, command) : undefined
-                if (refused !== undefined) {
+                const usageError = lookup.exit === 2 ? failureOf(lookup, commandOf(tool, [])) : undefined
+                if (usageError !== undefined) {
                   return {
                     isError: true as const,
-                    content: [{ type: 'text' as const, text: JSON.stringify(refused) }]
+                    content: [{ type: 'text' as const, text: JSON.stringify(usageError) }]
                   }
                 }
                 const result = await ctx.mcpReq.elicitInput({

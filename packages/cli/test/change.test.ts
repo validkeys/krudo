@@ -732,6 +732,23 @@ describe('krudo change agree and krudo change reject', () => {
     }
   })
 
+  it('an agent asking to post a decision on a change whose target is not a pull request gets the usage error before the gate, and nothing is written', async () => {
+    const { root, id } = await opened()
+    const { agree, reject } = deciding()
+    const answers = [
+      await agree.run(['--json', '--root', root, id, '--post'], root, { channel: 'agent' }),
+      await reject.run(['--json', '--root', root, id, '--reason', 'Not yet.', '--post'], root, {
+        channel: 'agent'
+      })
+    ]
+    for (const agent of answers) {
+      expect(agent.exit).toBe(2)
+      expect(agent.diagnostics.join('\n')).toContain('--post needs a pull request: the target is branch:feat')
+      expect(agent.result).not.toMatchObject({ blocked: true })
+    }
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+  })
+
   it('change reject needs a reason, records it, and a rejected change can be agreed once its author addressed it', async () => {
     const { root, id } = await reviewed()
     const { reject, agree } = deciding()

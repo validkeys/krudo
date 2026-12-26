@@ -1728,8 +1728,14 @@ describe('a blocked agree is not silent at the text door (F3)', () => {
 
   it('the design agree says why on stderr', async () => {
     const { designVerbs } = await import('../src/design.js')
-    const { saveDesign } = await import('../src/designstore.js')
+    const { decisionsOf, saveDesign } = await import('../src/designstore.js')
     const dir = scratch2()
+    // The rules file is read before the gate, so the refusal is about who agrees.
+    mkdirSync(join(dir, 'krudo', 'architecture'), { recursive: true })
+    writeFileSync(
+      join(dir, 'krudo', 'architecture', 'rules.yaml'),
+      'version: v1alpha1\nlayers:\n  - name: domain\n    include:\n      paths: ["internal/domain/**"]\n    forbid_import:\n      - targets: ["internal/storage"]\n        rationale: The domain depends only on its own ports.\n        remediation: Declare a port and wire it in internal/app\n'
+    )
     // A real design: the gate comes after the record (decision 113), so the refusal is about who agrees.
     saveDesign(dir, {
       id: 'd_0123456789ab',
@@ -1749,11 +1755,12 @@ describe('a blocked agree is not silent at the text door (F3)', () => {
     expect(answer.exit).toBe(1)
     expect(answer.result).toMatchObject({ blocked: true })
     expect(answer.diagnostics.join('\n')).toContain('Only the user agrees')
+    expect(decisionsOf(dir, 'd_0123456789ab')).toEqual([])
   })
 
   it('the change agree and the change reject say why on stderr', async () => {
     const { changeVerbs } = await import('../src/change.js')
-    const { saveTarget } = await import('../src/changestore.js')
+    const { decisionsOf: changeDecisions, readChange, saveTarget } = await import('../src/changestore.js')
     const dir = scratch2()
     // A change is loaded together with the architecture rules.
     mkdirSync(join(dir, 'krudo', 'architecture'), { recursive: true })
@@ -1785,6 +1792,9 @@ describe('a blocked agree is not silent at the text door (F3)', () => {
     expect(reject.exit).toBe(1)
     expect(reject.result).toMatchObject({ blocked: true })
     expect(reject.diagnostics.join('\n')).toContain('Only the user agrees')
+    // The gate now sits below the change's loading: an agent's call writes nothing there either.
+    expect(readChange(dir, 'c_0123456789ab')).toMatchObject({ ok: true, change: { state: 'opened' } })
+    expect(changeDecisions(dir, 'c_0123456789ab')).toEqual([])
   })
 
   it("the answer says why krudo took the call for an agent's, and where a person agrees from", async () => {
