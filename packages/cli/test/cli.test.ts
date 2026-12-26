@@ -52,6 +52,12 @@ describe('dispatch', () => {
     expect(stdout).toContain('krudo claim list')
   })
 
+  it("every command's help opens with its own name", async () => {
+    for (const command of commands) {
+      expect(command.help.startsWith(`krudo ${command.name}`), command.name).toBe(true)
+    }
+  })
+
   it('refuses an unknown command with exit 2', async () => {
     expect(await run(['nope'], workspace)).toBe(2)
     expect(stderr).toContain('unknown command "nope"')
