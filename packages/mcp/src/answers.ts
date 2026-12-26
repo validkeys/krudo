@@ -313,6 +313,11 @@ export interface BriefFromCodeAnswer {
 /** `claimsAnswer`: the claims and their status. */
 export const claimsAnswer = (answer: VerbAnswer): ClaimsAnswer | ToolError => {
   if (answer.exit === 2) return { error: true, message: errorMessage(answer, 'usage error'), next: 'krudo claim list' }
+  // A claim file that cannot load exits 1 with one diagnostic naming each file
+  // and no report: an error envelope, never `claims: []` as if the product
+  // claimed nothing.
+  const failed = failureOf(answer, 'Fix the claim file named in the message, then call krudo_claims again.')
+  if (failed) return failed
   const claims = arrayFrom(answer.result, 'claims').map((claim) => ({
     id: stringField(claim, 'id'),
     feature: stringField(claim, 'feature'),
