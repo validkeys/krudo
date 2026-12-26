@@ -78,7 +78,7 @@ const baseOutput = {
 const krudo_claims: Tool = {
   name: 'krudo_claims',
   title: 'What the product claims',
-  description: 'List what the product claims, each with whether it is proven and any known gaps.',
+  description: 'List what the product claims, each with whether it is proven.',
   inputSchema: z.object({
     package: z.string().optional().describe('A package name or a path relative to the working directory.')
   }),
@@ -251,7 +251,7 @@ const krudo_agree: Tool = {
   name: 'krudo_agree',
   title: 'The user agrees',
   description:
-    "Record the user's agreement for one brief: its requirements, tests, a proposal, a batch of gaps, or a change to a claim. Only the user runs it.",
+    "Record the user's agreement for one brief: its requirements, tests, a proposal, a batch of gaps, a gap passed over, or a change to a claim. Only the user runs it.",
   inputSchema: z.object({
     brief: z.string().describe('The brief id.'),
     what: z
@@ -1215,7 +1215,8 @@ const krudo_recall_search: Tool = vocabTool({
   title: 'What was decided before?',
   more:
     "Searches the memory of record: every brief's decisions and findings, every design's decisions and open findings, every change's " +
-    'decisions and open items, the report cards beside the briefs, and the lessons, findings and report cards of the memory file, and ' +
+    'decisions, open items and review findings, the report cards beside the briefs, and the lessons, findings and report cards of the memory ' +
+    'file, and ' +
     "calls no model. A decision is found by its reason and by what it was about, and a design's or a change's id is itself a query. " +
     'Each hit names its kind, where it is and when; --tag keeps the search to the briefs of one feature.',
   inputSchema: z.strictObject({

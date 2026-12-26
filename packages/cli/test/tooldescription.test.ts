@@ -82,7 +82,7 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
   krudo_recall_search: [
     'memory of record',
     'open findings',
-    'open items',
+    'review findings',
     'report cards beside the briefs',
     'lessons, findings and report cards',
     'what it was about',
@@ -147,8 +147,8 @@ const path = (token: string): string => token.replace(/[.,;:]+$/, '').replace(/\
 
 /**
  * The ways a text says whether a model is called. A text may use only these:
- * a help reworded to "the model is called" or "asks the model" would fail
- * the check below, and should be reworded back or added here.
+ * a help reworded to "needs no model" or "runs without a model" would be
+ * invisible to the check below, and should be reworded back or added here.
  */
 const MODEL_STATEMENT =
   /never calls a model|no model is called|calls no model|the model is called|asks the model|calls the model|calls a model/
