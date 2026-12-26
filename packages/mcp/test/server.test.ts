@@ -468,7 +468,6 @@ describe('the MCP server', () => {
         'krudo_examples',
         'krudo_inbox_list',
         'krudo_recall_search',
-        'krudo_review',
         'krudo_roster_lint',
         'krudo_roster_list',
         'krudo_rule_lint',

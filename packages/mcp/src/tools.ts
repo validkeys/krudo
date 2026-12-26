@@ -375,7 +375,7 @@ const krudo_heal: Tool = {
   }
 }
 
-/** Asks whether the work is on course. */
+/** Asks whether the work is on course, and records what it finds. */
 const krudo_review: Tool = {
   name: 'krudo_review',
   title: 'Am I on course?',
@@ -390,8 +390,9 @@ const krudo_review: Tool = {
     onCourse: z.boolean().optional().describe('Whether the work is on course.'),
     findings: z.array(z.string()).optional().describe('Any findings that need attention.')
   }),
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
-  readsOnly: true,
+  // It saves a change the Referee asks for on the brief, and remembers each foul: not a read.
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  readsOnly: false,
   toArgs: (args) => {
     const a: string[] = []
     if (typeof args['brief'] === 'string') a.push(args['brief'])

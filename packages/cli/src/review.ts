@@ -111,7 +111,8 @@ export const makeReview = (
 
 Reads the latest open brief, gathers the fouls and the guard rails, and
 shows the report card. The fouls need no model; the rails need one when
-something has changed.
+something has changed. A change the Referee asks for is saved on the brief,
+and each foul is remembered.
 
 Usage:
   krudo brief review [<brief>] [--json]

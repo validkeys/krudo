@@ -934,14 +934,17 @@ groups:
       - id: QA-10.2
         title: Read-only tools are marked readOnlyHint
         description: >
-          The seven read-only tools (krudo_claims, krudo_briefs, krudo_review,
-          krudo_done, krudo_ai_check, krudo_examples, krudo_claim_next) have
-          `readOnlyHint: true`. The other eight do not. krudo_gaps is not one
-          of them: on a fully-agreed brief it saves the gaps as pending
-          proposals on the brief.
+          The six read-only tools that predate the vocabulary (krudo_claims,
+          krudo_briefs, krudo_done, krudo_ai_check, krudo_examples,
+          krudo_claim_next) have `readOnlyHint: true`, and so does every
+          vocabulary tool whose verb reads. krudo_review is not one of them: it
+          saves a change the Referee asks for on the brief, and remembers each
+          foul. krudo_gaps is not either: on a fully-agreed brief it saves the
+          gaps as pending proposals on the brief.
         assertions:
-          - 'krudo_claims, krudo_briefs, krudo_review, krudo_done, krudo_ai_check, krudo_examples, krudo_claim_next each have readOnlyHint: true'
-          - every other tool, including krudo_gaps, does not
+          - 'krudo_claims, krudo_briefs, krudo_done, krudo_ai_check, krudo_examples, krudo_claim_next each have readOnlyHint: true'
+          - every vocabulary tool whose verb is list, show, lint, search, callers, implementations, imports or ask has readOnlyHint: true
+          - every other tool, including krudo_gaps and krudo_review, does not
 
       - id: QA-10.3
         title: MCP instructions say what krudo is and where to start, then the five builder rules verbatim

@@ -27,13 +27,13 @@ describe('the tools', () => {
     expect(tools.slice(0, legacyTools.length).map((t) => t.name)).toEqual([...EXPECTED_NAMES])
   })
 
-  it('exactly seven legacy tools read only: krudo_claim_next, krudo_claims, krudo_briefs, krudo_review, krudo_done, krudo_ai_check, krudo_examples', () => {
+  it('exactly six legacy tools read only: krudo_claim_next, krudo_claims, krudo_briefs, krudo_done, krudo_ai_check, krudo_examples', () => {
+    // krudo_review saves a change the Referee asks for and remembers each foul: it stopped claiming to read only.
     const readOnly = legacyTools.filter((t) => t.readsOnly)
     expect(readOnly.map((t) => t.name)).toEqual([
       'krudo_claim_next',
       'krudo_claims',
       'krudo_briefs',
-      'krudo_review',
       'krudo_done',
       'krudo_ai_check',
       'krudo_examples'

@@ -25,7 +25,7 @@ depends on any other krudo package. Transport and schemas only.
 | `krudo_agree`           | The user agrees requirements, tests or a change |            |
 | `krudo_generate`        | Write tests from the agreed requirements        |            |
 | `krudo_heal`            | Change act in one failing test                  |            |
-| `krudo_review`          | Am I on course?                                 | ✓          |
+| `krudo_review`          | Am I on course?                                 |            |
 | `krudo_gaps`            | Any gaps?                                       |            |
 | `krudo_done`            | Am I done?                                      | ✓          |
 | `krudo_ai_check`        | Are the testing rules complete?                 | ✓          |
@@ -36,6 +36,8 @@ Tools that only read carry `readOnlyHint: true`; the others say
 `readOnlyHint: false`. `krudo_gaps` is not read-only: on a brief whose
 requirements are all agreed, it saves the gaps as pending proposals on the
 brief. `krudo_brief` is not idempotent: each call opens a new brief.
+`krudo_review` is not read-only either: it saves a change the Referee asks
+for on the brief, and remembers each foul.
 
 ## The instructions
 
