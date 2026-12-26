@@ -1116,7 +1116,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
 
   const assignVerb: Verb<DesignAssignResult> = {
     name: 'design_assign',
-    run: async (args, cwd) => {
+    run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
         parsed = parse(args)
@@ -1208,6 +1208,14 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         }))
       )
       const builders = new Set(tasks.map((task) => task.assignee))
+      // The assignment changes what the agents will build, so it goes on the ledger after the write, naming the agents (#48).
+      record(prepared.root, id, {
+        at: new Date().toISOString(),
+        actor: actorOf(prepared.root),
+        channel: howSent(context),
+        decision: 'assigned',
+        targets: [...builders]
+      })
       const result: DesignAssignResult = {
         design: id,
         state: design.state,

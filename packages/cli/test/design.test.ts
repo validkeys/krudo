@@ -19,6 +19,8 @@ import { makeDesign, designVerbs } from '../src/design.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 import { type AskFn } from '../src/designgates.js'
 import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun } from '../src/designstore.js'
+import { inboxVerb } from '../src/inbox.js'
+import { recallSearchVerb, type RecallResult } from '../src/recall.js'
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -1082,6 +1084,30 @@ describe('krudo design assign', () => {
       expect(readFileSync(designDir(root, id) + '/tasks.md', 'utf8')).toBe(before)
     }
   )
+
+  it('the assignment goes on the ledger, naming the agents; recall search finds it, and the first-pass rate does not move (#48)', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const assigning = makeDesign({ runRole, modelPort: port([ASSIGNMENT]), ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.targets])).toEqual([
+      ['opened', ['Keep the domain clean']],
+      ['shape agreed', ['shape']],
+      ['tasks agreed', ['tasks']],
+      ['assigned', ['shipper']]
+    ])
+    // Recall search and the inbox resolve a workspace; the fixture is a Go module, so it is given a package.json first.
+    write(root, 'package.json', '{ "name": "@test/mod", "type": "module" }\n')
+    const recalled = await recallSearchVerb.run(['--json', '--root', root, 'assigned'], root)
+    expect((recalled.result as RecallResult).hits.map((hit) => [hit.kind, hit.title, hit.text])).toContainEqual([
+      'decision',
+      `design ${id}: assigned`,
+      'assigned (Kay, terminal), about shipper'
+    ])
+    const inbox = await inboxVerb.run(['--root', root], root)
+    expect(inbox.text).toContain('first-pass designs 1/1')
+  })
 
   it('a proposal that rewords a task title or a phase changes no agreed word: the design keeps its own and gains the assignment', async () => {
     const { root, id } = await agreedDesign()
