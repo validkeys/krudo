@@ -27,17 +27,39 @@ describe('skill()', () => {
 })
 
 describe('skills', () => {
-  it('holds exactly eight skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build, krudo-rule-lint, krudo-design, krudo-review and krudo-inbox', () => {
+  it('holds exactly nine skills: krudo-done, krudo-brief, krudo-goalposts, krudo-build, krudo-rule-lint, krudo-evidence, krudo-design, krudo-review and krudo-inbox', () => {
     expect(skills.map((s) => s.name)).toEqual([
       'krudo-done',
       'krudo-brief',
       'krudo-goalposts',
       'krudo-build',
       'krudo-rule-lint',
+      'krudo-evidence',
       'krudo-design',
       'krudo-review',
       'krudo-inbox'
     ])
+  })
+
+  it('the krudo-evidence skill names the four evidence questions and recall search, says none calls a model, and how to read an unverified answer', () => {
+    const evidence = skills.find((shipped) => shipped.name === 'krudo-evidence')!
+    for (const word of [
+      'krudo evidence callers',
+      'krudo evidence implementations',
+      'krudo evidence imports',
+      'krudo evidence search',
+      'krudo recall search',
+      'designs.sources',
+      'unverified',
+      'never clean',
+      'None of them calls a model'
+    ]) {
+      expect(evidence.text, word).toContain(word)
+    }
+    // The description is what a host reads to decide to load the skill: it says the question in the words a task would use.
+    expect(evidence.description).toContain('what was decided before')
+    expect(evidence.description).toContain('who calls a symbol')
+    expect(evidence.description).toContain('none calls a model')
   })
 
   it('the krudo-review skill names the verbs an agent may run, the gates, unverified, and tells the agent never to agree or reject for the user (S8)', () => {

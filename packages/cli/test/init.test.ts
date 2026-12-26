@@ -600,7 +600,7 @@ describe('the help of setup init agrees with what it writes', () => {
       expect(init.help, skill.name).toContain(skill.name)
       expect(init.help, skill.name).toContain(`.agents/skills/${skill.name}/SKILL.md`)
     }
-    const words = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight']
+    const words = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
     expect(init.help).toContain(`${words[skills.length]} skills`)
   })
 })

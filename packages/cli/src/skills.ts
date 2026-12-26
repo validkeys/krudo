@@ -204,6 +204,34 @@ The coverage line says what krudo could and could not evaluate, per language. A 
     )
   },
   {
+    name: 'krudo-evidence',
+    description:
+      'Use when a question is about the code or the record — who calls a symbol, what implements an interface, what a file imports, where a name is, or what was decided before and why. Runs the krudo evidence questions and krudo recall search; none calls a model.',
+    text: skill(
+      'krudo-evidence',
+      'Use when a question is about the code or the record — who calls a symbol, what implements an interface, what a file imports, where a name is, or what was decided before and why. Runs the krudo evidence questions and krudo recall search; none calls a model.',
+      `## When to ask
+
+Ask these before you change what a symbol promises, when you need to know what a passage depends on, and whenever the user asks what was decided before, and why. None of them calls a model.
+
+- Who calls a symbol: \`krudo evidence callers <symbol>\`
+- What implements an interface: \`krudo evidence implementations <interface>\`
+- What a file imports, and where each import resolves: \`krudo evidence imports <path>\`
+- Where a name is, among symbols and files: \`krudo evidence search "<query>"\`
+- What was decided before, and why: \`krudo recall search "<query>"\`
+
+## How to read it
+
+The evidence questions ask the sources that \`designs.sources\` in \`krudo.config.ts\` names: language servers, or a graph; \`krudo evidence imports\` reads the file itself. The answer carries coverage per language and a record of who answered, at which revision. A question that could not be asked is unverified and is never clean: it counts as unknown until what its reason names is there. With no source, the answer says how to configure one.
+
+\`krudo recall search\` reads the record krudo keeps: the decisions and findings of the briefs, the designs and the changes, the report cards beside the briefs, and the lessons of the memory file. Every word of the query must be in a document, as a whole word or the start of one, so search for a few of the words a decision would use; \`--tag\` keeps the search to the briefs of one feature. Each hit names its kind, where it is and when. Nothing is written.
+
+## Never
+
+- Never call an unverified answer a fact. Name it to the user with what would verify it.`
+    )
+  },
+  {
     name: 'krudo-design',
     description:
       'Use before a change that crosses files, packages or layers. Runs `krudo design open` to have the Planner propose the shape, reads what the code gates found, and leaves every agreement to the user.',
