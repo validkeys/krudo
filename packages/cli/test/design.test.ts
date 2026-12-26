@@ -1,5 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Effect } from 'effect'
@@ -1029,6 +1038,50 @@ describe('krudo design assign', () => {
     expect(tasksMd).toContain('T1 Declare the port — shipper')
     expect(answer.result.next).toContain('krudo change open')
   })
+
+  it('a root that is no workspace holds no claims: the assignment goes through, and the prompt names no claims', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    // Neither a package.json nor a workspace file: the root resolves to no workspace, which holds no claims.
+    expect(existsSync(join(root, 'package.json'))).toBe(false)
+    const prompts: string[] = []
+    const recording: ModelPort = {
+      ask: (request: ModelRequest) =>
+        Effect.sync(() => {
+          prompts.push(request.prompt)
+          return ASSIGNMENT
+        })
+    }
+    const assigning = makeDesign({ runRole, modelPort: recording, ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(answer.result.agents).toEqual(['shipper'])
+    expect(prompts[0]).toContain('## The claims of the brief\n\nNone.')
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'a workspace whose claim files cannot be read ends the assignment with that failure, and writes nothing (#47)',
+    async () => {
+      const { root, id } = await agreedDesign()
+      write(root, 'krudo/agents/shipper.md', SHIPPER)
+      // A package.json makes the root a workspace whose claim files are read; one folder of it cannot be.
+      write(root, 'package.json', '{ "name": "@test/mod", "type": "module" }\n')
+      const locked = join(root, 'locked')
+      mkdirSync(locked)
+      chmodSync(locked, 0o000)
+      const before = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
+      const assigning = makeDesign({ runRole, modelPort: port([ASSIGNMENT]), ask: serving() })
+      try {
+        await expect(assigning.assign.run(['--json', '--root', root, id], root)).rejects.toThrow(
+          /EACCES|permission denied/
+        )
+      } finally {
+        // The folder must be removable again when the scratch root is cleaned up.
+        chmodSync(locked, 0o700)
+      }
+      expect(readFileSync(designDir(root, id) + '/tasks.md', 'utf8')).toBe(before)
+    }
+  )
 
   it('a proposal that rewords a task title or a phase changes no agreed word: the design keeps its own and gains the assignment', async () => {
     const { root, id } = await agreedDesign()

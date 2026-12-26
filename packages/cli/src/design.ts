@@ -1073,14 +1073,17 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
     return `${buildContext(layers, overrides)}\n\n${renderOrchestratorInput(input)}`
   }
 
-  /** The claim ids of the workspace, for R6's gate; a workspace that does not resolve holds none. */
+  /**
+   * The claim ids of the workspace, for R6's gate. A root that resolves to no
+   * workspace holds none. A workspace whose claim files cannot be read is not
+   * read as holding none: that failure ends the verb with its message, since
+   * the gate would otherwise refuse every claim a task names and send the
+   * reader after the brief (#47).
+   */
   const claimIdsOf = async (cwd: string, root: string | undefined): Promise<ReadonlyArray<string>> => {
-    try {
-      const workspace = await runEffect(resolveWorkspace({ start: cwd, root }))
-      return (await runEffect(claimIndex(workspace))).claims.map((claim) => claim.id)
-    } catch {
-      return []
-    }
+    const workspace = await runEffect(resolveWorkspace({ start: cwd, root })).catch(() => undefined)
+    if (workspace === undefined) return []
+    return (await runEffect(claimIndex(workspace))).claims.map((claim) => claim.id)
   }
 
   /**
