@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
@@ -52,7 +52,7 @@ export const gitRemote = (root: string): Effect.Effect<string | undefined> =>
           .trim()
         const first = remotes.split('\n')[0]?.trim()
         if (!first) return undefined
-        const url = execSync(`git remote get-url ${first}`, { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] })
+        const url = execFileSync('git', ['remote', 'get-url', first], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] })
           .toString()
           .trim()
         return url.length > 0 ? url : undefined

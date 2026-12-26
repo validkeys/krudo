@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import type { Brief } from './briefstore.js'
 
 // ---------------------------------------------------------------------------
@@ -152,8 +152,8 @@ export const drift = (input: DriftInput): ReadonlyArray<DriftFact> => {
 export const gitChanged = (root: string, baseCommit: string | undefined): ReadonlyArray<string> => {
   if (!baseCommit) return []
   try {
-    // Changed files since the base commit.
-    const changed = execSync(`git diff --name-only ${baseCommit}`, {
+    // Changed files since the base commit. It is one argument to git, never a shell command: it is read from a brief's file (#50).
+    const changed = execFileSync('git', ['diff', '--name-only', baseCommit], {
       cwd: root,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore']
