@@ -264,7 +264,7 @@ five in TypeScript and JavaScript, where the tests are written on `it`,
 `expect`, `vi` and `assert`. A file that does not parse is read by its lines
 too, so nothing that was a foul stops being one.
 
-**Declaring a justified stub:** add a `krudo-stub: <reason>` comment on the line above or the same line; a justified sleep takes `krudo-wait: <reason>`. A stub in a boundary that `krudo/AGENTS.md` marks "never stubbed" is still a foul, whatever the comment says.
+**Declaring a justified stub:** add a `krudo-stub: <reason>` comment on the line above or the same line; a justified sleep takes `krudo-wait: <reason>`, and SQL or an assertion on a mock in a test of the database layer takes `krudo-impl: <reason>`. A stub in a boundary that `krudo/AGENTS.md` marks "never stubbed" is still a foul, whatever the comment says.
 
 **Exit codes:** 0 when clean, 1 when there is a foul, 2 for a usage error.
 

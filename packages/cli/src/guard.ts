@@ -722,9 +722,10 @@ Fouls checked:
 
 A stub is declared by adding a comment on the line above or the same line:
   // krudo-stub: <reason>
-A sleep is declared the same way, with krudo-wait. An unjustified stub, or a
-stub in a boundary named in krudo/AGENTS.md as never stubbed, is always a
-foul.
+A sleep is declared the same way, with krudo-wait: <reason>; and SQL or an
+assertion on a mock in a test of the database layer, with krudo-impl: <reason>.
+An unjustified stub, or a stub in a boundary named in krudo/AGENTS.md as never
+stubbed, is always a foul.
 
 Usage:
   krudo claim guard [--root <dir>] [--json] [--file <path>] [package]
