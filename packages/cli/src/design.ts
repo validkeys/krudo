@@ -661,6 +661,14 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (!read.ok) return usage(emptyAgree(), read.message)
       const rules = loadRules(prepared.root)
       if (!rules.ok) return usage(emptyAgree(), rules.message)
+      // The ledger is read before the gates: agreeing a part that is already agreed
+      // is a read and an answer, not a gate run, and the door must not put a
+      // question to the user about it.
+      const ledger = decisionsOf(prepared.root, read.design.id)
+      const agreedAlready = (what: DesignPart): boolean => ledger.some((d) => d.decision === `${what} agreed`)
+      if (agreedAlready(part)) {
+        return usage(emptyAgree(), `the ${part} of design ${read.design.id} is already agreed: ${nextOf(read.design)}`)
+      }
       // R9: only the user agrees. An agent's call is refused once its arguments and its record are
       // checked, and before anything is written: an id that is not there is a usage error to anyone.
       if (!forTheUser(context)) {
@@ -739,11 +747,6 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         return { exit: 1, result, text: agreeText(result), diagnostics: [] }
       }
 
-      const ledger = decisionsOf(prepared.root, read.design.id)
-      const agreedAlready = (what: DesignPart): boolean => ledger.some((d) => d.decision === `${what} agreed`)
-      if (agreedAlready(part)) {
-        return usage(emptyAgree(), `the ${part} of design ${read.design.id} is already agreed: ${nextOf(read.design)}`)
-      }
       const next: DesignState =
         part === 'shape'
           ? agreedAlready('tasks')
