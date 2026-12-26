@@ -831,6 +831,37 @@ layers:
     }
   }, 30_000)
 
+  it('nor is the user asked about a part that is already agreed', async () => {
+    const { root, id } = designed()
+    const first = await startMcpServerWithElicitation(root, () => ({
+      action: 'accept' as const,
+      content: { confirmed: true }
+    }))
+    try {
+      const answer = await first.client.callTool({
+        name: 'krudo_design_agree',
+        arguments: { design: id, part: 'shape', pass: 1, reason: 'No source on this machine' }
+      })
+      expect(answer.isError).toBeFalsy()
+    } finally {
+      await first.stop()
+    }
+    let asked = 0
+    const { client, stop } = await startMcpServerWithElicitation(root, () => {
+      asked += 1
+      return { action: 'accept' as const, content: { confirmed: true } }
+    })
+    try {
+      const answer = await client.callTool({ name: 'krudo_design_agree', arguments: { design: id, part: 'shape' } })
+      expect(answer.isError).toBe(true)
+      const content = answer.content as Array<{ text?: string }>
+      expect(content[0]!.text).toContain('already agreed')
+      expect(asked).toBe(0)
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
   it('a read tool of the design noun never asks', async () => {
     const { root, id } = designed()
     let asked = 0
