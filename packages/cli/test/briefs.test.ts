@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -201,6 +201,42 @@ describe('krudo briefs', () => {
     expect(await run([], pkg)).toBe(0)
     expect(stdout).toContain('Briefs at @test/pkg:')
     expect(stdout).not.toContain('none yet')
+  })
+
+  it('a positional names the package whose briefs are listed; a second, or a name that is no package, is refused', async () => {
+    const root = scratch()
+    writeFileSync(join(root, 'pnpm-workspace.yaml'), "packages:\n  - 'pkgs/*'\n")
+    const a = join(root, 'pkgs', 'a')
+    const b = join(root, 'pkgs', 'b')
+    for (const [dir, name] of [
+      [a, '@test/a'],
+      [b, '@test/b']
+    ] as const) {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, type: 'module' }))
+      writeFileSync(join(dir, 'krudo.config.ts'), '')
+    }
+    openBriefWith(a, 'Work in a', '2026-12-15T09:00:00.000Z', (brief) => ({ ...brief, state: 'proposed' }))
+    const idB = openBriefWith(b, 'Work in b', '2026-12-16T09:00:00.000Z', (brief) => ({
+      ...brief,
+      state: 'proposed'
+    }))
+
+    // From a, the positional names b: b's briefs are listed, not a's.
+    const exit = await run(['@test/b', '--json'], a)
+    expect(exit).toBe(0)
+    const out = result()
+    expect(out.briefs.map((brief) => brief.id)).toEqual([idB])
+    // The text names the package that was asked for, and lists b's brief under it.
+    await run(['@test/b'], a)
+    expect(stdout).toContain('Briefs at @test/b:')
+    expect(stdout).toContain(`[proposed] Work in b`)
+
+    // A name that is no package of the workspace is a usage error.
+    expect(await run(['no-such-package', '--json'], a)).toBe(2)
+
+    // A second positional is refused.
+    expect(await run(['@test/a', '@test/b', '--json'], a)).toBe(2)
   })
 
   it('with no briefs, it says none yet and points at krudo brief', async () => {

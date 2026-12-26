@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -5,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { decisionsOf, readDesign, saveDesign } from '../src/designstore.js'
+import { open as openBrief, save as saveBrief } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -387,6 +389,47 @@ describe('krudo mcp through the real binary', () => {
       expect(result.isError).toBeFalsy()
       // The claims tool should work (the package has no claims yet, which is fine)
       expect(result.structuredContent).toBeDefined()
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('krudo_briefs { package } answers as krudo brief list <package> --json', async () => {
+    // A workspace with two packages, each its own krudo root, each with a brief.
+    const root = scratch()
+    writeFileSync(join(root, 'pnpm-workspace.yaml'), "packages:\n  - 'pkgs/*'\n")
+    const ids: Record<string, string> = {}
+    for (const [dir, name, text] of [
+      ['a', '@test/a', 'Work in a'],
+      ['b', '@test/b', 'Work in b']
+    ] as const) {
+      const pkg = join(root, 'pkgs', dir)
+      mkdirSync(pkg, { recursive: true })
+      writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name, type: 'module' }))
+      writeFileSync(join(pkg, 'krudo.config.ts'), '')
+      const brief = openBrief(pkg, text, new Date('2026-12-22T09:00:00.000Z'))
+      saveBrief(pkg, brief)
+      ids[dir] = brief.id
+    }
+    const a = join(root, 'pkgs', 'a')
+
+    const { client, stop } = await startMcpServer(a)
+    try {
+      const answer = await client.callTool({ name: 'krudo_briefs', arguments: { package: '@test/b' } })
+      expect(answer.isError).toBeFalsy()
+      const structured = answer.structuredContent as { briefs?: Array<{ id: string }>; next?: string }
+      expect(structured.briefs?.map((brief) => brief.id)).toEqual([ids['b']])
+
+      // The same answer the command line gives for the same package.
+      const cli = spawnSync('node', [krudoBin, 'brief', 'list', '@test/b', '--json'], { cwd: a, encoding: 'utf8' })
+      expect(cli.status).toBe(0)
+      const listed = JSON.parse(cli.stdout) as { briefs: Array<{ id: string }>; next: string }
+      expect(listed.briefs.map((brief) => brief.id)).toEqual(structured.briefs?.map((brief) => brief.id))
+      expect(listed.next).toBe(structured.next)
+
+      // A name that is no package is refused through the door too.
+      const unknown = await client.callTool({ name: 'krudo_briefs', arguments: { package: 'no-such-package' } })
+      expect(unknown.isError).toBe(true)
     } finally {
       await stop()
     }
