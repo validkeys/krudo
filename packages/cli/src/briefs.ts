@@ -207,10 +207,10 @@ Example:
     const at = relativeTo(workspace.root, pkg.path) || '.'
     // In text, the package that is the krudo root itself is named, not shown as a dot.
     const shown = relativeTo(workspace.root, pkg.path) || pkg.name
-    const next =
-      summaries[0] !== undefined && summaries[0].next !== '— closed' && summaries[0].next !== '— archived'
-        ? summaries[0].next
-        : 'krudo brief "<what you want>"'
+    // A closed or archived newest must not hide an older brief that waits:
+    // the next step is the first brief's that is not a dash.
+    const waiting = summaries.find((s) => s.next !== '— closed' && s.next !== '— archived')
+    const next = waiting !== undefined ? waiting.next : 'krudo brief "<what you want>"'
 
     const text =
       summaries.length === 0
