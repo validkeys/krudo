@@ -78,6 +78,18 @@ describe('dispatch', () => {
     expect(stdout).toContain('(1 records)')
   })
 
+  it('krudo claim run runs the tests as krudo run does', async () => {
+    // The main help calls claim run an alias of run; the dispatch must say so
+    // too, or the command prints the claim group's help and runs nothing.
+    const root = mkdtempSync(join(tmpdir(), 'krudo-claim-run-'))
+    writeFileSync(join(root, 'package.json'), '{ "name": "tmp" }\n')
+    const record =
+      'require(\'node:fs\').appendFileSync(process.env.KRUDO_EVIDENCE + \'/a.jsonl\', \'{"id":"test.a","boundary":"api","vacuous":false,"status":"passed"}\\n\')'
+    expect(await run(['claim', 'run', '--root', root, '--', 'node', '-e', record], root)).toBe(0)
+    expect(stdout).toContain('(1 records)')
+    expect(stderr).toBe('')
+  })
+
   it("krudo help <command> shows that command's help, and refuses an unknown one", async () => {
     const helpRun = await run(['help', 'run'], workspace)
     expect(helpRun).toBe(0)
