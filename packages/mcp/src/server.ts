@@ -19,6 +19,7 @@ import {
   doneAnswer,
   claimNextAnswer,
   needsTheUser,
+  failureOf,
   type VerbAnswer
 } from './answers.js'
 
@@ -141,9 +142,10 @@ const confirmJsonSchema = {
 
 /** The command a gated tool stands for: what the user is told to type in a terminal when the door cannot ask them (P3). */
 const commandOf = (tool: Tool, args: ReadonlyArray<string>): string =>
-  tool.noun === undefined || tool.verb === undefined
+  (tool.noun === undefined || tool.verb === undefined
     ? `krudo agree ${args.join(' ')}`
-    : `krudo ${tool.noun} ${tool.verb} ${args.join(' ')}`.trimEnd()
+    : `krudo ${tool.noun} ${tool.verb} ${args.join(' ')}`
+  ).trimEnd()
 
 /** The answer of a tool that needs the user: an error the agent surfaces, never works around. */
 const needsTheUserResponse = (command: string) => {
@@ -208,13 +210,27 @@ export const serveMcp = async (options: ServeOptions): Promise<void> => {
           },
           async (args: Record<string, unknown>, ctx) => {
             // Any tool marked userGate puts its question to the user before the verb
-            // runs (P3). With elicitation, the user's word travels with the call;
-            // declined, cancelled or unsupported, the answer is needsTheUser and
-            // the verb never runs.
+            // runs as the user's word (P3). Before the question, the verb is called
+            // once as an agent, to look the record up. With elicitation, the user's
+            // word travels with the call; declined, cancelled or unsupported, the
+            // answer is needsTheUser and the verb never runs as the user.
             const verbArgs = tool.toArgs(args)
             if (tool.userGate === true && tool.userQuestion !== undefined) {
               const command = commandOf(tool, verbArgs)
               try {
+                // The record is looked up before the user is asked. Called as an agent, a verb whose
+                // gate comes after its record checks answers a usage error for a call that cannot be
+                // made (an id that is not there; R9, decision 113), and that is returned without a
+                // question. Anything else goes on to the user: the verb stopped at its gate, keeps its
+                // gate first, or failed in some other way.
+                const lookup = await call(tool.name, verbArgs, cwd, { channel: 'agent' })
+                const usageError = lookup.exit === 2 ? failureOf(lookup, commandOf(tool, [])) : undefined
+                if (usageError !== undefined) {
+                  return {
+                    isError: true as const,
+                    content: [{ type: 'text' as const, text: JSON.stringify(usageError) }]
+                  }
+                }
                 const result = await ctx.mcpReq.elicitInput({
                   message: tool.userQuestion(args),
                   requestedSchema: confirmJsonSchema

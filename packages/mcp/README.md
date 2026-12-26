@@ -132,8 +132,14 @@ prompts shows the project's skills with their descriptions:
 Any tool marked as the user's decision — `krudo_agree`, `krudo_design_agree`
 for the shape or the tasks of a design, `krudo_change_agree` and
 `krudo_change_reject` for a change — puts its question to the client
-through elicitation before calling the verb. Only an accept (the user
-confirmed in the harness) goes on.
+through elicitation before the verb runs as your word. Only an accept (you
+confirmed in the harness) goes on. The server first calls each verb the way
+an agent would: `krudo_design_agree`, `krudo_change_agree` and
+`krudo_change_reject` then answer a usage error for a call that cannot be
+made, a design or a change that is not there for one, and the server returns
+it without a question. That holds for what is checked before anything is
+asked: a design or a change that is not there, a missing rules file, a post
+to a target that is not a pull request.
 A decline, or a client that cannot be asked, answers `needsTheUser` with the
 command to type in a terminal. The main agent never agrees for the user.
 

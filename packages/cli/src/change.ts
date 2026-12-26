@@ -1021,15 +1021,6 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
   const agreeVerb: Verb<ChangeAgreeResult> = {
     name: 'change_agree',
     run: async (args, cwd, context) => {
-      // R9: only the user agrees. An agent's call is refused before anything reads.
-      if (!forTheUser(context)) {
-        return {
-          exit: 1,
-          result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
-          text: '',
-          diagnostics: agentAgreeDiagnostics()
-        }
-      }
       let parsed: Parsed
       try {
         parsed = parse(args)
@@ -1046,6 +1037,18 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       const { change, prepared } = loaded
       if (change.state === 'agreed')
         return usage(emptyAgree(), `change ${change.id} is already agreed; nothing further`)
+      if (parsed.post && change.target.kind !== 'pr')
+        return usage(emptyAgree(), `--post needs a pull request: the target is ${change.target.given}`)
+      // R9: only the user agrees. An agent's call is refused once its arguments and its record are
+      // checked, and before anything is written: an id that is not there is a usage error to anyone.
+      if (!forTheUser(context)) {
+        return {
+          exit: 1,
+          result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
+          text: '',
+          diagnostics: agentAgreeDiagnostics()
+        }
+      }
       const resolved = await resolveTarget(prepared.root, change.target.given, gh)
       if (!resolved.ok) return usage(emptyAgree(), resolved.message)
       const target = resolved.target
@@ -1157,15 +1160,6 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
   const rejectVerb: Verb<ChangeRejectResult> = {
     name: 'change_reject',
     run: async (args, cwd, context) => {
-      // R9: only the user rejects. An agent's call is refused before anything reads.
-      if (!forTheUser(context)) {
-        return {
-          exit: 1,
-          result: { ...emptyReject(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
-          text: '',
-          diagnostics: agentAgreeDiagnostics()
-        }
-      }
       let parsed: Parsed
       try {
         parsed = parse(args)
@@ -1180,6 +1174,18 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       const loaded = await load(cwd, parsed, parsed.positionals[0]!)
       if (!loaded.ok) return usage(emptyReject(), loaded.message)
       const { change, prepared } = loaded
+      if (parsed.post && change.target.kind !== 'pr')
+        return usage(emptyReject(), `--post needs a pull request: the target is ${change.target.given}`)
+      // R9: only the user rejects. An agent's call is refused once its arguments and its record are
+      // checked, and before anything is written: an id that is not there is a usage error to anyone.
+      if (!forTheUser(context)) {
+        return {
+          exit: 1,
+          result: { ...emptyReject(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
+          text: '',
+          diagnostics: agentAgreeDiagnostics()
+        }
+      }
       const resolved = await resolveTarget(prepared.root, change.target.given, gh)
       if (!resolved.ok) return usage(emptyReject(), resolved.message)
       const target = resolved.target

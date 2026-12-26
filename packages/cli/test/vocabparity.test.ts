@@ -1050,7 +1050,7 @@ describe('one verb, three doors (P1): krudo design open, list, lint, agree, revi
     } finally {
       await daemon.close()
     }
-    // MCP: the read tools answer as the verb does; the gated one never runs without the user.
+    // MCP: the read tools answer as the verb does; the gated one never runs with the user's word.
     const client = await mcpClient(root)
     try {
       for (const { tool, input, verb, args } of calls) {
@@ -1299,7 +1299,7 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
     }
   }, 240_000)
 
-  it('a refused agree and a reject are the same on the verb, the CLI, the daemon and the real binary through it; through MCP the two decisions never run without the user', async () => {
+  it('a refused agree and a reject are the same on the verb, the CLI, the daemon and the real binary through it; through MCP the two decisions never run as the word of the user', async () => {
     const { root } = changeRoot()
     const opened = await changeVerbs.open.run(['--json', '--root', root, 'branch:feat'], root)
     const id = opened.result.change
@@ -1327,10 +1327,7 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
     try {
       for (const [tool, command] of [
         [{ name: 'krudo_change_agree', arguments: { root, change: id } }, 'krudo change agree'],
-        [
-          { name: 'krudo_change_reject', arguments: { root, change: id, reason: 'Not yet.', post: true } },
-          'krudo change reject'
-        ]
+        [{ name: 'krudo_change_reject', arguments: { root, change: id, reason: 'Not yet.' } }, 'krudo change reject']
       ] as const) {
         const gated = await client.callTool(tool)
         expect(gated.isError).toBe(true)
@@ -1342,6 +1339,19 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
         expect(told.next).toContain(command)
         expect(told.next).toContain(id)
       }
+      // A post to a target that is not a pull request cannot be asked for: the verb's usage error, not a refusal.
+      const posted = await client.callTool({
+        name: 'krudo_change_reject',
+        arguments: { root, change: id, reason: 'Not yet.', post: true }
+      })
+      expect(posted.isError).toBe(true)
+      const unpostable = JSON.parse((posted.content as Array<{ text?: string }>)[0]!.text!) as {
+        error?: boolean
+        blocked?: boolean
+        message?: string
+      }
+      expect(unpostable).toMatchObject({ error: true, message: expect.stringContaining('--post needs a pull request') })
+      expect(unpostable.blocked).toBeUndefined()
       expect(toolNames(await client.listTools()).filter((n) => n.startsWith('krudo_change_'))).toEqual([
         'krudo_change_open',
         'krudo_change_list',

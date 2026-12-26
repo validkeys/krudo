@@ -675,6 +675,10 @@ user: `brief agree`, the `claim agree` freeze, `design agree`, `change agree`
 and `change reject`. A call that came through the agent channel, or that runs
 in a shell carrying an agent host's marker (`CLAUDECODE`, `OPENCODE`,
 `PI_CODING_AGENT`), is refused with `blocked: true` and nothing is written.
+For `design agree`, `change agree` and `change reject` that refusal comes once
+the arguments and the record are checked: a call for a design or a change that
+is not there gets the usage error instead, and the MCP server returns it
+without asking the user.
 So the terminal inside Claude Code, opencode or Pi cannot agree, even when a
 person types the command there. Agree from your own terminal, outside the
 agent host, or answer the question `krudo_agree` puts to you through the
