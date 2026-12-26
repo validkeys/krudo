@@ -237,6 +237,15 @@ const described: ReadonlyArray<DescribedTool> = tools
 const commandByName = new Map(commands.map((command) => [command.name, command]))
 const toolNames = new Set(described.map((tool) => tool.name))
 
+/**
+ * Whether some prefix of the words — one `from` words long, then one longer,
+ * then one longer still — is a registered command. One helper for every text
+ * this file checks, so the MCP answers and the CLI helps cannot drift apart:
+ * a stale name must fail both or neither.
+ */
+const namesCommandFrom = (words: ReadonlyArray<string>, from: number): boolean =>
+  [from, from + 1, from + 2].some((n) => commandByName.has(words.slice(0, n).join(' ')))
+
 const commandOf = (tool: DescribedTool): { readonly name: string; readonly help: string } | undefined => {
   const name =
     tool.noun !== undefined && tool.verb !== undefined ? `${tool.noun} ${tool.verb}` : (legacyCommands[tool.name] ?? '')
@@ -304,10 +313,7 @@ describe('a tool description and the help of its command agree', () => {
           )) {
             const words = match[1]!.split(' ')
             const shortest = words.length > 1 && groups.has(words[0]!) ? 2 : 1
-            const real = words
-              .slice(shortest - 1)
-              .some((_, length) => commandByName.has(words.slice(0, shortest + length).join(' ')))
-            if (!real) named.push({ file, line: at + 1, phrase: match[1]! })
+            if (!namesCommandFrom(words, shortest)) named.push({ file, line: at + 1, phrase: match[1]! })
           }
         })
     }
@@ -335,7 +341,9 @@ describe('a tool description and the help of its command agree', () => {
       for (const line of text.split('\n')) {
         for (const match of flat(line).matchAll(/krudo ((?:[a-z][a-z-]*)(?: [a-z][a-z-]*){0,2})/g)) {
           const words = match[1]!.split(' ')
-          const known = [1, 2, 3].some((n) => commandByName.has(words.slice(0, n).join(' '))) || groups.has(words[0]!)
+          // A group name alone shows the group's help; a word after a group
+          // must itself make a command, or `krudo claim answr` would pass.
+          const known = namesCommandFrom(words, 1) || (words.length === 1 && groups.has(words[0]!))
           if (!known && !cliProse.has(words[0]!)) named.push({ name, phrase: `krudo ${match[1]}` })
         }
       }

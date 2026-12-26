@@ -1424,7 +1424,7 @@ counts only at the head it ran against.`
 
 const GATES = `Five blocking gates read the tree at the change's head, as its head committed
 it, through the same functions krudo rule lint, krudo claim guard and the
-krudo evidence verbs use, and none calls a model: rules (the changed files
+evidence verbs use, and none calls a model: rules (the changed files
 against krudo/architecture/rules.yaml, measured from the base), guard (the
 fouls of krudo claim guard over the diff's test files, its claims and krudo's
 own wiring), scope (with a linked design, every
