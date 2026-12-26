@@ -527,7 +527,7 @@ export const makeAi = (
 The Author reads krudo/AGENTS.md before it writes any claim. A section that
 is missing or still holds only the scaffold's guidance line is why the Author
 guesses — about which executors exist, what is never stubbed, how to drive
-the app. krudo ai finds those gaps and fills them through a guided interview
+the app. krudo setup ai finds those gaps and fills them through a guided interview
 whose questions reach you through the brief/answer loop you already use.
 
 Usage:

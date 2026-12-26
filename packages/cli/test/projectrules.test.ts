@@ -117,7 +117,7 @@ describe('pointerBlock', () => {
 
   it('says how to check work in progress', () => {
     const block = pointerBlock([])
-    expect(block).toContain('krudo review')
+    expect(block).toContain('krudo brief review')
     expect(block).toContain('open brief')
   })
 
