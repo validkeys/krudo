@@ -291,15 +291,19 @@ export const designDocuments = (root: string, ofRoot: (path: string) => string):
             actor?: unknown
             channel?: unknown
             at?: unknown
+            targets?: unknown
           }
           if (typeof decision.decision !== 'string') continue
           const why = typeof decision.reason === 'string' ? `: ${decision.reason}` : ''
+          // What the decision is about is searched with its reason: "what was decided about this branch" has to find the rejection.
+          const about = Array.isArray(decision.targets) ? decision.targets.filter((t) => typeof t === 'string') : []
+          const subject = about.length === 0 ? '' : `, about ${about.join(', ')}`
           const who =
             typeof decision.actor === 'string' ? ` (${decision.actor}, ${String(decision.channel ?? 'terminal')})` : ''
           documents.push({
             kind: 'decision',
             title: `design ${name}: ${decision.decision}`,
-            text: `${decision.decision}${why}${who}`,
+            text: `${decision.decision}${subject}${why}${who}`,
             path: ofRoot(ledger),
             at: typeof decision.at === 'string' ? decision.at : undefined,
             tags: []
@@ -352,15 +356,19 @@ export const changeDocuments = (root: string, ofRoot: (path: string) => string):
             actor?: unknown
             channel?: unknown
             at?: unknown
+            targets?: unknown
           }
           if (typeof decision.decision !== 'string') continue
           const why = typeof decision.reason === 'string' ? `: ${decision.reason}` : ''
+          // What the decision is about is searched with its reason: "what was decided about this branch" has to find the rejection.
+          const about = Array.isArray(decision.targets) ? decision.targets.filter((t) => typeof t === 'string') : []
+          const subject = about.length === 0 ? '' : `, about ${about.join(', ')}`
           const who =
             typeof decision.actor === 'string' ? ` (${decision.actor}, ${String(decision.channel ?? 'terminal')})` : ''
           documents.push({
             kind: 'decision',
             title: `change ${name}: ${decision.decision}`,
-            text: `${decision.decision}${why}${who}`,
+            text: `${decision.decision}${subject}${why}${who}`,
             path: ofRoot(ledger),
             at: typeof decision.at === 'string' ? decision.at : undefined,
             tags: []

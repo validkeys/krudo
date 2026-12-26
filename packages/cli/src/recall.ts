@@ -181,11 +181,14 @@ passed over, with the reason; a gap agreed; a rule narrowed) and findings,
 every design's decisions and open gate findings under krudo/designs/, every
 change's decisions and open items under krudo/changes/, the
 report cards beside the briefs, and the lessons, findings and report cards
-the memory server wrote to this repository's memory.jsonl. Every word of the query must be in a
-document, as a whole word, the start of one, or a near miss; --tag keeps the
-search to one feature's briefs. Each hit names its kind, where it is and when.
-No model is called, and nothing is written: the memory file is read as a file,
-not through its server.
+the memory server wrote to this repository's memory.jsonl. A decision is
+found by its reason and by what it was about: the item, the target or the goal
+it names. Every word of the query must be in a document, as a whole word, the
+start of one, or a near miss, so search for a few of the words a decision would
+use. A design's or a change's id is itself a query: it lists that record's
+decisions and open findings. --tag keeps the search to one feature's briefs.
+Each hit names its kind, where it is and when. No model is called, and nothing
+is written: the memory file is read as a file, not through its server.
 
 The krudo root is --root, else the nearest directory upward that uses krudo,
 else the one package of the workspace that uses krudo, else the repository

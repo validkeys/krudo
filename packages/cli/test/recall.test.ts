@@ -436,7 +436,8 @@ describe('krudo recall search: the answer', () => {
       [
         'decision',
         'change c_0123456789ab: rejected',
-        'rejected: Save returns nil for every key (Kay, elicitation)',
+        // What the decision was about is part of what it says, since it is part of what is searched.
+        'rejected, about pr:12: Save returns nil for every key (Kay, elicitation)',
         '2026-12-23T11:05:00.000Z'
       ]
     ])
@@ -455,6 +456,72 @@ describe('krudo recall search: the answer', () => {
     expect(findings.hits.map((h) => h.kind).sort()).toEqual(['decision', 'finding'])
     const open = (await run(['--json', '--root', root, 'imports internal/storage'], root)).result as RecallResult
     expect(open.hits.map((h) => [h.kind, h.title])).toEqual([['finding', 'change c_0123456789ab: rules finding']])
+  })
+
+  it("a decision of a design or a change is found by what it is about, and a record's id lists its story", async () => {
+    const { root } = root_({ brief: false, card: false, memory: false })
+    saveDesign(root, {
+      id: 'd_0123456789ab',
+      goal: "Keep a shopper's cart across restarts",
+      openedAt: '2026-12-20T09:12:04.000Z',
+      baseCommit: 'none',
+      source: 'import',
+      state: 'proposed',
+      summary: 'One file per cart.',
+      decisions: [],
+      interfaces: [],
+      phases: []
+    })
+    record(root, 'd_0123456789ab', {
+      at: '2026-12-20T09:12:04.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'imported',
+      targets: ["Keep a shopper's cart across restarts"]
+    })
+    record(root, 'd_0123456789ab', {
+      at: '2026-12-20T09:40:51.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'passed over',
+      reason: 'its callers will be asked once a source is configured',
+      targets: ['blast-radius:save:unverified']
+    })
+    recordChange(root, 'c_0123456789ab', {
+      at: '2026-12-21T10:31:44.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'rejected',
+      reason: 'the tax is rounded per item on this branch',
+      targets: ['branch:feat/order-total']
+    })
+    // Words that are only in what a decision is about: the goal of an imported design, the item passed over, the target of a change.
+    const goal = (await run(['--json', '--root', root, 'restarts'], root)).result as RecallResult
+    expect(goal.hits.map((h) => [h.title, h.text])).toEqual([
+      ['design d_0123456789ab: imported', "imported, about Keep a shopper's cart across restarts (Kay, terminal)"]
+    ])
+    const item = (await run(['--json', '--root', root, 'unverified'], root)).result as RecallResult
+    expect(item.hits.map((h) => h.text)).toEqual([
+      'passed over, about blast-radius:save:unverified: its callers will be asked once a source is configured (Kay, terminal)'
+    ])
+    const branch = (await run(['--json', '--root', root, 'order-total'], root)).result as RecallResult
+    expect(branch.hits.map((h) => [h.title, h.text])).toEqual([
+      [
+        'change c_0123456789ab: rejected',
+        'rejected, about branch:feat/order-total: the tax is rounded per item on this branch (Kay, terminal)'
+      ]
+    ])
+    // An id names one record: its decisions, and nothing of another record's.
+    const story = (await run(['--json', '--root', root, 'd_0123456789ab'], root)).result as RecallResult
+    expect(story.hits.map((h) => h.title)).toEqual([
+      'design d_0123456789ab: imported',
+      'design d_0123456789ab: passed over'
+    ])
+  })
+
+  it("the help says a decision is found by what it is about, and that a record's id is itself a query", () => {
+    expect(recallSearch.help).toContain('what it was about')
+    expect(recallSearch.help).toContain("A design's or a change's id is itself a query")
   })
 
   it('without a memory file the briefs are the memory; without briefs there is nothing to find', async () => {
