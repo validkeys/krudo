@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod/v4'
-import { checkRegistry, checkTool, legacyTools, tools, verbAnswer, vocabTools } from '../src/tools.js'
+import { checkRegistry, checkTool, legacyTools, tools, verbAnswer, vocabTools, type Tool } from '../src/tools.js'
 import { contract, describeVerb, verbs } from '../src/vocab.js'
 
 const EXPECTED_NAMES = [
@@ -376,6 +376,43 @@ describe('the vocabulary tools (P6–P9)', () => {
       expect(tool.annotations.readOnlyHint, name).toBe(false)
       expect(tool.readsOnly, name).toBe(false)
     }
+  })
+
+  it('the brief tools spell the command line as their verbs read it', () => {
+    const tool = (name: string): Tool => tools.find((candidate) => candidate.name === name)!
+    expect(tool('krudo_brief_open').toArgs({ text: 'A cart', root: 'r' })).toEqual(['--root', 'r', 'A cart'])
+    expect(tool('krudo_brief_list').toArgs({ all: true, root: 'r' })).toEqual(['--root', 'r', '--all'])
+    expect(
+      tool('krudo_brief_agree').toArgs({ brief: 'b_0123456789ab', what: 'proposals 1,3', pass: '2', reason: 'Not now' })
+    ).toEqual(['b_0123456789ab', 'proposals', '1,3', '--pass', '2', '--reason', 'Not now'])
+    expect(tool('krudo_brief_review').toArgs({ brief: 'b_0123456789ab', root: 'r' })).toEqual([
+      '--root',
+      'r',
+      'b_0123456789ab'
+    ])
+  })
+
+  it('krudo_brief_agree takes no root, since the brief forms of krudo brief agree read the working directory only', () => {
+    const schema = tools.find((candidate) => candidate.name === 'krudo_brief_agree')!.inputSchema
+    expect(schema.safeParse({ brief: 'b_0123456789ab', what: 'requirements', root: 'r' }).success).toBe(false)
+    expect(schema.safeParse({ brief: 'b_0123456789ab', what: 'requirements' }).success).toBe(true)
+  })
+
+  it('a pass-over goes only with the forms that pass one over, for the older krudo_agree too; no proposal is numbered 0; a brief text of - would read the server', () => {
+    for (const name of ['krudo_brief_agree', 'krudo_agree']) {
+      const schema = tools.find((candidate) => candidate.name === name)!.inputSchema
+      const brief = 'b_0123456789ab'
+      expect(schema.safeParse({ brief, what: 'proposals', pass: '2', reason: 'Not now' }).success, name).toBe(true)
+      expect(schema.safeParse({ brief, what: 'pass 2', reason: 'Not now' }).success, name).toBe(true)
+      expect(schema.safeParse({ brief, what: 'proposal 1', pass: '2', reason: 'Not now' }).success, name).toBe(false)
+      expect(schema.safeParse({ brief, what: 'requirements', pass: '2' }).success, name).toBe(false)
+      expect(schema.safeParse({ brief, what: 'change 1', reason: 'Not now' }).success, name).toBe(false)
+      expect(schema.safeParse({ brief, what: 'proposal 0' }).success, name).toBe(false)
+      expect(schema.safeParse({ brief, what: 'pass 0', reason: 'Not now' }).success, name).toBe(false)
+    }
+    expect(
+      tools.find((candidate) => candidate.name === 'krudo_brief_open')!.inputSchema.safeParse({ text: '-' }).success
+    ).toBe(false)
   })
 
   it('every new tool agrees with its verb: annotations, readsOnly, userGate and the description first line', () => {

@@ -132,7 +132,8 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
 /**
  * A name of the tool vocabulary for a verb the registry holds under another
  * name: `krudo brief` opens a brief and `krudo brief list` lists them, and
- * their verbs are `brief` and `briefs`. The older names keep working beside.
+ * their verbs are `brief` and `briefs`. The older names keep working beside the four
+ * tools.
  */
 const vocabularyNames: Readonly<Record<string, string>> = {
   brief_open: 'brief',

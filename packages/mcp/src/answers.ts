@@ -340,8 +340,14 @@ export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
   const err = failureOf(answer, 'krudo brief "<text>"')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
+  const openQuestions = questionsFrom(answer.result)
   const result: BriefAnswer = {
-    next: briefId ? `krudo brief answer ${briefId} "<your words>"` : 'krudo brief "<text>"',
+    // Questions open: the user's words answer them. None: the user agrees the requirements.
+    next: briefId
+      ? openQuestions.length > 0
+        ? `krudo brief answer ${briefId} "<your words>"`
+        : `krudo brief agree ${briefId} requirements`
+      : 'krudo brief "<text>"',
     report: reportFrom(answer.result)
   }
   if (briefId) result.brief = briefId
@@ -353,7 +359,7 @@ export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
     const req = r as Record<string, unknown>
     return { n: (req['n'] as number) ?? 0, name: (req['name'] as string) ?? '' }
   })
-  result.openQuestions = questionsFrom(answer.result)
+  result.openQuestions = openQuestions
   return result
 }
 
@@ -497,7 +503,7 @@ export const briefsAnswer = (answer: VerbAnswer): BriefsAnswer | ToolError => {
   }))
   const first = briefs[0]
   return {
-    next: first !== undefined ? first.next : 'krudo brief "<text>"',
+    next: first !== undefined ? first.next : 'krudo brief "<what you want>"',
     report: reportFrom(answer.result),
     briefs
   }

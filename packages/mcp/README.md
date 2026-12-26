@@ -109,12 +109,12 @@ a listing what a tool answers and what a call costs:
 | `krudo_change_agree`             | The user agrees the change; `--post` approves the pull request; gated like `krudo_agree`                                     |            |
 | `krudo_change_reject`            | The user rejects the change, with a reason; `--post` requests changes; gated like `krudo_agree`                              |            |
 | `krudo_inbox_list`               | What is waiting on the user? Every row with its next step, and the first-pass rate; reads only                               | ✓          |
-| `krudo_brief_open`               | What does the user want built? The Analyst proposes requirements and questions; calls the model; each call a new brief       |            |
+| `krudo_brief_open`               | What should be built, and what does the Analyst still need to know? Calls the model; each call a new brief                   |            |
 | `krudo_brief_list`               | Which briefs are there? Every brief with its state and the command that resumes it                                           | ✓          |
 | `krudo_brief_agree`              | The user agrees the brief: requirements, tests, a proposal, a batch of gaps, a pass-over, a change; gated like `krudo_agree` |            |
 | `krudo_brief_review`             | Is the work on course? The Referee's fouls, guard rails and report card; calls the model; saves what it finds                |            |
 
-The last four ask a source. A repository names its sources in `krudo.config.ts`
+The four evidence tools ask a source. A repository names its sources in `krudo.config.ts`
 (`designs.sources`: `agentLsp`, real language servers, and `codebaseMemory`,
 an approximated graph; each a `command` krudo starts or a `url` it expects
 running). Without a source the answer is `unverified`, never clean; a stale
