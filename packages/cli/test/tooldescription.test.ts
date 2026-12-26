@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { tools } from '@krudo/mcp'
 import { commands } from '../src/index.js'
@@ -220,6 +222,27 @@ describe('a tool description and the help of its command agree', () => {
         tool.name
       ).toBe(true)
     }
+  })
+
+  it('every command the MCP answers name, in a next step or a fallback, is a command the CLI has', () => {
+    // The older tools' answers were written when a tool's name was taken for its command: krudo answer, krudo agree, krudo review.
+    // A command is named where a string literal opens with it; a sentence that merely speaks of krudo is not one.
+    const named: Array<{ file: string; line: number; phrase: string }> = []
+    for (const file of ['answers.ts', 'server.ts', 'tools.ts']) {
+      readFileSync(join(import.meta.dirname, '../../mcp/src', file), 'utf8')
+        .split('\n')
+        .forEach((text, at) => {
+          if (text.trim().startsWith('//') || text.trim().startsWith('*')) return
+          for (const match of text.matchAll(/[`'"]krudo ((?:[a-z][a-z-]*)(?: [a-z][a-z-]*){0,2})/g)) {
+            const words = match[1]!.split(' ')
+            const real = words
+              .map((_, length) => words.slice(0, length + 1).join(' '))
+              .some((prefix) => commandByName.has(prefix) || (prefix.includes(' ') && prose.has(prefix)))
+            if (!real) named.push({ file, line: at + 1, phrase: match[1]! })
+          }
+        })
+    }
+    expect(named).toEqual([])
   })
 
   it('every tool a description names is served', () => {

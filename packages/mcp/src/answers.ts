@@ -312,7 +312,7 @@ export interface BriefFromCodeAnswer {
 
 /** `claimsAnswer`: the claims and their status. */
 export const claimsAnswer = (answer: VerbAnswer): ClaimsAnswer | ToolError => {
-  if (answer.exit === 2) return { error: true, message: errorMessage(answer, 'usage error'), next: 'krudo claims' }
+  if (answer.exit === 2) return { error: true, message: errorMessage(answer, 'usage error'), next: 'krudo claim list' }
   const claims = arrayFrom(answer.result, 'claims').map((claim) => ({
     id: stringField(claim, 'id'),
     feature: stringField(claim, 'feature'),
@@ -329,7 +329,7 @@ export const claimsAnswer = (answer: VerbAnswer): ClaimsAnswer | ToolError => {
         ? 'Call krudo_claim_next to find what to implement next.'
         : answer.exit === 0
           ? 'krudo_done'
-          : 'krudo claims --help',
+          : 'krudo claim list --help',
     report: reportFrom(answer.result),
     claims
   }
@@ -341,7 +341,7 @@ export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const result: BriefAnswer = {
-    next: briefId ? `krudo answer ${briefId} "<your words>"` : 'krudo brief "<text>"',
+    next: briefId ? `krudo brief answer ${briefId} "<your words>"` : 'krudo brief "<text>"',
     report: reportFrom(answer.result)
   }
   if (briefId) result.brief = briefId
@@ -359,12 +359,14 @@ export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
 
 /** `answerAnswer`: the brief id, state, and updated round. */
 export const answerAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
-  const err = failureOf(answer, 'krudo answer <brief> "<text>"')
+  const err = failureOf(answer, 'krudo brief answer <brief> "<text>"')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const openQuestions = arrayFrom(answer.result, 'openQuestions')
   const nextStep =
-    openQuestions.length > 0 ? `krudo answer ${briefId} "<your words>"` : `krudo agree ${briefId} requirements`
+    openQuestions.length > 0
+      ? `krudo brief answer ${briefId} "<your words>"`
+      : `krudo brief agree ${briefId} requirements`
   const result: BriefAnswer = {
     next: nextStep,
     report: reportFrom(answer.result)
@@ -384,10 +386,10 @@ export const answerAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
 
 /** `agreeAnswer`: the brief id and new state after agreement. */
 export const agreeAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
-  const err = failureOf(answer, 'krudo agree <brief> requirements')
+  const err = failureOf(answer, 'krudo brief agree <brief> requirements')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
-  const nextStep = stringFrom(answer.result, 'next') || (briefId ? `krudo generate ${briefId}` : 'krudo done')
+  const nextStep = stringFrom(answer.result, 'next') || (briefId ? `krudo brief generate ${briefId}` : 'krudo done')
   const result: AgreeAnswer = {
     next: nextStep,
     report: reportFrom(answer.result)
@@ -403,15 +405,15 @@ export const agreeAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
  *
  * When the gap check found gaps (state gap-check), the pending gaps are
  * surfaced with a next that points at agreeing them: hiding them sent the
- * builder back to `krudo gaps`, which ran the Critic all over again.
+ * builder back to `krudo claim gaps`, which ran the Critic all over again.
  */
 export const generateAnswer = (answer: VerbAnswer): GenerateAnswer | ToolError => {
-  const err = failureOf(answer, 'krudo generate <brief>')
+  const err = failureOf(answer, 'krudo brief generate <brief>')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const state = stringFrom(answer.result, 'state')
   const result: GenerateAnswer = {
-    next: briefId ? `krudo agree ${briefId} tests` : 'krudo done',
+    next: briefId ? `krudo brief agree ${briefId} tests` : 'krudo done',
     report: reportFrom(answer.result)
   }
   if (briefId) result.brief = briefId
@@ -426,9 +428,9 @@ export const generateAnswer = (answer: VerbAnswer): GenerateAnswer | ToolError =
     result.gaps = gaps
     result.next =
       gaps.length > 0 && briefId
-        ? `krudo agree ${briefId} proposals ${gaps.map((g) => g.n).join(',')}`
+        ? `krudo brief agree ${briefId} proposals ${gaps.map((g) => g.n).join(',')}`
         : briefId
-          ? `krudo generate ${briefId}`
+          ? `krudo brief generate ${briefId}`
           : 'krudo done'
   } else if (state !== 'proposed') {
     // Not waiting on the user: keep the verb's own next, when it said one.
@@ -440,7 +442,7 @@ export const generateAnswer = (answer: VerbAnswer): GenerateAnswer | ToolError =
 
 /** `healAnswer`: the brief id and state. */
 export const healAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
-  const err = failureOf(answer, 'krudo heal <brief> <claim>')
+  const err = failureOf(answer, 'krudo claim heal <brief> <claim>')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const result: AgreeAnswer = {
@@ -455,7 +457,7 @@ export const healAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
 
 /** `reviewAnswer`: whether the work is on course and any findings. */
 export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
-  const err = failureOf(answer, 'krudo review <brief>')
+  const err = failureOf(answer, 'krudo brief review <brief>')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const onCourse =
@@ -463,10 +465,10 @@ export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
       ? (answer.result as Record<string, unknown>)['onCourse'] === true
       : false
   const result: ReviewAnswer = {
-    next: onCourse ? 'krudo done' : 'krudo heal <brief> <claim>',
+    next: onCourse ? 'krudo done' : 'krudo claim heal <brief> <claim>',
     report: reportFrom(answer.result),
     onCourse,
-    // One line per foul and per guard rail, worded as `krudo review` prints them.
+    // One line per foul and per guard rail, worded as `krudo brief review` prints them.
     findings: [
       ...arrayFrom(answer.result, 'fouls').map((foul) => stringField(foul, 'message')),
       ...arrayFrom(answer.result, 'rails').map(
@@ -484,7 +486,7 @@ export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
  * the work stands — no digging through brief files.
  */
 export const briefsAnswer = (answer: VerbAnswer): BriefsAnswer | ToolError => {
-  const err = failureOf(answer, 'krudo briefs')
+  const err = failureOf(answer, 'krudo brief "<what you want>"')
   if (err) return err
   const briefs = arrayFrom(answer.result, 'briefs').map((brief) => ({
     id: stringField(brief, 'id'),
@@ -503,7 +505,7 @@ export const briefsAnswer = (answer: VerbAnswer): BriefsAnswer | ToolError => {
 
 /** `gapsAnswer`: the gaps the Critic found. */
 export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
-  const err = failureOf(answer, 'krudo gaps [feature | brief]')
+  const err = failureOf(answer, 'krudo claim gaps [feature | brief]')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   // The verb calls them proposals; the tool declares n, sentence and feature.
@@ -521,8 +523,8 @@ export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
   const result: GapsAnswer = {
     next: saved
       ? gaps.length > 0
-        ? `krudo agree ${briefId} proposals ${numbers}`
-        : `krudo generate ${briefId}`
+        ? `krudo brief agree ${briefId} proposals ${numbers}`
+        : `krudo brief generate ${briefId}`
       : stringFrom(answer.result, 'next') || 'krudo brief "<text>"',
     report: reportFrom(answer.result),
     gaps
@@ -556,7 +558,7 @@ export const doneAnswer = (answer: VerbAnswer): DoneAnswer | ToolError => {
       : `Call krudo_claim_next to find what to implement next. Also tell the user to run \`krudo claim agree\` to clear ${preExistingFouls.length} pre-existing foul(s).`
   } else {
     next = done
-      ? 'Run "krudo review" to judge whether the work is on course (needs an open brief).'
+      ? 'Run "krudo brief review" to judge whether the work is on course (needs an open brief).'
       : 'Call krudo_claim_next to find what to implement next.'
   }
 
@@ -777,7 +779,8 @@ export const briefFromCodeAnswer = (answer: VerbAnswer): BriefFromCodeAnswer | T
     // The verb sets no next on its result; with a brief open, agreeing the
     // requirements is the next step of the standard pipeline.
     next:
-      stringFrom(answer.result, 'next') || (briefId ? `krudo agree ${briefId} requirements` : 'krudo brief from-code'),
+      stringFrom(answer.result, 'next') ||
+      (briefId ? `krudo brief agree ${briefId} requirements` : 'krudo brief from-code'),
     report: reportFrom(answer.result)
   }
   if (briefId) result.brief = briefId

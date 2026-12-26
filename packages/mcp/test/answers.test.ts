@@ -64,7 +64,7 @@ describe('doneAnswer', () => {
     expect(answer.done).toBe(true)
     expect(answer.notDone).toEqual([])
     expect(typeof answer.report).toBe('string')
-    expect(answer.next).toContain('krudo review')
+    expect(answer.next).toContain('krudo brief review')
     expect(answer.next).toContain('on course')
     expect(answer.next).toContain('open brief')
   })
@@ -150,9 +150,9 @@ describe('ToolError helpers', () => {
   })
 
   it('needsTheUser names the terminal', () => {
-    const err = needsTheUser('krudo agree b_x requirements')
+    const err = needsTheUser('krudo brief agree b_x requirements')
     expect(err.message).toContain('terminal')
-    expect(err.next).toBe('krudo agree b_x requirements')
+    expect(err.next).toBe('krudo brief agree b_x requirements')
   })
 
   it('notReady names the config command', () => {
@@ -216,7 +216,7 @@ describe('usage error becomes ToolError', () => {
       exit: 1,
       result: { brief: 'b_a1b2c3d4e5f6', state: 'frozen', report: 'krudo/briefs/b_a1b2c3d4e5f6.json' },
       text: '',
-      diagnostics: ['Approve with: krudo agree b_a1b2c3d4e5f6 change 1']
+      diagnostics: ['Approve with: krudo brief agree b_a1b2c3d4e5f6 change 1']
     }
     const heal = healAnswer(healRefusal)
     expect(isError(heal)).toBe(false)
@@ -319,7 +319,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
     }
     const expected = {
-      next: 'krudo answer b_a1b2c3d4e5f6 "<your words>"',
+      next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'requirements',
@@ -358,7 +358,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo agree b_a1b2c3d4e5f6 proposals 1',
+      next: 'krudo brief agree b_a1b2c3d4e5f6 proposals 1',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       gaps: [{ n: 1, sentence: 'A shopper cannot add more than the stock allows', feature: 'Cart' }]
@@ -415,7 +415,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo heal <brief> <claim>',
+      next: 'krudo claim heal <brief> <claim>',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       onCourse: false,
       findings: ['it.skip on line 3 — test is skipped', '[outside-work] Remove the file — Not in the brief'],
@@ -452,7 +452,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo agree b_a1b2c3d4e5f6 proposals 3',
+      next: 'krudo brief agree b_a1b2c3d4e5f6 proposals 3',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'gap-check',
@@ -466,7 +466,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       ok({ brief: 'b_a1b2c3d4e5f6', state: 'proposed', report: 'krudo/briefs/b_a1b2c3d4e5f6.json' })
     )
     expect(answer).toEqual({
-      next: 'krudo agree b_a1b2c3d4e5f6 tests',
+      next: 'krudo brief agree b_a1b2c3d4e5f6 tests',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'proposed'
@@ -733,7 +733,7 @@ describe('briefFromCodeAnswer', () => {
     )
     expect(isError(answer)).toBe(false)
     expect(answer).toEqual({
-      next: 'krudo agree b_a1b2c3d4e5f6 requirements',
+      next: 'krudo brief agree b_a1b2c3d4e5f6 requirements',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'requirements',
