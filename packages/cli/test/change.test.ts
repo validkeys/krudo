@@ -17,6 +17,7 @@ import {
   port,
   repo,
   runRole,
+  saveNineTaskDesign,
   saveTheDesign,
   scriptedAsk,
   serving,
@@ -190,6 +191,31 @@ describe('krudo change open', () => {
     expect(twice.exit).toBe(2)
     expect(twice.diagnostics.join('\n')).toContain('--delivers names T1 twice')
     expect(readdirSync(folders)).toHaveLength(before)
+  })
+
+  it('a change that delivers T1 of nine tasks has one contract answer, not nine, and the other tasks make no findings', async () => {
+    const { root } = repo({}, { claims: false })
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made()
+    const delivered = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'],
+      root
+    )
+    expect(delivered.exit).toBe(0)
+    expect(delivered.result.contract.map((c) => [c.interface, c.status])).toEqual([['Save', 'implemented']])
+    expect(delivered.result.gates.map((g) => [g.gate, g.status])).toEqual([
+      ['rules', 'clean'],
+      ['guard', 'clean'],
+      ['scope', 'clean'],
+      ['contract', 'clean'],
+      ['claims', 'not-linked']
+    ])
+    // The same change without --delivers answers for every task of the design, as it always did.
+    const whole = await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)
+    expect(whole.exit).toBe(1)
+    expect(whole.result.contract).toHaveLength(9)
+    expect(whole.result.gates.find((g) => g.gate === 'contract')?.status).toBe('finding')
   })
 
   it('pr:<n> is read through gh and the pull request is kept', async () => {

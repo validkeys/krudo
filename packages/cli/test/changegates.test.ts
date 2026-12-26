@@ -17,6 +17,7 @@ import {
   git,
   noGh,
   repo,
+  saveNineTaskDesign,
   saveTheDesign,
   scriptedAsk,
   scratch,
@@ -59,6 +60,7 @@ const gates = (overrides: Partial<ChangeGateFacts> & Pick<ChangeGateFacts, 'root
   runChangeGates({
     changeId: 'c_0123456789ab',
     design: undefined,
+    delivers: undefined,
     brief: undefined,
     review: undefined,
     withReview: false,
@@ -354,6 +356,40 @@ describe('the rules, guard and scope gates', () => {
     ])
     const none = await gates({ root, target })
     expect(none.ok && none.gates.find((g) => g.gate === 'scope')?.status).toBe('not-linked')
+  })
+
+  it('D1: a change that delivers T1 of nine tasks is held to T1 alone: its drift and one contract answer, not the work of the other eight', async () => {
+    const { root } = repo({}, { claims: false })
+    change(root, { 'internal/domain/order.go': 'package domain\n\nfunc Save(key string) error { return nil }\n' })
+    const design = saveNineTaskDesign(root)
+    const target = await targetOf(root)
+    const scripted = scriptedAsk({ 'implementations Save': located('internal/domain/order.go', 3) })
+    const delivered = await gates({ root, target, design, delivers: ['T1'], ask: scripted.ask })
+    expect(delivered.ok && delivered.contract).toEqual([
+      { interface: 'Save', status: 'implemented', where: 'internal/domain/order.go:3', detail: '' }
+    ])
+    expect(ofGate(delivered, 'scope')).toEqual([])
+    expect(ofGate(delivered, 'contract')).toEqual([])
+    // The sources were asked about the delivered interface alone.
+    expect(scripted.asked).toHaveLength(1)
+    // Without --delivers the same change answers for every task of the design, as it always did.
+    const whole = await gates({ root, target, design })
+    expect(whole.ok && whole.contract).toHaveLength(9)
+    expect(ofGate(whole, 'contract')).toHaveLength(9)
+    expect(whole.ok && whole.gates.find((g) => g.gate === 'contract')?.status).toBe('finding')
+    expect(ofGate(whole, 'scope')).toEqual([])
+    // A path a delivered task does not touch is drift, though another task of the design does touch it.
+    change(root, { 'internal/domain/t2.go': 'package domain\n\nvar _ = 1\n' })
+    const moved = await gates({ root, target: await targetOf(root), design, delivers: ['T1'] })
+    expect(ofGate(moved, 'scope')).toEqual([
+      expect.objectContaining({
+        kind: 'finding',
+        key: 'scope:internal/domain/t2.go:drift',
+        text: 'internal/domain/t2.go is changed, and no delivered task of design d_0123456789ab touches it'
+      })
+    ])
+    const same = await gates({ root, target: await targetOf(root), design })
+    expect(ofGate(same, 'scope')).toEqual([])
   })
 })
 

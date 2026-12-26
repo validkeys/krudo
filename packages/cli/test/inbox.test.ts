@@ -244,6 +244,49 @@ describe('krudo inbox list — the rows', () => {
     expect(rowsOf(result)).toEqual([['change', 'c_aaaaaaaaaaaa', true, 'krudo change agree c_aaaaaaaaaaaa']])
   })
 
+  it('a change that delivers one task of nine shows only what its run holds: the work of the other eight tasks is no one’s decision here', async () => {
+    const dir = root()
+    // The design has nine tasks; the change delivers T1, and its run holds the items of T1 alone.
+    saveDesign(
+      dir,
+      design({
+        id: 'd_aaaaaaaaaaaa',
+        state: 'agreed',
+        interfaces: [
+          {
+            name: 'Save',
+            signature: 'Save(key string): Promise<void>',
+            path: 'internal/domain/order.go',
+            new: false,
+            rules: []
+          }
+        ],
+        phases: [
+          {
+            name: 'All',
+            goal: '',
+            tasks: [
+              { id: 'T1', title: 'Save', paths: [{ path: 'internal/domain/order.go', new: false }] },
+              ...Array.from({ length: 8 }, (_, i) => ({
+                id: `T${i + 2}`,
+                title: `Next ${i + 2}`,
+                paths: [{ path: `internal/domain/t${i + 2}.go`, new: true }]
+              }))
+            ]
+          }
+        ]
+      })
+    )
+    saveTarget(
+      dir,
+      change('c_aaaaaaaaaaaa', { design: 'd_aaaaaaaaaaaa', delivers: ['T1'], openedAt: '2026-12-23T11:00:00.000Z' })
+    )
+    saveRun(dir, 'c_aaaaaaaaaaaa', changeRun([changeItem(1, 'unverified', 'no source is configured')]))
+    const { result } = await run(['--json', '--root', dir], dir)
+    // One item, one row: the eight tasks the change does not deliver make no rows.
+    expect(rowsOf(result)).toEqual([['change', 'c_aaaaaaaaaaaa', false, 'a source in designs.sources']])
+  })
+
   it('a change agreed or rejected waits on nobody', async () => {
     const dir = root()
     saveTarget(dir, change('c_aaaaaaaaaaaa', { state: 'agreed' }))

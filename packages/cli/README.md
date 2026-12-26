@@ -756,10 +756,13 @@ guard` and the `krudo evidence` verbs use:
 - `scope` (C3): with a linked design (`--design <id>`), every changed path is
   one its agreed tasks touch; anything else is drift. krudo's own records
   (`krudo/briefs`, `designs`, `changes`, `evidence`, `proposals`) are never
-  drift: no task lists them.
+  drift: no task lists them. With `--delivers`, a task the change does not
+  deliver is work another change will do: its paths are not this change's
+  drift.
 - `contract` (C4): with a linked design, every interface is implemented at
   the head, asked of the sources of `designs.sources`: the symbol is located
-  in the file the design names.
+  in the file the design names. With `--delivers`, only the interfaces of the
+  delivered tasks are asked of.
 - `claims` (C5): with a linked brief (`--brief <id>`), `krudo done` passes
   over the working tree; `claimsBeforeCode` is reported beside it.
 
@@ -770,7 +773,10 @@ wherever its links show: `krudo change list`, `krudo change lint`,
 `krudo change review`, `krudo change agree` and the MCP answers. It is
 refused — before anything is written and before any gate runs — when it
 names a task the linked design does not have, when no design is linked, when
-the list is empty, or when it names an id twice.
+the list is empty, or when it names an id twice. With `--delivers`, scope
+and contract read the delivered tasks alone: a change delivering `T1` of
+nine answers for `T1`'s contract, and the work of the other eight tasks is
+not its drift.
 
 A gate whose design or brief is absent is `not-linked`: not a check that ran.
 A check that could not run is **`unverified`**, never clean — no source

@@ -466,6 +466,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       changeId: change.id,
       target: resolved.target,
       design,
+      delivers: change.delivers,
       brief,
       review: last?.review,
       withReview,
@@ -646,6 +647,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         changeId: id,
         target: resolved.target,
         design: linked.design,
+        delivers: delivers.delivers,
         brief: linked.brief,
         review: undefined,
         withReview: false,
@@ -1474,7 +1476,10 @@ fouls of krudo claim guard over the diff's test files, its claims and krudo's
 own wiring), scope (with a linked design, every
 changed path is one its tasks touch), contract (with a linked design, every
 interface is implemented at the head, asked of the sources of
-designs.sources) and claims (with a linked brief, krudo done passes). krudo's
+designs.sources) and claims (with a linked brief, krudo done passes). With
+--delivers the change names the tasks of the design it delivers, and scope
+and contract read those tasks alone: work another task will do is not this
+change's drift, and its interfaces are not this change's contract. krudo's
 own records (krudo/briefs, designs, changes, evidence and proposals) are
 never drift: no task lists them. A gate whose link is absent is not linked:
 not a check that ran. A check that could
@@ -1509,7 +1514,8 @@ Options:
                    and its interfaces are checked at the head
   --brief <id>     The brief the change delivers; krudo done is judged
   --delivers <ids> The tasks of the linked design this change delivers,
-                   comma separated (--delivers T1,T3); recorded on the change
+                   comma separated (--delivers T1,T3); the gates hold the
+                   change to those tasks alone
   --root <dir>     The krudo root
   --json           Print JSON instead of text
   -h, --help       Show what this command does

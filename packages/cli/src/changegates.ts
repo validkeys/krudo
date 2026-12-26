@@ -42,6 +42,8 @@ export interface ChangeGateFacts {
   readonly target: Target
   /** The design the change is linked to, read; undefined when none is. */
   readonly design: Design | undefined
+  /** The task ids of the design the change delivers (D1); undefined when it named none, and then every task of the design counts. */
+  readonly delivers: ReadonlyArray<string> | undefined
   /** The brief the change is linked to, read; undefined when none is. */
   readonly brief: Brief | undefined
   /** The last review, when there was one: the check C9 makes reads it. */
@@ -529,6 +531,19 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
 
   // C3: with a linked design, every path of the diff is one its tasks touch. Without one the gate is not-linked.
   const design = facts.design
+  // D1: what the change delivers narrows both linked gates. A task it does not
+  // name is work another change will do: its paths are not this change's scope,
+  // and the interfaces it builds are not this change's contract. An interface
+  // belongs to a delivered task when its file is among that task's paths.
+  const wanted = facts.delivers
+  const delivered =
+    design === undefined || wanted === undefined
+      ? undefined
+      : new Set(
+          design.phases
+            .flatMap((phase) => phase.tasks.filter((task) => wanted.includes(task.id)))
+            .flatMap((task) => task.paths.map((p) => p.path))
+        )
   if (design !== undefined && tree === undefined) {
     // The files of the diff are unknown, so whether each is in scope cannot be said.
     unreadable('scope')
@@ -542,9 +557,9 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
         text: `the linked design ${design.id} is ${design.state}, not agreed: ${designNext(design)}`
       })
     } else {
-      const allowed = new Set(
-        design.phases.flatMap((phase) => phase.tasks.flatMap((task) => task.paths.map((p) => p.path)))
-      )
+      const allowed =
+        delivered ??
+        new Set(design.phases.flatMap((phase) => phase.tasks.flatMap((task) => task.paths.map((p) => p.path))))
       for (const path of target.files.map((file) => file.path)) {
         if (allowed.has(path) || isKrudoRecord(path)) continue
         items.push({
@@ -553,7 +568,7 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
           key: `scope:${path}:drift`,
           path,
           severity: 'error',
-          text: `${path} is changed, and no task of design ${design.id} touches it`
+          text: `${path} is changed, and no ${delivered === undefined ? '' : 'delivered '}task of design ${design.id} touches it`
         })
       }
     }
@@ -563,7 +578,9 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   let contract: ReadonlyArray<ContractStatus> = []
   if (tree !== undefined && design !== undefined) {
     const answered = await contractOf(
-      design,
+      delivered === undefined
+        ? design
+        : { ...design, interfaces: design.interfaces.filter((iface) => delivered.has(iface.path)) },
       { root, head: target.head, configured: facts.configured, languages: facts.languages, ask: facts.ask },
       tree,
       workingSha
