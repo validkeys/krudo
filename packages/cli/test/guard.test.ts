@@ -998,7 +998,7 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
 })
 
 describe('the help of krudo claim guard', () => {
-  it('lists the krudo-impl reason beside the krudo-stub and krudo-wait ones (#45)', () => {
+  it('lists the krudo-impl reason beside the krudo-stub and krudo-wait ones', () => {
     expect(guard.help).toContain('// krudo-stub: <reason>')
     expect(guard.help).toContain('krudo-wait: <reason>')
     expect(guard.help).toContain('krudo-impl: <reason>')

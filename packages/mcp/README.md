@@ -79,34 +79,34 @@ annotations derive from the verb, and the first line of each description is the
 tool's own question followed by what the verb costs, so an agent can tell from
 a listing what a tool answers and what a call costs:
 
-| Tool                             | What it does                                                                                       | Reads only |
-| -------------------------------- | -------------------------------------------------------------------------------------------------- | ---------- |
-| `krudo_rule_lint`                | Are the architecture rules kept? Imports against the rules file                                    | ✓          |
-| `krudo_skill_list`               | Which skills can I use? Every copy, and the one that resolves                                      | ✓          |
-| `krudo_skill_show`               | Read one skill: its body, with the frontmatter stripped                                            | ✓          |
-| `krudo_skill_lint`               | Are the skills and their bindings sound?                                                           | ✓          |
-| `krudo_roster_list`              | Who is on the roster? Every agent file under `krudo/agents/`, and every one it cannot read         | ✓          |
-| `krudo_roster_lint`              | Does every agent say what it is for? Description, edit glob, skill                                 | ✓          |
-| `krudo_evidence_imports`         | What does this file import? Each import with where it resolves, read in process                    | ✓          |
-| `krudo_evidence_callers`         | Who calls this symbol? Each call site, per the sources of `designs.sources`                        | ✓          |
-| `krudo_evidence_implementations` | What implements this interface? Each type, per the sources                                         | ✓          |
-| `krudo_evidence_search`          | Where is this name? Symbols from the sources, files from the krudo root                            | ✓          |
-| `krudo_recall_search`            | What was decided before? Decisions, findings, report cards and lessons; no model                   | ✓          |
-| `krudo_design_open`              | What shape should this work take? The Planner proposes; four code gates check                      |            |
-| `krudo_design_list`              | Which designs are there? Every design with its state and next step                                 | ✓          |
-| `krudo_design_lint`              | Does the design still hold? The code gates again at the head; nothing written                      | ✓          |
-| `krudo_design_agree`             | The user agrees the design: the shape, or the tasks; gated like `krudo_agree`                      |            |
-| `krudo_design_review`            | Do the tasks still deliver the agreed shape? Calls the model; findings anchored in touched files   |            |
-| `krudo_design_import`            | Bring an OpenSpec change in as a design; the same code gates; no model                             |            |
-| `krudo_design_assign`            | Who builds each slice? The orchestrator assigns the agreed tasks to the roster; writes tasks.md    |            |
-| `krudo_change_open`              | What does this change break? The five blocking checks over the diff; never a model                 |            |
-| `krudo_change_list`              | Which changes are there? Every change with its state and next step                                 | ✓          |
-| `krudo_change_lint`              | Is the change ready to agree? The checks again at the head; nothing written                        | ✓          |
-| `krudo_change_review`            | What does the change do, and where are the risks? Calls the model twice; findings on changed lines |            |
-| `krudo_change_ask`               | Is this passage within the contract? Calls the model once; citations that resolve at the head      | ✓          |
-| `krudo_change_agree`             | The user agrees the change; `--post` approves the pull request; gated like `krudo_agree`           |            |
-| `krudo_change_reject`            | The user rejects the change, with a reason; `--post` requests changes; gated like `krudo_agree`    |            |
-| `krudo_inbox_list`               | What is waiting on the user? Every row with its next step, and the first-pass rate; reads only     | ✓          |
+| Tool                             | What it does                                                                                                             | Reads only |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------- |
+| `krudo_rule_lint`                | Are the architecture rules kept? Imports against the rules file                                                          | ✓          |
+| `krudo_skill_list`               | Which skills can I use? Every copy, and the one that resolves                                                            | ✓          |
+| `krudo_skill_show`               | Read one skill: its body, with the frontmatter stripped                                                                  | ✓          |
+| `krudo_skill_lint`               | Are the skills and their bindings sound?                                                                                 | ✓          |
+| `krudo_roster_list`              | Who is on the roster? Every agent file under `krudo/agents/`, and every one it cannot read                               | ✓          |
+| `krudo_roster_lint`              | Does every agent say what it is for? Description, edit glob, skill                                                       | ✓          |
+| `krudo_evidence_imports`         | What does this file import? Each import with where it resolves, read in process                                          | ✓          |
+| `krudo_evidence_callers`         | Who calls this symbol? Each call site, per the sources of `designs.sources`                                              | ✓          |
+| `krudo_evidence_implementations` | What implements this interface? Each type, per the sources                                                               | ✓          |
+| `krudo_evidence_search`          | Where is this name? Symbols from the sources, files from the krudo root                                                  | ✓          |
+| `krudo_recall_search`            | What was decided before? Decisions, findings, report cards and lessons; no model                                         | ✓          |
+| `krudo_design_open`              | What shape should this work take? The Planner proposes; four code gates check                                            |            |
+| `krudo_design_list`              | Which designs are there? Every design with its state and next step                                                       | ✓          |
+| `krudo_design_lint`              | Does the design still hold? The code gates again at the head; nothing written                                            | ✓          |
+| `krudo_design_agree`             | The user agrees the design: the shape, or the tasks; gated like `krudo_agree`                                            |            |
+| `krudo_design_review`            | Do the tasks still deliver the agreed shape? Calls the model; findings anchored in touched files                         |            |
+| `krudo_design_import`            | Bring an OpenSpec change in as a design; the same code gates; no model                                                   |            |
+| `krudo_design_assign`            | Who builds each slice? The orchestrator assigns the agreed tasks to the roster; writes tasks.md and an assigned decision |            |
+| `krudo_change_open`              | What does this change break? The five blocking checks over the diff; never a model                                       |            |
+| `krudo_change_list`              | Which changes are there? Every change with its state and next step                                                       | ✓          |
+| `krudo_change_lint`              | Is the change ready to agree? The checks again at the head; nothing written                                              | ✓          |
+| `krudo_change_review`            | What does the change do, and where are the risks? Calls the model twice; findings on changed lines                       |            |
+| `krudo_change_ask`               | Is this passage within the contract? Calls the model once; citations that resolve at the head                            | ✓          |
+| `krudo_change_agree`             | The user agrees the change; `--post` approves the pull request; gated like `krudo_agree`                                 |            |
+| `krudo_change_reject`            | The user rejects the change, with a reason; `--post` requests changes; gated like `krudo_agree`                          |            |
+| `krudo_inbox_list`               | What is waiting on the user? Every row with its next step, and the first-pass rate; reads only                           | ✓          |
 
 The last four ask a source. A repository names its sources in `krudo.config.ts`
 (`designs.sources`: `agentLsp`, real language servers, and `codebaseMemory`,

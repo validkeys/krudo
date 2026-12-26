@@ -100,7 +100,14 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
   ],
   krudo_design_review: ['shape agreed', 'krudo/designs/<id>/findings.json', 'anchored'],
   krudo_design_import: ['proposal.md', 'design.md', 'tasks.md', 'each checklist item', 'krudo design open'],
-  krudo_design_assign: ['krudo/designs/<id>/tasks.md', 'krudo/agents', 'the task tree', 'redesign'],
+  krudo_design_assign: [
+    'krudo/designs/<id>/tasks.md',
+    'krudo/designs/<id>/decisions.jsonl',
+    'krudo/agents',
+    'the task tree',
+    'assigned decision naming the agents',
+    'redesign'
+  ],
   krudo_change_open: ['five blocking', 'unverified', 'krudo/changes/<id>', 'krudo change agree, krudo change reject'],
   krudo_change_list: ['krudo/changes/', 'newest first', 'cannot be read', 'command that takes it further'],
   krudo_change_lint: ['five blocking', 'pass-over', 'krudo change agree', 'unverified', 'nothing is written'],

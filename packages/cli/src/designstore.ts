@@ -150,7 +150,7 @@ export interface GateRun {
 /** How a decision reached the ledger. */
 export type DecisionChannel = 'terminal' | 'agent' | 'elicitation'
 
-/** What is decided about a design (L1). `assigned` records who builds each task; it is neither an agreement nor a refusal (#48). */
+/** What is decided about a design (L1). `assigned` records who builds each task; it is neither an agreement nor a refusal. */
 export type DecisionKind =
   'opened' | 'imported' | 'agree refused' | 'passed over' | 'shape agreed' | 'tasks agreed' | 'assigned'
 

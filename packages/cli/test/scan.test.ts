@@ -90,7 +90,7 @@ describe('scan: implementation-check', () => {
     expect(findings.some((f) => f.rule === 'implementation-check')).toBe(true)
   })
 
-  it('a krudo-impl reason excuses SQL on the line above it or on the same line, and a mock assertion too; an empty one does not (#45)', () => {
+  it('a krudo-impl reason excuses SQL on the line above it or on the same line, and a mock assertion too; an empty one does not', () => {
     const sql = "const rows = db.query('SELECT * FROM users')"
     const above = scan('db.test.ts', `// krudo-impl: the database layer is what is under test\n${sql}\n`)
     expect(above).toEqual([])
@@ -350,7 +350,7 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
 // ---------------------------------------------------------------------------
 
 describe('scan reads sleep, retry and implementation-check as syntax trees', () => {
-  it('a krudo-impl reason excuses SQL in a template on the line above it or on any line it is written over (#45)', () => {
+  it('a krudo-impl reason excuses SQL in a template on the line above it or on any line it is written over', () => {
     const above = [
       '// krudo-impl: the report is what is under test',
       'const sql = `',
@@ -432,7 +432,7 @@ describe('scan reads sleep, retry and implementation-check as syntax trees', () 
     expect(linesOf('a.test.ts', text, 'implementation-check')).toEqual([1, 2, 3, 4, 5])
   })
 
-  it('under a parse error the lines excuse SQL with a krudo-impl reason, as the tree does (#45)', () => {
+  it('under a parse error the lines excuse SQL with a krudo-impl reason, as the tree does', () => {
     const excused = scan(
       'a.test.ts',
       "f<typeof import('./m')>(0)\nconst q = 'SELECT 1' // krudo-impl: the database layer is what is under test\n"

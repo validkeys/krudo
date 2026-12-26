@@ -1685,7 +1685,8 @@ claim the workspace does not hold refuses the assignment. The Orchestrator
 assigns; it does not redesign: the tasks keep their ids, titles and paths.
 
 A design that is not agreed is refused: agree the shape and the tasks first.
-Writes the assignment to krudo/designs/<id>/tasks.md. A worker's
+Writes the assignment to krudo/designs/<id>/tasks.md, and appends an
+assigned decision naming the agents to krudo/designs/<id>/decisions.jsonl. A worker's
 diff is accepted only through krudo change open — never applied directly.
 
 ${ROOT_LINE}

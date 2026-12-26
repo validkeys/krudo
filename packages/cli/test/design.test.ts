@@ -1123,7 +1123,7 @@ describe('krudo design assign', () => {
     }
   )
 
-  it('the assignment goes on the ledger, naming the agents; recall search finds it, and the first-pass rate does not move (#48)', async () => {
+  it('the assignment goes on the ledger, naming the agents; recall search finds it, and the first-pass rate does not move', async () => {
     const { root, id } = await agreedDesign()
     write(root, 'krudo/agents/shipper.md', SHIPPER)
     const assigning = makeDesign({ runRole, modelPort: port([ASSIGNMENT]), ask: serving() })

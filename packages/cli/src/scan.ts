@@ -35,7 +35,7 @@ const stripLineComment = (line: string): [code: string, comment: string | undefi
   return [line.slice(0, idx), line.slice(idx)]
 }
 
-/** A rule a reason on a comment can excuse, and the marker that carries the reason: krudo-stub, krudo-wait or krudo-impl (#45). */
+/** A rule a reason on a comment can excuse, and the marker that carries the reason: krudo-stub, krudo-wait or krudo-impl. */
 type Excusable = 'stub' | 'sleep' | 'implementation-check'
 
 const MARKER: Readonly<Record<Excusable, string>> = {
@@ -311,9 +311,10 @@ const followedByMatcher = (node: SyntaxNode): boolean => {
  * Every foul is read from the syntax tree, so each holds however it is
  * written and wherever a comment, a string or a regular expression holds the
  * same words (F6). `skipped-test` is read in every language krudo reads; the
- * other five in TypeScript and JavaScript. A stub, a sleep or an SQL word has
- * its reason on a comment: krudo-stub, krudo-wait or krudo-impl. The line patterns are the floor
- * under the tree: a file that does not parse is read by both (decision 81).
+ * other five in TypeScript and JavaScript. A stub, a sleep or an
+ * implementation check has its reason on a comment: krudo-stub, krudo-wait
+ * or krudo-impl. The line patterns are the floor under the tree: a file that
+ * does not parse is read by both (decision 81).
  */
 export const scan = (file: string, text: string): ReadonlyArray<Finding> => {
   const language = languageOf(file)

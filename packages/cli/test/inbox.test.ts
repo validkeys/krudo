@@ -520,7 +520,7 @@ describe('krudo inbox list — the rate', () => {
     ])
   })
 
-  it('an assignment on the ledger is neither a pass-over nor a refusal: the design stays first-pass (#48)', async () => {
+  it('an assignment on the ledger is neither a pass-over nor a refusal: the design stays first-pass', async () => {
     const dir = root()
     saveDesign(dir, design({ id: 'd_aaaaaaaaaaaa', state: 'agreed', goal: 'Clean' }))
     recordDesign(dir, 'd_aaaaaaaaaaaa', decision('shape agreed', ['shape']))
