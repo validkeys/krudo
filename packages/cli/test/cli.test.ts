@@ -32,6 +32,17 @@ const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> =>
   return main(args, cwd)
 }
 
+/** One record of evidence, as an executor command writes it through node -e. */
+const record =
+  'require(\'node:fs\').appendFileSync(process.env.KRUDO_EVIDENCE + \'/a.jsonl\', \'{"id":"test.a","boundary":"api","vacuous":false,"status":"passed"}\\n\')'
+
+/** A scratch krudo root whose run records evidence through the executor above. */
+const evidenceRoot = (name: string): string => {
+  const root = mkdtempSync(join(tmpdir(), name))
+  writeFileSync(join(root, 'package.json'), '{ "name": "tmp" }\n')
+  return root
+}
+
 describe('dispatch', () => {
   it('lists the commands for --help', async () => {
     expect(await run(['--help'], workspace)).toBe(0)
@@ -70,10 +81,7 @@ describe('dispatch', () => {
   })
 
   it('help after a "--" belongs to the command being run, not to krudo', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'krudo-dispatch-'))
-    writeFileSync(join(root, 'package.json'), '{ "name": "tmp" }\n')
-    const record =
-      'require(\'node:fs\').appendFileSync(process.env.KRUDO_EVIDENCE + \'/a.jsonl\', \'{"id":"test.a","boundary":"api","vacuous":false,"status":"passed"}\\n\')'
+    const root = evidenceRoot('krudo-dispatch-')
     expect(await run(['run', '--root', root, '--', 'node', '-e', record, '--', '--help'], root)).toBe(0)
     expect(stdout).toContain('(1 records)')
   })
@@ -81,10 +89,7 @@ describe('dispatch', () => {
   it('krudo claim run runs the tests as krudo run does', async () => {
     // The main help calls claim run an alias of run; the dispatch must say so
     // too, or the command prints the claim group's help and runs nothing.
-    const root = mkdtempSync(join(tmpdir(), 'krudo-claim-run-'))
-    writeFileSync(join(root, 'package.json'), '{ "name": "tmp" }\n')
-    const record =
-      'require(\'node:fs\').appendFileSync(process.env.KRUDO_EVIDENCE + \'/a.jsonl\', \'{"id":"test.a","boundary":"api","vacuous":false,"status":"passed"}\\n\')'
+    const root = evidenceRoot('krudo-claim-run-')
     expect(await run(['claim', 'run', '--root', root, '--', 'node', '-e', record], root)).toBe(0)
     expect(stdout).toContain('(1 records)')
     expect(stderr).toBe('')
