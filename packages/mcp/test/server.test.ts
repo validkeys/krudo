@@ -737,7 +737,7 @@ describe('the user gate of any tool marked userGate (P3)', () => {
     diagnostics: []
   }
 
-  it("krudo_design_agree puts its question to the user before the verb runs, and runs it as the user's word only when they confirm", async () => {
+  it("krudo_design_agree looks the record up as an agent before it asks, and runs the verb as the user's word only when they confirm", async () => {
     const { client, stop, calls, asked } = await startServer({ krudo_design_agree: agreed }, [], () => ({
       action: 'accept',
       content: { confirmed: true }
@@ -750,13 +750,16 @@ describe('the user gate of any tool marked userGate (P3)', () => {
       expect(answer.isError).toBeFalsy()
       expect(answer.structuredContent).toMatchObject({ agreed: true })
       expect(asked()).toEqual(['Do you, the user, agree the shape of design d_0123456789ab? Only the user agrees.'])
-      expect(calls()).toEqual([{ name: 'krudo_design_agree', context: { channel: 'agent', agreedBy: 'elicitation' } }])
+      expect(calls()).toEqual([
+        { name: 'krudo_design_agree', context: { channel: 'agent' } },
+        { name: 'krudo_design_agree', context: { channel: 'agent', agreedBy: 'elicitation' } }
+      ])
     } finally {
       await stop()
     }
   }, 30_000)
 
-  it('when the user declines or cancels, the verb is never called and the answer is needsTheUser', async () => {
+  it('when the user declines or cancels, the verb has run only as the lookup, and the answer is needsTheUser', async () => {
     for (const action of ['decline', 'cancel'] as const) {
       const { client, stop, calls, asked } = await startServer({ krudo_design_agree: agreed }, [], () => ({ action }))
       try {
@@ -773,14 +776,14 @@ describe('the user gate of any tool marked userGate (P3)', () => {
         })
         expect(content[0]!.text).toContain('Only the user can run this')
         expect(asked()).toHaveLength(1)
-        expect(calls()).toEqual([])
+        expect(calls()).toEqual([{ name: 'krudo_design_agree', context: { channel: 'agent' } }])
       } finally {
         await stop()
       }
     }
   }, 60_000)
 
-  it('a client that cannot elicit gets needsTheUser, and the verb is never called', async () => {
+  it('a client that cannot elicit gets needsTheUser, and the verb has run only as the lookup', async () => {
     const { client, stop, calls } = await startServer({ krudo_design_agree: agreed })
     try {
       const answer = await client.callTool({
@@ -793,7 +796,7 @@ describe('the user gate of any tool marked userGate (P3)', () => {
         blocked: true,
         next: 'krudo design agree d_0123456789ab shape'
       })
-      expect(calls()).toEqual([])
+      expect(calls()).toEqual([{ name: 'krudo_design_agree', context: { channel: 'agent' } }])
     } finally {
       await stop()
     }
@@ -841,7 +844,8 @@ describe('the user gate of any tool marked userGate (P3)', () => {
       expect(asked()[0]).toBe(
         'Do you, the user, agree change c_0123456789ab, passing item 1 over, and posting the approval to its pull request? Only the user agrees.'
       )
-      expect(calls()[0]).toEqual({
+      expect(calls()[0]).toEqual({ name: 'krudo_change_agree', context: { channel: 'agent' } })
+      expect(calls()[1]).toEqual({
         name: 'krudo_change_agree',
         context: { channel: 'agent', agreedBy: 'elicitation' }
       })
@@ -851,19 +855,20 @@ describe('the user gate of any tool marked userGate (P3)', () => {
       })
       expect(declined.isError).toBeFalsy()
       expect(asked()[1]).toBe('Do you, the user, reject change c_0123456789ab? Only the user decides.')
-      expect(calls()[1]).toEqual({
+      expect(calls()[2]).toEqual({ name: 'krudo_change_reject', context: { channel: 'agent' } })
+      expect(calls()[3]).toEqual({
         name: 'krudo_change_reject',
         context: { channel: 'agent', agreedBy: 'elicitation' }
       })
       await client.callTool({ name: 'krudo_change_list', arguments: {} })
       expect(asked()).toHaveLength(2)
-      expect(calls()[2]).toEqual({ name: 'krudo_change_list', context: { channel: 'agent' } })
+      expect(calls()[4]).toEqual({ name: 'krudo_change_list', context: { channel: 'agent' } })
     } finally {
       await stop()
     }
   }, 30_000)
 
-  it('when the user declines a change decision the verb is never called, and the answer is needsTheUser naming the command', async () => {
+  it('when the user declines a change decision the verb has run only as the lookup, and the answer is needsTheUser naming the command', async () => {
     const { client, stop, calls } = await startServer({}, [], () => ({ action: 'decline' }))
     try {
       const answer = await client.callTool({
@@ -877,7 +882,37 @@ describe('the user gate of any tool marked userGate (P3)', () => {
         blocked: true,
         next: 'krudo change reject c_0123456789ab --reason No. --post'
       })
-      expect(calls()).toEqual([])
+      expect(calls()).toEqual([{ name: 'krudo_change_reject', context: { channel: 'agent' } }])
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('a record that is not there is answered with the usage error, and the user is not asked', async () => {
+    const { client, stop, calls, asked } = await startServer(
+      {
+        krudo_design_agree: {
+          exit: 2,
+          result: { design: 'd_000000000000', part: 'shape', agreed: false, state: 'proposed', next: '', report: '' },
+          text: '',
+          diagnostics: ['krudo: no design d_000000000000 under the krudo root']
+        }
+      },
+      [],
+      () => ({ action: 'accept', content: { confirmed: true } })
+    )
+    try {
+      const answer = await client.callTool({
+        name: 'krudo_design_agree',
+        arguments: { design: 'd_000000000000', part: 'shape' }
+      })
+      expect(answer.isError).toBe(true)
+      const content = answer.content as Array<{ text?: string }>
+      expect(content[0]!.text).toContain('no design d_000000000000')
+      expect(JSON.parse(content[0]!.text!)).toMatchObject({ error: true })
+      expect(JSON.parse(content[0]!.text!)).not.toMatchObject({ blocked: true })
+      expect(asked()).toEqual([])
+      expect(calls()).toEqual([{ name: 'krudo_design_agree', context: { channel: 'agent' } }])
     } finally {
       await stop()
     }
@@ -891,10 +926,13 @@ describe('the user gate of any tool marked userGate (P3)', () => {
     try {
       await client.callTool({ name: 'krudo_agree', arguments: { brief: 'b_111111111111', what: 'requirements' } })
       expect(asked()).toEqual(['Do you, the user, agree requirements of brief b_111111111111? Only the user agrees.'])
-      expect(calls()).toEqual([{ name: 'krudo_agree', context: { channel: 'agent', agreedBy: 'elicitation' } }])
+      expect(calls().slice(0, 2)).toEqual([
+        { name: 'krudo_agree', context: { channel: 'agent' } },
+        { name: 'krudo_agree', context: { channel: 'agent', agreedBy: 'elicitation' } }
+      ])
       await client.callTool({ name: 'krudo_design_list', arguments: {} })
       expect(asked()).toHaveLength(1)
-      expect(calls()[1]).toEqual({ name: 'krudo_design_list', context: { channel: 'agent' } })
+      expect(calls()[2]).toEqual({ name: 'krudo_design_list', context: { channel: 'agent' } })
       const listed = (await client.listTools()).tools.filter(
         (t) => t.name === 'krudo_agree' || t.name === 'krudo_design_agree'
       )

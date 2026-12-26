@@ -19,6 +19,7 @@ import {
   doneAnswer,
   claimNextAnswer,
   needsTheUser,
+  failureOf,
   type VerbAnswer
 } from './answers.js'
 
@@ -208,13 +209,25 @@ export const serveMcp = async (options: ServeOptions): Promise<void> => {
           },
           async (args: Record<string, unknown>, ctx) => {
             // Any tool marked userGate puts its question to the user before the verb
-            // runs (P3). With elicitation, the user's word travels with the call;
-            // declined, cancelled or unsupported, the answer is needsTheUser and
-            // the verb never runs.
+            // runs as the user's word (P3). With elicitation, the user's word travels
+            // with the call; declined, cancelled or unsupported, the answer is
+            // needsTheUser and the verb never runs as the user.
             const verbArgs = tool.toArgs(args)
             if (tool.userGate === true && tool.userQuestion !== undefined) {
               const command = commandOf(tool, verbArgs)
               try {
+                // The record is looked up before the user is asked. Called as an agent, a verb whose
+                // gate comes after its record checks answers a usage error for an id that is not there
+                // (R9, decision 113), and that is returned without a question. Anything else goes on
+                // to the user: the verb stopped at its gate, or keeps its gate first.
+                const lookup = await call(tool.name, verbArgs, cwd, { channel: 'agent' })
+                const refused = lookup.exit === 2 ? failureOf(lookup, command) : undefined
+                if (refused !== undefined) {
+                  return {
+                    isError: true as const,
+                    content: [{ type: 'text' as const, text: JSON.stringify(refused) }]
+                  }
+                }
                 const result = await ctx.mcpReq.elicitInput({
                   message: tool.userQuestion(args),
                   requestedSchema: confirmJsonSchema
