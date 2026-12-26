@@ -98,7 +98,8 @@ Example:
       // validation. Revisit when the extension stabilises further.
       skills,
       call: async (name, verbArgs, verbCwd, context) => {
-        // Map the tool name to the verb name (strip the krudo_ prefix).
+        // Map the tool name to the name the registry knows (strip the krudo_ prefix); a
+        // vocabulary name the registry holds under another name is translated on the way.
         const verbName = name.replace(/^krudo_/, '')
         return runVerbByName(verbName, verbArgs, verbCwd, context)
       }

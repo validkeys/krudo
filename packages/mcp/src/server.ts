@@ -143,7 +143,7 @@ const confirmJsonSchema = {
 /** The command a gated tool stands for: what the user is told to type in a terminal when the door cannot ask them (P3). */
 const commandOf = (tool: Tool, args: ReadonlyArray<string>): string =>
   (tool.noun === undefined || tool.verb === undefined
-    ? `krudo agree ${args.join(' ')}`
+    ? `krudo brief agree ${args.join(' ')}`
     : `krudo ${tool.noun} ${tool.verb} ${args.join(' ')}`
   ).trimEnd()
 

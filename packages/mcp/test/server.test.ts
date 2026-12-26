@@ -107,6 +107,8 @@ const startServer = async (
     })
   }
   await client.connect(transport)
+  // A host lists the tools before it calls one; the official client then checks each answer against the advertised schema.
+  await client.listTools()
 
   return {
     client,
@@ -174,7 +176,11 @@ describe('the MCP server', () => {
         'krudo_change_ask',
         'krudo_change_agree',
         'krudo_change_reject',
-        'krudo_inbox_list'
+        'krudo_inbox_list',
+        'krudo_brief_open',
+        'krudo_brief_list',
+        'krudo_brief_agree',
+        'krudo_brief_review'
       ])
     } finally {
       await stop()
@@ -244,7 +250,7 @@ describe('the MCP server', () => {
       const result = await client.callTool({ name: 'krudo_brief', arguments: { text: 'Let a shopper remove an item' } })
       expect(result.isError).toBeFalsy()
       expect(result.structuredContent).toEqual({
-        next: 'krudo answer b_a1b2c3d4e5f6 "<your words>"',
+        next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
         report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json',
         brief: 'b_a1b2c3d4e5f6',
         state: 'requirements',
@@ -417,7 +423,7 @@ describe('the MCP server', () => {
       const result = await client.callTool({ name: 'krudo_brief_from_code', arguments: { files: ['src/cart.ts'] } })
       expect(result.isError).toBeFalsy()
       expect(result.structuredContent).toEqual({
-        next: 'krudo agree b_a1b2c3d4e5f6 requirements',
+        next: 'krudo brief agree b_a1b2c3d4e5f6 requirements',
         report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json',
         brief: 'b_a1b2c3d4e5f6',
         state: 'requirements',
@@ -452,6 +458,7 @@ describe('the MCP server', () => {
       const readOnlyNames = readOnly.map((t) => t.name).sort()
       expect(readOnlyNames).toEqual([
         'krudo_ai_check',
+        'krudo_brief_list',
         'krudo_briefs',
         'krudo_change_ask',
         'krudo_change_lint',
@@ -468,7 +475,6 @@ describe('the MCP server', () => {
         'krudo_examples',
         'krudo_inbox_list',
         'krudo_recall_search',
-        'krudo_review',
         'krudo_roster_lint',
         'krudo_roster_list',
         'krudo_rule_lint',

@@ -17,7 +17,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { vocabTools } from '@krudo/mcp'
 import { call, serve } from '../src/daemon.js'
-import { main, verbs } from '../src/index.js'
+import { main, runVerbByName, verbNameOf, verbs } from '../src/index.js'
 import { evidenceImportsVerb } from '../src/evidenceimports.js'
 import { evidenceCallersVerb, evidenceImplementationsVerb, evidenceSearchVerb } from '../src/evidencesource.js'
 import { recallSearchVerb } from '../src/recall.js'
@@ -28,7 +28,7 @@ import { saveDesign } from '../src/designstore.js'
 import { type RuleLintResult, ruleLintVerb } from '../src/rulelint.js'
 import { skillLintVerb, skillListVerb, skillShowVerb } from '../src/skill.js'
 import { saveTarget } from '../src/changestore.js'
-import { open as openBrief, save as saveBrief } from '../src/briefstore.js'
+import { open as openBrief, read as readBrief, save as saveBrief } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
 // A fixture repository with one uncommitted violation
@@ -141,7 +141,8 @@ describe('the vocabulary parity suite covers the whole registry beside parity.te
     // parity.test.ts classifies the verbs the vocabulary does not name into
     // its tier lists; this suite pins the vocabulary side of the partition.
     // A registry rename breaks one of the two lists instead of passing.
-    const vocab = vocabTools.map((t) => `${t.noun}_${t.verb}`)
+    // A brief command is reached by two names: the verb's own, and its name in the vocabulary, which the door translates.
+    const vocab = vocabTools.map((t) => verbNameOf(`${t.noun}_${t.verb}`))
     const legacy = [
       'claims',
       'lint',
@@ -162,8 +163,8 @@ describe('the vocabulary parity suite covers the whole registry beside parity.te
       'ai_check',
       'ai_setup_rules'
     ]
-    expect([...vocab, ...legacy].sort()).toEqual(Object.keys(verbs).sort())
-    expect(new Set([...vocab, ...legacy]).size).toBe(vocab.length + legacy.length)
+    expect([...new Set([...vocab, ...legacy])].sort()).toEqual(Object.keys(verbs).sort())
+    expect(vocab.filter((name) => legacy.includes(name)).sort()).toEqual(['agree', 'brief', 'briefs', 'review'])
   })
 })
 
@@ -322,6 +323,7 @@ describe('one verb, three doors (P1): krudo rule lint', () => {
       })
       const client = new Client({ name: 'test', version: '0.0.0' })
       await client.connect(transport)
+      await client.listTools()
       try {
         const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: { path: 'domain' } })
         expect(answer.isError).toBeFalsy()
@@ -350,6 +352,7 @@ describe('one verb, three doors (P1): krudo rule lint', () => {
     })
     const client = new Client({ name: 'test', version: '0.0.0' })
     await client.connect(transport)
+    await client.listTools()
     try {
       const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: {} })
       expect(answer.isError).toBe(true)
@@ -467,6 +470,7 @@ describe('one verb, three doors (P1): krudo skill list, skill show and skill lin
     const client = new Client({ name: 'test', version: '0.0.0' })
     await client.connect(transport)
     try {
+      await client.listTools()
       for (const { tool, args, firstLine, run } of skillCalls) {
         const reference = await run([...args, '--root', root], root)
         const answer = await client.callTool({
@@ -669,7 +673,7 @@ describe('one verb, three doors (P1): krudo rule lint over five languages', () =
     await client.connect(transport)
     try {
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(41)
+      expect(tools).toHaveLength(45)
       expect(tools.slice(15, 26).map((t) => t.name)).toEqual([
         'krudo_rule_lint',
         'krudo_skill_list',
@@ -829,6 +833,7 @@ describe('one verb, three doors (P1): krudo evidence callers, implementations, s
     const client = new Client({ name: 'test', version: '0.0.0' })
     await client.connect(transport)
     try {
+      await client.listTools()
       for (const { tool, verb, input, args, run } of sourceCalls) {
         const reference = await run(['--root', root, ...args], root)
         const answer = await client.callTool({ name: tool, arguments: { root, ...input } })
@@ -948,6 +953,9 @@ const mcpClient = async (cwd: string) => {
   })
   const client = new Client({ name: 'test', version: '0.0.0' })
   await client.connect(transport)
+  // Every host lists the tools before it calls one, and the official client then checks each answer
+  // against the schema the server advertised. A client that never lists validates nothing.
+  await client.listTools()
   return client
 }
 
@@ -1072,7 +1080,7 @@ describe('one verb, three doors (P1): krudo design open, list, lint, agree, revi
         expect(answer.structuredContent, tool).toEqual(reference.result)
       }
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(41)
+      expect(tools).toHaveLength(45)
       expect(tools.slice(26, 33).map((t) => t.name)).toEqual([
         'krudo_design_open',
         'krudo_design_list',
@@ -1280,7 +1288,7 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
         moduloChange(JSON.stringify(verb.result, null, 2))
       )
       const listed = (await client.listTools()).tools
-      expect(listed).toHaveLength(41)
+      expect(listed).toHaveLength(45)
       expect(listed.slice(33, 40).map((t) => t.name)).toEqual([
         'krudo_change_open',
         'krudo_change_list',
@@ -1585,4 +1593,147 @@ describe('one verb, three doors (P1): krudo inbox list', () => {
       await client.close().catch(() => {})
     }
   }, 90_000)
+})
+
+// ---------------------------------------------------------------------------
+// The brief commands on every door, under their names in the tool vocabulary
+// ---------------------------------------------------------------------------
+
+describe('one verb, three doors (P1): krudo brief list, and the brief names in the vocabulary', () => {
+  const briefProject = (): { root: string; id: string } => {
+    const root = scratch()
+    write(root, 'package.json', '{ "name": "@test/pkg", "type": "module" }\n')
+    mkdirSync(join(root, 'krudo'), { recursive: true })
+    const brief = openBrief(root, DESIGN_GOAL, new Date('2026-12-22T09:00:00.000Z'))
+    saveBrief(root, brief)
+    return { root, id: brief.id }
+  }
+
+  it('the four names route to the verbs the commands already run, and the registry keeps its own names', async () => {
+    const { root } = briefProject()
+    const args = ['--json', '--root', root] as const
+    for (const [name, verb] of [
+      ['brief_list', 'briefs'],
+      ['brief_open', 'brief'],
+      ['brief_agree', 'agree'],
+      ['brief_review', 'review']
+    ] as const) {
+      // Each answers as the verb registered under its own name does, be that a usage error or no model configured.
+      expect(await runVerbByName(name, args, root)).toEqual(await runVerbByName(verb, args, root))
+      expect(verbs[name], name).toBeUndefined()
+    }
+    expect((await runVerbByName('brief_lint', args, root)).exit).toBe(2)
+  })
+
+  it('krudo brief list reads the same under both names, on the CLI, the daemon and MCP', async () => {
+    const { root, id } = briefProject()
+    const reference = await runVerbByName('brief_list', ['--json', '--root', root], root)
+    expect(reference.exit).toBe(0)
+    const listed = (reference.result as { briefs: ReadonlyArray<{ id: string }> }).briefs.map((brief) => brief.id)
+    expect(listed).toEqual([id])
+    // The older name of the same verb answers the same.
+    expect(await verbs['briefs']!.run(['--json', '--root', root], root)).toEqual(reference)
+
+    vi.stubEnv('KRUDO_DAEMON', 'off')
+    vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+    const cli = await throughCli(['brief', 'list', '--json', '--root', root], root)
+    expect(cli.exit).toBe(0)
+    expect(JSON.parse(cli.stdout)).toEqual(reference.result)
+
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    try {
+      // The CLI sends the verb's own name to the daemon, as it always did.
+      const called = await call({ id: 1, verb: 'briefs', args: ['--json', '--root', root], cwd: root }, { socket })
+      expect(called.result).toEqual(reference.result)
+      const json = await throughDaemon(socket, ['brief', 'list', '--json', '--root', root], root)
+      expect(json.status).toBe(0)
+      expect(JSON.parse(json.stdout)).toEqual(reference.result)
+      const text = await throughDaemon(socket, ['brief', 'list', '--root', root], root)
+      expect(text.stdout).toBe(`\n${reference.text}\n`)
+    } finally {
+      await daemon.close()
+    }
+
+    const client = await mcpClient(root)
+    try {
+      const answer = await client.callTool({ name: 'krudo_brief_list', arguments: { root } })
+      expect(answer.isError).toBeFalsy()
+      // The door adds the always-there fields; the briefs and the next step are the verb's own.
+      expect(answer.structuredContent).toMatchObject({
+        briefs: [{ id }],
+        next: (reference.result as { next: string }).next
+      })
+      // The agreement is the user's: a client that cannot be asked is told so, and nothing is agreed.
+      const gated = await client.callTool({
+        name: 'krudo_brief_agree',
+        arguments: { brief: id, what: 'requirements' }
+      })
+      expect(gated.isError).toBe(true)
+      const content = gated.content as Array<{ text?: string }>
+      expect(JSON.parse(content[0]!.text!)).toMatchObject({
+        blocked: true,
+        next: `krudo brief agree ${id} requirements`
+      })
+    } finally {
+      await client.close().catch(() => {})
+    }
+  }, 120_000)
+
+  it("with the user's word, krudo_brief_agree agrees the requirements as krudo_agree does, and the answer passes the validator", async () => {
+    const root = scratch()
+    write(root, 'package.json', '{ "name": "@test/pkg", "type": "module" }\n')
+    mkdirSync(join(root, 'krudo'), { recursive: true })
+    const opened = openBrief(root, DESIGN_GOAL, new Date('2026-12-22T09:00:00.000Z'))
+    const brief = {
+      ...opened,
+      state: 'requirements' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'I can add an item',
+          outcome: 'Item appears in the cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: false
+        }
+      ]
+    }
+    saveBrief(root, brief)
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+      cwd: root,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' }, { capabilities: { elicitation: {} } })
+    const questions: string[] = []
+    client.setRequestHandler('elicitation/create', async (request) => {
+      questions.push(String((request.params as { message?: unknown }).message))
+      return { action: 'accept', content: { confirmed: true } }
+    })
+    await client.connect(transport)
+    await client.listTools()
+    try {
+      const answer = await client.callTool({
+        name: 'krudo_brief_agree',
+        arguments: { brief: brief.id, what: 'requirements' }
+      })
+      expect(answer.isError).toBeFalsy()
+      expect(questions).toEqual([`Do you, the user, agree requirements of brief ${brief.id}? Only the user agrees.`])
+      expect(answer.structuredContent).toMatchObject({
+        brief: brief.id,
+        state: 'agreed',
+        next: `krudo brief generate ${brief.id}`
+      })
+    } finally {
+      await client.close().catch(() => {})
+    }
+    const agreed = readBrief(root, brief.id)!
+    expect(agreed.requirements.map((requirement) => requirement.agreed)).toEqual([true])
+    expect(agreed.agreements?.map((agreement) => agreement.through)).toEqual(['elicitation'])
+  }, 60_000)
 })

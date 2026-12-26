@@ -109,6 +109,8 @@ const startMcpServer = async (cwd: string): Promise<{ client: Client; stop: () =
 
   const client = new Client({ name: 'test', version: '0.0.0' })
   await client.connect(transport)
+  // A host lists the tools before it calls one; the official client then checks each answer against the advertised schema.
+  await client.listTools()
 
   return {
     client,
@@ -147,6 +149,8 @@ const startMcpServerWithElicitation = async (
   })
 
   await client.connect(transport)
+  // A host lists the tools before it calls one; the official client then checks each answer against the advertised schema.
+  await client.listTools()
 
   return {
     client,
@@ -161,7 +165,7 @@ const startMcpServerWithElicitation = async (
 // ---------------------------------------------------------------------------
 
 describe('krudo mcp through the real binary', () => {
-  it('listTools gives the fifteen legacy names, then the twenty-six vocabulary tools', async () => {
+  it('listTools gives the fifteen legacy names, then the thirty vocabulary tools', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)
     try {
@@ -207,7 +211,11 @@ describe('krudo mcp through the real binary', () => {
         'krudo_change_ask',
         'krudo_change_agree',
         'krudo_change_reject',
-        'krudo_inbox_list'
+        'krudo_inbox_list',
+        'krudo_brief_open',
+        'krudo_brief_list',
+        'krudo_brief_agree',
+        'krudo_brief_review'
       ])
     } finally {
       await stop()
@@ -269,7 +277,7 @@ describe('krudo mcp through the real binary', () => {
     })
     try {
       expect(client.getServerCapabilities()?.prompts).toBeUndefined()
-      expect((await client.listTools()).tools).toHaveLength(41)
+      expect((await client.listTools()).tools).toHaveLength(45)
       // The note was written before the connection; give the pipe a moment to drain.
       await new Promise((resolve) => setTimeout(resolve, 300))
       expect(stderr).toContain('krudo daemon mcp: no prompts')
@@ -483,7 +491,7 @@ describe('krudo mcp through the real binary', () => {
 
       // After the error, the server should still be running
       const { tools } = await client.listTools()
-      expect(tools).toHaveLength(41)
+      expect(tools).toHaveLength(45)
     } finally {
       await stop()
     }

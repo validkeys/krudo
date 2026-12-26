@@ -639,6 +639,7 @@ export const briefCmd: Command = {
 A brief is what you bring to krudo when you have a piece of work to do. The
 Analyst reads it, the dictionary and the codebase, and proposes requirements,
 open questions, and placements. The user agrees the list; only the user agrees.
+The Analyst is a model, so krudo brief calls the model.
 
 Before the Analyst runs, krudo decides whether it knows enough to write
 requirements. If the code would supply what is missing, krudo reads the files

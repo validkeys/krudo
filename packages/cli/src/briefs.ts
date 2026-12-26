@@ -111,7 +111,7 @@ export const makeBriefs = (
 A restarted session, or a new day, should not have to dig for the brief that
 was in flight. Each brief is listed most recent first, with its state, its
 opening text, how many of its gaps are still pending, and the command that
-resumes it.
+resumes it. No model is called, and nothing is written.
 
 Usage:
   krudo brief list [--json]

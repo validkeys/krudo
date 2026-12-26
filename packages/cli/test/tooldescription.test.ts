@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { tools } from '@krudo/mcp'
 import { commands } from '../src/index.js'
@@ -40,7 +42,7 @@ const legacyCommands: Readonly<Record<string, string>> = {
  * outside this list that names no command is a finding, since a description
  * that names a command which does not exist sends an agent to a dead end (B8).
  */
-const prose = new Set(['root', 'could', 'can', 'done for'])
+const prose = new Set(['root', 'could', 'can', 'decides', 'done for'])
 
 /**
  * What each description must still say, in the words its command's help
@@ -133,8 +135,39 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
     'the step that verifies it',
     'first-pass',
     'approval rate'
+  ],
+  krudo_brief_open: [
+    'the dictionary and the codebase',
+    'knows enough to write requirements',
+    'instead of inventing requirements',
+    'krudo/briefs/',
+    'krudo brief answer',
+    'krudo brief agree'
+  ],
+  krudo_brief_list: [
+    'most recent first',
+    'opening text',
+    'how many of its gaps are still pending',
+    'command that resumes it'
+  ],
+  krudo_brief_agree: [
+    "the user's agreement for one brief",
+    'only the user',
+    'freezes every claim in scope',
+    'krudo claim agree'
+  ],
+  krudo_brief_review: [
+    'the fouls and the guard rails',
+    'report card',
+    'the fouls need no model',
+    'the model is called',
+    'saved on the brief',
+    'each foul is remembered'
   ]
 }
+
+/** A vocabulary tool whose command is spelled otherwise on the command line: `krudo brief` opens a brief. */
+const otherCommands: Readonly<Record<string, string>> = { krudo_brief_open: 'brief' }
 
 const described: ReadonlyArray<DescribedTool> = tools
 const commandByName = new Map(commands.map((command) => [command.name, command]))
@@ -143,7 +176,7 @@ const toolNames = new Set(described.map((tool) => tool.name))
 const commandOf = (tool: DescribedTool): { readonly name: string; readonly help: string } | undefined => {
   const name =
     tool.noun !== undefined && tool.verb !== undefined ? `${tool.noun} ${tool.verb}` : (legacyCommands[tool.name] ?? '')
-  return commandByName.get(name)
+  return commandByName.get(otherCommands[tool.name] ?? name)
 }
 
 /** A text as it is compared here: lower case, with every run of white space one space, since a help wraps its lines. */
@@ -189,6 +222,46 @@ describe('a tool description and the help of its command agree', () => {
         tool.name
       ).toBe(true)
     }
+  })
+
+  it('every command the MCP answers name, in a next step, a fallback or an instruction to type or run, is a command the CLI has', () => {
+    // The older tools' answers were written when a tool's name was taken for its command: krudo answer, krudo agree, krudo review.
+    // A command is named where a string literal opens with it, or where it follows "Run", "run" or "type": a sentence that
+    // merely speaks of krudo is not checked. After a group (krudo brief …), the second word must make a command too, or
+    // `krudo brief answr` would pass because `krudo brief` opens a brief with that word as its text.
+    const groups = new Set([
+      'brief',
+      'claim',
+      'setup',
+      'daemon',
+      'design',
+      'change',
+      'skill',
+      'roster',
+      'rule',
+      'evidence',
+      'recall',
+      'inbox'
+    ])
+    const named: Array<{ file: string; line: number; phrase: string }> = []
+    for (const file of ['answers.ts', 'server.ts', 'tools.ts']) {
+      readFileSync(join(import.meta.dirname, '../../mcp/src', file), 'utf8')
+        .split('\n')
+        .forEach((text, at) => {
+          if (text.trim().startsWith('//') || text.trim().startsWith('*')) return
+          for (const match of text.matchAll(
+            /(?:[`'"]|Run |run |type )krudo ((?:[a-z][a-z-]*)(?: [a-z][a-z-]*){0,2})/g
+          )) {
+            const words = match[1]!.split(' ')
+            const shortest = words.length > 1 && groups.has(words[0]!) ? 2 : 1
+            const real = words
+              .slice(shortest - 1)
+              .some((_, length) => commandByName.has(words.slice(0, shortest + length).join(' ')))
+            if (!real) named.push({ file, line: at + 1, phrase: match[1]! })
+          }
+        })
+    }
+    expect(named).toEqual([])
   })
 
   it('every tool a description names is served', () => {

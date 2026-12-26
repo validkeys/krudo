@@ -1715,6 +1715,7 @@ export const agree: Command = {
 
 The root form freezes every claim in scope. Only the user runs it.
 The brief forms record the user's agreement for one brief's requirements or rules.
+No model is called.
 
 Scope is the krudo root: the repository is one unit, and krudo keeps one
 folder, krudo/, at its root. A krudo folder kept deeper down is found from

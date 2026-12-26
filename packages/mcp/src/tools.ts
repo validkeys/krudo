@@ -1,5 +1,13 @@
 import { z } from 'zod/v4'
-import { failureOf, type ToolError, type VerbAnswer } from './answers.js'
+import {
+  agreeAnswer,
+  briefAnswer,
+  briefsAnswer,
+  failureOf,
+  reviewAnswer,
+  type ToolError,
+  type VerbAnswer
+} from './answers.js'
 import { annotationsFor, contract, describeVerb, parseToolName, verbs, type Verb } from './vocab.js'
 
 /**
@@ -70,6 +78,32 @@ const baseOutput = {
     )
 }
 
+/**
+ * Text handed to a verb as a positional argument, as the tools that open or
+ * answer a brief take it. A text of `-` would read the server's stdin, and one
+ * that opens with `-` is read as an option: both are refused before that.
+ */
+const briefText = (description: string): z.ZodType<string> =>
+  z
+    .string()
+    .min(1)
+    .refine((text) => !text.startsWith('-'), 'a text that opens with - is read as an option: start it with a word')
+    .describe(description)
+
+/** A package named as a positional argument. It never opens with a dash: there it would be read as an option. */
+const packageArg = (description: string): z.ZodOptional<z.ZodType<string>> =>
+  z
+    .string()
+    .refine((value) => !value.startsWith('-'), 'a package name or path that opens with - is read as an option')
+    .optional()
+    .describe(description)
+
+/** A brief id, as krudo brief list names it. */
+const briefId = z
+  .string()
+  .regex(/^b_[0-9a-f]{12}$/)
+  .describe('The brief id, as krudo brief list names it.')
+
 // ---------------------------------------------------------------------------
 // The tools, in the order of the spec.
 // ---------------------------------------------------------------------------
@@ -80,7 +114,7 @@ const krudo_claims: Tool = {
   title: 'What the product claims',
   description: 'List what the product claims, each with whether it is proven.',
   inputSchema: z.object({
-    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+    package: packageArg('A package name or a path relative to the working directory.')
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -105,43 +139,137 @@ const krudo_claims: Tool = {
   }
 }
 
+/** The first round of a brief, as the two tools that open one declare it: the brief, its state, the requirements by number and name, and the open questions. */
+const briefOutput = z.object({
+  ...baseOutput,
+  brief: z.string().optional().describe('The brief id (e.g. b_a1b2c3d4e5f6).'),
+  state: z.string().optional().describe('The brief lifecycle state.'),
+  requirements: z
+    .array(
+      z.object({
+        n: z.number(),
+        name: z.string()
+      })
+    )
+    .optional()
+    .describe('Requirements proposed so far.'),
+  openQuestions: z
+    .array(
+      z.object({
+        id: z.string(),
+        text: z.string(),
+        options: z
+          .array(z.object({ label: z.string(), description: z.string().optional() }))
+          .optional()
+          .describe('The choices offered, when the question is not truly open.'),
+        recommended: z.string().optional().describe('The label krudo recommends, when it can pick one.')
+      })
+    )
+    .optional()
+    .describe('Open questions from the Analyst. The user answers with an option or in their own words.')
+})
+
+/** Every brief with the command that resumes it, as the two tools that list briefs declare it. */
+const briefsOutput = z.object({
+  ...baseOutput,
+  briefs: z
+    .array(
+      z.object({
+        id: z.string().describe('The brief id.'),
+        state: z.string().describe('The brief lifecycle state.'),
+        text: z.string().describe('The opening text the user gave.'),
+        pendingGaps: z.number().describe('How many gap proposals are still pending.'),
+        next: z.string().describe('The command that resumes this brief.'),
+        archived: z.boolean().optional().describe('True for an archived brief, which krudo never acts on.')
+      })
+    )
+    .optional()
+    .describe('The briefs, most recent first.')
+})
+
+/** An agreement on a brief, as the two tools that record one declare it. */
+const agreeOutput = z.object({
+  ...baseOutput,
+  brief: z.string().optional().describe('The brief id.'),
+  state: z.string().optional().describe('The brief lifecycle state after agreement.')
+})
+
+/** A review of the work on a brief, as the two tools that ask for one declare it. */
+const reviewOutput = z.object({
+  ...baseOutput,
+  brief: z.string().optional().describe('The brief id.'),
+  onCourse: z.boolean().optional().describe('Whether the work is on course.'),
+  findings: z.array(z.string()).optional().describe('Any findings that need attention.')
+})
+
+/** What a brief agreement is for, as `krudo brief agree <brief> <what>` takes it. No proposal is numbered 0. */
+const briefWhat = z
+  .enum(['requirements', 'tests'])
+  .or(
+    z
+      .string()
+      .regex(/^proposal [1-9]\d*$/)
+      .describe('proposal <n>')
+  )
+  .or(
+    z
+      .string()
+      .regex(/^proposals( [1-9]\d*(?:,[1-9]\d*)*)?$/)
+      .describe('proposals [n,n] — bare proposals closes every pending gap')
+  )
+  .or(
+    z
+      .string()
+      .regex(/^pass [1-9]\d*$/)
+      .describe('pass <n>')
+  )
+  .or(
+    z
+      .string()
+      .regex(/^change [1-9]\d*$/)
+      .describe('change <n>')
+  )
+
+/** A pass-over, its numbers or its reason, belongs to the two forms that have one: the proposals batch, and `pass <n>`. */
+const withPassOnlyForItsForms = (schema: z.ZodObject<z.ZodRawShape>): z.ZodObject<z.ZodRawShape> =>
+  schema.refine(
+    (value: { pass?: unknown; reason?: unknown; what?: unknown }) =>
+      (value['pass'] === undefined && value['reason'] === undefined) ||
+      /^(proposals|pass )/.test(String(value['what'])),
+    { message: 'pass and reason go with the proposals batch or with pass <n>', path: ['pass'] }
+  )
+
+/** The input of the two tools that agree a brief: strict for the vocabulary tool, which refuses what it does not know; lenient for the older one, which strips it. */
+const agreeInput = (strict: boolean): z.ZodObject<z.ZodRawShape> =>
+  withPassOnlyForItsForms(
+    (strict ? z.strictObject : z.object)({
+      brief: (strict ? briefId : z.string()).describe('The brief id.'),
+      what: briefWhat.describe(
+        'Which agreement this is: requirements | tests | proposal <n> | proposals [n,n] | pass <n> | change <n>. Only the user agrees.'
+      ),
+      pass: z
+        .string()
+        .regex(/^[1-9]\d*(?:,[1-9]\d*)*$/)
+        .optional()
+        .describe('Proposal numbers to pass over, e.g. "2,5". With no close list, only these are passed over.'),
+      reason: z.string().optional().describe('Why the passed-over gaps are declined. Used with the pass forms.')
+    }) as z.ZodObject<z.ZodRawShape>
+  )
+
+// ---------------------------------------------------------------------------
+// The older tools
+// ---------------------------------------------------------------------------
+
 /** Opens a brief from the user's words. Each call opens a new brief. */
 const krudo_brief: Tool = {
   name: 'krudo_brief',
   title: 'Send a brief',
   description: "Open a new brief from the user's words and get the first round of requirements and open questions.",
   inputSchema: z.object({
-    text: z.string().describe("The user's brief text."),
-    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+    text: briefText("The user's brief text."),
+    package: packageArg('A package name or a path relative to the working directory.')
   }),
-  outputSchema: z.object({
-    ...baseOutput,
-    brief: z.string().optional().describe('The brief id (e.g. b_a1b2c3d4e5f6).'),
-    state: z.string().optional().describe('The brief lifecycle state.'),
-    requirements: z
-      .array(
-        z.object({
-          n: z.number(),
-          name: z.string()
-        })
-      )
-      .optional()
-      .describe('Requirements proposed so far.'),
-    openQuestions: z
-      .array(
-        z.object({
-          id: z.string(),
-          text: z.string(),
-          options: z
-            .array(z.object({ label: z.string(), description: z.string().optional() }))
-            .optional()
-            .describe('The choices offered, when the question is not truly open.'),
-          recommended: z.string().optional().describe('The label krudo recommends, when it can pick one.')
-        })
-      )
-      .optional()
-      .describe('Open questions from the Analyst. The user answers with an option or in their own words.')
-  }),
+  outputSchema: briefOutput,
   // Not idempotent: each call opens a new brief.
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
   readsOnly: false,
@@ -160,24 +288,10 @@ const krudo_briefs: Tool = {
   description:
     'List the briefs of this project, most recent first, each with its state, its opening text, its pending gaps, and the command that resumes it. To resume a brief that is past requirements, follow the krudo-goalposts skill.',
   inputSchema: z.object({
-    package: z.string().optional().describe('A package name or a path relative to the working directory.'),
+    package: packageArg('A package name or a path relative to the working directory.'),
     all: z.boolean().optional().describe('Show archived briefs too. Archived briefs are never used by krudo.')
   }),
-  outputSchema: z.object({
-    ...baseOutput,
-    briefs: z
-      .array(
-        z.object({
-          id: z.string().describe('The brief id.'),
-          state: z.string().describe('The brief lifecycle state.'),
-          text: z.string().describe('The opening text the user gave.'),
-          pendingGaps: z.number().describe('How many gap proposals are still pending.'),
-          next: z.string().describe('The command that resumes this brief.')
-        })
-      )
-      .optional()
-      .describe('The briefs, most recent first.')
-  }),
+  outputSchema: briefsOutput,
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
   readsOnly: true,
   toArgs: (args) => {
@@ -196,7 +310,7 @@ const krudo_answer: Tool = {
     "Send the user's words back and re-run the Analyst: you get updated requirements and open questions, or the next question about what it cannot determine from the brief alone. The words go as written; never answer for the user.",
   inputSchema: z.object({
     brief: z.string().describe('The brief id.'),
-    text: z.string().describe("The user's answer text.")
+    text: briefText("The user's answer text.")
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -252,49 +366,8 @@ const krudo_agree: Tool = {
   title: 'The user agrees',
   description:
     "Record the user's agreement for one brief: its requirements, tests, a proposal, a batch of gaps, a gap passed over, or a change to a claim. Only the user runs it.",
-  inputSchema: z.object({
-    brief: z.string().describe('The brief id.'),
-    what: z
-      .enum(['requirements', 'tests'])
-      .or(
-        z
-          .string()
-          .regex(/^proposal \d+$/)
-          .describe('proposal <n>')
-      )
-      .or(
-        z
-          .string()
-          .regex(/^proposals( \d+(?:,\d+)*)?$/)
-          .describe('proposals [n,n] — bare proposals closes every pending gap')
-      )
-      .or(
-        z
-          .string()
-          .regex(/^pass \d+$/)
-          .describe('pass <n>')
-      )
-      .or(
-        z
-          .string()
-          .regex(/^change \d+$/)
-          .describe('change <n>')
-      )
-      .describe(
-        'Which agreement this is: requirements | tests | proposal <n> | proposals [n,n] | pass <n> | change <n>. Only the user agrees.'
-      ),
-    pass: z
-      .string()
-      .regex(/^\d+(?:,\d+)*$/)
-      .optional()
-      .describe('Proposal numbers to pass over, e.g. "2,5". With no close list, only these are passed over.'),
-    reason: z.string().optional().describe('Why the passed-over gaps are declined. Used with the pass forms.')
-  }),
-  outputSchema: z.object({
-    ...baseOutput,
-    brief: z.string().optional().describe('The brief id.'),
-    state: z.string().optional().describe('The brief lifecycle state after agreement.')
-  }),
+  inputSchema: agreeInput(false),
+  outputSchema: agreeOutput,
   userGate: true,
   userQuestion: agreeQuestion,
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
@@ -375,23 +448,19 @@ const krudo_heal: Tool = {
   }
 }
 
-/** Asks whether the work is on course. */
+/** Asks whether the work is on course, and records what it finds. */
 const krudo_review: Tool = {
   name: 'krudo_review',
   title: 'Am I on course?',
   description:
-    'Ask the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard rails of the brief, and its report card.',
+    'Ask the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard rails of the brief, and its report card. A change the Referee asks for is saved on the brief, and each foul is remembered.',
   inputSchema: z.object({
     brief: z.string().describe('The brief id.')
   }),
-  outputSchema: z.object({
-    ...baseOutput,
-    brief: z.string().optional().describe('The brief id.'),
-    onCourse: z.boolean().optional().describe('Whether the work is on course.'),
-    findings: z.array(z.string()).optional().describe('Any findings that need attention.')
-  }),
-  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false },
-  readsOnly: true,
+  outputSchema: reviewOutput,
+  // It saves a change the Referee asks for on the brief, and remembers each foul: not a read.
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+  readsOnly: false,
   toArgs: (args) => {
     const a: string[] = []
     if (typeof args['brief'] === 'string') a.push(args['brief'])
@@ -450,7 +519,7 @@ const krudo_done: Tool = {
     'Check whether every claim passes at every boundary it is registered for, and no claim is vacuous. ' +
     'When done is false, run krudo claim next — it picks the highest-priority failing claim and prints its full brief with goalposts. Do not interpret the claims list yourself.',
   inputSchema: z.object({
-    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+    package: packageArg('A package name or a path relative to the working directory.')
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -2156,7 +2225,116 @@ const krudo_inbox_list: Tool = vocabTool({
   toArgs: (args) => (typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : [])
 })
 
-/** The vocabulary tools, one per verb of a noun. Grows by slice; 26 in total at the end. */
+// ---------------------------------------------------------------------------
+// The brief tools: the commands that open, list, agree and review a brief, in the vocabulary
+// ---------------------------------------------------------------------------
+
+const briefRoot = z
+  .string()
+  .optional()
+  .describe('The krudo root, relative to the current directory. Default: found upward.')
+
+/**
+ * A vocabulary tool whose answer is not its verb's result as it is, but the
+ * shape its older twin declares: the two stand for one command, and a host
+ * checks each answer against the shape the tool advertises.
+ */
+const shaped = (tool: Tool, answer: (answer: VerbAnswer) => unknown): Tool => ({ ...tool, answer })
+
+const krudo_brief_open: Tool = shaped(
+  vocabTool({
+    noun: 'brief',
+    verb: 'open',
+    title: 'What should be built, and what does the Analyst still need to know?',
+    more:
+      "Opens a new brief from the user's words: the Analyst reads it, the dictionary and the codebase, and proposes requirements " +
+      'and open questions. Before the Analyst runs, krudo decides whether it knows enough to write requirements: if only the user ' +
+      'can supply what is missing, it asks for that instead of inventing requirements. Each call opens a new brief. A brief lives ' +
+      'in krudo/briefs/ at the krudo root and is never committed to git. Put the questions to the user as written, and return ' +
+      'their words with krudo brief answer; the user agrees the list with krudo brief agree.',
+    inputSchema: z.strictObject({
+      text: briefText('The brief text, as the user gave it.'),
+      root: briefRoot
+    }),
+    outputSchema: briefOutput,
+    toArgs: (args) => [
+      ...(typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : []),
+      ...(typeof args['text'] === 'string' ? [args['text']] : [])
+    ]
+  }),
+  briefAnswer
+)
+
+const krudo_brief_list: Tool = shaped(
+  vocabTool({
+    noun: 'brief',
+    verb: 'list',
+    title: 'Which briefs are there?',
+    more:
+      'Every brief of the project, most recent first, with its state, its opening text, how many of its gaps are still pending, ' +
+      'and the command that resumes it; --all shows archived briefs too.',
+    inputSchema: z.strictObject({
+      root: briefRoot,
+      all: z.boolean().optional().describe('Show archived briefs too. Archived briefs are never used by krudo.')
+    }),
+    outputSchema: briefsOutput,
+    toArgs: (args) => [
+      ...(typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : []),
+      ...(args['all'] === true ? ['--all'] : [])
+    ]
+  }),
+  briefsAnswer
+)
+
+const krudo_brief_agree: Tool = {
+  ...shaped(
+    vocabTool({
+      noun: 'brief',
+      verb: 'agree',
+      title: 'The user agrees the brief',
+      more:
+        "Only the user. Records the user's agreement for one brief: its requirements, tests, a proposal, a batch of gaps, a gap " +
+        'passed over, or a change to a claim, as krudo brief agree <brief> requirements does. The root form of that command, ' +
+        'krudo claim agree, freezes every claim in scope. It finds the brief from the working directory, as that command ' +
+        'does. Never run it for the user.',
+      // No root: the brief forms of krudo brief agree find the brief from the working directory, as krudo_agree does.
+      inputSchema: agreeInput(true),
+      outputSchema: agreeOutput,
+      toArgs: (args) => {
+        const a: string[] = []
+        if (typeof args['brief'] === 'string') a.push(args['brief'])
+        // "proposal 2" -> ['b_...', 'proposal', '2']; "requirements" -> ['b_...', 'requirements'].
+        if (typeof args['what'] === 'string') for (const part of args['what'].split(' ')) if (part !== '') a.push(part)
+        if (typeof args['pass'] === 'string' && args['pass'] !== '') a.push('--pass', args['pass'])
+        if (typeof args['reason'] === 'string' && args['reason'] !== '') a.push('--reason', args['reason'])
+        return a
+      }
+    }),
+    agreeAnswer
+  ),
+  userQuestion: agreeQuestion
+}
+
+const krudo_brief_review: Tool = shaped(
+  vocabTool({
+    noun: 'brief',
+    verb: 'review',
+    title: 'Is the work on course?',
+    more:
+      'Asks the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard ' +
+      'rails of the brief, and its report card. The fouls need no model; the rails need one when something has changed, and then ' +
+      'the model is called. A change the Referee asks for is saved on the brief, and each foul is remembered.',
+    inputSchema: z.strictObject({ root: briefRoot, brief: briefId }),
+    outputSchema: reviewOutput,
+    toArgs: (args) => [
+      ...(typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : []),
+      ...(typeof args['brief'] === 'string' ? [args['brief']] : [])
+    ]
+  }),
+  reviewAnswer
+)
+
+/** The vocabulary tools, one per verb of a noun. Grows by slice; 30 in total. */
 export const vocabTools: ReadonlyArray<Tool> = [
   krudo_rule_lint,
   krudo_skill_list,
@@ -2183,7 +2361,11 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_change_ask,
   krudo_change_agree,
   krudo_change_reject,
-  krudo_inbox_list
+  krudo_inbox_list,
+  krudo_brief_open,
+  krudo_brief_list,
+  krudo_brief_agree,
+  krudo_brief_review
 ]
 
 /** Extracts requirements from existing code and opens a brief. */
@@ -2199,7 +2381,7 @@ const krudo_brief_from_code: Tool = {
       .describe('File paths or substrings to match against the code map. When omitted, the whole source tree is used.'),
     feature: z.string().optional().describe('A hint naming the feature the extracted requirements belong to.'),
     hint: z.string().optional().describe('Additional context to pass to the Archaeologist.'),
-    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+    package: packageArg('A package name or a path relative to the working directory.')
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -2239,7 +2421,7 @@ const krudo_claim_next: Tool = {
     'Always call this instead of scanning krudo_claims yourself; the result tells you exactly what to implement next. ' +
     'Priority order: constrained failing > constrained never-run > fulfilled failing > fulfilled never-run.',
   inputSchema: z.object({
-    package: z.string().optional().describe('A package name or a path relative to the working directory.')
+    package: packageArg('A package name or a path relative to the working directory.')
   }),
   outputSchema: z.object({
     ...baseOutput,

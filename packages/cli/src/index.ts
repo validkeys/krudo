@@ -130,6 +130,22 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
 }
 
 /**
+ * A name of the tool vocabulary for a verb the registry holds under another
+ * name: `krudo brief` opens a brief and `krudo brief list` lists them, and
+ * their verbs are `brief` and `briefs`. The older names keep working beside the four
+ * tools.
+ */
+const vocabularyNames: Readonly<Record<string, string>> = {
+  brief_open: 'brief',
+  brief_list: 'briefs',
+  brief_agree: 'agree',
+  brief_review: 'review'
+}
+
+/** The name a verb is registered under, for a name of the tool vocabulary or of the registry. */
+export const verbNameOf = (name: string): string => vocabularyNames[name] ?? name
+
+/**
  * Runs a verb by name, returning its VerbResult directly (not an exit code).
  * Used by the MCP door and the daemon to route a call to the same verb the
  * CLI runs, with the context the door knows about its caller.
@@ -142,7 +158,7 @@ export const runVerbByName = async (
   cwd: string,
   context?: VerbContext
 ): Promise<{ exit: 0 | 1 | 2; result: unknown; text: string; diagnostics: ReadonlyArray<string> }> => {
-  const verb = verbs[name]
+  const verb = verbs[verbNameOf(name)]
   if (verb === undefined) {
     return {
       exit: 2,
