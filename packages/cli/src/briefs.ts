@@ -52,6 +52,9 @@ export interface BriefsResult {
   readonly next: string
 }
 
+/** The dash a brief that waits for nobody gets as its next: closed, or archived. */
+const isDash = (next: string): boolean => next === '— closed' || next === '— archived'
+
 /** The command that resumes one brief, read from its state. Exported for `inbox list`, which names the same next step (decision 89). */
 export const nextFor = (brief: Brief, pendingGaps: number): string => {
   switch (brief.state) {
@@ -209,7 +212,7 @@ Example:
     const shown = relativeTo(workspace.root, pkg.path) || pkg.name
     // A closed or archived newest must not hide an older brief that waits:
     // the next step is the first brief's that is not a dash.
-    const waiting = summaries.find((s) => s.next !== '— closed' && s.next !== '— archived')
+    const waiting = summaries.find((s) => !isDash(s.next))
     const next = waiting !== undefined ? waiting.next : 'krudo brief "<what you want>"'
 
     const text =
