@@ -134,6 +134,7 @@ Example:
   skipped  .agents/skills/krudo-goalposts/SKILL.md
   skipped  .agents/skills/krudo-build/SKILL.md
   skipped  .agents/skills/krudo-rule-lint/SKILL.md
+  skipped  .agents/skills/krudo-evidence/SKILL.md
   skipped  .agents/skills/krudo-design/SKILL.md
   skipped  .agents/skills/krudo-review/SKILL.md
   skipped  .agents/skills/krudo-inbox/SKILL.md

@@ -222,9 +222,9 @@ Ask these before you change what a symbol promises, when you need to know what a
 
 ## How to read it
 
-The evidence questions ask the sources that \`designs.sources\` in \`krudo.config.ts\` names: language servers, or a graph; \`krudo evidence imports\` reads the file itself. The answer carries coverage per language and a record of who answered, at which revision. A question that could not be asked is unverified and is never clean: it counts as unknown until what its reason names is there. With no source, the answer says how to configure one.
+The evidence questions ask the sources that \`designs.sources\` in \`krudo.config.ts\` names: language servers, or a graph; \`krudo evidence imports\` reads the file itself, and the files of \`krudo evidence search\` are found without a source. The answer carries coverage per language and a record of who answered, at which revision. A question that could not be asked is unverified and is never clean: it counts as a failure until what its reason names is there. With no source, the answer says how to configure one.
 
-\`krudo recall search\` reads the record krudo keeps: the decisions and findings of the briefs, the designs and the changes, the report cards beside the briefs, and the lessons of the memory file. Every word of the query must be in a document, as a whole word or the start of one, so search for a few of the words a decision would use; \`--tag\` keeps the search to the briefs of one feature. Each hit names its kind, where it is and when. Nothing is written.
+\`krudo recall search\` reads the record krudo keeps: the decisions and findings of the briefs, the designs and the changes, the report cards beside the briefs, and the lessons, findings and report cards of the memory file. Every word of the query must be in a document, as a whole word, the start of one, or a near miss, so search for a few of the words a decision would use. A design's or a change's id is itself a query, and lists that record's whole story: search for its id, as \`krudo design list\` and \`krudo change list\` give it. \`--tag\` keeps the search to the briefs of one feature. Each hit names its kind, where it is and when. Nothing is written.
 
 ## Never
 

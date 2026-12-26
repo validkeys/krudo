@@ -84,7 +84,7 @@ a listing what a tool answers and what a call costs:
 | `krudo_rule_lint`                | Are the architecture rules kept? Imports against the rules file                                    | ✓          |
 | `krudo_skill_list`               | Which skills can I use? Every copy, and the one that resolves                                      | ✓          |
 | `krudo_skill_show`               | Read one skill: its body, with the frontmatter stripped                                            | ✓          |
-| `krudo_skill_lint`               | Are the skill files and their bindings sound?                                                      | ✓          |
+| `krudo_skill_lint`               | Are the skills and their bindings sound?                                                           | ✓          |
 | `krudo_roster_list`              | Who is on the roster? Every agent file under `krudo/agents/`, and every one it cannot read         | ✓          |
 | `krudo_roster_lint`              | Does every agent say what it is for? Description, edit glob, skill                                 | ✓          |
 | `krudo_evidence_imports`         | What does this file import? Each import with where it resolves, read in process                    | ✓          |

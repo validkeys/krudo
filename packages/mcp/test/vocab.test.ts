@@ -119,13 +119,6 @@ describe('the description derived from the verb (P8)', () => {
       }
     }
   })
-
-  it('no two read verbs share a line once each states its question', () => {
-    const lines = (['list', 'search', 'callers', 'imports'] as const).map((verb, i) =>
-      describeVerb(verb, `Question ${i}?`)
-    )
-    expect(new Set(lines).size).toBe(lines.length)
-  })
 })
 
 describe('parseToolName (P6)', () => {

@@ -52,7 +52,9 @@ describe('skills', () => {
       'designs.sources',
       'unverified',
       'never clean',
-      'None of them calls a model'
+      'None of them calls a model',
+      // The blind run asked for a record's decisions and missed: nothing said its id is the query.
+      'search for its id'
     ]) {
       expect(evidence.text, word).toContain(word)
     }

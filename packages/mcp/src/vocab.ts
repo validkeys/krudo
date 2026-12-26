@@ -126,8 +126,9 @@ const costOf = (verb: Verb, proposal: boolean): string => {
  * The first line of a tool's description: the question the tool answers
  * (its title), then what its verb costs. It always says whether the verb
  * calls a model. `open` needs to be told whether the artifact it opens is a
- * proposal. The question comes first because a host that lists tools by their
- * first line cannot tell nine tools apart by "a question about code".
+ * proposal. A question that does not end in `.?!` gets a full stop. The
+ * question comes first because a host that lists tools by their first line
+ * could not tell five tools apart by "a question about code".
  */
 export const describeVerb = (verb: Verb, question: string, proposal = true): string => {
   const head = /[.?!]$/.test(question) ? question : `${question}.`

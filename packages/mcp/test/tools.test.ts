@@ -331,6 +331,17 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(reasons.join('\n')).toContain('the noun in the name is not the noun it carries')
   })
 
+  it('the 26 vocabulary tools have 26 titles and 26 first lines: a host listing tools can tell them apart', () => {
+    const titles = vocabTools.map((tool) => tool.title)
+    const firstLines = vocabTools.map((tool) => tool.description.split('\n')[0]!)
+    expect(vocabTools).toHaveLength(26)
+    expect(new Set(titles).size).toBe(26)
+    expect(new Set(firstLines).size).toBe(26)
+    for (const [at, tool] of vocabTools.entries()) {
+      expect(firstLines[at]!.startsWith(titles[at]!), tool.name).toBe(true)
+    }
+  })
+
   it('every new tool agrees with its verb: annotations, readsOnly, userGate and the description first line', () => {
     for (const tool of vocabTools) {
       const verb = tool.verb!
@@ -670,7 +681,7 @@ describe('the source tools and the recall tool', () => {
       expect(tool.annotations.readOnlyHint, tool.name).toBe(true)
       expect(tool.readsOnly, tool.name).toBe(true)
       expect(tool.userGate, tool.name).toBe(false)
-      expect(tool.description.split('\n')[0], tool.name).toBe(describeVerb(tool.verb!, tool.title))
+      expect(tool.description.split('\n')[0], tool.name).toBe(`${tool.title} Never calls a model.`)
     }
     expect(
       new Set([callers, implementations, search, recall].map((tool) => tool.description.split('\n')[0])).size
@@ -1260,10 +1271,16 @@ describe('the change tools', () => {
     for (const gated of [agree, reject]) {
       expect(gated.userGate, gated.name).toBe(true)
       expect(gated.annotations.readOnlyHint, gated.name).toBe(false)
-      expect(gated.description.split('\n')[0], gated.name).toBe(
-        `${gated.title}. Only the user can run it. Never calls a model.`
-      )
     }
+    // The two gates, as a host reads them: the title, then who may run it.
+    expect(agree.title).toBe('The user agrees the change')
+    expect(reject.title).toBe('The user rejects the change')
+    expect(agree.description.split('\n')[0]).toBe(
+      'The user agrees the change. Only the user can run it. Never calls a model.'
+    )
+    expect(reject.description.split('\n')[0]).toBe(
+      'The user rejects the change. Only the user can run it. Never calls a model.'
+    )
     for (const tool of [open, list, lint, review, ask]) expect(tool.userGate, tool.name).toBe(false)
   })
 
