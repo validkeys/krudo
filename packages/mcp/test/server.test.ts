@@ -107,6 +107,8 @@ const startServer = async (
     })
   }
   await client.connect(transport)
+  // A host lists the tools before it calls one; the official client then checks each answer against the advertised schema.
+  await client.listTools()
 
   return {
     client,

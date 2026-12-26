@@ -492,18 +492,24 @@ export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
  * the work stands — no digging through brief files.
  */
 export const briefsAnswer = (answer: VerbAnswer): BriefsAnswer | ToolError => {
-  const err = failureOf(answer, 'krudo brief "<what you want>"')
+  const err = failureOf(answer, 'krudo brief list --help')
   if (err) return err
-  const briefs = arrayFrom(answer.result, 'briefs').map((brief) => ({
-    id: stringField(brief, 'id'),
-    state: stringField(brief, 'state'),
-    text: stringField(brief, 'text'),
-    pendingGaps: numberField(brief, 'pendingGaps'),
-    next: stringField(brief, 'next')
-  }))
+  const briefs = arrayFrom(answer.result, 'briefs').map((brief) => {
+    const listed = {
+      id: stringField(brief, 'id'),
+      state: stringField(brief, 'state'),
+      text: stringField(brief, 'text'),
+      pendingGaps: numberField(brief, 'pendingGaps'),
+      next: stringField(brief, 'next')
+    }
+    return typeof brief === 'object' && brief !== null && (brief as { archived?: unknown }).archived === true
+      ? { ...listed, archived: true }
+      : listed
+  })
   const first = briefs[0]
+  // The verb's own next is the step to take: a newest brief that is closed or archived has only a dash for its own.
   return {
-    next: first !== undefined ? first.next : 'krudo brief "<what you want>"',
+    next: stringFrom(answer.result, 'next') || (first !== undefined ? first.next : 'krudo brief "<what you want>"'),
     report: reportFrom(answer.result),
     briefs
   }

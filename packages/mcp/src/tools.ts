@@ -153,7 +153,8 @@ const briefsOutput = z.object({
         state: z.string().describe('The brief lifecycle state.'),
         text: z.string().describe('The opening text the user gave.'),
         pendingGaps: z.number().describe('How many gap proposals are still pending.'),
-        next: z.string().describe('The command that resumes this brief.')
+        next: z.string().describe('The command that resumes this brief.'),
+        archived: z.boolean().optional().describe('True for an archived brief, which krudo never acts on.')
       })
     )
     .optional()
@@ -174,6 +175,17 @@ const reviewOutput = z.object({
   onCourse: z.boolean().optional().describe('Whether the work is on course.'),
   findings: z.array(z.string()).optional().describe('Any findings that need attention.')
 })
+
+/** The text of a brief, as the two tools that open one take it. A text of - would read the server's stdin; one that opens with - is read as an option. */
+const briefText = (description: string): z.ZodType<string> =>
+  z
+    .string()
+    .min(1)
+    .refine(
+      (text) => !text.trim().startsWith('-'),
+      'a brief text that starts with - is read as an option: reword it, or pass it through a file'
+    )
+    .describe(description)
 
 /** What a brief agreement is for, as `krudo brief agree <brief> <what>` takes it. No proposal is numbered 0. */
 const briefWhat = z
@@ -216,7 +228,7 @@ const withPassOnlyForItsForms = (schema: z.ZodObject<z.ZodRawShape>): z.ZodObjec
 const agreeInput = (strict: boolean): z.ZodObject<z.ZodRawShape> =>
   withPassOnlyForItsForms(
     (strict ? z.strictObject : z.object)({
-      brief: z.string().describe('The brief id.'),
+      brief: (strict ? briefId : z.string()).describe('The brief id.'),
       what: briefWhat.describe(
         'Which agreement this is: requirements | tests | proposal <n> | proposals [n,n] | pass <n> | change <n>. Only the user agrees.'
       ),
@@ -239,7 +251,7 @@ const krudo_brief: Tool = {
   title: 'Send a brief',
   description: "Open a new brief from the user's words and get the first round of requirements and open questions.",
   inputSchema: z.object({
-    text: z.string().describe("The user's brief text."),
+    text: briefText("The user's brief text."),
     package: z.string().optional().describe('A package name or a path relative to the working directory.')
   }),
   outputSchema: briefOutput,
@@ -426,7 +438,7 @@ const krudo_review: Tool = {
   name: 'krudo_review',
   title: 'Am I on course?',
   description:
-    'Ask the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard rails of the brief, and its report card.',
+    'Ask the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard rails of the brief, and its report card. A change the Referee asks for is saved on the brief, and each foul is remembered.',
   inputSchema: z.object({
     brief: z.string().describe('The brief id.')
   }),
@@ -2230,11 +2242,7 @@ const krudo_brief_open: Tool = shaped(
       'in krudo/briefs/ at the krudo root and is never committed to git. Put the questions to the user as written, and return ' +
       'their words with krudo brief answer; the user agrees the list with krudo brief agree.',
     inputSchema: z.strictObject({
-      text: z
-        .string()
-        .min(1)
-        .refine((text) => text.trim() !== '-', 'a brief text of - would read the server: pass the text')
-        .describe('The brief text, as the user gave it.'),
+      text: briefText('The brief text, as the user gave it.'),
       root: briefRoot
     }),
     outputSchema: briefOutput,

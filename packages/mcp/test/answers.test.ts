@@ -819,6 +819,22 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
     expect(declared('krudo_brief_list', { briefs: [], at: '.', next: 'krudo brief "<what you want>"' })).toMatchObject({
       next: 'krudo brief "<what you want>"'
     })
+    // The newest brief closed or archived: its own next is a dash, so the verb's next is the step to take.
+    const closed = { ...brief, state: 'closed', next: '— closed', archived: true }
+    expect(declared('krudo_brief_list', { briefs: [closed], at: '.', next: 'krudo brief "<what you want>"' })).toEqual({
+      next: 'krudo brief "<what you want>"',
+      report: '',
+      briefs: [
+        {
+          id: closed.id,
+          state: closed.state,
+          text: closed.text,
+          pendingGaps: 0,
+          next: '— closed',
+          archived: true
+        }
+      ]
+    })
   })
 
   it('krudo_brief_agree and krudo_brief_review: the agreement, and each foul and guard rail as one line', () => {

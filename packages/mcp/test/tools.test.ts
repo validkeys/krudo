@@ -410,9 +410,25 @@ describe('the vocabulary tools (P6–P9)', () => {
       expect(schema.safeParse({ brief, what: 'proposal 0' }).success, name).toBe(false)
       expect(schema.safeParse({ brief, what: 'pass 0', reason: 'Not now' }).success, name).toBe(false)
     }
+    // Both tools that open a brief: a text of - would read the server, and one opening with - is read as an option.
+    for (const name of ['krudo_brief_open', 'krudo_brief']) {
+      const schema = tools.find((candidate) => candidate.name === name)!.inputSchema
+      expect(schema.safeParse({ text: '-' }).success, name).toBe(false)
+      expect(schema.safeParse({ text: '--file=/etc/passwd' }).success, name).toBe(false)
+      expect(schema.safeParse({ text: '- add a cart' }).success, name).toBe(false)
+      expect(schema.safeParse({ text: 'A cart that keeps its items' }).success, name).toBe(true)
+    }
     expect(
-      tools.find((candidate) => candidate.name === 'krudo_brief_open')!.inputSchema.safeParse({ text: '-' }).success
+      tools
+        .find((candidate) => candidate.name === 'krudo_brief_agree')!
+        .inputSchema.safeParse({ brief: 'nope', what: 'requirements' }).success
     ).toBe(false)
+  })
+
+  it('the older krudo_review says in its description that it records what it finds, as krudo_brief_review does', () => {
+    const description = tools.find((candidate) => candidate.name === 'krudo_review')!.description
+    expect(description).toContain('saved on the brief')
+    expect(description).toContain('each foul is remembered')
   })
 
   it('every new tool agrees with its verb: annotations, readsOnly, userGate and the description first line', () => {
