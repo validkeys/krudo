@@ -16,6 +16,7 @@ import { runRole, type ModelPort, type ModelRequest, type PlannerOutput } from '
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Evidence, Row } from '../src/evidencefacts.js'
 import { makeDesign, designVerbs } from '../src/design.js'
+import { briefOf } from '../src/prepared.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 import { type AskFn } from '../src/designgates.js'
 import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun } from '../src/designstore.js'
@@ -241,6 +242,7 @@ describe('krudo design open', () => {
             name: 'A shopper can save an order',
             kind: 'limit-reached',
             feature: 'Orders',
+            placement: { feature: 'Orders', existing: false, reason: 'a new feature' },
             why: '',
             status: 'agreed',
             agreed: true
@@ -341,6 +343,67 @@ describe('krudo design open', () => {
     expect(out).not.toHaveBeenCalled()
     expect(err).not.toHaveBeenCalled()
     expect(git(root, 'status', '--short', '--untracked-files=normal')).toBe('?? krudo/designs/')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Workspace failures are not read as nothing there (#59)
+// ---------------------------------------------------------------------------
+
+describe('a workspace that cannot be listed ends the verb; a root that is no workspace reads as nothing there', () => {
+  /** A krudo root whose workspace holds one package directory that cannot be listed. */
+  const lockedWorkspace = (): string => {
+    const root = repo()
+    write(root, 'pnpm-workspace.yaml', "packages:\n  - 'pkgs/*'\n")
+    const locked = join(root, 'pkgs', 'locked')
+    mkdirSync(locked, { recursive: true })
+    chmodSync(locked, 0o000)
+    return root
+  }
+
+  const unlock = (root: string): void => chmodSync(join(root, 'pkgs', 'locked'), 0o700)
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'design open ends with the listing failure, and the model is never asked',
+    async () => {
+      const root = lockedWorkspace()
+      try {
+        const { open } = makeDesign({ runRole, modelPort: failing, ask: scriptedAsk() })
+        await expect(open.run(['--json', '--root', root, 'Keep the domain clean'], root)).rejects.toThrow(
+          /EACCES|permission denied/
+        )
+      } finally {
+        unlock(root)
+      }
+    }
+  )
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'the brief search ends with the listing failure instead of reading no brief',
+    async () => {
+      const root = lockedWorkspace()
+      try {
+        await expect(briefOf(root, 'b_000000000000')).rejects.toThrow(/EACCES|permission denied/)
+      } finally {
+        unlock(root)
+      }
+    }
+  )
+
+  it('a root that is no workspace reads as nothing there, and the verb goes on', async () => {
+    // A plain folder: no package.json above it, no workspace file, no git.
+    const nowhere = scratch()
+    write(nowhere, 'krudo/architecture/rules.yaml', RULES)
+    expect(await briefOf(nowhere, 'b_000000000000')).toMatchObject({
+      ok: false,
+      message: 'no brief b_000000000000 under the krudo root'
+    })
+    // Design open goes past the recall step to its model: the refusal is the
+    // model's, not the workspace's.
+    const { open } = makeDesign({ runRole, modelPort: failing, ask: scriptedAsk() })
+    const answer = await open.run(['--json', '--root', nowhere, 'Keep the domain clean'], nowhere)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('no model is configured')
   })
 })
 
