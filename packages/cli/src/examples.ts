@@ -19,8 +19,8 @@ Examples:
   $ krudo setup examples --get constrained-auth-and-error-shape
 
 Project-local examples live in krudo/examples/ as markdown files with
-YAML front matter. They extend and override the built-in library.
-No model is called.
+YAML front matter. They extend and override the built-in library. No model
+is called.
 
 Front matter fields:
   id:          stable identifier (derived from filename when absent)
