@@ -306,7 +306,9 @@ export const renderTasksMd = (design: Design): string => {
     body.push(`## ${phase.name}`, '', phase.goal, '')
     for (const task of phase.tasks) {
       const assigned = typeof task.assignee === 'string' && task.assignee !== ''
-      body.push(`- [${task.done === true ? 'x' : ' '}] ${task.id} ${task.title}${assigned ? ` — ${task.assignee}` : ''}`)
+      body.push(
+        `- [${task.done === true ? 'x' : ' '}] ${task.id} ${task.title}${assigned ? ` — ${task.assignee}` : ''}`
+      )
       for (const p of task.paths) body.push(`  - ${p.new ? 'new: ' : ''}\`${p.path}\``)
       if (task.dependsOn !== undefined && task.dependsOn.length > 0) {
         body.push(`  - depends on: ${task.dependsOn.join(', ')}`)
@@ -414,7 +416,10 @@ export const tickTasks = (
   const known = read.design.phases.flatMap((phase) => phase.tasks.map((task) => task.id))
   const missing = [...wanted].filter((task) => !known.includes(task))
   if (missing.length > 0) {
-    return { ok: false, message: `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not a task of design ${id}` }
+    return {
+      ok: false,
+      message: `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not a task of design ${id}`
+    }
   }
   const file = join(designDir(root, id), 'tasks.md')
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
@@ -533,7 +538,10 @@ export const listDesigns = (
       openedAt: read.design.openedAt,
       next: nextOf(read.design),
       tasks: {
-        done: read.design.phases.reduce((done, phase) => done + phase.tasks.filter((task) => task.done === true).length, 0),
+        done: read.design.phases.reduce(
+          (done, phase) => done + phase.tasks.filter((task) => task.done === true).length,
+          0
+        ),
         total: read.design.phases.reduce((total, phase) => total + phase.tasks.length, 0)
       }
     })

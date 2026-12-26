@@ -426,7 +426,6 @@ export const renderSummaryMd = (change: ChangeRecord, review: ChangeReview, unfi
   }
   if (change.design !== undefined) lines.push('', `Design: ${change.design}`)
   if (change.brief !== undefined) lines.push(`Brief: ${change.brief}`)
-  if (change.delivers !== undefined && change.delivers.length > 0)
-    lines.push(`Delivers: ${change.delivers.join(', ')}`)
+  if (change.delivers !== undefined && change.delivers.length > 0) lines.push(`Delivers: ${change.delivers.join(', ')}`)
   return `${lines.join('\n')}\n`
 }

@@ -1956,7 +1956,11 @@ const krudo_change_open: Tool = vocabTool({
     if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
     if (typeof args['design'] === 'string' && args['design']) a.push('--design', args['design'])
     if (typeof args['brief'] === 'string' && args['brief']) a.push('--brief', args['brief'])
-    if (Array.isArray(args['delivers']) && args['delivers'].every((id) => typeof id === 'string') && args['delivers'].length > 0)
+    if (
+      Array.isArray(args['delivers']) &&
+      args['delivers'].every((id) => typeof id === 'string') &&
+      args['delivers'].length > 0
+    )
       a.push('--delivers', (args['delivers'] as Array<string>).join(','))
     if (typeof args['target'] === 'string' && args['target']) a.push(args['target'])
     return a

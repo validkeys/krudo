@@ -359,7 +359,9 @@ const PASSAGE = /^(.+?):(\d+)(?:-(\d+))?$/
 const deliversOf = (
   parsed: Parsed,
   design: Design | undefined
-): { readonly ok: true; readonly delivers: ReadonlyArray<string> | undefined } | { readonly ok: false; readonly message: string } => {
+):
+  | { readonly ok: true; readonly delivers: ReadonlyArray<string> | undefined }
+  | { readonly ok: false; readonly message: string } => {
   if (parsed.delivers === undefined) return { ok: true, delivers: undefined }
   if (design === undefined)
     return { ok: false, message: '--delivers needs --design: name the design whose tasks the change delivers' }

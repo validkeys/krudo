@@ -1327,7 +1327,13 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
           new: false,
           rules: []
         },
-        { name: 'Next', signature: 'Next(key string): Promise<void>', path: 'internal/domain/next.go', new: true, rules: [] }
+        {
+          name: 'Next',
+          signature: 'Next(key string): Promise<void>',
+          path: 'internal/domain/next.go',
+          new: true,
+          rules: []
+        }
       ],
       phases: [
         {
