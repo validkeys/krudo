@@ -1,10 +1,11 @@
 import { execSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect as vitestExpect, it as vitestIt } from 'vitest'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
+import { canonical, codeRoot } from '../src/gitrev.js'
 import {
   claimBelongsToPackage,
   claimFiles,
@@ -156,6 +157,22 @@ it.effect('feature files are found under a package, but not under fixtures', () 
       'packages/shop/features/cart.feature.ts',
       'packages/shop/features/stock.feature.ts'
     ])
+  })
+)
+
+it.effect('a relative --root resolves against the verb cwd: resolveWorkspace and codeRoot give the same root', () =>
+  Effect.gen(function* () {
+    // The root sits where only the verb cwd names it: ../real/pkg read from the
+    // verb cwd lands there, read from process.cwd() it names nothing.
+    const base = scratch()
+    const cwd = join(base, 'deeper')
+    mkdirSync(cwd, { recursive: true })
+    write(join(base, 'real', 'pkg', 'package.json'), '{ "name": "@x/real", "type": "module" }\n')
+    expect(existsSync(resolve(process.cwd(), '../real/pkg'))).toBe(false)
+    const fromCode = canonical(codeRoot(cwd, '../real/pkg'))
+    const w = yield* resolveWorkspace({ start: cwd, root: '../real/pkg' })
+    expect(fromCode).toBe(w.root)
+    expect(w.root).toBe(join(base, 'real', 'pkg'))
   })
 )
 
