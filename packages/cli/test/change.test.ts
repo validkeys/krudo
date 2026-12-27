@@ -116,6 +116,31 @@ describe('krudo change open', () => {
     expect(existsSync(join(changeDir(root, answer.result.change), 'target.json'))).toBe(true)
   })
 
+  it('the verbs that take what the change records refuse --delivers as usage: it is recorded by change open alone', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open, list, lint, review, ask, agree, reject } = made()
+    const id = (await open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
+    const answers = [
+      await list.run(['--json', '--root', root, '--delivers', 'T9'], root),
+      await lint.run(['--json', '--root', root, id, '--delivers', 'T9'], root),
+      await review.run(['--json', '--root', root, id, '--delivers', 'T9'], root),
+      await ask.run(
+        ['--json', '--root', root, id, 'What of Save?', '--at', 'internal/domain/order.go:3', '--delivers', 'T9'],
+        root
+      ),
+      await agree.run(['--json', '--root', root, id, '--delivers', 'T2,T9'], root),
+      await reject.run(['--json', '--root', root, id, '--reason', 'Not yet.', '--delivers', 'T9'], root)
+    ]
+    for (const answer of answers) {
+      expect(answer.exit, JSON.stringify(answer.diagnostics)).toBe(2)
+      expect(answer.diagnostics.join('\n')).toContain('--delivers belongs to krudo change open')
+    }
+    // The refusals decided nothing: the record holds the open alone.
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+  })
+
   it('--design and --brief link the change; an id that is not there is usage', async () => {
     const { root } = repo({ 'krudo/briefs/b_0123456789ab.json': JSON.stringify(BRIEF) })
     change(root, { 'internal/domain/order.go': SAVES })

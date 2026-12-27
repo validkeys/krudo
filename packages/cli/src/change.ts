@@ -338,6 +338,12 @@ const emptyReject = (): ChangeRejectResult => ({
   report: ''
 })
 
+/** `--delivers` on a verb other than open: the record is made once, when the change is opened (D1). */
+const strayDelivers = (parsed: Parsed): string | undefined =>
+  parsed.delivers === undefined
+    ? undefined
+    : '--delivers belongs to krudo change open: it records the tasks a change delivers, when the change is opened'
+
 const usage = <R>(empty: R, message: string): VerbResult<R> => ({
   exit: 2,
   result: empty,
@@ -712,6 +718,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyList, messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyList, text: listHelp, diagnostics: [] }
+      const strays = strayDelivers(parsed)
+      if (strays !== undefined) return usage(emptyList, strays)
       if (parsed.positionals.length > 0) return usage(emptyList, 'change list takes no argument')
       const listed = listChanges(canonical(codeRoot(canonical(cwd), parsed.root)))
       const result: ChangeListResult = {
@@ -735,6 +743,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyGates(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyGates(), text: lintHelp, diagnostics: [] }
+      const lintStrays = strayDelivers(parsed)
+      if (lintStrays !== undefined) return usage(emptyGates(), lintStrays)
       if (parsed.positionals.length !== 1) return usage(emptyGates(), 'change lint takes one change id')
       const loaded = await load(cwd, parsed, parsed.positionals[0]!)
       if (!loaded.ok) return usage(emptyGates(), loaded.message)
@@ -759,6 +769,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyReview(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyReview(), text: reviewHelp, diagnostics: [] }
+      const reviewStrays = strayDelivers(parsed)
+      if (reviewStrays !== undefined) return usage(emptyReview(), reviewStrays)
       if (parsed.positionals.length !== 1) return usage(emptyReview(), 'change review takes one change id')
       const loaded = await load(cwd, parsed, parsed.positionals[0]!)
       if (!loaded.ok) return usage(emptyReview(), loaded.message)
@@ -976,6 +988,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyAsk(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyAsk(), text: askHelp, diagnostics: [] }
+      const askStrays = strayDelivers(parsed)
+      if (askStrays !== undefined) return usage(emptyAsk(), askStrays)
       const [id, question, ...rest] = parsed.positionals
       if (id === undefined || question === undefined || rest.length > 0) {
         return usage(emptyAsk(), 'change ask takes a change id and one question: quote it')
@@ -1103,6 +1117,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyAgree(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyAgree(), text: agreeHelp, diagnostics: [] }
+      const agreeStrays = strayDelivers(parsed)
+      if (agreeStrays !== undefined) return usage(emptyAgree(), agreeStrays)
       if (parsed.positionals.length !== 1) return usage(emptyAgree(), 'change agree takes one change id')
       if ((parsed.pass === undefined) !== (parsed.reason === undefined)) {
         return usage(emptyAgree(), '--pass <n> and --reason "<why>" go together')
@@ -1271,6 +1287,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyReject(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyReject(), text: rejectHelp, diagnostics: [] }
+      const rejectStrays = strayDelivers(parsed)
+      if (rejectStrays !== undefined) return usage(emptyReject(), rejectStrays)
       if (parsed.positionals.length !== 1) return usage(emptyReject(), 'change reject takes one change id')
       if (parsed.reason === undefined || parsed.reason.trim() === '') {
         return usage(emptyReject(), 'change reject takes --reason "<why>": a rejection says why')
