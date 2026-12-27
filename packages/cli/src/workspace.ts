@@ -6,7 +6,7 @@ import { gitTopLevel } from './git.js'
 
 export class WorkspaceError extends Data.TaggedError('WorkspaceError')<{
   readonly message: string
-  /** True when the root is no workspace at all (neither a workspace file, a package, nor a git repository above it): an answer, not a failure. */
+  /** True when the root is no workspace at all: no workspace file, no package.json, and no git repository that names it as its top. An answer, not a failure. */
   readonly noWorkspace?: true | undefined
 }> {}
 
@@ -277,10 +277,10 @@ export const resolveWorkspace = (options: ResolveOptions = {}): Effect.Effect<Wo
 
 /**
  * The workspace at `options`, or undefined when the root is no workspace at
- * all: neither a workspace file, a package, nor a git repository above it. A
- * caller that has none of a workspace's things to read takes that as an
- * answer. Any other failure, a folder that cannot be listed for one, is still
- * the caller's to end with.
+ * all: no workspace file, no package.json, and no git repository that names
+ * it as its top. A caller that has none of a workspace's things to read takes
+ * that as an answer. Any other failure, a folder that cannot be listed for
+ * one, is still the caller's to end with.
  */
 export const resolveWorkspaceIfAny = (
   options: ResolveOptions = {}

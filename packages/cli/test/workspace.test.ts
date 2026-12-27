@@ -104,15 +104,6 @@ it.effect('an explicit root is taken as given, even inside another workspace', (
   })
 )
 
-it.effect('an explicit root with no package.json is refused', () =>
-  Effect.gen(function* () {
-    const error = yield* Effect.flip(resolveWorkspace({ start: workspace, root: join(shop, 'features') }))
-    expect(error.message).toBe(
-      `${join(shop, 'features')} is inside a git repository but not its top; pass the repository root or a directory with a package.json`
-    )
-  })
-)
-
 it.effect('a subdirectory of a git repository named as --root is refused, naming what is missing', () =>
   Effect.gen(function* () {
     const dir = gitScratch(['docs'])
