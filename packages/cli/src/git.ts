@@ -20,14 +20,17 @@ export class GitUnavailable extends Error {}
  * worktree in use.
  */
 export const gitTopLevel = (cwd: string): string | undefined => {
+  // The timeout keeps a stalled git from blocking workspace resolution,
+  // which happens at startup of every command.
+  const timeoutMs = 2000
   try {
-    // The 2000 ms timeout keeps a stalled git from blocking workspace
-    // resolution, which happens at startup of every command. Git's stderr is
-    // captured to tell the answers apart, never printed.
+    // Git's stderr is captured to tell the answers apart, never printed, and
+    // git is asked in English so the answer reads the same on every machine.
     const top = execSync('git rev-parse --show-toplevel', {
       cwd,
       encoding: 'utf8',
-      timeout: 2000,
+      timeout: timeoutMs,
+      env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
       stdio: ['ignore', 'pipe', 'pipe']
     }).trim()
     try {
@@ -43,18 +46,15 @@ export const gitTopLevel = (cwd: string): string | undefined => {
       stderr?: string | Buffer
       code?: string | undefined
     }
-    // Git ran, refused the question, and said why: there is no repository here.
-    if (
-      typeof failure.status === 'number' &&
-      failure.status !== 0 &&
-      String(failure.stderr ?? '').includes('not a git repository')
-    ) {
+    // Git ran, refused the question the way it refuses a missing repository,
+    // and said why: there is no repository here.
+    if (failure.status === 128 && String(failure.stderr ?? '').includes('not a git repository')) {
       return undefined
     }
     const stderr = String(failure.stderr ?? '').trim()
     const detail =
       failure.signal === 'SIGTERM'
-        ? 'it did not answer within 2000 ms'
+        ? `it did not answer within ${timeoutMs} ms`
         : stderr !== ''
           ? stderr.split('\n')[0]!
           : failure.code === 'ENOENT'

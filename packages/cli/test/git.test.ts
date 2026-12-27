@@ -73,6 +73,18 @@ describe('gitTopLevel', () => {
           })
         )
         expect(refused.message).toContain('git could not be asked')
+        // And a git that only claims the refusal without git's own status is not an answer either.
+        writeFileSync(
+          git,
+          '#!/bin/sh\necho "fatal: not a git repository (or any of the parent directories): .git" >&2\nexit 1\n'
+        )
+        const faked = yield* Effect.flip(
+          Effect.try({
+            try: () => gitTopLevel(scratch()),
+            catch: (error) => (error instanceof Error ? error : new Error(String(error)))
+          })
+        )
+        expect(faked.message).toContain('git could not be asked')
       } finally {
         process.env.PATH = onPath
       }
