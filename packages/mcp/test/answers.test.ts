@@ -197,6 +197,31 @@ describe('usage error becomes ToolError', () => {
     }
   })
 
+  it('a claim file that cannot load becomes a ToolError naming each file, never claims: [] alone', () => {
+    const broken: VerbAnswer = {
+      exit: 1,
+      result: {
+        root: '/repo',
+        claims: [],
+        errors: [
+          { file: 'krudo/A-R.one.feature.ts', message: "Cannot find package '@krudo/core'" },
+          { file: 'krudo/B-R.two.feature.ts', message: 'SyntaxError: unexpected token' }
+        ]
+      },
+      text: '',
+      diagnostics: [
+        'krudo: could not load krudo/A-R.one.feature.ts: Cannot find package @krudo/core',
+        'krudo: could not load krudo/B-R.two.feature.ts: SyntaxError: unexpected token'
+      ]
+    }
+    const answer = claimsAnswer(broken)
+    expect(isError(answer)).toBe(true)
+    const err = answer as ToolError
+    expect(err.message).toContain('could not load krudo/A-R.one.feature.ts')
+    expect(err.message).toContain('could not load krudo/B-R.two.feature.ts')
+    expect(err.next).toContain('krudo_claims')
+  })
+
   it('reviewAnswer and healAnswer keep normal exit-1 answers when a real report exists', () => {
     const offCourseReview: VerbAnswer = {
       exit: 1,
