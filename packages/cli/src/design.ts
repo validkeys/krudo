@@ -1027,7 +1027,14 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   const claimIdsOf = async (cwd: string, root: string | undefined): Promise<ReadonlyArray<string>> => {
     const workspace = await runEffect(resolveWorkspaceIfAny({ start: cwd, root }))
     if (workspace === undefined) return []
-    return (await runEffect(claimIndex(workspace))).claims.map((claim) => claim.id)
+    const indexed = await runEffect(claimIndex(workspace))
+    // A claim file that fails to load leaves its claims out of the index, so
+    // silence here is not absence: the verb ends, naming the file and message.
+    if (indexed.errors.length > 0) {
+      const detail = indexed.errors.map((error) => `${error.file}: ${error.message}`).join('; ')
+      throw new Error(`a claim file cannot be loaded: ${detail}`)
+    }
+    return indexed.claims.map((claim) => claim.id)
   }
 
   /**
