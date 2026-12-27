@@ -128,6 +128,42 @@ describe('krudo change store', () => {
     })
   })
 
+  it('a delivers list krudo cannot read stops the record: a present but invalid delivers is never delivers nothing', () => {
+    const root = scratch()
+    // ["T1", ""] on the record would read as a change that delivers nothing,
+    // which holds it to every task — the opposite of what it says.
+    saveTarget(root, change({ design: 'd_0123456789ab' }))
+    const file = join(changeDir(root, 'c_0123456789ab'), 'target.json')
+    const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    const write = (delivers: unknown): void => {
+      writeFileSync(file, `${JSON.stringify({ ...record, delivers }, null, 2)}\n`)
+    }
+    write(['T1', ''])
+    expect(readChange(root, 'c_0123456789ab')).toEqual({
+      ok: false,
+      message: 'krudo/changes/c_0123456789ab/target.json has no delivers krudo knows (task ids)'
+    })
+    // The same for an empty list and a list that is not strings; the list is the change's word.
+    write([])
+    expect(readChange(root, 'c_0123456789ab')).toMatchObject({ ok: false })
+    write('T1')
+    expect(readChange(root, 'c_0123456789ab')).toMatchObject({ ok: false })
+    // A list that reads is kept, and its change is named by the list as invalid nowhere.
+    write(['T1', 'T3'])
+    expect(readChange(root, 'c_0123456789ab')).toMatchObject({ ok: true, change: { delivers: ['T1', 'T3'] } })
+    // The list verb names the folder and never stops for it.
+    saveTarget(root, change({ id: 'c_111111111111', openedAt: '2026-12-23T11:00:00.000Z' }))
+    write(['T1', ''])
+    const listed = listChanges(root)
+    expect(listed.invalid).toEqual([
+      {
+        path: 'krudo/changes/c_0123456789ab',
+        reason: 'krudo/changes/c_0123456789ab/target.json has no delivers krudo knows (task ids)'
+      }
+    ])
+    expect(listed.changes.map((c) => c.id)).toEqual(['c_111111111111'])
+  })
+
   it('the gate run is written to findings.json and reads back; a run that does not read is none', () => {
     const root = scratch()
     saveTarget(root, change())

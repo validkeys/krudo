@@ -247,6 +247,16 @@ export const readChange = (root: string, id: string): ChangeRead => {
   if (state !== 'opened' && state !== 'agreed' && state !== 'rejected') {
     return { ok: false, message: `${at} has no state krudo knows (opened, agreed, rejected)` }
   }
+  // A present but unreadable delivers would read as a change that delivers
+  // nothing, which holds it to every task of the design — the opposite of
+  // what the record says. It stops the read, as a state krudo does not know does.
+  const delivers = parsed['delivers']
+  if (
+    delivers !== undefined &&
+    !(Array.isArray(delivers) && delivers.length > 0 && delivers.every((d) => typeof d === 'string' && d !== ''))
+  ) {
+    return { ok: false, message: `${at} has no delivers krudo knows (task ids)` }
+  }
   return {
     ok: true,
     change: {
@@ -256,11 +266,7 @@ export const readChange = (root: string, id: string): ChangeRead => {
       target: parsed['target'] as unknown as Target,
       ...(typeof parsed['design'] === 'string' ? { design: parsed['design'] } : {}),
       ...(typeof parsed['brief'] === 'string' ? { brief: parsed['brief'] } : {}),
-      ...(Array.isArray(parsed['delivers']) &&
-      parsed['delivers'].length > 0 &&
-      parsed['delivers'].every((d) => typeof d === 'string' && d !== '')
-        ? { delivers: parsed['delivers'] as ReadonlyArray<string> }
-        : {})
+      ...(delivers === undefined ? {} : { delivers: delivers as ReadonlyArray<string> })
     }
   }
 }
