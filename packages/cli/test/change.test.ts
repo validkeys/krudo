@@ -415,6 +415,28 @@ describe('krudo change review', () => {
     expect(answer.text).toContain('The domain learns to save.')
   })
 
+  it('with --delivers the Reviewer is held to the delivered tasks alone: the prompt lists T1 and its interface, and no other task', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (
+      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'], root)
+    ).result.change
+    const model = port([SUMMARY, REVIEW])
+    const { review } = made({ modelPort: model, ask: serving() })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(model.prompts).toHaveLength(2)
+    const reviewer = model.prompts[1]!
+    // The design the Reviewer is held to holds the delivered task and its interface, and nothing else.
+    expect(reviewer).toContain('### Interface Save (internal/domain/order.go')
+    expect(reviewer).toContain('- T1 Save: internal/domain/order.go')
+    for (const absent of ['Next2', 'Next9', '### Interface Next', '- T2 ', '- T9 ']) {
+      expect(reviewer, absent).not.toContain(absent)
+    }
+  })
+
   it('a finding off the diff refuses the review: exit 1, the reasons named, the last review stays', async () => {
     const { root, id } = await opened()
     const good = made({ modelPort: port([SUMMARY, REVIEW]) })

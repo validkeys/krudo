@@ -792,6 +792,15 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
               brief: { text: brief.text, requirements: brief.requirements.filter((r) => r.agreed).map((r) => r.name) }
             })
       }
+      // D1: what the change delivers is the contract the Reviewer judges. A task
+      // it does not name is work another change will do, and its interfaces are
+      // not this change's to answer for: an interface belongs to a delivered
+      // task when its file is among that task's paths, as the gates read it.
+      const wanted = change.delivers
+      const delivered =
+        design === undefined || wanted === undefined
+          ? undefined
+          : design.phases.flatMap((phase) => phase.tasks.filter((task) => wanted.includes(task.id)))
       const reviewerInput: ReviewerInput = {
         target: summarizerInput.target,
         ...(summarizerInput.title === undefined ? {} : { title: summarizerInput.title }),
@@ -802,10 +811,26 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
               design: {
                 goal: design.goal,
                 summary: design.summary,
-                interfaces: design.interfaces,
-                tasks: design.phases.flatMap((phase) =>
-                  phase.tasks.map((task) => ({ id: task.id, title: task.title, paths: task.paths.map((p) => p.path) }))
-                )
+                interfaces:
+                  delivered === undefined
+                    ? design.interfaces
+                    : design.interfaces.filter((iface) =>
+                        delivered.some((task) => task.paths.some((p) => p.path === iface.path))
+                      ),
+                tasks:
+                  delivered === undefined
+                    ? design.phases.flatMap((phase) =>
+                        phase.tasks.map((task) => ({
+                          id: task.id,
+                          title: task.title,
+                          paths: task.paths.map((p) => p.path)
+                        }))
+                      )
+                    : delivered.map((task) => ({
+                        id: task.id,
+                        title: task.title,
+                        paths: task.paths.map((p) => p.path)
+                      }))
               }
             }),
         ...(summarizerInput.brief === undefined ? {} : { brief: summarizerInput.brief }),
