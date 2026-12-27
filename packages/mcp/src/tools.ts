@@ -1948,7 +1948,7 @@ const krudo_change_open: Tool = vocabTool({
       .min(1)
       .optional()
       .describe(
-        'The task ids of the design this change delivers, comma separated in krudo: --delivers T1,T3. Needs design. Refused before anything is written when it names a task the design does not have, or when the list is empty.'
+        'The task ids of the design this change delivers, comma separated in krudo: --delivers T1,T3. Needs design. Refused before anything is written when it names a task the design does not have, when the list is empty, or when it names an id twice.'
       )
   }),
   outputSchema: z.object({ ...baseOutput, ...changeHead, ...changeBasis }),
