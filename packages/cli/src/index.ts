@@ -6,7 +6,7 @@ import { codes } from './codes.js'
 import { config } from './config.js'
 import { done, doneVerb } from './done.js'
 import { guard, guardVerb } from './guard.js'
-import { agree, agreeVerb, daemonContext } from './agree.js'
+import { agree, agreeVerb, briefAgree, daemonContext } from './agree.js'
 import { init } from './init.js'
 import { lint, lintVerb } from './lint.js'
 import { run } from './run.js'
@@ -197,7 +197,7 @@ export const commands: ReadonlyArray<Command> = [
   { ...briefsCmd, name: 'brief list' },
   { ...fromCodeCmd, name: 'brief from-code' },
   { ...answerCmd, name: 'brief answer' },
-  { ...agree, name: 'brief agree' },
+  { ...briefAgree, name: 'brief agree' },
   { ...generateCmd, name: 'brief generate' },
   { ...review, name: 'brief review' },
   // claim group
@@ -289,7 +289,7 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('brief list', { verb: 'briefs', cmd: briefsCmd })
   map.set('brief from-code', { verb: 'from-code', cmd: fromCodeCmd })
   map.set('brief answer', { verb: 'answer', cmd: answerCmd })
-  map.set('brief agree', { verb: 'agree', cmd: agree })
+  map.set('brief agree', { verb: 'agree', cmd: briefAgree })
   map.set('brief generate', { verb: 'generate', cmd: generateCmd })
   map.set('brief review', { verb: 'review', cmd: review })
 
