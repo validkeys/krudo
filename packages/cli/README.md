@@ -771,13 +771,14 @@ With `--delivers <ids>` the change names the tasks of the linked design it
 delivers (`--delivers T1,T3`, comma separated). The list is recorded on the
 change beside the design and brief links, and what a change delivers shows
 wherever its links show: `krudo change list`, `krudo change lint`,
-`krudo change review`, `krudo change agree` and the MCP answers. It is
+`krudo change review` and the MCP answers. It is
 refused — before anything is written and before any gate runs — when it
 names a task the linked design does not have, when no design is linked, when
 the list is empty, or when it names an id twice. With `--delivers`, scope
-and contract read the delivered tasks alone: a change delivering `T1` of
-nine answers for `T1`'s contract, and the work of the other eight tasks is
-not its drift.
+and contract read the delivered tasks alone. An interface belongs to a
+delivered task when its file is among that task's paths. A change delivering
+`T1` of nine answers for `T1`'s contract, and the work of the other eight
+tasks is not its drift.
 
 A gate whose design or brief is absent is `not-linked`: not a check that ran.
 A check that could not run is **`unverified`**, never clean — no source
