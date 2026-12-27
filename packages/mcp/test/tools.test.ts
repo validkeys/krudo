@@ -1230,7 +1230,8 @@ describe('the design tools', () => {
             state: 'shape-agreed',
             brief: 'b_1',
             openedAt: '2026-12-22T10:00:00.000Z',
-            next: 'krudo design agree d_0123456789ab tasks'
+            next: 'krudo design agree d_0123456789ab tasks',
+            tasks: { done: 1, total: 2 }
           }
         ],
         invalid: [{ path: 'krudo/designs/x', reason: 'no frontmatter' }]
@@ -1675,6 +1676,10 @@ describe('the change tools', () => {
     }
     expect(agree.outputSchema.safeParse(agreed).success).toBe(true)
     expect(agree.outputSchema.safeParse({ ...agreed, state: 'decided' }).success).toBe(false)
+    expect(agree.outputSchema.parse({ ...agreed, ticked: ['T1'] })).toMatchObject({ ticked: ['T1'] })
+    expect(
+      agree.outputSchema.parse({ ...agreed, tickError: 'T9 is not a task of design d_0123456789ab' })
+    ).toMatchObject({ tickError: 'T9 is not a task of design d_0123456789ab' })
     const rejected = {
       next: 'Address what the rejection named, then run krudo change review c_0123456789ab.',
       report: 'krudo/changes/c_0123456789ab/decisions.jsonl',

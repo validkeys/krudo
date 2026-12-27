@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -13,10 +13,12 @@ import {
   failing,
   ghFor,
   git,
+  located,
   noGh,
   port,
   repo,
   runRole,
+  saveNineTaskDesign,
   saveTheDesign,
   scriptedAsk,
   serving,
@@ -24,6 +26,7 @@ import {
   write
 } from './changefixture.js'
 import { decisionsOf, changeDir, readChange, readRun } from '../src/changestore.js'
+import { readDesign, saveDesign } from '../src/designstore.js'
 import { changeVerbs, makeChange } from '../src/change.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 
@@ -113,6 +116,31 @@ describe('krudo change open', () => {
     expect(existsSync(join(changeDir(root, answer.result.change), 'target.json'))).toBe(true)
   })
 
+  it('the verbs that take what the change records refuse --delivers as usage: it is recorded by change open alone', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open, list, lint, review, ask, agree, reject } = made()
+    const id = (await open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
+    const answers = [
+      await list.run(['--json', '--root', root, '--delivers', 'T9'], root),
+      await lint.run(['--json', '--root', root, id, '--delivers', 'T9'], root),
+      await review.run(['--json', '--root', root, id, '--delivers', 'T9'], root),
+      await ask.run(
+        ['--json', '--root', root, id, 'What of Save?', '--at', 'internal/domain/order.go:3', '--delivers', 'T9'],
+        root
+      ),
+      await agree.run(['--json', '--root', root, id, '--delivers', 'T2,T9'], root),
+      await reject.run(['--json', '--root', root, id, '--reason', 'Not yet.', '--delivers', 'T9'], root)
+    ]
+    for (const answer of answers) {
+      expect(answer.exit, JSON.stringify(answer.diagnostics)).toBe(2)
+      expect(answer.diagnostics.join('\n')).toContain('--delivers belongs to krudo change open')
+    }
+    // The refusals decided nothing: the record holds the open alone.
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+  })
+
   it('--design and --brief link the change; an id that is not there is usage', async () => {
     const { root } = repo({ 'krudo/briefs/b_0123456789ab.json': JSON.stringify(BRIEF) })
     change(root, { 'internal/domain/order.go': SAVES })
@@ -142,6 +170,80 @@ describe('krudo change open', () => {
     const noBrief = await open.run(['--json', '--root', root, 'branch:feat', '--brief', 'b_000000000000'], root)
     expect(noBrief.exit).toBe(2)
     expect(noBrief.diagnostics.join('\n')).toContain('no brief b_000000000000')
+  })
+
+  it('--delivers is recorded with the change, and refused before anything is written: no design, an empty list, an unknown task, a repeated id (D1)', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open, lint, list } = made()
+    const delivered = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'],
+      root
+    )
+    const id = delivered.result.change
+    expect(delivered.exit).toBe(0)
+    expect(delivered.result.links).toEqual({ design: 'd_0123456789ab', delivers: ['T1'] })
+    expect(readChange(root, id)).toMatchObject({ ok: true, change: { design: 'd_0123456789ab', delivers: ['T1'] } })
+    expect(delivered.text).toContain('linked to design d_0123456789ab and delivers T1')
+    // What it delivers stays on the record wherever its links show.
+    expect((await lint.run(['--json', '--root', root, id], root)).result.links).toEqual({
+      design: 'd_0123456789ab',
+      delivers: ['T1']
+    })
+    const listed = await list.run(['--json', '--root', root], root)
+    expect(listed.result.changes.find((c) => c.id === id)?.delivers).toEqual(['T1'])
+    expect((await list.run(['--root', root], root)).text).toContain(`(design d_0123456789ab, delivers T1)`)
+
+    const folders = join(root, 'krudo', 'changes')
+    const before = readdirSync(folders).length
+    const noDesign = await open.run(['--json', '--root', root, 'branch:feat', '--delivers', 'T1'], root)
+    expect(noDesign.exit).toBe(2)
+    expect(noDesign.diagnostics.join('\n')).toContain('--delivers needs --design')
+    const blank = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', '  '],
+      root
+    )
+    expect(blank.exit).toBe(2)
+    expect(blank.diagnostics.join('\n')).toContain('--delivers takes comma-separated task ids')
+    const unknown = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1,T9'],
+      root
+    )
+    expect(unknown.exit).toBe(2)
+    expect(unknown.diagnostics.join('\n')).toContain('T9 is not a task of design d_0123456789ab (its tasks: T1)')
+    const twice = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1,T1'],
+      root
+    )
+    expect(twice.exit).toBe(2)
+    expect(twice.diagnostics.join('\n')).toContain('--delivers names T1 twice')
+    expect(readdirSync(folders)).toHaveLength(before)
+  })
+
+  it('a change that delivers T1 of nine tasks has one contract answer, not nine, and the other tasks make no findings', async () => {
+    const { root } = repo({}, { claims: false })
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made()
+    const delivered = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'],
+      root
+    )
+    expect(delivered.exit).toBe(0)
+    expect(delivered.result.contract.map((c) => [c.interface, c.status])).toEqual([['Save', 'implemented']])
+    expect(delivered.result.gates.map((g) => [g.gate, g.status])).toEqual([
+      ['rules', 'clean'],
+      ['guard', 'clean'],
+      ['scope', 'clean'],
+      ['contract', 'clean'],
+      ['claims', 'not-linked']
+    ])
+    // The same change without --delivers answers for every task of the design, as it always did.
+    const whole = await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)
+    expect(whole.exit).toBe(1)
+    expect(whole.result.contract).toHaveLength(9)
+    expect(whole.result.gates.find((g) => g.gate === 'contract')?.status).toBe('finding')
   })
 
   it('pr:<n> is read through gh and the pull request is kept', async () => {
@@ -337,6 +439,30 @@ describe('krudo change review', () => {
     }
     expect(answer.text).toContain('change c_')
     expect(answer.text).toContain('The domain learns to save.')
+  })
+
+  it('with --delivers the Reviewer is held to the delivered tasks alone: the prompt lists T1 and its interface, and no other task', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (
+      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'], root)
+    ).result.change
+    const model = port([SUMMARY, REVIEW])
+    const { review } = made({ modelPort: model, ask: serving() })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(model.prompts).toHaveLength(2)
+    const reviewer = model.prompts[1]!
+    // The design the Reviewer is held to holds the delivered task and its interface, and nothing else.
+    expect(reviewer).toContain('### Interface Save (internal/domain/order.go')
+    expect(reviewer).toContain('- T1 Save: internal/domain/order.go')
+    for (const absent of ['Next2', 'Next9', '### Interface Next', '- T2 ', '- T9 ']) {
+      expect(reviewer, absent).not.toContain(absent)
+    }
+    // The summary says what the change delivers.
+    expect(readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')).toContain('Delivers: T1')
   })
 
   it('a finding off the diff refuses the review: exit 1, the reasons named, the last review stays', async () => {
@@ -715,6 +841,150 @@ describe('krudo change agree and krudo change reject', () => {
     expect(later.exit).toBe(0)
     expect(later.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
   })
+
+  it('agree ticks the task it delivered, and nothing else; a refused agreement ticks nothing', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (
+      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'], root)
+    ).result.change
+    const tasksText = () => readFileSync(join(root, 'krudo', 'designs', 'd_0123456789ab', 'tasks.md'), 'utf8')
+    expect(tasksText()).toContain('- [ ] T1 Save')
+    expect(tasksText()).toContain('- [ ] T2 Next 2')
+    // Refused while the review check is open: nothing is ticked.
+    const { agree } = deciding()
+    const refused = await agree.run(['--json', '--root', root, id], root)
+    expect(refused.exit).toBe(1)
+    expect(tasksText()).toContain('- [ ] T1 Save')
+    // Reviewed, then agreed: T1 alone is ticked.
+    const { review } = made({ modelPort: port([SUMMARY, REVIEW]), ask: serving() })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const agreed = await agree.run(['--json', '--root', root, id], root)
+    expect(agreed.exit).toBe(0)
+    expect(agreed.result.agreed).toBe(true)
+    expect(agreed.result.ticked).toEqual(['T1'])
+    expect(agreed.text).toContain('ticked T1 in krudo/designs/d_0123456789ab/tasks.md')
+    expect(tasksText()).toContain('- [x] T1 Save')
+    expect(tasksText()).toContain('- [ ] T2 Next 2')
+    expect(tasksText()).toContain('- [ ] T9 Next 9')
+    // A change that delivers nothing ticks nothing: its agreement leaves the checklist as it stands.
+    const other = (await open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
+    const { review: review2, agree: agree2 } = made({ modelPort: port([SUMMARY, REVIEW]) })
+    expect((await review2.run(['--json', '--root', root, other], root)).exit).toBe(0)
+    const plain = await agree2.run(['--json', '--root', root, other], root)
+    expect(plain.exit).toBe(0)
+    expect(plain.result.ticked).toBeUndefined()
+    expect(plain.result.tickError).toBeUndefined()
+    expect(plain.text).not.toContain('ticked')
+    expect(tasksText().split('- [x] T1 Save')).toHaveLength(2)
+    expect(tasksText()).toContain('- [ ] T2 Next 2')
+  })
+
+  it('a change linked to a design that delivers none of its tasks ticks nothing: the checklist keeps every box open', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    const tasksText = () => readFileSync(join(root, 'krudo', 'designs', 'd_0123456789ab', 'tasks.md'), 'utf8')
+    expect(tasksText()).toContain('- [ ] T1 Save')
+    const { review, agree } = made({ modelPort: port([SUMMARY, REVIEW]), ask: serving() })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const agreed = await agree.run(['--json', '--root', root, id], root)
+    expect(agreed.exit).toBe(0)
+    expect(agreed.result.agreed).toBe(true)
+    expect(agreed.result.ticked).toBeUndefined()
+    expect(agreed.result.tickError).toBeUndefined()
+    expect(tasksText()).toContain('- [ ] T1 Save')
+    expect(tasksText()).not.toContain('- [x]')
+  })
+
+  it('a delivered task the design no longer has is reported, and the agreement stands (exit 0, the record agreed)', async () => {
+    const { root } = repo({ 'internal/domain/t2.go': SAVES }, { claims: false })
+    saveNineTaskDesign(root)
+    // The diff holds krudo's own records alone, which are never drift: taking the
+    // delivered task out of the design cannot block the agreement itself.
+    change(root, {})
+    const answers = scriptedAsk({ 'implementations Next2': located('internal/domain/t2.go', 3) })
+    const { open } = made({ ask: answers.ask })
+    const opened = await open.run(
+      ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T2'],
+      root
+    )
+    const id = opened.result.change
+    expect(opened.result.gates.map((g) => [g.gate, g.status])).toEqual([
+      ['rules', 'clean'],
+      ['guard', 'clean'],
+      ['scope', 'clean'],
+      ['contract', 'clean'],
+      ['claims', 'not-linked']
+    ])
+    const recordSummary = {
+      summary: 'The design records move.',
+      files: ['design.md', 'interfaces.md', 'tasks.md'].map((file) => ({
+        path: `krudo/designs/d_0123456789ab/${file}`,
+        digest: 'Design record.'
+      }))
+    }
+    const { review, agree } = made({ modelPort: port([recordSummary, REVIEW]), ask: answers.ask })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    // The design loses T2 before the agreement: the record names a task that is gone.
+    const read = readDesign(root, 'd_0123456789ab')
+    if (!read.ok) throw new Error(read.message)
+    saveDesign(root, {
+      ...read.design,
+      phases: [{ name: 'All', goal: '', tasks: read.design.phases[0]!.tasks.filter((task) => task.id !== 'T2') }]
+    })
+    const agreed = await agree.run(['--json', '--root', root, id], root)
+    // The tick is reported, never thrown, and the agreement is on the record: exit 0.
+    expect(agreed.exit).toBe(0)
+    expect(agreed.result.agreed).toBe(true)
+    expect(agreed.result.ticked).toBeUndefined()
+    expect(agreed.result.tickError).toContain('T2 is not a task of design d_0123456789ab')
+    // A task the design no longer has has nothing to tick by hand: the message stands alone.
+    expect(agreed.result.tickError).not.toContain('by hand')
+    expect(agreed.text).toContain('the tasks were not ticked')
+    expect(agreed.diagnostics.join('\n')).toContain('T2 is not a task of design d_0123456789ab')
+    expect(readChange(root, id)).toMatchObject({ ok: true, change: { state: 'agreed' } })
+    const tasks = readFileSync(join(root, 'krudo', 'designs', 'd_0123456789ab', 'tasks.md'), 'utf8')
+    expect(tasks).not.toContain('- [x]')
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'an unwritable tasks.md is reported, not thrown: the agreement stands and the answer names the file',
+    async () => {
+      const { root } = repo()
+      change(root, { 'internal/domain/order.go': SAVES })
+      saveNineTaskDesign(root)
+      const { open } = made({ ask: serving() })
+      const id = (
+        await open.run(
+          ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'],
+          root
+        )
+      ).result.change
+      const { review, agree } = made({ modelPort: port([SUMMARY, REVIEW]), ask: serving() })
+      expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+      const tasksDir = join(root, 'krudo', 'designs', 'd_0123456789ab')
+      chmodSync(tasksDir, 0o555)
+      try {
+        const agreed = await agree.run(['--json', '--root', root, id], root)
+        expect(agreed.exit).toBe(0)
+        expect(agreed.result.agreed).toBe(true)
+        expect(agreed.result.ticked).toBeUndefined()
+        expect(agreed.result.tickError).toContain('krudo/designs/d_0123456789ab/tasks.md')
+        expect(agreed.text).toContain('the tasks were not ticked')
+        expect(agreed.diagnostics.join('\n')).toContain('krudo/designs/d_0123456789ab/tasks.md')
+        expect(readFileSync(join(tasksDir, 'tasks.md'), 'utf8')).toContain('- [ ] T1 Save')
+        expect(readChange(root, id)).toMatchObject({ ok: true, change: { state: 'agreed' } })
+      } finally {
+        chmodSync(tasksDir, 0o755)
+      }
+    }
+  )
 
   it('an agent asking about a change that is not there gets the usage error, for both decisions: the record is checked before the gate (R9)', async () => {
     const { root } = repo()

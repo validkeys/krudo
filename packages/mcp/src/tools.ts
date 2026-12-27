@@ -1523,7 +1523,7 @@ const krudo_design_list: Tool = vocabTool({
   title: 'Which designs are there?',
   more:
     'Every design under krudo/designs/, newest first, with its state and the command that takes it further; ' +
-    'a folder that cannot be read is named with the reason.',
+    'each names how many of its tasks are done. A folder that cannot be read is named with the reason.',
   inputSchema: z.strictObject({ root: designRoot }),
   outputSchema: z.object({
     ...baseOutput,
@@ -1535,7 +1535,8 @@ const krudo_design_list: Tool = vocabTool({
           state: designState,
           brief: z.string().optional(),
           openedAt: z.string(),
-          next: z.string()
+          next: z.string(),
+          tasks: z.object({ done: z.number(), total: z.number() })
         })
       )
       .optional(),
@@ -1850,7 +1851,11 @@ const changeTarget = z.object({
 
 const changeLinks = z.object({
   design: designId.optional().describe('The design the change is linked to.'),
-  brief: z.string().optional().describe('The brief the change is linked to, by id.')
+  brief: z.string().optional().describe('The brief the change is linked to, by id.'),
+  delivers: z
+    .array(z.string())
+    .optional()
+    .describe('The task ids of the design the change delivers; the gates held it to those tasks alone.')
 })
 
 /** One item of a change's gate run: a finding, or a check that could not run (decision 71). */
@@ -1938,6 +1943,7 @@ const krudo_change_open: Tool = vocabTool({
   more:
     'Gathers the diff of a pull request, a branch or a range and runs the five blocking checks — the architecture rules, the guard fouls, the scope of the linked design, ' +
     'its interfaces at the head and krudo done for the linked brief — reading the tree at the head through git; a check that could not run is unverified, never clean. ' +
+    'With delivers, the change names the tasks of the design it delivers, and the scope and contract checks hold it to those tasks alone. ' +
     'The change is written under krudo/changes/<id>/. Only the user agrees or rejects it: krudo change agree, krudo change reject.',
   inputSchema: z.strictObject({
     root: changeRoot,
@@ -1951,7 +1957,14 @@ const krudo_change_open: Tool = vocabTool({
     design: designId
       .optional()
       .describe('The design the change delivers; its tasks scope the diff and its interfaces are checked.'),
-    brief: commandText(z.string()).optional().describe('The brief the change delivers, by id; krudo done is judged.')
+    brief: commandText(z.string()).optional().describe('The brief the change delivers, by id; krudo done is judged.'),
+    delivers: z
+      .array(commandText(z.string().min(1)))
+      .min(1)
+      .optional()
+      .describe(
+        'The task ids of the design this change delivers, comma separated in krudo: --delivers T1,T3. Needs design. Refused before anything is written when it names a task the design does not have, when the list is empty, or when it names an id twice.'
+      )
   }),
   outputSchema: z.object({ ...baseOutput, ...changeHead, ...changeBasis }),
   toArgs: (args) => {
@@ -1959,6 +1972,12 @@ const krudo_change_open: Tool = vocabTool({
     if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
     if (typeof args['design'] === 'string' && args['design']) a.push('--design', args['design'])
     if (typeof args['brief'] === 'string' && args['brief']) a.push('--brief', args['brief'])
+    if (
+      Array.isArray(args['delivers']) &&
+      args['delivers'].every((id) => typeof id === 'string') &&
+      args['delivers'].length > 0
+    )
+      a.push('--delivers', (args['delivers'] as Array<string>).join(','))
     if (typeof args['target'] === 'string' && args['target']) a.push(args['target'])
     return a
   }
@@ -1982,6 +2001,7 @@ const krudo_change_list: Tool = vocabTool({
           state: changeState,
           design: designId.optional(),
           brief: z.string().optional(),
+          delivers: z.array(z.string()).optional().describe('The tasks of the design the change delivers.'),
           openedAt: z.string(),
           head: z.string().describe('The head the target was last resolved to.'),
           next: z.string()
@@ -2116,7 +2136,8 @@ const krudo_change_agree: Tool = {
     more:
       'Only the user. The blocking checks and the review check run first; the agreement is refused, and recorded as refused, while an item is open, a check could not run ' +
       'or no review exists at the head, unless an item is passed over with --pass <n> and --reason, as in krudo change agree <id> --pass 2 --reason "why". ' +
-      'With post, the approval is posted to the pull request (gh pr review --approve). Every decision is appended to krudo/changes/<id>/decisions.jsonl.',
+      'With post, the approval is posted to the pull request (gh pr review --approve). Every decision is appended to krudo/changes/<id>/decisions.jsonl. ' +
+      'Agreeing a change that names the tasks it delivers ticks each of them in krudo/designs/<design>/tasks.md; the agreement stands when the tick cannot be written, and tickError names the file to fix by hand.',
     inputSchema: z
       .strictObject({
         root: changeRoot,
@@ -2141,6 +2162,16 @@ const krudo_change_agree: Tool = {
         .describe('The review the agreement rests on.'),
       posted: z.boolean().optional().describe('With post: whether the approval reached the pull request.'),
       postError: z.string().optional().describe('Why it did not, when it did not.'),
+      ticked: z
+        .array(z.string())
+        .optional()
+        .describe('The delivered tasks the agreement ticked in krudo/designs/<design>/tasks.md.'),
+      tickError: z
+        .string()
+        .optional()
+        .describe(
+          'Why no task was ticked, when none was: the agreement stands, and the message names the file to tick by hand.'
+        ),
       ...changeBasis
     }),
     toArgs: (args) => {

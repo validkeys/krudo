@@ -47,6 +47,8 @@ export interface TaskRow extends PlannerTask {
   readonly dependsOn?: ReadonlyArray<string> | undefined
   /** The claim ids the task serves. */
   readonly claims?: ReadonlyArray<string> | undefined
+  /** True once a change that delivered the task was agreed (D1); absent when the task is open. */
+  readonly done?: boolean | undefined
 }
 
 /** One phase of the design, its tasks as `tasks.md` holds them. */
@@ -249,7 +251,9 @@ const phaseFrom = (value: Record<string, unknown>): PhaseRow => ({
       : {}),
     ...(Array.isArray(task['claims']) && task['claims'].every((c) => typeof c === 'string') && task['claims'].length > 0
       ? { claims: task['claims'] as ReadonlyArray<string> }
-      : {})
+      : {}),
+    // `done` is stored only when true, so an open task's frontmatter is byte-identical to before (D1).
+    ...(task['done'] === true ? { done: true } : {})
   }))
 })
 
@@ -302,7 +306,9 @@ export const renderTasksMd = (design: Design): string => {
     body.push(`## ${phase.name}`, '', phase.goal, '')
     for (const task of phase.tasks) {
       const assigned = typeof task.assignee === 'string' && task.assignee !== ''
-      body.push(`- [ ] ${task.id} ${task.title}${assigned ? ` — ${task.assignee}` : ''}`)
+      body.push(
+        `- [${task.done === true ? 'x' : ' '}] ${task.id} ${task.title}${assigned ? ` — ${task.assignee}` : ''}`
+      )
       for (const p of task.paths) body.push(`  - ${p.new ? 'new: ' : ''}\`${p.path}\``)
       if (task.dependsOn !== undefined && task.dependsOn.length > 0) {
         body.push(`  - depends on: ${task.dependsOn.join(', ')}`)
@@ -393,6 +399,45 @@ export const saveDesign = (root: string, design: Design): string => {
   return dir
 }
 
+/**
+ * Ticks the named tasks of a design's checklist (D1): a change that delivered
+ * them was agreed. Only `tasks.md` is written — the checklist lives there
+ * alone, so `design.md` and `interfaces.md` keep their bytes. An id the design
+ * does not have is a message and nothing is written.
+ */
+export const tickTasks = (
+  root: string,
+  id: string,
+  ids: ReadonlyArray<string>
+): { readonly ok: true; readonly ticked: ReadonlyArray<string> } | { readonly ok: false; readonly message: string } => {
+  const read = readDesign(root, id)
+  if (!read.ok) return read
+  const wanted = new Set(ids)
+  const known = read.design.phases.flatMap((phase) => phase.tasks.map((task) => task.id))
+  const missing = [...wanted].filter((task) => !known.includes(task))
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      message: `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not a task of design ${id}`
+    }
+  }
+  const file = join(designDir(root, id), 'tasks.md')
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(
+    tmp,
+    renderTasksMd({
+      ...read.design,
+      phases: read.design.phases.map((phase) => ({
+        ...phase,
+        tasks: phase.tasks.map((task) => (wanted.has(task.id) ? { ...task, done: true } : task))
+      }))
+    }),
+    'utf8'
+  )
+  renameSync(tmp, file)
+  return { ok: true, ticked: ids }
+}
+
 /** The last gate run of a design; undefined when there is none or it does not read. */
 export const readGateRun = (root: string, id: string): GateRun | undefined => {
   const text = readText(join(designDir(root, id), 'findings.json'))
@@ -447,6 +492,8 @@ export interface DesignSummary {
   readonly openedAt: string
   /** What to do next, as a command. */
   readonly next: string
+  /** How many of the design's tasks are done, and how many there are (D1): the checklist's progress. */
+  readonly tasks: { readonly done: number; readonly total: number }
 }
 
 /** What a design waits for, as a command. */
@@ -489,7 +536,14 @@ export const listDesigns = (
       state: read.design.state,
       ...(read.design.brief !== undefined ? { brief: read.design.brief } : {}),
       openedAt: read.design.openedAt,
-      next: nextOf(read.design)
+      next: nextOf(read.design),
+      tasks: {
+        done: read.design.phases.reduce(
+          (done, phase) => done + phase.tasks.filter((task) => task.done === true).length,
+          0
+        ),
+        total: read.design.phases.reduce((total, phase) => total + phase.tasks.length, 0)
+      }
     })
   }
   designs.sort((a, b) => b.openedAt.localeCompare(a.openedAt) || a.id.localeCompare(b.id))

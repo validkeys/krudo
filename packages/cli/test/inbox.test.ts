@@ -4,6 +4,17 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { makeInbox, type InboxResult } from '../src/inbox.js'
 import { open as openBrief, save as saveBrief, type Brief } from '../src/briefstore.js'
+import { makeChange } from '../src/change.js'
+import {
+  change as commit,
+  failing,
+  noGh,
+  repo,
+  runRole,
+  SAVES,
+  saveNineTaskDesign,
+  scriptedAsk
+} from './changefixture.js'
 import {
   record as recordDesign,
   saveDesign,
@@ -242,6 +253,72 @@ describe('krudo inbox list — the rows', () => {
     )
     const { result } = await run(['--json', '--root', dir], dir)
     expect(rowsOf(result)).toEqual([['change', 'c_aaaaaaaaaaaa', true, 'krudo change agree c_aaaaaaaaaaaa']])
+  })
+
+  it('a change that delivers one task of nine shows only what its run holds: the work of the other eight tasks is no one’s decision here', async () => {
+    const dir = root()
+    // The design has nine tasks; the change delivers T1, and its run holds the items of T1 alone.
+    saveDesign(
+      dir,
+      design({
+        id: 'd_aaaaaaaaaaaa',
+        state: 'agreed',
+        interfaces: [
+          {
+            name: 'Save',
+            signature: 'Save(key string): Promise<void>',
+            path: 'internal/domain/order.go',
+            new: false,
+            rules: []
+          }
+        ],
+        phases: [
+          {
+            name: 'All',
+            goal: '',
+            tasks: [
+              { id: 'T1', title: 'Save', paths: [{ path: 'internal/domain/order.go', new: false }] },
+              ...Array.from({ length: 8 }, (_, i) => ({
+                id: `T${i + 2}`,
+                title: `Next ${i + 2}`,
+                paths: [{ path: `internal/domain/t${i + 2}.go`, new: true }]
+              }))
+            ]
+          }
+        ]
+      })
+    )
+    saveTarget(
+      dir,
+      change('c_aaaaaaaaaaaa', { design: 'd_aaaaaaaaaaaa', delivers: ['T1'], openedAt: '2026-12-23T11:00:00.000Z' })
+    )
+    saveRun(dir, 'c_aaaaaaaaaaaa', changeRun([changeItem(1, 'unverified', 'no source is configured')]))
+    const { result } = await run(['--json', '--root', dir], dir)
+    // One item, one row: the eight tasks the change does not deliver make no rows.
+    expect(rowsOf(result)).toEqual([['change', 'c_aaaaaaaaaaaa', false, 'a source in designs.sources']])
+  })
+
+  it('end to end: change open --delivers T1 on the nine-task design gives one row, and without --delivers nine', async () => {
+    // The real flow, no seed: open a change against the nine-task design and read the inbox it lands in.
+    const scenario = async (delivers: ReadonlyArray<string> | undefined) => {
+      const { root } = repo()
+      commit(root, { 'internal/domain/order.go': SAVES })
+      saveNineTaskDesign(root)
+      const { open } = makeChange({ runRole, modelPort: failing(), ask: scriptedAsk().ask, gh: noGh })
+      const args = ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab']
+      const answer = await open.run(
+        [...args, ...(delivers === undefined ? [] : ['--delivers', delivers.join(',')])],
+        root
+      )
+      expect(answer.exit).toBe(1)
+      // No source is configured, so the contract check of each asked interface is an unverified item.
+      expect(answer.result.items).toHaveLength(delivers === undefined ? 9 : 1)
+      const { result } = await run(['--json', '--root', root], root)
+      return rowsOf(result).filter((row) => row[1] === answer.result.change)
+    }
+    const one = await scenario(['T1'])
+    expect(one).toEqual([['change', expect.any(String), false, 'a source in designs.sources']])
+    expect(await scenario(undefined)).toHaveLength(9)
   })
 
   it('a change agreed or rejected waits on nobody', async () => {

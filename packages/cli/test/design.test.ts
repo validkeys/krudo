@@ -19,7 +19,7 @@ import { makeDesign, designVerbs } from '../src/design.js'
 import { briefOf } from '../src/prepared.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 import { type AskFn } from '../src/designgates.js'
-import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun } from '../src/designstore.js'
+import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun, tickTasks } from '../src/designstore.js'
 import { inboxVerb } from '../src/inbox.js'
 import { recallSearchVerb, type RecallResult } from '../src/recall.js'
 
@@ -452,6 +452,17 @@ describe('krudo design lint and krudo design list', () => {
     ])
     expect(answer.result.report).toBe('')
     expect(answer.text).toContain(`d_${id.slice(2)}  proposed`)
+  })
+
+  it('design list says how many tasks are done, next to the goal (D1)', async () => {
+    const { root, id } = await opened()
+    const { list } = verbs()
+    // The proposal of the fixture has two tasks, both open.
+    const before = await list.run(['--root', root], root)
+    expect(before.text).toContain('(tasks 0/2)')
+    expect(tickTasks(root, id, ['T1'])).toEqual({ ok: true, ticked: ['T1'] })
+    const after = await list.run(['--root', root], root)
+    expect(after.text).toContain('(tasks 1/2)')
   })
 })
 
@@ -1141,6 +1152,7 @@ describe('krudo design assign', () => {
     expect(tasksMd).toContain('assignee: shipper')
     expect(tasksMd).toContain('T1 Declare the port — shipper')
     expect(answer.result.next).toContain('krudo change open')
+    expect(answer.result.next).toContain('--delivers')
   })
 
   it('the Orchestrator refused: the result names the design, its state and a next step, and nothing is written', async () => {
@@ -1167,6 +1179,27 @@ describe('krudo design assign', () => {
     expect(answer.result.next).toBe(`Run krudo design assign ${id} again once the reasons are addressed.`)
     expect(answer.result.tasks).toEqual([])
     expect(unchanged(root, id)).toEqual(before)
+  })
+
+  it('names a ticked task by its real line: the checklist match reads [x] as well as [ ]', async () => {
+    const { root, id } = await agreedDesign()
+    // T1 was delivered by an agreed change: its checklist line is ticked.
+    expect(tickTasks(root, id, ['T1'])).toEqual({ ok: true, ticked: ['T1'] })
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const assigning = makeDesign({ runRole, modelPort: port([ASSIGNMENT]), ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    const tasksMd = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
+    expect(tasksMd).toContain('- [x] T1 ')
+    const lineOf = (taskId: string): number =>
+      tasksMd
+        .split('\n')
+        .findIndex((line) => line.startsWith(`- [ ] ${taskId} `) || line.startsWith(`- [x] ${taskId} `)) + 1
+    expect(answer.result.tasks.map((task) => [task.name, task.line])).toEqual([
+      ['T1 Declare the port', lineOf('T1')],
+      ['T2 Write the test', lineOf('T2')]
+    ])
+    expect(answer.result.tasks[0]!.line).toBeGreaterThan(1)
   })
 
   it('a root that is no workspace holds no claims: the assignment goes through, and the prompt names no claims', async () => {

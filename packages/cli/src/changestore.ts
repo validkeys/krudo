@@ -73,6 +73,8 @@ export interface ChangeRecord {
   readonly design?: string | undefined
   /** The brief the change is linked to, when one was named. */
   readonly brief?: string | undefined
+  /** The task ids of the linked design this change delivers, when it named any (D1). */
+  readonly delivers?: ReadonlyArray<string> | undefined
 }
 
 /** Whether an interface of the linked design is implemented at the head, per the sources (C4). */
@@ -162,6 +164,8 @@ export interface ChangeSummary {
   readonly state: ChangeState
   readonly design: string | undefined
   readonly brief: string | undefined
+  /** What the change delivers, when it named any (D1). */
+  readonly delivers?: ReadonlyArray<string> | undefined
   readonly openedAt: string
   /** The head the target was last resolved to. */
   readonly head: string
@@ -243,6 +247,16 @@ export const readChange = (root: string, id: string): ChangeRead => {
   if (state !== 'opened' && state !== 'agreed' && state !== 'rejected') {
     return { ok: false, message: `${at} has no state krudo knows (opened, agreed, rejected)` }
   }
+  // A present but unreadable delivers would read as a change that delivers
+  // nothing, which holds it to every task of the design — the opposite of
+  // what the record says. It stops the read, as a state krudo does not know does.
+  const delivers = parsed['delivers']
+  if (
+    delivers !== undefined &&
+    !(Array.isArray(delivers) && delivers.length > 0 && delivers.every((d) => typeof d === 'string' && d !== ''))
+  ) {
+    return { ok: false, message: `${at} has no delivers krudo knows (task ids)` }
+  }
   return {
     ok: true,
     change: {
@@ -251,7 +265,8 @@ export const readChange = (root: string, id: string): ChangeRead => {
       state,
       target: parsed['target'] as unknown as Target,
       ...(typeof parsed['design'] === 'string' ? { design: parsed['design'] } : {}),
-      ...(typeof parsed['brief'] === 'string' ? { brief: parsed['brief'] } : {})
+      ...(typeof parsed['brief'] === 'string' ? { brief: parsed['brief'] } : {}),
+      ...(delivers === undefined ? {} : { delivers: delivers as ReadonlyArray<string> })
     }
   }
 }
@@ -371,6 +386,7 @@ export const listChanges = (
       state: change.state,
       design: change.design,
       brief: change.brief,
+      ...(change.delivers !== undefined ? { delivers: change.delivers } : {}),
       openedAt: change.openedAt,
       head: change.target.head,
       next: nextOf(change, run?.review, run)
@@ -416,5 +432,6 @@ export const renderSummaryMd = (change: ChangeRecord, review: ChangeReview, unfi
   }
   if (change.design !== undefined) lines.push('', `Design: ${change.design}`)
   if (change.brief !== undefined) lines.push(`Brief: ${change.brief}`)
+  if (change.delivers !== undefined && change.delivers.length > 0) lines.push(`Delivers: ${change.delivers.join(', ')}`)
   return `${lines.join('\n')}\n`
 }

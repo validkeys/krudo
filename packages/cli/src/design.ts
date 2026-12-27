@@ -1162,7 +1162,10 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       saveDesign(prepared.root, assigned)
       const tasksFile = designFile(id, 'tasks.md')
       const checklist = readFileSync(join(prepared.root, tasksFile), 'utf8').split('\n')
-      const lineOf = (taskId: string): number => checklist.findIndex((line) => line.startsWith(`- [ ] ${taskId} `)) + 1
+      // The checklist is read for the line a task stands on, ticked or not: a
+      // task delivered by an agreed change is already [x] when it is assigned.
+      const lineOf = (taskId: string): number =>
+        checklist.findIndex((line) => line.startsWith(`- [ ] ${taskId} `) || line.startsWith(`- [x] ${taskId} `)) + 1
       // The answer is read off the design as it was written, never off the proposal.
       const tasks: ReadonlyArray<DesignAssignTask> = assigned.phases.flatMap((phase) =>
         phase.tasks.map((task) => ({
@@ -1190,7 +1193,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         goal: design.goal,
         agents: roster.agents.map((agent) => agent.name).filter((name) => builders.has(name)),
         tasks,
-        next: "Hand the tasks to their agents; accept a worker's diff only through krudo change open.",
+        next: "Hand the tasks to their agents; accept a worker's diff only through krudo change open. A change that delivers some of the design's tasks says so with --delivers <task ids>.",
         report: tasksFile
       }
       return { exit: 0, result, text: assignText(result), diagnostics: [] }
@@ -1385,7 +1388,9 @@ const listText = (result: DesignListResult): string => {
   const lines: Array<string> = [head(`${result.designs.length} design${result.designs.length === 1 ? '' : 's'}`)]
   for (const design of result.designs) {
     lines.push(
-      `  ${design.id}  ${design.state.padEnd(13)}${design.goal}${design.brief === undefined ? '' : quiet(`  (brief ${design.brief})`)}`,
+      `  ${design.id}  ${design.state.padEnd(13)}${design.goal}${
+        design.brief === undefined ? '' : quiet(`  (brief ${design.brief})`)
+      }${design.tasks.total === 0 ? '' : quiet(`  (tasks ${design.tasks.done}/${design.tasks.total})`)}`,
       quiet(`    next: ${design.next}`)
     )
   }
@@ -1733,7 +1738,7 @@ Example:
     T2  Write the test — shipper
         new: internal/domain/port_test.go
 
-  next: Hand the tasks to their agents; accept a worker's diff only through krudo change open.`
+  next: Hand the tasks to their agents; accept a worker's diff only through krudo change open. A change that delivers some of the design's tasks says so with --delivers <task ids>.`
 
 /** The architecture as the Planner reads it: each layer, what it includes and what it forbids. */
 const architectureOf = (rules: Rules): Parameters<typeof renderPlannerInput>[0]['architecture'] =>

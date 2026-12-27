@@ -54,7 +54,7 @@ import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { loadRules, numberItems, openItems, type AskFn } from './designgates.js'
-import { readDesign, type Design, type PassOver } from './designstore.js'
+import { readDesign, tickTasks, type Design, type PassOver } from './designstore.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { gh, type GhPort } from './github.js'
 import { canonical, changedLines, codeRoot, diffByFile, revParse } from './gitrev.js'
@@ -76,10 +76,11 @@ export interface ChangeDeps {
   readonly gh: GhPort
 }
 
-/** The design and the brief a change is linked to, by id. */
+/** The design and the brief a change is linked to, by id, and the tasks it delivers (D1). */
 export interface Links {
   readonly design?: string | undefined
   readonly brief?: string | undefined
+  readonly delivers?: ReadonlyArray<string> | undefined
 }
 
 /** A gate's standing in one run. */
@@ -159,6 +160,10 @@ export interface ChangeAgreeResult {
   readonly posted: boolean | undefined
   /** Why it did not, when it did not. */
   readonly postError: string | undefined
+  /** The delivered tasks the agreement ticked in the design's checklist, when it named any and the tick was written. */
+  readonly ticked?: ReadonlyArray<string> | undefined
+  /** Why no task was ticked, when none was: the agreement stands, and the message names the file to tick by hand. */
+  readonly tickError?: string | undefined
   readonly coverage: ReadonlyArray<Coverage>
   readonly sources: ReadonlyArray<Source>
   /** Set when the call was an agent's: the agreement is refused (R9), nothing is written. */
@@ -215,6 +220,7 @@ interface Parsed {
   readonly root: string | undefined
   readonly design: string | undefined
   readonly brief: string | undefined
+  readonly delivers: string | undefined
   readonly pass: string | undefined
   readonly reason: string | undefined
   readonly at: string | undefined
@@ -233,6 +239,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
         root: { type: 'string' },
         design: { type: 'string' },
         brief: { type: 'string' },
+        delivers: { type: 'string' },
         pass: { type: 'string' },
         reason: { type: 'string' },
         at: { type: 'string' },
@@ -245,6 +252,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       root: values.root,
       design: values.design,
       brief: values.brief,
+      delivers: values.delivers,
       pass: values.pass,
       reason: values.reason,
       at: values.at,
@@ -330,6 +338,12 @@ const emptyReject = (): ChangeRejectResult => ({
   report: ''
 })
 
+/** `--delivers` on a verb other than open: the record is made once, when the change is opened (D1). */
+const strayDelivers = (parsed: Parsed): string | undefined =>
+  parsed.delivers === undefined
+    ? undefined
+    : '--delivers belongs to krudo change open: it records the tasks a change delivers, when the change is opened'
+
 const usage = <R>(empty: R, message: string): VerbResult<R> => ({
   exit: 2,
   result: empty,
@@ -345,6 +359,41 @@ const DIFF_CAP = 200_000
 
 /** `path:line` or `path:line-line`, as `--at` takes it. */
 const PASSAGE = /^(.+?):(\d+)(?:-(\d+))?$/
+
+/**
+ * The task ids `--delivers` names, checked against the linked design before
+ * anything is written and before any gate runs (D1). A repeated id is refused,
+ * not collapsed: the list is the change's word about what it delivers, and a
+ * word said twice is a mistake, not an emphasis.
+ */
+const deliversOf = (
+  parsed: Parsed,
+  design: Design | undefined
+):
+  | { readonly ok: true; readonly delivers: ReadonlyArray<string> | undefined }
+  | { readonly ok: false; readonly message: string } => {
+  if (parsed.delivers === undefined) return { ok: true, delivers: undefined }
+  if (design === undefined)
+    return { ok: false, message: '--delivers needs --design: name the design whose tasks the change delivers' }
+  const ids = parsed.delivers.split(',').map((id) => id.trim())
+  if (ids.some((id) => id === ''))
+    return { ok: false, message: '--delivers takes comma-separated task ids: --delivers T1,T3' }
+  const seen = new Set<string>()
+  for (const id of ids) {
+    if (seen.has(id)) return { ok: false, message: `--delivers names ${id} twice` }
+    seen.add(id)
+  }
+  const known = new Set(design.phases.flatMap((phase) => phase.tasks.map((task) => task.id)))
+  const unknown = ids.find((id) => !known.has(id))
+  if (unknown !== undefined) {
+    const all = [...known].join(', ')
+    return {
+      ok: false,
+      message: `${unknown} is not a task of design ${design.id}${all === '' ? '' : ` (its tasks: ${all})`}`
+    }
+  }
+  return { ok: true, delivers: ids }
+}
 
 // ---------------------------------------------------------------------------
 // makeChange
@@ -429,6 +478,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       changeId: change.id,
       target: resolved.target,
       design,
+      delivers: change.delivers,
       brief,
       review: last?.review,
       withReview,
@@ -452,7 +502,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
 
   const linksView = (change: ChangeRecord): Links => ({
     ...(change.design === undefined ? {} : { design: change.design }),
-    ...(change.brief === undefined ? {} : { brief: change.brief })
+    ...(change.brief === undefined ? {} : { brief: change.brief }),
+    ...(change.delivers === undefined ? {} : { delivers: change.delivers })
   })
 
   /** What a run is written as. */
@@ -596,6 +647,9 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       if (!rules.ok) return usage(emptyGates(), rules.message)
       const linked = await linksOf(prepared.root, parsed.design, parsed.brief)
       if (!linked.ok) return usage(emptyGates(), linked.message)
+      // D1: what the change delivers is checked before anything is written and before any gate runs.
+      const delivers = deliversOf(parsed, linked.design)
+      if (!delivers.ok) return usage(emptyGates(), delivers.message)
       const resolved = await resolveTarget(prepared.root, given, gh)
       if (!resolved.ok) return usage(emptyGates(), resolved.message)
       // No model is in any of this (C13): the gates read the tree, the rules and the sources.
@@ -605,6 +659,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         changeId: id,
         target: resolved.target,
         design: linked.design,
+        delivers: delivers.delivers,
         brief: linked.brief,
         review: undefined,
         withReview: false,
@@ -620,7 +675,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         state: 'opened',
         target: resolved.target,
         design: linked.design?.id,
-        brief: linked.brief?.id
+        brief: linked.brief?.id,
+        ...(delivers.delivers === undefined ? {} : { delivers: delivers.delivers })
       }
       const run: Run = {
         ...gates,
@@ -662,6 +718,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyList, messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyList, text: listHelp, diagnostics: [] }
+      const strays = strayDelivers(parsed)
+      if (strays !== undefined) return usage(emptyList, strays)
       if (parsed.positionals.length > 0) return usage(emptyList, 'change list takes no argument')
       const listed = listChanges(canonical(codeRoot(canonical(cwd), parsed.root)))
       const result: ChangeListResult = {
@@ -685,6 +743,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyGates(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyGates(), text: lintHelp, diagnostics: [] }
+      const lintStrays = strayDelivers(parsed)
+      if (lintStrays !== undefined) return usage(emptyGates(), lintStrays)
       if (parsed.positionals.length !== 1) return usage(emptyGates(), 'change lint takes one change id')
       const loaded = await load(cwd, parsed, parsed.positionals[0]!)
       if (!loaded.ok) return usage(emptyGates(), loaded.message)
@@ -709,6 +769,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyReview(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyReview(), text: reviewHelp, diagnostics: [] }
+      const reviewStrays = strayDelivers(parsed)
+      if (reviewStrays !== undefined) return usage(emptyReview(), reviewStrays)
       if (parsed.positionals.length !== 1) return usage(emptyReview(), 'change review takes one change id')
       const loaded = await load(cwd, parsed, parsed.positionals[0]!)
       if (!loaded.ok) return usage(emptyReview(), loaded.message)
@@ -742,6 +804,15 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
               brief: { text: brief.text, requirements: brief.requirements.filter((r) => r.agreed).map((r) => r.name) }
             })
       }
+      // D1: what the change delivers is the contract the Reviewer judges. A task
+      // it does not name is work another change will do, and its interfaces are
+      // not this change's to answer for: an interface belongs to a delivered
+      // task when its file is among that task's paths, as the gates read it.
+      const wanted = change.delivers
+      const delivered =
+        design === undefined || wanted === undefined
+          ? undefined
+          : design.phases.flatMap((phase) => phase.tasks.filter((task) => wanted.includes(task.id)))
       const reviewerInput: ReviewerInput = {
         target: summarizerInput.target,
         ...(summarizerInput.title === undefined ? {} : { title: summarizerInput.title }),
@@ -752,10 +823,26 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
               design: {
                 goal: design.goal,
                 summary: design.summary,
-                interfaces: design.interfaces,
-                tasks: design.phases.flatMap((phase) =>
-                  phase.tasks.map((task) => ({ id: task.id, title: task.title, paths: task.paths.map((p) => p.path) }))
-                )
+                interfaces:
+                  delivered === undefined
+                    ? design.interfaces
+                    : design.interfaces.filter((iface) =>
+                        delivered.some((task) => task.paths.some((p) => p.path === iface.path))
+                      ),
+                tasks:
+                  delivered === undefined
+                    ? design.phases.flatMap((phase) =>
+                        phase.tasks.map((task) => ({
+                          id: task.id,
+                          title: task.title,
+                          paths: task.paths.map((p) => p.path)
+                        }))
+                      )
+                    : delivered.map((task) => ({
+                        id: task.id,
+                        title: task.title,
+                        paths: task.paths.map((p) => p.path)
+                      }))
               }
             }),
         ...(summarizerInput.brief === undefined ? {} : { brief: summarizerInput.brief }),
@@ -901,6 +988,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyAsk(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyAsk(), text: askHelp, diagnostics: [] }
+      const askStrays = strayDelivers(parsed)
+      if (askStrays !== undefined) return usage(emptyAsk(), askStrays)
       const [id, question, ...rest] = parsed.positionals
       if (id === undefined || question === undefined || rest.length > 0) {
         return usage(emptyAsk(), 'change ask takes a change id and one question: quote it')
@@ -1028,6 +1117,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyAgree(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyAgree(), text: agreeHelp, diagnostics: [] }
+      const agreeStrays = strayDelivers(parsed)
+      if (agreeStrays !== undefined) return usage(emptyAgree(), agreeStrays)
       if (parsed.positionals.length !== 1) return usage(emptyAgree(), 'change agree takes one change id')
       if ((parsed.pass === undefined) !== (parsed.reason === undefined)) {
         return usage(emptyAgree(), '--pass <n> and --reason "<why>" go together')
@@ -1122,6 +1213,25 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       // The record keeps the target as it was resolved now: a branch or a pull request may have moved since it was opened.
       saveTarget(root, { ...change, state: 'agreed', target })
       record(root, change.id, { at: now(), actor, channel, decision: 'agreed', targets: [target.given] })
+      // D1: what this change delivered is done — the checklist says so. Best
+      // effort, and only after the agreement is on disk: a refused agreement
+      // ticks nothing, and a design that does not read ticks nothing. The
+      // agreement stands whatever the tick did: the tick is reported, in the
+      // answer and as a diagnostic, never thrown and never fatal.
+      let ticked: ReadonlyArray<string> | undefined
+      let tickError: string | undefined
+      if (change.delivers !== undefined && change.design !== undefined) {
+        try {
+          const tick = tickTasks(root, change.design, change.delivers)
+          if (tick.ok) ticked = [...tick.ticked]
+          else tickError = tick.message
+        } catch (error) {
+          // Only a write that failed may need a hand: a task the design no
+          // longer has has nothing to tick, so its message stands alone.
+          const tasksFile = `krudo/designs/${change.design}/tasks.md`
+          tickError = `${messageOf(error)} — tick ${change.delivers.join(', ')} by hand in ${tasksFile}`
+        }
+      }
       let posted: boolean | undefined
       let postError: string | undefined
       if (parsed.post) {
@@ -1146,12 +1256,23 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         review: reviewOf(),
         posted,
         postError,
+        ...(ticked === undefined ? {} : { ticked }),
+        ...(tickError === undefined ? {} : { tickError }),
         coverage: gateRun.coverage,
         sources: gateRun.sources,
         next: `The change is agreed; nothing further.${posted === true ? ` The approval is on ${target.given}.` : ''}`,
         report: changeFile(change.id, 'decisions.jsonl')
       }
-      return { exit: posted === false ? 1 : 0, result, text: agreeText(result), diagnostics: [] }
+      const tickedLine =
+        ticked === undefined || change.design === undefined
+          ? undefined
+          : `ticked ${ticked.join(', ')} in krudo/designs/${change.design}/tasks.md`
+      return {
+        exit: posted === false ? 1 : 0,
+        result,
+        text: agreeText(result, tickedLine),
+        diagnostics: tickError === undefined ? [] : [`krudo: ${tickError}`]
+      }
     }
   }
 
@@ -1167,6 +1288,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyReject(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyReject(), text: rejectHelp, diagnostics: [] }
+      const rejectStrays = strayDelivers(parsed)
+      if (rejectStrays !== undefined) return usage(emptyReject(), rejectStrays)
       if (parsed.positionals.length !== 1) return usage(emptyReject(), 'change reject takes one change id')
       if (parsed.reason === undefined || parsed.reason.trim() === '') {
         return usage(emptyReject(), 'change reject takes --reason "<why>": a rejection says why')
@@ -1284,7 +1407,8 @@ const gatesText = (result: ChangeGatesResult): string => {
   const lines: Array<string> = [`change ${result.change} ${result.state}: ${targetLine(result.target)}`, '']
   const links = [
     result.links.design === undefined ? '' : `design ${result.links.design}`,
-    result.links.brief === undefined ? '' : `brief ${result.links.brief}`
+    result.links.brief === undefined ? '' : `brief ${result.links.brief}`,
+    ...(result.links.delivers === undefined ? [] : [`delivers ${result.links.delivers.join(', ')}`])
   ].filter((link) => link !== '')
   if (links.length > 0) lines.push(quiet(`linked to ${links.join(' and ')}`), '')
   lines.push(`${quiet('gates:')} ${gatesLine(result.gates)}`)
@@ -1319,7 +1443,8 @@ const listText = (result: ChangeListResult): string => {
   for (const change of result.changes) {
     const links = [
       change.design === undefined ? '' : `design ${change.design}`,
-      change.brief === undefined ? '' : `brief ${change.brief}`
+      change.brief === undefined ? '' : `brief ${change.brief}`,
+      ...(change.delivers === undefined ? [] : [`delivers ${change.delivers.join(', ')}`])
     ].filter((link) => link !== '')
     lines.push(
       `  ${change.id}  ${change.state.padEnd(9)}${change.target}${links.length === 0 ? '' : quiet(`  (${links.join(', ')})`)}`,
@@ -1384,7 +1509,7 @@ const askText = (result: ChangeAskResult): string => {
   return lines.join('\n')
 }
 
-const agreeText = (result: ChangeAgreeResult): string => {
+const agreeText = (result: ChangeAgreeResult, tickedLine?: string): string => {
   const open = result.items.filter((item) => item.passed === undefined)
   const said = result.agreed
     ? good(`change ${result.change} is agreed`)
@@ -1393,6 +1518,9 @@ const agreeText = (result: ChangeAgreeResult): string => {
   if (result.items.length > 0) lines.push(...itemLines(result.items), '')
   if (result.passed !== undefined)
     lines.push(quiet(`passed over: item ${result.passed.n} — ${result.passed.reason}`), '')
+  if (tickedLine !== undefined) lines.push(quiet(tickedLine), '')
+  if (result.tickError !== undefined)
+    lines.push(caution(`the change is agreed, but the tasks were not ticked: ${result.tickError}`), '')
   if (result.posted === true) lines.push(quiet('the decision is posted to the pull request'), '')
   if (result.posted === false)
     lines.push(bad(`the decision is on the record, but was not posted: ${result.postError}`), '')
@@ -1430,7 +1558,10 @@ fouls of krudo claim guard over the diff's test files, its claims and krudo's
 own wiring), scope (with a linked design, every
 changed path is one its tasks touch), contract (with a linked design, every
 interface is implemented at the head, asked of the sources of
-designs.sources) and claims (with a linked brief, krudo done passes). krudo's
+designs.sources) and claims (with a linked brief, krudo done passes). With
+--delivers the change names the tasks of the design it delivers, and scope
+and contract read those tasks alone: work another task will do is not this
+change's drift, and its interfaces are not this change's contract. krudo's
 own records (krudo/briefs, designs, changes, evidence and proposals) are
 never drift: no task lists them. A gate whose link is absent is not linked:
 not a check that ran. A check that could
@@ -1454,7 +1585,7 @@ ${TARGETS}
 ${ROOT_LINE}
 
 Usage:
-  krudo change open <target> [--design <id>] [--brief <id>] [--root <dir>] [--json]
+  krudo change open <target> [--design <id>] [--brief <id>] [--delivers <ids>] [--root <dir>] [--json]
   krudo change open --help
 
 Arguments:
@@ -1464,6 +1595,9 @@ Options:
   --design <id>    The design the change delivers; its tasks scope the diff
                    and its interfaces are checked at the head
   --brief <id>     The brief the change delivers; krudo done is judged
+  --delivers <ids> The tasks of the linked design this change delivers,
+                   comma separated (--delivers T1,T3); the gates hold the
+                   change to those tasks alone
   --root <dir>     The krudo root
   --json           Print JSON instead of text
   -h, --help       Show what this command does
@@ -1630,6 +1764,10 @@ while any item is open or any check could not run, unless you pass it over
 with --pass <n> --reason "<why>". A change needs a review at its head.
 Every decision is appended to krudo/changes/<id>/decisions.jsonl with the
 time, who, through which channel, and why. Never run it for the user.
+Agreeing a change opened with krudo change open <target> --design <id>
+--delivers <ids> ticks each of them in krudo/designs/<design>/tasks.md; the
+agreement stands when the tick cannot be written, and the answer names the
+file to fix by hand.
 
 With --post the approval is posted to the pull request (gh pr review
 --approve); the target must be an open pull request. The decision is recorded
