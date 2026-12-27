@@ -511,6 +511,25 @@ describe('krudo design agree', () => {
     ])
   })
 
+  it('a part that is already agreed is answered before the gates run: no gate run is written, and the next step is named', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    const first = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
+    expect(first.exit).toBe(0)
+    const findings = join(root, 'krudo', 'designs', id, 'findings.json')
+    const before = readFileSync(findings, 'utf8')
+
+    const again = await agree.run(['--json', '--root', root, id, 'shape'], root)
+    expect(again.exit).toBe(2)
+    expect(again.diagnostics.join('\n')).toContain('already agreed')
+    // The answer is a read: the next step of the design as it stands, and the gate run untouched.
+    expect(again.diagnostics.join('\n')).toContain(`krudo design agree ${id} tasks`)
+    expect(readFileSync(findings, 'utf8')).toBe(before)
+  })
+
   it('usage, each exit 2: a pass with no reason, a pass naming nothing, an unknown part, an unknown id, a part agreed twice', async () => {
     const { root, id } = await opened()
     const { agree } = agreeing()
