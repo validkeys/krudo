@@ -1,5 +1,5 @@
 import { execSync, spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe } from 'vitest'
@@ -87,6 +87,33 @@ describe('gitTopLevel', () => {
         expect(faked.message).toContain('git could not be asked')
       } finally {
         process.env.PATH = onPath
+      }
+    })
+  )
+
+  it.effect('git is asked in English, whatever the machine prefers', () =>
+    Effect.gen(function* () {
+      const bin = scratch()
+      const git = join(bin, 'git')
+      // The stand-in writes the locale it was handed, then refuses as git refuses.
+      const received = join(bin, 'received')
+      writeFileSync(
+        git,
+        `#!/bin/sh\nprintf "%s" "$LC_ALL" > '${received}'\necho "fatal: not a git repository" >&2\nexit 128\n`
+      )
+      chmodSync(git, 0o755)
+      const onPath = process.env.PATH
+      const locale = process.env.LC_ALL
+      process.env.PATH = `${bin}:${onPath ?? ''}`
+      process.env.LC_ALL = 'fr_FR.UTF-8'
+      try {
+        const top = yield* Effect.sync(() => gitTopLevel(scratch()))
+        expect(top).toBeUndefined()
+        expect(readFileSync(received, 'utf8')).toBe('C')
+      } finally {
+        process.env.PATH = onPath
+        if (locale === undefined) delete process.env.LC_ALL
+        else process.env.LC_ALL = locale
       }
     })
   )
