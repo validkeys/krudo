@@ -757,9 +757,8 @@ guard` and the `krudo evidence` verbs use:
 - `scope` (C3): with a linked design (`--design <id>`), every changed path is
   one its agreed tasks touch; anything else is drift. krudo's own records
   (`krudo/briefs`, `designs`, `changes`, `evidence`, `proposals`) are never
-  drift: no task lists them. With `--delivers`, a task the change does not
-  deliver is work another change will do: its paths are not this change's
-  drift.
+  drift: no task lists them. With `--delivers`, scope reads the delivered
+  tasks alone: work another task will do is not this change's drift.
 - `contract` (C4): with a linked design, every interface is implemented at
   the head, asked of the sources of `designs.sources`: the symbol is located
   in the file the design names. With `--delivers`, only the interfaces of the
