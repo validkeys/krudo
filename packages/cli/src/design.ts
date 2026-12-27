@@ -1147,7 +1147,10 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       saveDesign(prepared.root, assigned)
       const tasksFile = designFile(id, 'tasks.md')
       const checklist = readFileSync(join(prepared.root, tasksFile), 'utf8').split('\n')
-      const lineOf = (taskId: string): number => checklist.findIndex((line) => line.startsWith(`- [ ] ${taskId} `)) + 1
+      // The checklist is read for the line a task stands on, ticked or not: a
+      // task delivered by an agreed change is already [x] when it is assigned.
+      const lineOf = (taskId: string): number =>
+        checklist.findIndex((line) => line.startsWith(`- [ ] ${taskId} `) || line.startsWith(`- [x] ${taskId} `)) + 1
       // The answer is read off the design as it was written, never off the proposal.
       const tasks: ReadonlyArray<DesignAssignTask> = assigned.phases.flatMap((phase) =>
         phase.tasks.map((task) => ({

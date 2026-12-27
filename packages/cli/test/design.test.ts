@@ -1072,6 +1072,26 @@ describe('krudo design assign', () => {
     expect(answer.result.next).toContain('krudo change open')
   })
 
+  it('names a ticked task by its real line: the checklist match reads [x] as well as [ ]', async () => {
+    const { root, id } = await agreedDesign()
+    // T1 was delivered by an agreed change: its checklist line is ticked.
+    expect(tickTasks(root, id, ['T1'])).toEqual({ ok: true, ticked: ['T1'] })
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const assigning = makeDesign({ runRole, modelPort: port([ASSIGNMENT]), ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    const tasksMd = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
+    expect(tasksMd).toContain('- [x] T1 ')
+    const lineOf = (taskId: string): number =>
+      tasksMd.split('\n').findIndex((line) => line.startsWith(`- [ ] ${taskId} `) || line.startsWith(`- [x] ${taskId} `)) +
+      1
+    expect(answer.result.tasks.map((task) => [task.name, task.line])).toEqual([
+      ['T1 Declare the port', lineOf('T1')],
+      ['T2 Write the test', lineOf('T2')]
+    ])
+    expect(answer.result.tasks[0]!.line).toBeGreaterThan(1)
+  })
+
   it('a root that is no workspace holds no claims: the assignment goes through, and the prompt names no claims', async () => {
     const { root, id } = await agreedDesign()
     write(root, 'krudo/agents/shipper.md', SHIPPER)
