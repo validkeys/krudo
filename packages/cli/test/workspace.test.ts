@@ -111,6 +111,7 @@ it.effect('a subdirectory of a git repository named as --root is refused, naming
     expect(error.message).toBe(
       `${join(dir, 'docs')} is inside a git repository but not its top; pass the repository root or a directory with a package.json`
     )
+    expect(error.noWorkspace === true).toBe(true)
   })
 )
 
