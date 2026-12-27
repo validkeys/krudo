@@ -334,6 +334,19 @@ describe('krudo mcp through the real binary', () => {
     }
   }, 30_000)
 
+  it('the handshake names the version of this package, as krudo --version prints it', async () => {
+    const pkg = makePackage()
+    const { client, stop } = await startMcpServer(pkg)
+    try {
+      const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')) as {
+        version: string
+      }
+      expect(client.getServerVersion()?.version).toBe(version)
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
   it('the instructions say what krudo is and where to start, before the rules', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)
