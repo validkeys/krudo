@@ -1,14 +1,60 @@
 import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { encode, decode, type Response } from '../src/daemon-protocol.js'
 import { runSession } from '../src/session.js'
+import { lockFile } from '../src/lock.js'
 import { main, verbs } from '../src/index.js'
 
 const here = import.meta.dirname
 const workspace = join(here, 'fixtures/workspace')
 const krudoBin = join(here, '../bin/krudo.mjs')
+
+/** A claim file whose freeze the agree verb can record, as agree.test.ts builds one. */
+const CLAIM_TEXT = `import { Effect } from 'effect'
+import { executor, requirement } from '@krudo/core'
+
+class App {
+  static readonly key = 'App'
+  static readonly _tag = 'App'
+}
+class AppImpl extends App {}
+const appTag = App as unknown as import('@krudo/core').ServiceTag<typeof App, App>
+
+class F {
+  static readonly _tag = 'F'
+  static readonly slug = 'f'
+}
+const ft = F as unknown as import('@krudo/core').Feature<typeof F>
+
+export const r = requirement('I can do it', ft).pipe(
+  executor(appTag, {
+    act: Effect.gen(function* () {
+      return yield* appTag
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* appTag
+        yield* assert.deepEqual(result, { ok: true })
+      })
+  })
+)
+`
+
+const dirs: Array<string> = []
+
+/** A scratch workspace with one claim, so a freeze would have something to record. */
+const scratchWithClaim = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-session-')))
+  dirs.push(dir)
+  writeFileSync(join(dir, 'package.json'), '{ "name": "@test/pkg", "type": "module" }')
+  mkdirSync(join(dir, 'krudo'), { recursive: true })
+  writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT)
+  return dir
+}
 
 /** Builds a Request line for the given verb+args, with a sequential id. */
 let nextId = 1
@@ -27,7 +73,70 @@ const collectResponses = async (output: PassThrough): Promise<Response[]> => {
 }
 
 describe('runSession', () => {
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('a request carrying agreedBy is taken for an agent and answered blocked, writing nothing', async () => {
+    // The daemon never puts a question to the user, so a context that names an
+    // agreedBy names one that did not happen here: the freeze must be refused,
+    // and nothing recorded.
+    const dir = scratchWithClaim()
+
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const done = runSession({ root: dir, input, output })
+
+    input.write(
+      encode({
+        id: nextId++,
+        verb: 'agree',
+        args: ['--json', '--root', dir],
+        cwd: dir,
+        context: { channel: 'agent', agreedBy: 'elicitation' }
+      })
+    )
+    input.end()
+
+    const responses = await collectResponses(output)
+    await done
+
+    const r = responses[0]!
+    expect(r.exit).toBe(1)
+    const result = r.result as { blocked?: unknown; through?: string; agreed?: unknown[]; files?: unknown[] }
+    expect(result.blocked).toBe(true)
+    expect(result.through).toBe('agent')
+    expect(result.agreed).toEqual([])
+    expect(result.files).toEqual([])
+    expect(existsSync(lockFile(dir))).toBe(false)
+    expect(r.diagnostics.join(' ')).toContain('Only the user agrees')
+  })
+
+  it('a request with no context reaches the verb as it arrived, undefined', async () => {
+    // Whether a no-context request may count as the user's word is not
+    // decided (issue 73); what is pinned here is that the session passes it
+    // through untouched while that is so.
+    const contexts: Array<unknown> = []
+    const originalRun = verbs['claims']!.run.bind(verbs['claims'])
+    vi.spyOn(verbs['claims']!, 'run').mockImplementation(async (args, cwd, ctx) => {
+      contexts.push(ctx)
+      return originalRun(args, cwd, ctx)
+    })
+
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const done = runSession({ root: workspace, input, output })
+
+    input.write(req('claims', ['--json', '--root', workspace]))
+    input.end()
+
+    const responses = await collectResponses(output)
+    await done
+
+    expect(responses).toHaveLength(1)
+    expect(contexts).toEqual([undefined])
+  })
 
   it('a claims request is answered with the same result krudo claims --json prints', async () => {
     // Get the reference result through main() directly.

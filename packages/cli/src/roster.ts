@@ -364,9 +364,9 @@ const agentLine = (a: RosterListAgent): string => {
   return parts.join(', ')
 }
 
-const listText = (result: RosterListResult, folder: string): string => {
+const listText = (result: RosterListResult, folder: string, rel: string): string => {
   if (result.agents.length === 0 && result.invalid.length === 0) {
-    return 'The roster is empty.\n\nAdd krudo/agents/<name>.md — no code, description required.'
+    return `The roster is empty.\n\nAdd ${rel}/<name>.md — no code, description required.`
   }
   const lines: Array<string> = [`The roster, ${folder} — ${result.agents.length} agents:`, '']
   for (const a of result.agents) {
@@ -440,6 +440,7 @@ const makeList = (): Command & { run: Verb<RosterListResult>['run'] } => {
     const where = await readRosterRoot(cwd, parsed.root)
     const roster = readRoster(where.root, { roster: where.roster })
     const folder = rosterFolder(where.root, where.roster)
+    const rel = relativeTo(where.root, folder)
     const result: RosterListResult = {
       agents: roster.agents.map(({ name, description, runner, permissions, skills }) => ({
         name,
@@ -451,11 +452,11 @@ const makeList = (): Command & { run: Verb<RosterListResult>['run'] } => {
       invalid: roster.invalid,
       next:
         roster.agents.length === 0 && roster.invalid.length === 0
-          ? 'Add krudo/agents/<name>.md — no code is needed.'
+          ? `Add ${rel}/<name>.md — no code is needed.`
           : 'krudo roster lint',
       report: ''
     }
-    return { exit: 0, result, text: listText(result, folder), diagnostics: [] }
+    return { exit: 0, result, text: listText(result, folder, rel), diagnostics: [] }
   }
   const cmd: Command = {
     name: 'roster list',
