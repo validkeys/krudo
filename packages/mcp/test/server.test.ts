@@ -42,7 +42,8 @@ const makeServerScript = (
   callTable: Record<string, unknown>,
   prompts: ReadonlyArray<unknown> = [],
   callsFile = '',
-  skillsJson = '[]'
+  skillsJson = '[]',
+  version = '0.0.0'
 ): string => `
 import { serveMcp, tools } from '${mcpSrc}';
 import { appendFileSync } from 'node:fs';
@@ -51,6 +52,7 @@ const answers: Record<string, unknown> = ${JSON.stringify(callTable)};
 const skills: ReadonlyArray<{ name: string; description: string; text: string }> = ${skillsJson};
 
 serveMcp({
+  version: ${JSON.stringify(version)},
   instructions: 'Rule 1\\nRule 2\\nRule 3\\nRule 4\\nRule 5',
   tools,
   prompts: ${JSON.stringify(prompts)},
@@ -76,7 +78,8 @@ const startServer = async (
   callTable: Record<string, unknown> = {},
   prompts: ReadonlyArray<unknown> = [],
   elicit?: Elicit,
-  skillsJson = '[]'
+  skillsJson = '[]',
+  version = '0.0.0'
 ): Promise<{
   client: Client
   stop: () => Promise<void>
@@ -86,7 +89,7 @@ const startServer = async (
   const dir = scratch()
   const scriptPath = join(dir, 'server.ts')
   const callsFile = join(dir, 'calls.jsonl')
-  writeFileSync(scriptPath, makeServerScript(callTable, prompts, callsFile, skillsJson))
+  writeFileSync(scriptPath, makeServerScript(callTable, prompts, callsFile, skillsJson, version))
   const asked: string[] = []
 
   const transport = new StdioClientTransport({
@@ -193,6 +196,15 @@ describe('the MCP server', () => {
       const instructions = client.getInstructions()
       expect(instructions).toContain('Rule 1')
       expect(instructions).toContain('Rule 5')
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('the handshake reports the version the starter gave it', async () => {
+    const { client, stop } = await startServer({}, [], undefined, '[]', '1.2.3-test')
+    try {
+      expect(client.getServerVersion()?.version).toBe('1.2.3-test')
     } finally {
       await stop()
     }

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { err, messageOf, runEffect, type Command, out, UsageError } from './command.js'
 import { renderRules, builderRules } from '@krudo/agents'
 import { serveMcp, tools, type ServedPrompt, type VerbAnswer } from '@krudo/mcp'
@@ -13,6 +14,9 @@ export type RunVerbByName = (
   cwd: string,
   context?: VerbContext
 ) => Promise<VerbAnswer>
+
+/** The version of this package, as `krudo --version` prints it: the handshake reports the same one. */
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
 
 /**
  * Creates the `krudo mcp` command with injected routing.
@@ -89,6 +93,7 @@ Example:
 
     // Await the server — it resolves when stdin closes.
     await serveMcp({
+      version,
       instructions,
       tools,
       prompts: await skillPrompts(),
