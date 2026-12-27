@@ -187,7 +187,13 @@ export const runSession = (options: SessionOptions): Promise<void> => {
         diagnostics = [`session: unknown verb "${request.verb}"`]
       } else {
         try {
-          const verbResult = await verb.run(request.args, request.cwd, request.context)
+          // The daemon never puts a question to the user, so a context that
+          // carries an agreedBy names an elicitation that did not happen
+          // here: the call is taken for an agent's, and the verb's own gate
+          // refuses it before anything is read or written. A request with no
+          // context is passed as it arrived.
+          const context = request.context?.agreedBy !== undefined ? { channel: 'agent' as const } : request.context
+          const verbResult = await verb.run(request.args, request.cwd, context)
           exit = verbResult.exit
           result = verbResult.result
           text = verbResult.text
