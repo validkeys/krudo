@@ -225,8 +225,14 @@ describe('the tools', () => {
         expect(tool.inputSchema.safeParse(base).success, `${tool.name}: the declared call is valid`).toBe(true)
       }
       const shape = tool.inputSchema.shape as Record<string, z.ZodType | undefined>
+      // A field whose other constraints admit a dash (a regex over .+, say)
+      // takes a probe that satisfies them, so its refusal is the new rule's.
+      const extraProbes: Record<string, ReadonlyArray<string>> = {
+        'krudo_change_ask.at': ['-a.ts:3-4', '-a.ts:3']
+      }
       for (const field of Object.keys(shape)) {
-        for (const dash of ['-', '-x']) {
+        const dashes = ['-', '-x', ...(extraProbes[`${tool.name}.${field}`] ?? [])]
+        for (const dash of dashes) {
           for (const base of bases) {
             const call = { ...base, [field]: dash }
             expect(tool.inputSchema.safeParse(call).success, `${tool.name}.${field}: ${dash} is refused`).toBe(false)
@@ -236,11 +242,13 @@ describe('the tools', () => {
         const lists = bases.filter((base) => Array.isArray(base[field]))
         for (const base of lists) {
           const elements = base[field] as Array<string>
-          const call = { ...base, [field]: [...elements.slice(0, -1), '-x'] }
-          expect(
-            tool.inputSchema.safeParse(call).success,
-            `${tool.name}.${field}: an element that opens with - is refused`
-          ).toBe(false)
+          for (const dash of ['-', '-x']) {
+            const call = { ...base, [field]: [...elements.slice(0, -1), dash] }
+            expect(
+              tool.inputSchema.safeParse(call).success,
+              `${tool.name}.${field}: an element of ${dash} is refused`
+            ).toBe(false)
+          }
         }
       }
     }
