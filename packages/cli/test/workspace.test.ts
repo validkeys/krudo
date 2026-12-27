@@ -105,12 +105,14 @@ it.effect('an explicit root is taken as given, even inside another workspace', (
   })
 )
 
-it.effect('an explicit root with no package.json is refused', () =>
+it.effect('a subdirectory of a git repository named as --root is refused, naming what is missing', () =>
   Effect.gen(function* () {
-    const error = yield* Effect.flip(resolveWorkspace({ start: workspace, root: join(shop, 'features') }))
+    const dir = gitScratch(['docs'])
+    const error = yield* Effect.flip(resolveWorkspace({ start: dir, root: join(dir, 'docs') }))
     expect(error.message).toBe(
-      `${join(shop, 'features')} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
+      `${join(dir, 'docs')} is inside a git repository but not its top; pass the repository root or a directory with a package.json`
     )
+    expect(error.noWorkspace === true).toBe(true)
   })
 )
 
@@ -160,14 +162,26 @@ it.effect('a git that cannot be asked is a failure, not the absence of a workspa
   })
 )
 
-it.effect('an explicit root with no package.json is refused even in a git repository', () =>
+it.effect('a git repository with no package.json, given as --root, resolves to itself', () =>
   Effect.gen(function* () {
     const dir = gitScratch()
-    const error = yield* Effect.flip(resolveWorkspace({ start: dir, root: dir }))
-    expect(error.message).toBe(
-      `${dir} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
-    )
+    const w = yield* resolveWorkspace({ start: dir, root: dir })
+    expect(w.root).toBe(dir)
+    expect(w.packages.map((p) => [p.name, p.dir])).toEqual([[basename(dir), '']])
   })
+)
+
+it.effect(
+  'a directory in no git repository, named as --root, is refused with a message that says what is missing',
+  () =>
+    Effect.gen(function* () {
+      const outside = scratch()
+      const error = yield* Effect.flip(resolveWorkspace({ start: outside, root: outside }))
+      expect(error.message).toBe(
+        `${outside} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
+      )
+      expect(error.noWorkspace === true).toBe(true)
+    })
 )
 
 it.effect('feature files are found under a package, but not under fixtures', () =>

@@ -6,7 +6,7 @@ import { gitTopLevel } from './git.js'
 
 export class WorkspaceError extends Data.TaggedError('WorkspaceError')<{
   readonly message: string
-  /** True when the root is no workspace at all (neither a workspace file, a package, nor a git repository above it): an answer, not a failure. */
+  /** True when the root is no workspace at all: no workspace file, no package.json, and no git repository that names it as its top. An answer, not a failure. */
   readonly noWorkspace?: true | undefined
 }> {}
 
@@ -105,10 +105,15 @@ const atRoot = (dir: string): Root => {
   const globs = workspaceGlobs(dir)
   if (globs !== undefined) return { root: dir, globs }
   if (existsSync(join(dir, 'package.json'))) return { root: dir, globs: [] }
-  // The explicit override keeps its hard requirement: no git fallback, since
-  // the caller named the root and should say a directory that holds it.
+  // Nothing else marks a workspace: git's word decides, as it does when the
+  // root is found by search, so a repository in another language works too.
+  // A directory deeper down is not the root the caller named.
+  const top = gitTopLevel(dir)
+  if (top === dir) return { root: dir, globs: [] }
   throw new NoWorkspace(
-    `${dir} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
+    top !== undefined
+      ? `${dir} is inside a git repository but not its top; pass the repository root or a directory with a package.json`
+      : `${dir} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
   )
 }
 
@@ -274,10 +279,10 @@ export const resolveWorkspace = (options: ResolveOptions = {}): Effect.Effect<Wo
 
 /**
  * The workspace at `options`, or undefined when the root is no workspace at
- * all: neither a workspace file, a package, nor a git repository above it. A
- * caller that has none of a workspace's things to read takes that as an
- * answer. Any other failure, a folder that cannot be listed for one, is still
- * the caller's to end with.
+ * all: no workspace file, no package.json, and no git repository that names
+ * it as its top. A caller that has none of a workspace's things to read takes
+ * that as an answer. Any other failure, a folder that cannot be listed for
+ * one, is still the caller's to end with.
  */
 export const resolveWorkspaceIfAny = (
   options: ResolveOptions = {}
