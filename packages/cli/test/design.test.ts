@@ -1083,8 +1083,9 @@ describe('krudo design assign', () => {
     const tasksMd = readFileSync(designDir(root, id) + '/tasks.md', 'utf8')
     expect(tasksMd).toContain('- [x] T1 ')
     const lineOf = (taskId: string): number =>
-      tasksMd.split('\n').findIndex((line) => line.startsWith(`- [ ] ${taskId} `) || line.startsWith(`- [x] ${taskId} `)) +
-      1
+      tasksMd
+        .split('\n')
+        .findIndex((line) => line.startsWith(`- [ ] ${taskId} `) || line.startsWith(`- [x] ${taskId} `)) + 1
     expect(answer.result.tasks.map((task) => [task.name, task.line])).toEqual([
       ['T1 Declare the port', lineOf('T1')],
       ['T2 Write the test', lineOf('T2')]
