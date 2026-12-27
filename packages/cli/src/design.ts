@@ -1178,7 +1178,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         goal: design.goal,
         agents: roster.agents.map((agent) => agent.name).filter((name) => builders.has(name)),
         tasks,
-        next: "Hand the tasks to their agents; accept a worker's diff only through krudo change open.",
+        next: "Hand the tasks to their agents; accept a worker's diff only through krudo change open. A change that delivers some of the design's tasks says so with --delivers <task ids>.",
         report: tasksFile
       }
       return { exit: 0, result, text: assignText(result), diagnostics: [] }
@@ -1723,7 +1723,7 @@ Example:
     T2  Write the test — shipper
         new: internal/domain/port_test.go
 
-  next: Hand the tasks to their agents; accept a worker's diff only through krudo change open.`
+  next: Hand the tasks to their agents; accept a worker's diff only through krudo change open. A change that delivers some of the design's tasks says so with --delivers <task ids>.`
 
 /** The architecture as the Planner reads it: each layer, what it includes and what it forbids. */
 const architectureOf = (rules: Rules): Parameters<typeof renderPlannerInput>[0]['architecture'] =>
