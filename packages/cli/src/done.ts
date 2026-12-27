@@ -402,7 +402,7 @@ Joins the claims with the evidence of the last "krudo run". A claim is done
 when it passes at every executor that ran it and none of them is vacuous: a
 vacuous claim still passes with act replaced by a no-op. A claim that no
 executor ran is not done, and so is one an executor did not run this time
-although it had before.
+although it had before. No model is called.
 
 A foul found by krudo claim guard also keeps done false. Run "krudo guard" to see
 what it found.

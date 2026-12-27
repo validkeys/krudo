@@ -335,18 +335,24 @@ describe('a tool description and the help of its command agree', () => {
         ).toBeLessThanOrEqual(1)
       }
       const ofDescription = modelStatement(description)
-      if (ofDescription === undefined) continue
       // A sentence about the tool itself, with no other subject, says what the first line says.
-      for (const sentence of sentences.slice(1)) {
-        const first = modelStatements(sentence)[0]
-        if (first === undefined || !sentence.startsWith(first)) continue
-        expect(callsModel(first), `${tool.name}: "${sentence}" contradicts its first line`).toBe(ofDescription)
+      if (ofDescription !== undefined) {
+        for (const sentence of sentences.slice(1)) {
+          const first = modelStatements(sentence)[0]
+          if (first === undefined || !sentence.startsWith(first)) continue
+          expect(callsModel(first), `${tool.name}: "${sentence}" contradicts its first line`).toBe(ofDescription)
+        }
       }
+      // Whether a command costs a model call is the first thing an agent needs
+      // to know, so every tool's help says so — whether or not its description
+      // does.
       const ofHelp = modelStatement(flat(commandOf(tool)!.help))
-      if (tool.noun !== undefined) expect(ofHelp, `${tool.name}: its help says nothing about the model`).toBeDefined()
-      expect(ofHelp, `${tool.name}: description ${ofDescription ? 'calls' : 'does not call'} a model`).toBe(
-        ofDescription
-      )
+      expect(ofHelp, `${tool.name}: its help says nothing about the model`).toBeDefined()
+      if (ofDescription !== undefined) {
+        expect(ofHelp, `${tool.name}: description ${ofDescription ? 'calls' : 'does not call'} a model`).toBe(
+          ofDescription
+        )
+      }
     }
   })
 })

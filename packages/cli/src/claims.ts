@@ -558,7 +558,7 @@ A claim is a requirement. Its name is a sentence a business person would say,
 grouped under a feature, optionally under a domain and system. krudo reads
 claim files: every *.feature.ts file, and every other .ts file that imports
 system, domain, feature, or requirement from @krudo/core. They are data until
-registered, so nothing runs.
+registered, so nothing runs. No model is called.
 
 With --json, each claim also says whether it is proven: the rule of "krudo
 done", read against the evidence of the last run. A claim is proven when that
