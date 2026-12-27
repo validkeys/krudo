@@ -1141,9 +1141,10 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       const proposal = await Effect.runPromise(runRole(orchestrator, input, assignPrompt(prepared, input), modelPort))
       if (proposal.status === 'refused') {
         const attempts = `${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}`
+        const next = `Run krudo design assign ${id} again once the reasons are addressed.`
         return {
           exit: 1,
-          result: emptyAssign(),
+          result: { ...emptyAssign(), design: id, state: design.state, next },
           text: '',
           diagnostics: [
             `krudo: the Orchestrator refused (${attempts}):\n${proposal.reasons.map((r) => `  - ${r}`).join('\n')}`
