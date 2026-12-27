@@ -142,7 +142,7 @@ The krudo root is found from the current directory:
 - Else the one package of the workspace that uses krudo, when there is exactly one. With several, the command fails, names them, and asks you to run from inside one.
 - Else the root of the repository: the nearest directory upward with a `pnpm-workspace.yaml`, or a `package.json` with `workspaces`, else the nearest package. In a repository where nothing uses krudo yet, `krudo init` and `krudo scaffold` create the folder there. That is the rule.
 
-`--root <dir>` names the krudo root, and nothing else is searched. A package name or path names it too, when that directory uses krudo, is directly under `examples/`, or is the repository root: `krudo done examples/cart`.
+`--root <dir>` names the krudo root, and nothing else is searched. The directory must mark itself: a workspace file, a `package.json`, or the top of a git repository — so a Go or Python repository that uses krudo works with `--root .` too. A package name or path names it too, when that directory uses krudo, is directly under `examples/`, or is the repository root: `krudo done examples/cart`.
 
 ## What a claim is
 

@@ -105,10 +105,15 @@ const atRoot = (dir: string): Root => {
   const globs = workspaceGlobs(dir)
   if (globs !== undefined) return { root: dir, globs }
   if (existsSync(join(dir, 'package.json'))) return { root: dir, globs: [] }
-  // The explicit override keeps its hard requirement: no git fallback, since
-  // the caller named the root and should say a directory that holds it.
+  // Nothing else marks a workspace: git's word decides, as it does when the
+  // root is found by search, so a repository in another language works too.
+  // A directory deeper down is not the root the caller named.
+  const top = gitTopLevel(dir)
+  if (top === dir) return { root: dir, globs: [] }
   throw new NoWorkspace(
-    `${dir} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
+    top !== undefined
+      ? `${dir} is inside a git repository but not its top; pass the repository root or a directory with a package.json`
+      : `${dir} is not a git repository and has no package.json; pass the repository root or a directory with a package.json`
   )
 }
 
