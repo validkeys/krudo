@@ -887,9 +887,8 @@ describe('krudo change agree and krudo change reject', () => {
     change(root, { 'internal/domain/order.go': SAVES })
     saveTheDesign(root)
     const { open } = made({ ask: serving() })
-    const id = (
-      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)
-    ).result.change
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
     const tasksText = () => readFileSync(join(root, 'krudo', 'designs', 'd_0123456789ab', 'tasks.md'), 'utf8')
     expect(tasksText()).toContain('- [ ] T1 Save')
     const { review, agree } = made({ modelPort: port([SUMMARY, REVIEW]), ask: serving() })
