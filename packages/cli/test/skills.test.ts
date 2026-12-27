@@ -79,7 +79,8 @@ describe('skills', () => {
       'claims',
       'unverified',
       '--design',
-      '--brief'
+      '--brief',
+      '--delivers'
     ]) {
       expect(text, word).toContain(word)
     }

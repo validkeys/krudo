@@ -1152,6 +1152,7 @@ describe('krudo design assign', () => {
     expect(tasksMd).toContain('assignee: shipper')
     expect(tasksMd).toContain('T1 Declare the port — shipper')
     expect(answer.result.next).toContain('krudo change open')
+    expect(answer.result.next).toContain('--delivers')
   })
 
   it('the Orchestrator refused: the result names the design, its state and a next step, and nothing is written', async () => {
