@@ -152,6 +152,108 @@ describe('the tools', () => {
     }
   })
 
+  it('every free-text field of every tool refuses - and a value that opens with -, at input validation', () => {
+    // A value that opens with - reaches the command line as an option, and a
+    // bare - has a verb read the server's stdin: both are refused at the door,
+    // before the verb runs. A valid call is declared per tool, so that only
+    // the field under test decides each refusal.
+    const validCalls: Record<string, Array<Record<string, unknown>>> = {
+      krudo_claim_next: [{ package: 'examples/cart' }],
+      krudo_claims: [{ package: 'examples/cart' }],
+      krudo_brief: [{ text: 'A cart keeps its items', package: 'examples/cart' }],
+      krudo_brief_from_code: [
+        { files: ['src/cart.ts'], feature: 'Cart', hint: 'The cart page', package: 'examples/cart' }
+      ],
+      krudo_briefs: [{ package: 'examples/cart', all: true }],
+      krudo_answer: [{ brief: 'b_a1b2c3d4e5f6', text: 'Only signed-in shoppers' }],
+      krudo_agree: [
+        { brief: 'b_a1b2c3d4e5f6', what: 'proposals', pass: '2', reason: 'Not now' },
+        { brief: 'b_a1b2c3d4e5f6', what: 'requirements' }
+      ],
+      krudo_generate: [{ brief: 'b_a1b2c3d4e5f6', wait: true }],
+      krudo_heal: [{ brief: 'b_a1b2c3d4e5f6', claim: 'cart.r.removes-item' }],
+      krudo_review: [{ brief: 'b_a1b2c3d4e5f6' }],
+      krudo_gaps: [
+        { brief: 'b_a1b2c3d4e5f6', again: true },
+        { feature: 'Cart', again: true }
+      ],
+      krudo_done: [{ package: 'examples/cart' }],
+      krudo_ai_check: [{}],
+      krudo_ai_setup_rules: [{}],
+      krudo_examples: [{ query: 'cart', id: 'cart-checkout' }],
+      krudo_rule_lint: [{ path: 'src', baseline: 'head1', diff: 'head1..head2', root: 'examples/cart' }],
+      krudo_skill_list: [{ root: 'examples/cart' }],
+      krudo_skill_show: [{ name: 'ship-it', root: 'examples/cart' }],
+      krudo_skill_lint: [{ root: 'examples/cart' }],
+      krudo_roster_list: [{ root: 'examples/cart' }],
+      krudo_roster_lint: [{ root: 'examples/cart' }],
+      krudo_evidence_imports: [{ path: 'src/cart.ts', root: 'examples/cart' }],
+      krudo_evidence_callers: [{ symbol: 'Cart.total', rev: 'head1', root: 'examples/cart' }],
+      krudo_evidence_implementations: [{ interface: 'app.Store', root: 'examples/cart' }],
+      krudo_evidence_search: [{ query: 'cart', root: 'examples/cart' }],
+      krudo_recall_search: [{ query: 'cart', tag: 'Cart', root: 'examples/cart' }],
+      krudo_design_open: [{ goal: 'Add a cart', for: 'b_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_design_list: [{ root: 'examples/cart' }],
+      krudo_design_lint: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_design_agree: [
+        { design: 'd_a1b2c3d4e5f6', part: 'shape', pass: 2, reason: 'Not now', root: 'examples/cart' }
+      ],
+      krudo_design_review: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_design_import: [{ folder: 'openspec/changes/add-cart', root: 'examples/cart' }],
+      krudo_design_assign: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_change_open: [
+        { target: 'branch:main', design: 'd_a1b2c3d4e5f6', brief: 'b_a1b2c3d4e5f6', root: 'examples/cart' }
+      ],
+      krudo_change_list: [{ root: 'examples/cart' }],
+      krudo_change_lint: [{ change: 'c_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_change_review: [{ change: 'c_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_change_ask: [
+        { change: 'c_a1b2c3d4e5f6', question: 'Is the total in scope?', at: 'src/cart.ts:3-4', root: 'examples/cart' }
+      ],
+      krudo_change_agree: [{ change: 'c_a1b2c3d4e5f6', pass: 2, reason: 'Not now', post: true, root: 'examples/cart' }],
+      krudo_change_reject: [{ change: 'c_a1b2c3d4e5f6', reason: 'Not now', post: true, root: 'examples/cart' }],
+      krudo_inbox_list: [{ root: 'examples/cart' }],
+      krudo_brief_open: [{ text: 'A cart keeps its items', root: 'examples/cart' }],
+      krudo_brief_list: [{ root: 'examples/cart', all: true }],
+      krudo_brief_agree: [{ brief: 'b_a1b2c3d4e5f6', what: 'proposals', pass: '2', reason: 'Not now' }],
+      krudo_brief_review: [{ brief: 'b_a1b2c3d4e5f6', root: 'examples/cart' }]
+    }
+    for (const tool of tools) {
+      const bases = validCalls[tool.name] ?? []
+      expect(bases.length, `${tool.name}: a valid call is declared`).toBeGreaterThan(0)
+      for (const base of bases) {
+        expect(tool.inputSchema.safeParse(base).success, `${tool.name}: the declared call is valid`).toBe(true)
+      }
+      const shape = tool.inputSchema.shape as Record<string, z.ZodType | undefined>
+      // A field whose other constraints admit a dash (a regex over .+, say)
+      // takes a probe that satisfies them, so its refusal is the new rule's.
+      const extraProbes: Record<string, ReadonlyArray<string>> = {
+        'krudo_change_ask.at': ['-a.ts:3-4', '-a.ts:3']
+      }
+      for (const field of Object.keys(shape)) {
+        const dashes = ['-', '-x', ...(extraProbes[`${tool.name}.${field}`] ?? [])]
+        for (const dash of dashes) {
+          for (const base of bases) {
+            const call = { ...base, [field]: dash }
+            expect(tool.inputSchema.safeParse(call).success, `${tool.name}.${field}: ${dash} is refused`).toBe(false)
+          }
+        }
+        // A list takes the refusal per element: no element opens with a dash.
+        const lists = bases.filter((base) => Array.isArray(base[field]))
+        for (const base of lists) {
+          const elements = base[field] as Array<string>
+          for (const dash of ['-', '-x']) {
+            const call = { ...base, [field]: [...elements.slice(0, -1), dash] }
+            expect(
+              tool.inputSchema.safeParse(call).success,
+              `${tool.name}.${field}: an element of ${dash} is refused`
+            ).toBe(false)
+          }
+        }
+      }
+    }
+  })
+
   it('the JSON of the legacy tools together is under twelve thousand characters', () => {
     const json = JSON.stringify(
       legacyTools.map((t) => ({
