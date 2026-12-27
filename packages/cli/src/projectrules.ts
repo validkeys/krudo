@@ -80,8 +80,8 @@ export const PROJECT_RULES_SECTIONS: ReadonlyArray<ProjectRulesSection> = [
     expects: [
       'Who is the product owner — the person who approves requirements and test goalposts.',
       'The commands used to agree requirements (`krudo brief agree <id> requirements`) and freeze tests (`krudo brief agree <id> tests`).',
-      'What `krudo guard` enforces after tests are frozen.',
-      'What `krudo heal` is for and when to use it.'
+      'What `krudo claim guard` enforces after tests are frozen.',
+      'What `krudo claim heal` is for and when to use it.'
     ]
   }
 ]
@@ -135,7 +135,7 @@ krudo is how this project tests: the user agrees the requirements, krudo writes 
 
 Start every piece of work with \`krudo brief "<text>"\` and write no code until the user has agreed the requirements and the tests. The \`krudo-brief\` skill has the steps.
 
-To check work in progress, ask krudo: \`krudo review\` says whether it is on course, \`krudo done\` whether it is finished. \`krudo gaps\` names the situations not claimed yet, for a feature, a brief or the whole product. \`krudo review\` answers for an open brief.
+To check work in progress, ask krudo: \`krudo brief review\` says whether it is on course, \`krudo done\` whether it is finished. \`krudo claim gaps\` names the situations not claimed yet, for a feature, a brief or the whole product. \`krudo brief review\` answers for an open brief.
 
 **Prefer the krudo MCP tools over the CLI.** The MCP server is already connected — use it for every krudo action. The \`next\` field in every MCP response tells you exactly what to do next; follow it rather than reasoning from the claims list yourself.${projectRules}
 

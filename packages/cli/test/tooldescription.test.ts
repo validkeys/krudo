@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { tools } from '@krudo/mcp'
 import { commands } from '../src/index.js'
+import { pointerBlock, projectRulesTemplate } from '../src/projectrules.js'
 
 // ---------------------------------------------------------------------------
 // A tool's description against its command's help
@@ -43,6 +44,69 @@ const legacyCommands: Readonly<Record<string, string>> = {
  * that names a command which does not exist sends an agent to a dead end (B8).
  */
 const prose = new Set(['root', 'could', 'can', 'decides', 'done for'])
+
+/** The one-word group names: a group name alone shows the group's help, and exits 0. */
+const groups = new Set([
+  'brief',
+  'claim',
+  'setup',
+  'daemon',
+  'design',
+  'change',
+  'skill',
+  'roster',
+  'rule',
+  'evidence',
+  'recall',
+  'inbox'
+])
+
+/**
+ * The words a help or the project rules use for krudo as a subject, not as a
+ * command: "The krudo root", "krudo keeps one folder", "krudo ai finds those
+ * gaps" — the last of these was a finding, and became one. Every word here is
+ * one krudo would never spell a command with.
+ */
+const cliProse = new Set([
+  ...prose,
+  'action',
+  'answers',
+  'asks',
+  'asked',
+  'calls',
+  'cannot',
+  'commands',
+  'command',
+  'configuration',
+  'defaults',
+  'does',
+  'exit',
+  'expects',
+  'explore',
+  'finds',
+  'first',
+  'folder',
+  'gathers',
+  'generates',
+  'has',
+  'is',
+  'keeps',
+  'mcp',
+  'names',
+  'needs',
+  'never',
+  'note',
+  'prints',
+  'reads',
+  'registered',
+  'rules',
+  'ships',
+  'starts',
+  'tools',
+  'traces',
+  'when',
+  'writes'
+])
 
 /**
  * What each description must still say, in the words its command's help
@@ -173,6 +237,17 @@ const described: ReadonlyArray<DescribedTool> = tools
 const commandByName = new Map(commands.map((command) => [command.name, command]))
 const toolNames = new Set(described.map((tool) => tool.name))
 
+/**
+ * Whether some prefix of the words — one `from` words long, then one longer,
+ * then one longer still — is a registered command. One helper for every text
+ * this file checks, so the command-name decision is written once. Each check
+ * still adds its own genre rules: an MCP answer instructs, so after a group
+ * its next word must make a command too; a help may say "krudo brief calls
+ * the model" and mean it, so a prefix here is enough.
+ */
+const namesCommandFrom = (words: ReadonlyArray<string>, from: number): boolean =>
+  [from, from + 1, from + 2].some((n) => commandByName.has(words.slice(0, n).join(' ')))
+
 const commandOf = (tool: DescribedTool): { readonly name: string; readonly help: string } | undefined => {
   const name =
     tool.noun !== undefined && tool.verb !== undefined ? `${tool.noun} ${tool.verb}` : (legacyCommands[tool.name] ?? '')
@@ -229,20 +304,6 @@ describe('a tool description and the help of its command agree', () => {
     // A command is named where a string literal opens with it, or where it follows "Run", "run" or "type": a sentence that
     // merely speaks of krudo is not checked. After a group (krudo brief …), the second word must make a command too, or
     // `krudo brief answr` would pass because `krudo brief` opens a brief with that word as its text.
-    const groups = new Set([
-      'brief',
-      'claim',
-      'setup',
-      'daemon',
-      'design',
-      'change',
-      'skill',
-      'roster',
-      'rule',
-      'evidence',
-      'recall',
-      'inbox'
-    ])
     const named: Array<{ file: string; line: number; phrase: string }> = []
     for (const file of ['answers.ts', 'server.ts', 'tools.ts']) {
       readFileSync(join(import.meta.dirname, '../../mcp/src', file), 'utf8')
@@ -254,12 +315,40 @@ describe('a tool description and the help of its command agree', () => {
           )) {
             const words = match[1]!.split(' ')
             const shortest = words.length > 1 && groups.has(words[0]!) ? 2 : 1
-            const real = words
-              .slice(shortest - 1)
-              .some((_, length) => commandByName.has(words.slice(0, shortest + length).join(' ')))
-            if (!real) named.push({ file, line: at + 1, phrase: match[1]! })
+            if (!namesCommandFrom(words, shortest)) named.push({ file, line: at + 1, phrase: match[1]! })
           }
         })
+    }
+    expect(named).toEqual([])
+  })
+
+  it('every command a help text or the project rules name is a command the CLI has', () => {
+    // The helps and the template were written when several verbs were
+    // top-level: krudo heal, krudo agree, krudo review, krudo gaps, krudo
+    // briefs. Whoever copies such a name — a person from a help, an agent
+    // from the project rules every scaffold writes — is refused with exit 2,
+    // unknown command. Every `krudo <words>` in a help or in the template
+    // must be a registered command, a group name alone (its group help), or
+    // prose about krudo.
+    const texts: ReadonlyArray<{ name: string; text: string }> = [
+      ...commands.map((command) => ({ name: command.name, text: command.help })),
+      { name: 'project-rules template', text: projectRulesTemplate('the project') },
+      { name: 'pointer block', text: pointerBlock([]) },
+      { name: 'pointer block with paths', text: pointerBlock(['krudo/AGENTS.md']) }
+    ]
+    const named: Array<{ name: string; phrase: string }> = []
+    for (const { name, text } of texts) {
+      // One line at a time: a heading like "## krudo" must not join the
+      // prose sentence that follows it into one mention.
+      for (const line of text.split('\n')) {
+        for (const match of flat(line).matchAll(/krudo ((?:[a-z][a-z-]*)(?: [a-z][a-z-]*){0,2})/g)) {
+          const words = match[1]!.split(' ')
+          // A group name alone shows the group's help; a word after a group
+          // must itself make a command, or `krudo claim answr` would pass.
+          const known = namesCommandFrom(words, 1) || (words.length === 1 && groups.has(words[0]!))
+          if (!known && !cliProse.has(words[0]!)) named.push({ name, phrase: `krudo ${match[1]}` })
+        }
+      }
     }
     expect(named).toEqual([])
   })

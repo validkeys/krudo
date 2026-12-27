@@ -606,7 +606,7 @@ const runBriefLife = async (
       return lifeResult(`Brief ${briefId} is not archived.`)
     }
     saveBrief(pkgPath, { ...brief, archived: false })
-    return lifeResult(`Brief ${briefId} unarchived. It is on the books again: krudo briefs`)
+    return lifeResult(`Brief ${briefId} unarchived. It is on the books again: krudo brief list`)
   }
 
   // delete

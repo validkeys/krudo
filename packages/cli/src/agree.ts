@@ -1770,7 +1770,7 @@ ends: the named proposals are closed as requirements and the ones given to
 pending gap; with \`--pass\` and no numbers, it only passes the named gaps
 over. Nothing is applied unless every number is valid. Only the user runs it.
 
-The brief tests form freezes the claims that krudo generate placed.
+The brief tests form freezes the claims that krudo brief generate placed.
 Use after the gate accepted them. Only the user runs it. The next step is:
 krudo done.
 

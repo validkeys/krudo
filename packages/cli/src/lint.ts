@@ -338,7 +338,7 @@ export const lint: Command = {
   summary: 'Check the claims for completeness: outcomes, context, executors, duplicates',
   help: `krudo claim lint: check the claims for completeness
 
-Reads the feature files, as "krudo claims" does, and reports what is missing.
+Reads the feature files, as "krudo claim list" does, and reports what is missing.
 Nothing is run. A warning is advice; an error fails the lint.
 
 Rules:

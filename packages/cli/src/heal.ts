@@ -668,7 +668,7 @@ Example:
     } catch (e) {
       if (e instanceof UsageError) {
         err(`krudo: ${e.message}`)
-        err(`Run \`krudo heal --help\` for usage.`)
+        err(`Run \`krudo claim heal --help\` for usage.`)
         return 2
       }
       err(`krudo: ${e instanceof Error ? e.message : String(e)}`)
