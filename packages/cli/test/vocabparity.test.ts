@@ -1365,6 +1365,11 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
       expect(moduloChange(JSON.stringify(answer.structuredContent, null, 2))).toBe(
         moduloChange(JSON.stringify(verb.result, null, 2))
       )
+      // The list through MCP carries what the change delivers, as the verb's answer does.
+      const listed = await client.callTool({ name: 'krudo_change_list', arguments: { root } })
+      const changes = (listed.structuredContent as { changes: Array<{ id: string; delivers?: Array<string> }> }).changes
+      expect(changes.length).toBeGreaterThan(0)
+      expect(changes[0]!.delivers).toEqual(['T1'])
       // The refusal through MCP is the refusal of the CLI, before anything is written.
       const refused = await client.callTool({
         name: 'krudo_change_open',

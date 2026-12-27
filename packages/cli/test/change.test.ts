@@ -193,6 +193,7 @@ describe('krudo change open', () => {
     })
     const listed = await list.run(['--json', '--root', root], root)
     expect(listed.result.changes.find((c) => c.id === id)?.delivers).toEqual(['T1'])
+    expect((await list.run(['--root', root], root)).text).toContain(`(design d_0123456789ab, delivers T1)`)
 
     const folders = join(root, 'krudo', 'changes')
     const before = readdirSync(folders).length
@@ -460,6 +461,8 @@ describe('krudo change review', () => {
     for (const absent of ['Next2', 'Next9', '### Interface Next', '- T2 ', '- T9 ']) {
       expect(reviewer, absent).not.toContain(absent)
     }
+    // The summary says what the change delivers.
+    expect(readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')).toContain('Delivers: T1')
   })
 
   it('a finding off the diff refuses the review: exit 1, the reasons named, the last review stays', async () => {
@@ -866,6 +869,17 @@ describe('krudo change agree and krudo change reject', () => {
     expect(tasksText()).toContain('- [x] T1 Save')
     expect(tasksText()).toContain('- [ ] T2 Next 2')
     expect(tasksText()).toContain('- [ ] T9 Next 9')
+    // A change that delivers nothing ticks nothing: its agreement leaves the checklist as it stands.
+    const other = (await open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
+    const { review: review2, agree: agree2 } = made({ modelPort: port([SUMMARY, REVIEW]) })
+    expect((await review2.run(['--json', '--root', root, other], root)).exit).toBe(0)
+    const plain = await agree2.run(['--json', '--root', root, other], root)
+    expect(plain.exit).toBe(0)
+    expect(plain.result.ticked).toBeUndefined()
+    expect(plain.result.tickError).toBeUndefined()
+    expect(plain.text).not.toContain('ticked')
+    expect(tasksText().split('- [x] T1 Save')).toHaveLength(2)
+    expect(tasksText()).toContain('- [ ] T2 Next 2')
   })
 
   it('a delivered task the design no longer has is reported, and the agreement stands (exit 0, the record agreed)', async () => {
