@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agree as agreeCmd, agreeVerb, howSent } from '../src/agree.js'
+import { agree as agreeCmd, agreeVerb, agentDoorContext, howSent } from '../src/agree.js'
 import { lockFile, readLock } from '../src/lock.js'
 
 const dirs: Array<string> = []
@@ -1594,6 +1594,15 @@ describe('howSent (m10-008)', () => {
     const result = howSent(undefined)
     if (saved !== undefined) process.env['CLAUDECODE'] = saved
     expect(result).toBe('terminal')
+  })
+})
+
+describe('agentDoorContext', () => {
+  it('a door that never elicits takes a claimed elicitation for an agent', () => {
+    expect(agentDoorContext({ channel: 'agent', agreedBy: 'elicitation' })).toEqual({ channel: 'agent' })
+    expect(agentDoorContext({ agreedBy: 'elicitation' })).toEqual({ channel: 'agent' })
+    expect(agentDoorContext({ channel: 'agent' })).toEqual({ channel: 'agent' })
+    expect(agentDoorContext(undefined)).toBeUndefined()
   })
 })
 

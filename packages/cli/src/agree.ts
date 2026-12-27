@@ -59,6 +59,16 @@ export const forTheUser = (context?: VerbContext): boolean => howSent(context) !
  */
 export const daemonContext = (): VerbContext | undefined => (howSent() === 'agent' ? { channel: 'agent' } : undefined)
 
+/**
+ * The context a door that never puts a question to the user passes on: a
+ * context that carries `agreedBy` names an elicitation the door did not make,
+ * so the call is taken for an agent's and the verb's own gate refuses it. A
+ * request with no context is passed as it arrived — whether it may count as
+ * the user's word is not decided (issue 73).
+ */
+export const agentDoorContext = (context?: VerbContext): VerbContext | undefined =>
+  context?.agreedBy !== undefined ? { channel: 'agent' } : context
+
 /** The markers of every host krudo knows, as the blocked answer names them. */
 const HOST_MARKERS: string = hosts.flatMap((host) => host.env).join(', ')
 
