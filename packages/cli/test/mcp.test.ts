@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -5,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { decisionsOf, readDesign, saveDesign } from '../src/designstore.js'
+import { open as openBrief, save as saveBrief } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -334,6 +336,19 @@ describe('krudo mcp through the real binary', () => {
     }
   }, 30_000)
 
+  it('the handshake names the version of this package, as krudo --version prints it', async () => {
+    const pkg = makePackage()
+    const { client, stop } = await startMcpServer(pkg)
+    try {
+      const { version } = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')) as {
+        version: string
+      }
+      expect(client.getServerVersion()?.version).toBe(version)
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
   it('the instructions say what krudo is and where to start, before the rules', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)
@@ -387,6 +402,59 @@ describe('krudo mcp through the real binary', () => {
       expect(result.isError).toBeFalsy()
       // The claims tool should work (the package has no claims yet, which is fine)
       expect(result.structuredContent).toBeDefined()
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('krudo_briefs { package } answers as krudo brief list <package> --json', async () => {
+    // A workspace with two packages, each its own krudo root, each with a brief.
+    const root = scratch()
+    writeFileSync(join(root, 'pnpm-workspace.yaml'), "packages:\n  - 'pkgs/*'\n")
+    const ids: Record<string, string> = {}
+    for (const [dir, name, text] of [
+      ['a', '@test/a', 'Work in a'],
+      ['b', '@test/b', 'Work in b']
+    ] as const) {
+      const pkg = join(root, 'pkgs', dir)
+      mkdirSync(pkg, { recursive: true })
+      writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name, type: 'module' }))
+      writeFileSync(join(pkg, 'krudo.config.ts'), '')
+      const brief = openBrief(pkg, text, new Date('2026-12-22T09:00:00.000Z'))
+      saveBrief(pkg, brief)
+      ids[dir] = brief.id
+    }
+    const a = join(root, 'pkgs', 'a')
+
+    const { client, stop } = await startMcpServer(a)
+    try {
+      const answer = await client.callTool({ name: 'krudo_briefs', arguments: { package: '@test/b' } })
+      expect(answer.isError).toBeFalsy()
+      const structured = answer.structuredContent as { briefs?: Array<{ id: string }>; next?: string }
+      expect(structured.briefs?.map((brief) => brief.id)).toEqual([ids['b']])
+
+      // The same answer the command line gives for the same package: every
+      // field the tool declares, not only the ids.
+      const cli = spawnSync('node', [krudoBin, 'brief', 'list', '@test/b', '--json'], { cwd: a, encoding: 'utf8' })
+      expect(cli.status).toBe(0)
+      const listed = JSON.parse(cli.stdout) as {
+        briefs: Array<{ id: string; state: string; text: string; pendingGaps: number; next: string }>
+        next: string
+      }
+      expect(structured.briefs).toEqual(
+        listed.briefs.map((brief) => ({
+          id: brief.id,
+          state: brief.state,
+          text: brief.text,
+          pendingGaps: brief.pendingGaps,
+          next: brief.next
+        }))
+      )
+      expect(listed.next).toBe(structured.next)
+
+      // A name that is no package is refused through the door too.
+      const unknown = await client.callTool({ name: 'krudo_briefs', arguments: { package: 'no-such-package' } })
+      expect(unknown.isError).toBe(true)
     } finally {
       await stop()
     }
@@ -825,6 +893,37 @@ layers:
       expect(answer.isError).toBe(true)
       const content = answer.content as Array<{ text?: string }>
       expect(content[0]!.text).toContain('no rules file')
+      expect(asked).toBe(0)
+    } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('nor is the user asked about a part that is already agreed', async () => {
+    const { root, id } = designed()
+    const first = await startMcpServerWithElicitation(root, () => ({
+      action: 'accept' as const,
+      content: { confirmed: true }
+    }))
+    try {
+      const answer = await first.client.callTool({
+        name: 'krudo_design_agree',
+        arguments: { design: id, part: 'shape', pass: 1, reason: 'No source on this machine' }
+      })
+      expect(answer.isError).toBeFalsy()
+    } finally {
+      await first.stop()
+    }
+    let asked = 0
+    const { client, stop } = await startMcpServerWithElicitation(root, () => {
+      asked += 1
+      return { action: 'accept' as const, content: { confirmed: true } }
+    })
+    try {
+      const answer = await client.callTool({ name: 'krudo_design_agree', arguments: { design: id, part: 'shape' } })
+      expect(answer.isError).toBe(true)
+      const content = answer.content as Array<{ text?: string }>
+      expect(content[0]!.text).toContain('already agreed')
       expect(asked).toBe(0)
     } finally {
       await stop()

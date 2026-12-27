@@ -270,13 +270,13 @@ too, so nothing that was a foul stops being one.
 
 `krudo done` is false while a foul is open. Run `krudo guard` to see what it found.
 
-## krudo agree
+## krudo claim agree
 
-Writes or updates `krudo/lock.json` for the claims in scope. The brief-less form freezes every claim exactly as it stands:
+Writes or updates `krudo/lock.json` for the claims in scope. The claim form freezes every claim exactly as it stands:
 
 ```sh
-krudo agree
-krudo agree examples/cart
+krudo claim agree
+krudo claim agree examples/cart
 ```
 
 Running it again changes nothing unless a claim changed. It records who agreed (from `git config user.name` and `git config user.email`), when, and how (terminal, agent, or elicitation).
@@ -284,10 +284,10 @@ Running it again changes nothing unless a claim changed. It records who agreed (
 **Not proven at a boundary:** when a boundary is knowingly unproven (for example, a UI layer not yet built), record it rather than leaving a foul open:
 
 ```sh
-krudo agree --not-proven CART-R.add-to-cart Web --reason "browser tests not written yet" --owner alice
+krudo claim agree --not-proven CART-R.add-to-cart Web --reason "browser tests not written yet" --owner alice
 ```
 
-The boundary is then not a reason `krudo done` is false, and `krudo claims` says so. `krudo guard` lists the agreement with its reason and owner.
+The boundary is then not a reason `krudo done` is false, and `krudo claim list` says so. `krudo claim guard` lists the agreement with its reason and owner.
 
 A not-proven record narrows the rule for one claim. A project-wide rule override goes in `krudo.config.ts`.
 

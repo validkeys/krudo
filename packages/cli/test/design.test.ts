@@ -16,6 +16,7 @@ import { runRole, type ModelPort, type ModelRequest, type PlannerOutput } from '
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Evidence, Row } from '../src/evidencefacts.js'
 import { makeDesign, designVerbs } from '../src/design.js'
+import { briefOf } from '../src/prepared.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 import { type AskFn } from '../src/designgates.js'
 import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun } from '../src/designstore.js'
@@ -241,6 +242,7 @@ describe('krudo design open', () => {
             name: 'A shopper can save an order',
             kind: 'limit-reached',
             feature: 'Orders',
+            placement: { feature: 'Orders', existing: false, reason: 'a new feature' },
             why: '',
             status: 'agreed',
             agreed: true
@@ -341,6 +343,67 @@ describe('krudo design open', () => {
     expect(out).not.toHaveBeenCalled()
     expect(err).not.toHaveBeenCalled()
     expect(git(root, 'status', '--short', '--untracked-files=normal')).toBe('?? krudo/designs/')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Workspace failures are not read as nothing there (#59)
+// ---------------------------------------------------------------------------
+
+describe('a workspace that cannot be listed ends the verb; a root that is no workspace reads as nothing there', () => {
+  /** A krudo root whose workspace holds one package directory that cannot be listed. */
+  const lockedWorkspace = (): string => {
+    const root = repo()
+    write(root, 'pnpm-workspace.yaml', "packages:\n  - 'pkgs/*'\n")
+    const locked = join(root, 'pkgs', 'locked')
+    mkdirSync(locked, { recursive: true })
+    chmodSync(locked, 0o000)
+    return root
+  }
+
+  const unlock = (root: string): void => chmodSync(join(root, 'pkgs', 'locked'), 0o700)
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'design open ends with the listing failure, and the model is never asked',
+    async () => {
+      const root = lockedWorkspace()
+      try {
+        const { open } = makeDesign({ runRole, modelPort: failing, ask: scriptedAsk() })
+        await expect(open.run(['--json', '--root', root, 'Keep the domain clean'], root)).rejects.toThrow(
+          /EACCES|permission denied/
+        )
+      } finally {
+        unlock(root)
+      }
+    }
+  )
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'the brief search ends with the listing failure instead of reading no brief',
+    async () => {
+      const root = lockedWorkspace()
+      try {
+        await expect(briefOf(root, 'b_000000000000')).rejects.toThrow(/EACCES|permission denied/)
+      } finally {
+        unlock(root)
+      }
+    }
+  )
+
+  it('a root that is no workspace reads as nothing there, and the verb goes on', async () => {
+    // A plain folder: no package.json above it, no workspace file, no git.
+    const nowhere = scratch()
+    write(nowhere, 'krudo/architecture/rules.yaml', RULES)
+    expect(await briefOf(nowhere, 'b_000000000000')).toMatchObject({
+      ok: false,
+      message: 'no brief b_000000000000 under the krudo root'
+    })
+    // Design open goes past the recall step to its model: the refusal is the
+    // model's, not the workspace's.
+    const { open } = makeDesign({ runRole, modelPort: failing, ask: scriptedAsk() })
+    const answer = await open.run(['--json', '--root', nowhere, 'Keep the domain clean'], nowhere)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('no model is configured')
   })
 })
 
@@ -509,6 +572,25 @@ describe('krudo design agree', () => {
       ['passed over', 'elicitation'],
       ['shape agreed', 'elicitation']
     ])
+  })
+
+  it('a part that is already agreed is answered before the gates run: no gate run is written, and the next step is named', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    const first = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
+    expect(first.exit).toBe(0)
+    const findings = join(root, 'krudo', 'designs', id, 'findings.json')
+    const before = readFileSync(findings, 'utf8')
+
+    const again = await agree.run(['--json', '--root', root, id, 'shape'], root)
+    expect(again.exit).toBe(2)
+    expect(again.diagnostics.join('\n')).toContain('already agreed')
+    // The answer is a read: the next step of the design as it stands, and the gate run untouched.
+    expect(again.diagnostics.join('\n')).toContain(`krudo design agree ${id} tasks`)
+    expect(readFileSync(findings, 'utf8')).toBe(before)
   })
 
   it('usage, each exit 2: a pass with no reason, a pass naming nothing, an unknown part, an unknown id, a part agreed twice', async () => {
@@ -1061,6 +1143,32 @@ describe('krudo design assign', () => {
     expect(answer.result.next).toContain('krudo change open')
   })
 
+  it('the Orchestrator refused: the result names the design, its state and a next step, and nothing is written', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const ghost = {
+      phases: [
+        {
+          name: 'Port',
+          goal: 'The domain saves through a port.',
+          tasks: [{ ...ASSIGNMENT.phases[0]!.tasks[0]!, assignee: 'ghost' }]
+        }
+      ]
+    }
+    const assigning = makeDesign({ runRole, modelPort: port([ghost, ghost, ghost]), ask: serving() })
+    const before = unchanged(root, id)
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('the Orchestrator refused (3 attempts)')
+    expect(answer.diagnostics.join('\n')).toContain('the roster holds no such agent')
+    // The doors that read the result, not the diagnostics, learn which design and what to do next.
+    expect(answer.result.design).toBe(id)
+    expect(answer.result.state).toBe('agreed')
+    expect(answer.result.next).toBe(`Run krudo design assign ${id} again once the reasons are addressed.`)
+    expect(answer.result.tasks).toEqual([])
+    expect(unchanged(root, id)).toEqual(before)
+  })
+
   it('a root that is no workspace holds no claims: the assignment goes through, and the prompt names no claims', async () => {
     const { root, id } = await agreedDesign()
     write(root, 'krudo/agents/shipper.md', SHIPPER)
@@ -1146,6 +1254,34 @@ describe('krudo design assign', () => {
       expect(unchanged(root, id)).toEqual(before)
     }
   )
+
+  it('a claim file that cannot be loaded ends the assignment with the file and the message, and writes nothing', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    // A package.json makes the root a workspace whose claim files are read; one of them imports a module that is not there.
+    write(root, 'package.json', '{ "name": "@test/mod", "type": "module" }\n')
+    write(root, 'krudo/broken.feature.ts', "import './not-there.js'\n")
+    const before = unchanged(root, id)
+    const asked: string[] = []
+    const recording: ModelPort = {
+      ask: (request: ModelRequest) =>
+        Effect.sync(() => {
+          asked.push(request.prompt)
+          return ASSIGNMENT
+        })
+    }
+    const assigning = makeDesign({ runRole, modelPort: recording, ask: serving() })
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    // The model is never asked, since the claims are read first.
+    expect(asked).toEqual([])
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('krudo/broken.feature.ts')
+    expect(answer.diagnostics.join('\n')).toContain('Cannot find module')
+    expect(answer.result.tasks).toEqual([])
+    expect(answer.result.design).toBe(id)
+    expect(answer.result.next).toBe(`Run krudo design assign ${id} again once the workspace can be read.`)
+    expect(unchanged(root, id)).toEqual(before)
+  })
 
   it('the assignment goes on the ledger, naming the agents; recall search finds it, and the first-pass rate does not move', async () => {
     const { root, id } = await agreedDesign()

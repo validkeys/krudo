@@ -259,7 +259,9 @@ const attempt = <A>(f: () => A): Effect.Effect<A, WorkspaceError> => Effect.try(
 export const resolveWorkspace = (options: ResolveOptions = {}): Effect.Effect<Workspace, WorkspaceError> =>
   attempt(() => {
     const from = resolve(options.start ?? process.cwd())
-    const given = resolve(options.root ?? from)
+    // A relative --root is the verb's, so it is read from where the verb ran,
+    // not from where the process happens to be: one call, one root.
+    const given = options.root === undefined ? from : resolve(from, options.root)
     if (!existsSync(given) || !statSync(given).isDirectory()) throw new Error(`${given} is not a directory`)
     // Paths are made canonical, so that what child processes report as their directory compares equal to them.
     const start = realpathSync(given)

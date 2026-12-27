@@ -98,6 +98,18 @@ const packageArg = (description: string): z.ZodOptional<z.ZodType<string>> =>
     .optional()
     .describe(description)
 
+/**
+ * Any free-text value a tool passes to a verb on the command line: as a
+ * positional, or as the value of an option. One that opens with `-` is read
+ * there as an option, and exactly `-` has a verb read the server's stdin:
+ * both are refused here, at input validation, before the verb runs.
+ */
+const commandText = (schema: z.ZodString): z.ZodString =>
+  schema.refine(
+    (value) => !value.startsWith('-'),
+    'a value that opens with - is read as an option: start it with a word'
+  )
+
 /** A brief id, as krudo brief list names it. */
 const briefId = z
   .string()
@@ -243,7 +255,7 @@ const withPassOnlyForItsForms = (schema: z.ZodObject<z.ZodRawShape>): z.ZodObjec
 const agreeInput = (strict: boolean): z.ZodObject<z.ZodRawShape> =>
   withPassOnlyForItsForms(
     (strict ? z.strictObject : z.object)({
-      brief: (strict ? briefId : z.string()).describe('The brief id.'),
+      brief: (strict ? briefId : commandText(z.string())).describe('The brief id.'),
       what: briefWhat.describe(
         'Which agreement this is: requirements | tests | proposal <n> | proposals [n,n] | pass <n> | change <n>. Only the user agrees.'
       ),
@@ -252,7 +264,9 @@ const agreeInput = (strict: boolean): z.ZodObject<z.ZodRawShape> =>
         .regex(/^[1-9]\d*(?:,[1-9]\d*)*$/)
         .optional()
         .describe('Proposal numbers to pass over, e.g. "2,5". With no close list, only these are passed over.'),
-      reason: z.string().optional().describe('Why the passed-over gaps are declined. Used with the pass forms.')
+      reason: commandText(z.string())
+        .optional()
+        .describe('Why the passed-over gaps are declined. Used with the pass forms.')
     }) as z.ZodObject<z.ZodRawShape>
   )
 
@@ -309,7 +323,7 @@ const krudo_answer: Tool = {
   description:
     "Send the user's words back and re-run the Analyst: you get updated requirements and open questions, or the next question about what it cannot determine from the brief alone. The words go as written; never answer for the user.",
   inputSchema: z.object({
-    brief: z.string().describe('The brief id.'),
+    brief: commandText(z.string()).describe('The brief id.'),
     text: briefText("The user's answer text.")
   }),
   outputSchema: z.object({
@@ -399,7 +413,7 @@ const krudo_generate: Tool = {
   description:
     'Run the gap check and then write the claims and their executors from the agreed requirements. In gap-check the answer carries the pending gaps and the next step is settling them in one batch; only when every gap is settled does the Author write.',
   inputSchema: z.object({
-    brief: z.string().describe('The brief id.'),
+    brief: commandText(z.string()).describe('The brief id.'),
     wait: z
       .boolean()
       .optional()
@@ -430,8 +444,8 @@ const krudo_heal: Tool = {
   title: 'Change act in one failing test',
   description: 'Ask the Healer to change act in one failing test, without changing the promise.',
   inputSchema: z.object({
-    brief: z.string().describe('The brief id.'),
-    claim: z.string().describe('The claim id whose test is failing.')
+    brief: commandText(z.string()).describe('The brief id.'),
+    claim: commandText(z.string()).describe('The claim id whose test is failing.')
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -455,7 +469,7 @@ const krudo_review: Tool = {
   description:
     'Ask the Referee whether the work so far follows the rules and matches the agreed requirements: the fouls and the guard rails of the brief, and its report card. A change the Referee asks for is saved on the brief, and each foul is remembered.',
   inputSchema: z.object({
-    brief: z.string().describe('The brief id.')
+    brief: commandText(z.string()).describe('The brief id.')
   }),
   outputSchema: reviewOutput,
   // It saves a change the Referee asks for on the brief, and remembers each foul: not a read.
@@ -476,9 +490,10 @@ const krudo_gaps: Tool = {
     'Judge a feature, the requirements of a brief, or the whole product, and list the business situations not yet claimed. When the brief already holds pending gaps, they are listed and the Critic is not run again; give again to run it once more.',
   inputSchema: z
     .object({
-      brief: z.string().optional().describe('The brief id, in any state. Its requirements are judged, agreed or not.'),
-      feature: z
-        .string()
+      brief: commandText(z.string())
+        .optional()
+        .describe('The brief id, in any state. Its requirements are judged, agreed or not.'),
+      feature: commandText(z.string())
         .optional()
         .describe(
           'A feature, by its name or its code. Its claims are judged. Give neither to judge the whole product.'
@@ -597,8 +612,8 @@ const krudo_examples: Tool = {
   description:
     'List, search, and read example claims. Use to find style anchors when writing a new claim. Pass a query to search, or an id to read one in full.',
   inputSchema: z.object({
-    query: z.string().optional().describe('Search terms: id, title, tag, or description substring.'),
-    id: z.string().optional().describe('Exact example id to read in full (overrides query).')
+    query: commandText(z.string()).optional().describe('Search terms: id, title, tag, or description substring.'),
+    id: commandText(z.string()).optional().describe('Exact example id to read in full (overrides query).')
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -711,10 +726,9 @@ const revisionRange = revision
   .describe('A git range, <a>..<b>: two revisions (a sha, a branch or a tag) with two dots between.')
 
 /** A path relative to the krudo root, or absolute; no empty string. */
-const relativePath = z
-  .string()
-  .min(1)
-  .describe('A path relative to the current directory (the krudo root, or a folder under it).')
+const relativePath = commandText(z.string().min(1)).describe(
+  'A path relative to the current directory (the krudo root, or a folder under it).'
+)
 
 /**
  * Builds a vocabulary tool. The name, the annotations, `readsOnly` and
@@ -765,7 +779,9 @@ const krudo_rule_lint: Tool = vocabTool({
     'A target that names a folder alone, over files that neither it nor another target of its rule matches, is a hint: it cannot match their imports; hints come only from a lint of the whole tree. ' +
     'With diff, only the files that differ between two revisions are read, at the head, measured from the base.',
   inputSchema: z.strictObject({
-    root: z.string().optional().describe('The krudo root, relative to the current directory. Default: found upward.'),
+    root: commandText(z.string())
+      .optional()
+      .describe('The krudo root, relative to the current directory. Default: found upward.'),
     path: relativePath
       .optional()
       .describe(
@@ -868,8 +884,7 @@ const skillName = z
   .describe('The skill name: lower-case letters, digits and hyphens, the same as its folder.')
 
 /** `--root`, the one option the skill tools share. */
-const skillRoot = z
-  .string()
+const skillRoot = commandText(z.string())
   .min(1)
   .optional()
   .describe('The krudo root, relative to the current directory. Default: found upward.')
@@ -1025,7 +1040,9 @@ const krudo_evidence_imports: Tool = vocabTool({
     'unverified, with what would verify it.',
   inputSchema: z.strictObject({
     path: relativePath.describe('The file to read, relative to the current directory.'),
-    root: z.string().optional().describe('The krudo root, relative to the current directory. Default: found upward.')
+    root: commandText(z.string())
+      .optional()
+      .describe('The krudo root, relative to the current directory. Default: found upward.')
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -1060,8 +1077,7 @@ const krudo_evidence_imports: Tool = vocabTool({
 // ---------------------------------------------------------------------------
 
 /** `--root`, as every tool that reads the code takes it. */
-const codeRootOption = z
-  .string()
+const codeRootOption = commandText(z.string())
   .optional()
   .describe('The krudo root, relative to the current directory. Default: found upward.')
 
@@ -1136,7 +1152,7 @@ const krudo_evidence_callers: Tool = vocabTool({
     'stale or missing source is unverified, never clean, and when the sources disagree the language server wins ' +
     'and the disagreement is recorded.',
   inputSchema: z.strictObject({
-    symbol: z.string().min(1).describe('The symbol: a name, or a dotted path such as Order.total.'),
+    symbol: commandText(z.string().min(1)).describe('The symbol: a name, or a dotted path such as Order.total.'),
     rev: revision
       .optional()
       .describe('The revision to ask about. Default: the head. Another revision is stale for every source.'),
@@ -1187,7 +1203,7 @@ const krudo_evidence_implementations: Tool = vocabTool({
     'Asks the sources of designs.sources which types implement an interface, each with its file, line and name. The ' +
     'answer carries coverage and the record of who answered; without a source it is unverified, never clean.',
   inputSchema: z.strictObject({
-    interface: z.string().min(1).describe('The interface: a name, or a dotted path such as app.Store.'),
+    interface: commandText(z.string().min(1)).describe('The interface: a name, or a dotted path such as app.Store.'),
     root: codeRootOption
   }),
   outputSchema: z.object({
@@ -1231,7 +1247,9 @@ const krudo_evidence_search: Tool = vocabTool({
     'files whose path matches it, keyword and fuzzy. A symbol needs a source and is unverified without one; a file ' +
     'is found without one. The answer carries coverage and the record of who answered.',
   inputSchema: z.strictObject({
-    query: z.string().min(1).describe('Words every symbol name or file path must contain; a part of a word matches.'),
+    query: commandText(z.string().min(1)).describe(
+      'Words every symbol name or file path must contain; a part of a word matches.'
+    ),
     root: codeRootOption
   }),
   outputSchema: z.object({
@@ -1289,13 +1307,13 @@ const krudo_recall_search: Tool = vocabTool({
     "calls no model. A decision is found by its reason and by what it was about, and a design's or a change's id is itself a query. " +
     'Each hit names its kind, where it is and when; --tag keeps the search to the briefs of one feature.',
   inputSchema: z.strictObject({
-    query: z.string().min(1).describe('Words every hit must contain; a part of a word matches.'),
-    tag: z
-      .string()
-      .min(1)
+    query: commandText(z.string().min(1)).describe('Words every hit must contain; a part of a word matches.'),
+    tag: commandText(z.string().min(1))
       .optional()
       .describe('Keep the search to the briefs of one feature, as a requirement names it.'),
-    root: z.string().optional().describe('The krudo root, relative to the current directory. Default: found upward.')
+    root: commandText(z.string())
+      .optional()
+      .describe('The krudo root, relative to the current directory. Default: found upward.')
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -1424,8 +1442,7 @@ const designId = z
   .string()
   .regex(/^d_[0-9a-f]{12}$/)
   .describe('The design id, as krudo design list names it.')
-const designRoot = z
-  .string()
+const designRoot = commandText(z.string())
   .optional()
   .describe('The krudo root, relative to the current directory. Default: found upward.')
 
@@ -1480,8 +1497,8 @@ const krudo_design_open: Tool = vocabTool({
     'The design is written under krudo/designs/<id>/. Only the user agrees it: krudo design agree.',
   inputSchema: z.strictObject({
     root: designRoot,
-    goal: z.string().min(1).describe("What is to be built, in the user's words."),
-    for: z.string().optional().describe('The brief the design is for, by id.')
+    goal: commandText(z.string().min(1)).describe("What is to be built, in the user's words."),
+    for: commandText(z.string()).optional().describe('The brief the design is for, by id.')
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -1578,7 +1595,7 @@ const krudo_design_agree: Tool = {
           .enum(['shape', 'tasks'])
           .describe('What to agree: the shape (summary, interfaces, phases) or the tasks.'),
         pass: z.number().int().min(1).optional().describe('Pass this item over, as krudo design lint numbered it.'),
-        reason: z.string().optional().describe('Why it is passed over; required with pass.')
+        reason: commandText(z.string()).optional().describe('Why it is passed over; required with pass.')
       })
       .refine((value) => value.pass === undefined || (typeof value.reason === 'string' && value.reason !== ''), {
         message: 'reason is required with pass',
@@ -1662,7 +1679,7 @@ const krudo_design_import: Tool = vocabTool({
     'The code gates then run as for krudo design open.',
   inputSchema: z.strictObject({
     root: designRoot,
-    folder: z.string().min(1).describe("The OpenSpec change's folder, relative to the current directory.")
+    folder: commandText(z.string().min(1)).describe("The OpenSpec change's folder, relative to the current directory.")
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -1745,8 +1762,7 @@ const rosterInvalid = z.object({
   reason: z.string().describe('Why the file is not an agent krudo can read.')
 })
 
-const rosterRoot = z
-  .string()
+const rosterRoot = commandText(z.string())
   .optional()
   .describe('The krudo root, relative to the current directory. Default: found upward.')
 
@@ -1755,7 +1771,7 @@ const krudo_roster_list: Tool = vocabTool({
   verb: 'list',
   title: 'Who is on the roster?',
   more:
-    'Every agent file under krudo/agents/ (R1): one entry per agent krudo can read — its name, its description, ' +
+    'Every agent file under krudo/agents/ — or the folder designs.roster names (R1): one entry per agent krudo can read — its name, its description, ' +
     'its runner and permissions, the skills it is bound to — and every file it cannot read, with the reason, ' +
     'never fatal to another agent (R2). No model is called; it is the answer `design assign` assigns the agreed tasks to.',
   inputSchema: z.strictObject({ root: rosterRoot }),
@@ -1803,8 +1819,7 @@ const changeId = z
   .string()
   .regex(/^c_[0-9a-f]{12}$/)
   .describe('The change id, as krudo change list names it.')
-const changeRoot = z
-  .string()
+const changeRoot = commandText(z.string())
   .optional()
   .describe('The krudo root, relative to the current directory. Default: found upward.')
 
@@ -1936,7 +1951,7 @@ const krudo_change_open: Tool = vocabTool({
     design: designId
       .optional()
       .describe('The design the change delivers; its tasks scope the diff and its interfaces are checked.'),
-    brief: z.string().optional().describe('The brief the change delivers, by id; krudo done is judged.')
+    brief: commandText(z.string()).optional().describe('The brief the change delivers, by id; krudo done is judged.')
   }),
   outputSchema: z.object({ ...baseOutput, ...changeHead, ...changeBasis }),
   toArgs: (args) => {
@@ -2042,12 +2057,13 @@ const krudo_change_ask: Tool = vocabTool({
   inputSchema: z.strictObject({
     root: changeRoot,
     change: changeId,
-    question: z.string().min(1).describe('What you want to know, in your words.'),
-    at: z
-      .string()
-      .min(1)
-      .regex(/^.+:\d+(-\d+)?$/)
-      .describe('The passage asked about: <path>:<line> or <path>:<line>-<line>, as it stands at the head.')
+    question: commandText(z.string().min(1)).describe('What you want to know, in your words.'),
+    at: commandText(
+      z
+        .string()
+        .min(1)
+        .regex(/^.+:\d+(-\d+)?$/)
+    ).describe('The passage asked about: <path>:<line> or <path>:<line>-<line>, as it stands at the head.')
   }),
   outputSchema: z.object({
     ...baseOutput,
@@ -2106,7 +2122,7 @@ const krudo_change_agree: Tool = {
         root: changeRoot,
         change: changeId,
         pass: z.number().int().min(1).optional().describe('Pass this item over, as krudo change lint numbered it.'),
-        reason: z.string().optional().describe('Why it is passed over; required with pass.'),
+        reason: commandText(z.string()).optional().describe('Why it is passed over; required with pass.'),
         post: z.boolean().optional().describe('Post the approval to the pull request (gh pr review --approve).')
       })
       .refine((value) => value.pass === undefined || (typeof value.reason === 'string' && value.reason !== ''), {
@@ -2151,7 +2167,7 @@ const krudo_change_reject: Tool = {
     inputSchema: z.strictObject({
       root: changeRoot,
       change: changeId,
-      reason: z.string().min(1).describe('Why it is rejected; required.'),
+      reason: commandText(z.string().min(1)).describe('Why it is rejected; required.'),
       post: z.boolean().optional().describe('Post the rejection to the pull request.')
     }),
     outputSchema: z.object({
@@ -2229,8 +2245,7 @@ const krudo_inbox_list: Tool = vocabTool({
 // The brief tools: the commands that open, list, agree and review a brief, in the vocabulary
 // ---------------------------------------------------------------------------
 
-const briefRoot = z
-  .string()
+const briefRoot = commandText(z.string())
   .optional()
   .describe('The krudo root, relative to the current directory. Default: found upward.')
 
@@ -2376,11 +2391,13 @@ const krudo_brief_from_code: Tool = {
     'Read existing source files, run the Archaeologist to extract what they already do as requirements, and open a brief in the requirements state ready for agreement and generation.',
   inputSchema: z.object({
     files: z
-      .array(z.string())
+      .array(commandText(z.string()))
       .optional()
       .describe('File paths or substrings to match against the code map. When omitted, the whole source tree is used.'),
-    feature: z.string().optional().describe('A hint naming the feature the extracted requirements belong to.'),
-    hint: z.string().optional().describe('Additional context to pass to the Archaeologist.'),
+    feature: commandText(z.string())
+      .optional()
+      .describe('A hint naming the feature the extracted requirements belong to.'),
+    hint: commandText(z.string()).optional().describe('Additional context to pass to the Archaeologist.'),
     package: packageArg('A package name or a path relative to the working directory.')
   }),
   outputSchema: z.object({
