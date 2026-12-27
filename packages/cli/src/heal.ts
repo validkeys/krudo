@@ -174,7 +174,7 @@ export const makeHeal = (
 
 Reads a failed test from the evidence, asks the Healer what act must do now,
 and writes the change back to the claim file when the original observe still
-passes unchanged and is not vacuous.
+passes unchanged and is not vacuous. Calls the model once.
 
 A change to the promise (observe) is refused: it goes to the user as a change
 request, numbered under the brief. Approve it with:
