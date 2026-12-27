@@ -160,6 +160,10 @@ export interface ChangeAgreeResult {
   readonly posted: boolean | undefined
   /** Why it did not, when it did not. */
   readonly postError: string | undefined
+  /** The delivered tasks the agreement ticked in the design's checklist, when it named any and the tick was written. */
+  readonly ticked?: ReadonlyArray<string> | undefined
+  /** Why no task was ticked, when none was: the agreement stands, and the message names the file to tick by hand. */
+  readonly tickError?: string | undefined
   readonly coverage: ReadonlyArray<Coverage>
   readonly sources: ReadonlyArray<Source>
   /** Set when the call was an agent's: the agreement is refused (R9), nothing is written. */
@@ -1170,9 +1174,21 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       record(root, change.id, { at: now(), actor, channel, decision: 'agreed', targets: [target.given] })
       // D1: what this change delivered is done — the checklist says so. Best
       // effort, and only after the agreement is on disk: a refused agreement
-      // ticks nothing, and a design that does not read ticks nothing.
+      // ticks nothing, and a design that does not read ticks nothing. The
+      // agreement stands whatever the tick did: the tick is reported, in the
+      // answer and as a diagnostic, never thrown and never fatal.
+      let ticked: ReadonlyArray<string> | undefined
+      let tickError: string | undefined
       if (change.delivers !== undefined && change.design !== undefined) {
-        tickTasks(root, change.design, change.delivers)
+        const tasksFile = `krudo/designs/${change.design}/tasks.md`
+        const byHand = `tick ${change.delivers.join(', ')} by hand in ${tasksFile}`
+        try {
+          const tick = tickTasks(root, change.design, change.delivers)
+          if (tick.ok) ticked = [...tick.ticked]
+          else tickError = `${tick.message} — ${byHand}`
+        } catch (error) {
+          tickError = `${messageOf(error)} — ${byHand}`
+        }
       }
       let posted: boolean | undefined
       let postError: string | undefined
@@ -1198,12 +1214,23 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         review: reviewOf(),
         posted,
         postError,
+        ...(ticked === undefined ? {} : { ticked }),
+        ...(tickError === undefined ? {} : { tickError }),
         coverage: gateRun.coverage,
         sources: gateRun.sources,
         next: `The change is agreed; nothing further.${posted === true ? ` The approval is on ${target.given}.` : ''}`,
         report: changeFile(change.id, 'decisions.jsonl')
       }
-      return { exit: posted === false ? 1 : 0, result, text: agreeText(result), diagnostics: [] }
+      const tickedLine =
+        ticked === undefined || change.design === undefined
+          ? undefined
+          : `ticked ${ticked.join(', ')} in krudo/designs/${change.design}/tasks.md`
+      return {
+        exit: posted === false ? 1 : 0,
+        result,
+        text: agreeText(result, tickedLine),
+        diagnostics: tickError === undefined ? [] : [`krudo: ${tickError}`]
+      }
     }
   }
 
@@ -1438,7 +1465,7 @@ const askText = (result: ChangeAskResult): string => {
   return lines.join('\n')
 }
 
-const agreeText = (result: ChangeAgreeResult): string => {
+const agreeText = (result: ChangeAgreeResult, tickedLine?: string): string => {
   const open = result.items.filter((item) => item.passed === undefined)
   const said = result.agreed
     ? good(`change ${result.change} is agreed`)
@@ -1447,6 +1474,9 @@ const agreeText = (result: ChangeAgreeResult): string => {
   if (result.items.length > 0) lines.push(...itemLines(result.items), '')
   if (result.passed !== undefined)
     lines.push(quiet(`passed over: item ${result.passed.n} — ${result.passed.reason}`), '')
+  if (tickedLine !== undefined) lines.push(quiet(tickedLine), '')
+  if (result.tickError !== undefined)
+    lines.push(caution(`the change is agreed, but the tasks were not ticked: ${result.tickError}`), '')
   if (result.posted === true) lines.push(quiet('the decision is posted to the pull request'), '')
   if (result.posted === false)
     lines.push(bad(`the decision is on the record, but was not posted: ${result.postError}`), '')
@@ -1690,6 +1720,9 @@ while any item is open or any check could not run, unless you pass it over
 with --pass <n> --reason "<why>". A change needs a review at its head.
 Every decision is appended to krudo/changes/<id>/decisions.jsonl with the
 time, who, through which channel, and why. Never run it for the user.
+Agreeing a change that names the tasks it delivers (--delivers) ticks each
+of them in krudo/designs/<design>/tasks.md; the agreement stands when the
+tick cannot be written, and the answer names the file to fix by hand.
 
 With --post the approval is posted to the pull request (gh pr review
 --approve); the target must be an open pull request. The decision is recorded

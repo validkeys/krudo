@@ -2120,7 +2120,8 @@ const krudo_change_agree: Tool = {
     more:
       'Only the user. The blocking checks and the review check run first; the agreement is refused, and recorded as refused, while an item is open, a check could not run ' +
       'or no review exists at the head, unless an item is passed over with --pass <n> and --reason, as in krudo change agree <id> --pass 2 --reason "why". ' +
-      'With post, the approval is posted to the pull request (gh pr review --approve). Every decision is appended to krudo/changes/<id>/decisions.jsonl.',
+      'With post, the approval is posted to the pull request (gh pr review --approve). Every decision is appended to krudo/changes/<id>/decisions.jsonl. ' +
+      'Agreeing a change that names the tasks it delivers ticks each of them in krudo/designs/<design>/tasks.md; the agreement stands when the tick cannot be written, and tickError names the file to fix by hand.',
     inputSchema: z
       .strictObject({
         root: changeRoot,
@@ -2145,6 +2146,16 @@ const krudo_change_agree: Tool = {
         .describe('The review the agreement rests on.'),
       posted: z.boolean().optional().describe('With post: whether the approval reached the pull request.'),
       postError: z.string().optional().describe('Why it did not, when it did not.'),
+      ticked: z
+        .array(z.string())
+        .optional()
+        .describe('The delivered tasks the agreement ticked in krudo/designs/<design>/tasks.md.'),
+      tickError: z
+        .string()
+        .optional()
+        .describe(
+          'Why no task was ticked, when none was: the agreement stands, and the message names the file to tick by hand.'
+        ),
       ...changeBasis
     }),
     toArgs: (args) => {
