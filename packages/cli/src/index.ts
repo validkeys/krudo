@@ -296,6 +296,8 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   // claim group
   map.set('claim list', { verb: 'claims', cmd: claims })
   map.set('claim lint', { verb: 'lint', cmd: lint })
+  // The main help presents claim run as an alias of run; the dispatch says so too.
+  map.set('claim run', { verb: 'run', cmd: run })
   map.set('claim guard', { verb: 'guard', cmd: guard })
   map.set('claim gaps', { verb: 'gaps', cmd: gaps })
   map.set('claim heal', { verb: 'heal', cmd: healCmd })
