@@ -882,6 +882,27 @@ describe('krudo change agree and krudo change reject', () => {
     expect(tasksText()).toContain('- [ ] T2 Next 2')
   })
 
+  it('a change linked to a design that delivers none of its tasks ticks nothing: the checklist keeps every box open', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (
+      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)
+    ).result.change
+    const tasksText = () => readFileSync(join(root, 'krudo', 'designs', 'd_0123456789ab', 'tasks.md'), 'utf8')
+    expect(tasksText()).toContain('- [ ] T1 Save')
+    const { review, agree } = made({ modelPort: port([SUMMARY, REVIEW]), ask: serving() })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const agreed = await agree.run(['--json', '--root', root, id], root)
+    expect(agreed.exit).toBe(0)
+    expect(agreed.result.agreed).toBe(true)
+    expect(agreed.result.ticked).toBeUndefined()
+    expect(agreed.result.tickError).toBeUndefined()
+    expect(tasksText()).toContain('- [ ] T1 Save')
+    expect(tasksText()).not.toContain('- [x]')
+  })
+
   it('a delivered task the design no longer has is reported, and the agreement stands (exit 0, the record agreed)', async () => {
     const { root } = repo({ 'internal/domain/t2.go': SAVES }, { claims: false })
     saveNineTaskDesign(root)
