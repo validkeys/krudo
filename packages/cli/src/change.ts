@@ -1764,9 +1764,10 @@ while any item is open or any check could not run, unless you pass it over
 with --pass <n> --reason "<why>". A change needs a review at its head.
 Every decision is appended to krudo/changes/<id>/decisions.jsonl with the
 time, who, through which channel, and why. Never run it for the user.
-Agreeing a change that names the tasks it delivers (--delivers) ticks each
-of them in krudo/designs/<design>/tasks.md; the agreement stands when the
-tick cannot be written, and the answer names the file to fix by hand.
+Agreeing a change opened with krudo change open <target> --design <id>
+--delivers <ids> ticks each of them in krudo/designs/<design>/tasks.md; the
+agreement stands when the tick cannot be written, and the answer names the
+file to fix by hand.
 
 With --post the approval is posted to the pull request (gh pr review
 --approve); the target must be an open pull request. The decision is recorded
