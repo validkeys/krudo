@@ -1574,6 +1574,10 @@ describe('the change tools', () => {
     }
     expect(agree.outputSchema.safeParse(agreed).success).toBe(true)
     expect(agree.outputSchema.safeParse({ ...agreed, state: 'decided' }).success).toBe(false)
+    expect(agree.outputSchema.parse({ ...agreed, ticked: ['T1'] })).toMatchObject({ ticked: ['T1'] })
+    expect(
+      agree.outputSchema.parse({ ...agreed, tickError: 'T9 is not a task of design d_0123456789ab' })
+    ).toMatchObject({ tickError: 'T9 is not a task of design d_0123456789ab' })
     const rejected = {
       next: 'Address what the rejection named, then run krudo change review c_0123456789ab.',
       report: 'krudo/changes/c_0123456789ab/decisions.jsonl',
