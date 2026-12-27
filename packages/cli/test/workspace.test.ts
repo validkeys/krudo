@@ -138,6 +138,27 @@ it.effect('a directory in no git repository and with no package.json is refused'
   })
 )
 
+it.effect('a git that cannot be asked is a failure, not the absence of a workspace', () =>
+  Effect.gen(function* () {
+    // A git on PATH that runs and refuses for a reason that is not the absence
+    // of a repository: the refusal must not read as "nothing to read".
+    const bin = scratch()
+    const git = join(bin, 'git')
+    writeFileSync(git, '#!/bin/sh\necho "fatal: unsafe repository (//x) is owned by someone else" >&2\nexit 128\n')
+    chmodSync(git, 0o755)
+    const outside = scratch()
+    const onPath = process.env.PATH
+    process.env.PATH = `${bin}:${onPath ?? ''}`
+    try {
+      const failure = yield* Effect.flip(resolveWorkspaceIfAny({ start: outside }))
+      expect(failure.message).toContain('git could not be asked')
+      expect(failure.noWorkspace === true).toBe(false)
+    } finally {
+      process.env.PATH = onPath
+    }
+  })
+)
+
 it.effect('an explicit root with no package.json is refused even in a git repository', () =>
   Effect.gen(function* () {
     const dir = gitScratch()
