@@ -924,8 +924,10 @@ describe('krudo change agree and krudo change reject', () => {
     expect(agreed.result.agreed).toBe(true)
     expect(agreed.result.ticked).toBeUndefined()
     expect(agreed.result.tickError).toContain('T2 is not a task of design d_0123456789ab')
+    // A task the design no longer has has nothing to tick by hand: the message stands alone.
+    expect(agreed.result.tickError).not.toContain('by hand')
     expect(agreed.text).toContain('the tasks were not ticked')
-    expect(agreed.diagnostics.join('\n')).toContain('krudo/designs/d_0123456789ab/tasks.md')
+    expect(agreed.diagnostics.join('\n')).toContain('T2 is not a task of design d_0123456789ab')
     expect(readChange(root, id)).toMatchObject({ ok: true, change: { state: 'agreed' } })
     const tasks = readFileSync(join(root, 'krudo', 'designs', 'd_0123456789ab', 'tasks.md'), 'utf8')
     expect(tasks).not.toContain('- [x]')

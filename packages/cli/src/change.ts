@@ -1221,14 +1221,15 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       let ticked: ReadonlyArray<string> | undefined
       let tickError: string | undefined
       if (change.delivers !== undefined && change.design !== undefined) {
-        const tasksFile = `krudo/designs/${change.design}/tasks.md`
-        const byHand = `tick ${change.delivers.join(', ')} by hand in ${tasksFile}`
         try {
           const tick = tickTasks(root, change.design, change.delivers)
           if (tick.ok) ticked = [...tick.ticked]
-          else tickError = `${tick.message} — ${byHand}`
+          else tickError = tick.message
         } catch (error) {
-          tickError = `${messageOf(error)} — ${byHand}`
+          // Only a write that failed may need a hand: a task the design no
+          // longer has has nothing to tick, so its message stands alone.
+          const tasksFile = `krudo/designs/${change.design}/tasks.md`
+          tickError = `${messageOf(error)} — tick ${change.delivers.join(', ')} by hand in ${tasksFile}`
         }
       }
       let posted: boolean | undefined
