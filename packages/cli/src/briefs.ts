@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
-import { resolveWorkspace, relativeTo } from './workspace.js'
+import { resolveWorkspace, relativeTo, WorkspaceError } from './workspace.js'
 import { list as listBriefs, type Brief } from './briefstore.js'
 import { head, quiet, good, caution, cmd } from './style.js'
 
@@ -51,6 +51,9 @@ export interface BriefsResult {
   /** What to do next. */
   readonly next: string
 }
+
+/** The dash a brief that waits for nobody gets as its next: closed, or archived. */
+const isDash = (next: string): boolean => next === '— closed' || next === '— archived'
 
 /** The command that resumes one brief, read from its state. Exported for `inbox list`, which names the same next step (decision 89). */
 export const nextFor = (brief: Brief, pendingGaps: number): string => {
@@ -162,11 +165,21 @@ Example:
       return { exit: 0, result: { briefs: [], at: '', next: '' }, text: help, diagnostics: [] }
     }
 
+    if (parsed.positionals.length > 1) {
+      throw new UsageError({ message: 'brief list takes at most one package' })
+    }
+    const target = parsed.positionals[0]
+
     let workspace
     try {
-      workspace = await Effect.runPromise(resolveWorkspace({ start: cwd, root: parsed.values.root }))
+      workspace = await Effect.runPromise(resolveWorkspace({ start: cwd, root: parsed.values.root, target }))
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
+      // A package that is named and cannot be resolved is the caller's mistake,
+      // not the environment's — unless there is no workspace to name one of.
+      if (target !== undefined && !(e instanceof WorkspaceError && e.noWorkspace === true)) {
+        throw new UsageError({ message: msg })
+      }
       return {
         exit: 1,
         result: { briefs: [], at: '', next: '' },
@@ -207,10 +220,10 @@ Example:
     const at = relativeTo(workspace.root, pkg.path) || '.'
     // In text, the package that is the krudo root itself is named, not shown as a dot.
     const shown = relativeTo(workspace.root, pkg.path) || pkg.name
-    const next =
-      summaries[0] !== undefined && summaries[0].next !== '— closed' && summaries[0].next !== '— archived'
-        ? summaries[0].next
-        : 'krudo brief "<what you want>"'
+    // A closed or archived newest must not hide an older brief that waits:
+    // the next step is the first brief's that is not a dash.
+    const waiting = summaries.find((s) => !isDash(s.next))
+    const next = waiting !== undefined ? waiting.next : 'krudo brief "<what you want>"'
 
     const text =
       summaries.length === 0

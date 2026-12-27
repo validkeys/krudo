@@ -58,7 +58,7 @@ import { loadRules, numberItems, openItems, runGates, type AskFn } from './desig
 import { ask as askEvidence } from './evidencefacts.js'
 import { canonical } from './gitrev.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
-import { artifactDocuments, memoryDocuments, searchDocuments } from './recallindex.js'
+import { artifactDocuments, memoryDocuments, searchDocuments, type RecallDocument } from './recallindex.js'
 import { memoryFilePath } from './repoid.js'
 import { lint, workingTree } from './rulelint.js'
 import { modelPort } from './roleport.js'
@@ -68,7 +68,7 @@ import { boundSkill, withSkill } from './skillfiles.js'
 import { sourceFiles } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
-import { relativeTo, resolveWorkspace, resolveWorkspaceIfAny } from './workspace.js'
+import { relativeTo, resolveWorkspaceIfAny } from './workspace.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -372,33 +372,37 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
 
   /** What was decided before that bears on the goal: the documents `recall search` reads, asked word by word. */
   const recallFor = async (root: string, goal: string): Promise<ReadonlyArray<string>> => {
+    // A root that is no workspace has nothing to recall; a workspace that cannot
+    // be listed is a failure the verb ends with, not silence.
+    const workspace = await runEffect(resolveWorkspaceIfAny({ start: root }))
+    const packages = [...new Set([...(workspace?.packages.map((pkg) => pkg.path) ?? []), root])]
+    let memory: ReadonlyArray<RecallDocument> = []
     try {
-      const workspace = await runEffect(resolveWorkspace({ start: root }))
-      const packages = [...new Set([...workspace.packages.map((pkg) => pkg.path), root])]
-      const documents = [
-        ...packages.flatMap((pkg) => artifactDocuments(pkg, (path) => relativeTo(root, path))),
-        ...(memoryDocuments(await runEffect(memoryFilePath(root)))?.documents ?? [])
-      ]
-      const words = [
-        ...new Set(
-          goal
-            .toLowerCase()
-            .split(/[^a-z0-9]+/)
-            .filter((word) => word.length >= 4)
-        )
-      ].slice(0, 8)
-      const seen = new Map<string, string>()
-      for (const word of words) {
-        for (const hit of searchDocuments(documents, word, undefined)) {
-          const { title, text, path } = hit.document
-          const key = `${path}\n${title}`
-          if (!seen.has(key)) seen.set(key, `${title}: ${text} (${path})`)
-        }
-      }
-      return [...seen.values()].slice(0, 8)
+      memory = memoryDocuments(await runEffect(memoryFilePath(root)))?.documents ?? []
     } catch {
-      return []
+      // A memory that cannot be read contributes nothing.
     }
+    const documents = [
+      ...packages.flatMap((pkg) => artifactDocuments(pkg, (path) => relativeTo(root, path))),
+      ...memory
+    ]
+    const words = [
+      ...new Set(
+        goal
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((word) => word.length >= 4)
+      )
+    ].slice(0, 8)
+    const seen = new Map<string, string>()
+    for (const word of words) {
+      for (const hit of searchDocuments(documents, word, undefined)) {
+        const { title, text, path } = hit.document
+        const key = `${path}\n${title}`
+        if (!seen.has(key)) seen.set(key, `${title}: ${text} (${path})`)
+      }
+    }
+    return [...seen.values()].slice(0, 8)
   }
 
   /** The Planner's prompt (decision 48): the role with its skill, the project rules, the code map, the architecture and the lint, and the brief. */
@@ -661,6 +665,14 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (!read.ok) return usage(emptyAgree(), read.message)
       const rules = loadRules(prepared.root)
       if (!rules.ok) return usage(emptyAgree(), rules.message)
+      // The ledger is read before the gates: agreeing a part that is already agreed
+      // is a read and an answer, not a gate run, and the door must not put a
+      // question to the user about it.
+      const ledger = decisionsOf(prepared.root, read.design.id)
+      const agreedAlready = (what: DesignPart): boolean => ledger.some((d) => d.decision === `${what} agreed`)
+      if (agreedAlready(part)) {
+        return usage(emptyAgree(), `the ${part} of design ${read.design.id} is already agreed: ${nextOf(read.design)}`)
+      }
       // R9: only the user agrees. An agent's call is refused once its arguments and its record are
       // checked, and before anything is written: an id that is not there is a usage error to anyone.
       if (!forTheUser(context)) {
@@ -739,11 +751,6 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         return { exit: 1, result, text: agreeText(result), diagnostics: [] }
       }
 
-      const ledger = decisionsOf(prepared.root, read.design.id)
-      const agreedAlready = (what: DesignPart): boolean => ledger.some((d) => d.decision === `${what} agreed`)
-      if (agreedAlready(part)) {
-        return usage(emptyAgree(), `the ${part} of design ${read.design.id} is already agreed: ${nextOf(read.design)}`)
-      }
       const next: DesignState =
         part === 'shape'
           ? agreedAlready('tasks')
@@ -1024,7 +1031,14 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   const claimIdsOf = async (cwd: string, root: string | undefined): Promise<ReadonlyArray<string>> => {
     const workspace = await runEffect(resolveWorkspaceIfAny({ start: cwd, root }))
     if (workspace === undefined) return []
-    return (await runEffect(claimIndex(workspace))).claims.map((claim) => claim.id)
+    const indexed = await runEffect(claimIndex(workspace))
+    // A claim file that fails to load leaves its claims out of the index, so
+    // silence here is not absence: the verb ends, naming the file and message.
+    if (indexed.errors.length > 0) {
+      const detail = indexed.errors.map((error) => `${error.file}: ${error.message}`).join('; ')
+      throw new Error(`a claim file cannot be loaded: ${detail}`)
+    }
+    return indexed.claims.map((claim) => claim.id)
   }
 
   /**
@@ -1131,9 +1145,10 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       const proposal = await Effect.runPromise(runRole(orchestrator, input, assignPrompt(prepared, input), modelPort))
       if (proposal.status === 'refused') {
         const attempts = `${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}`
+        const next = `Run krudo design assign ${id} again once the reasons are addressed.`
         return {
           exit: 1,
-          result: emptyAssign(),
+          result: { ...emptyAssign(), design: id, state: design.state, next },
           text: '',
           diagnostics: [
             `krudo: the Orchestrator refused (${attempts}):\n${proposal.reasons.map((r) => `  - ${r}`).join('\n')}`

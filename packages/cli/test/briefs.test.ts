@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -201,6 +201,77 @@ describe('krudo briefs', () => {
     expect(await run([], pkg)).toBe(0)
     expect(stdout).toContain('Briefs at @test/pkg:')
     expect(stdout).not.toContain('none yet')
+  })
+
+  it('a positional names the package whose briefs are listed; a second, or a name that is no package, is refused', async () => {
+    const root = scratch()
+    writeFileSync(join(root, 'pnpm-workspace.yaml'), "packages:\n  - 'pkgs/*'\n")
+    const a = join(root, 'pkgs', 'a')
+    const b = join(root, 'pkgs', 'b')
+    for (const [dir, name] of [
+      [a, '@test/a'],
+      [b, '@test/b']
+    ] as const) {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, type: 'module' }))
+      writeFileSync(join(dir, 'krudo.config.ts'), '')
+    }
+    openBriefWith(a, 'Work in a', '2026-12-15T09:00:00.000Z', (brief) => ({ ...brief, state: 'proposed' }))
+    const idB = openBriefWith(b, 'Work in b', '2026-12-16T09:00:00.000Z', (brief) => ({
+      ...brief,
+      state: 'proposed'
+    }))
+
+    // From a, the positional names b: b's briefs are listed, not a's.
+    const exit = await run(['@test/b', '--json'], a)
+    expect(exit).toBe(0)
+    const out = result()
+    expect(out.briefs.map((brief) => brief.id)).toEqual([idB])
+    // The text names the package that was asked for, and lists b's brief under it.
+    await run(['@test/b'], a)
+    expect(stdout).toContain('Briefs at @test/b:')
+    expect(stdout).toContain('[proposed] Work in b')
+
+    // A package that is named where no workspace exists at all is the
+    // environment's absence, not the argument's: exit 1, as without a name.
+    const nowhere = scratch()
+    expect(await run(['@test/b', '--json'], nowhere)).toBe(1)
+
+    // A name that is no package of the workspace is a usage error.
+    expect(await run(['no-such-package', '--json'], a)).toBe(2)
+
+    // A second positional is refused.
+    expect(await run(['@test/a', '@test/b', '--json'], a)).toBe(2)
+  })
+
+  it('the next step is the first brief that waits, not the newest that is closed or archived', async () => {
+    const pkg = makePackage()
+    // An older brief in requirements, waiting for the user.
+    const waitingId = openBriefWith(pkg, 'Waiting work', '2026-12-01T10:00:00.000Z', (b) => ({
+      ...b,
+      state: 'requirements',
+      rounds: [{ at: '2026-12-01T10:01:00.000Z', by: 'agent', text: 'Who can do this?', afterMs: 1000 }]
+    }))
+
+    // A closed newest: the command's next is still the older brief's.
+    openBriefWith(pkg, 'Closed work', '2026-12-16T09:00:00.000Z', (b) => ({ ...b, state: 'closed' }))
+    let exit = await run(['--json'], pkg)
+    expect(exit).toBe(0)
+    expect(result().briefs[0]!.next).toBe('— closed')
+    expect(result().next).toBe(`krudo brief answer ${waitingId} "<your words>"`)
+
+    // An archived newest behind --all: the same.
+    openBriefWith(pkg, 'Archived work', '2026-12-17T09:00:00.000Z', (b) => ({ ...b, archived: true }))
+    exit = await run(['--all', '--json'], pkg)
+    expect(exit).toBe(0)
+    expect(result().next).toBe(`krudo brief answer ${waitingId} "<your words>"`)
+
+    // Every listed brief closed or archived: opening a new one is the honest next step.
+    const quietPkg = makePackage()
+    openBriefWith(quietPkg, 'Finished work', '2026-12-18T09:00:00.000Z', (b) => ({ ...b, state: 'closed' }))
+    exit = await run(['--json'], quietPkg)
+    expect(exit).toBe(0)
+    expect(result().next).toBe('krudo brief "<what you want>"')
   })
 
   it('with no briefs, it says none yet and points at krudo brief', async () => {

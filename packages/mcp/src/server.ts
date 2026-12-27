@@ -53,6 +53,11 @@ export interface ServedPrompt {
  * it only knows how to call one and format its answer.
  */
 export interface ServeOptions {
+  /**
+   * The version the handshake reports, as `krudo --version` prints it. The
+   * starter gives it, so the handshake and the CLI read one source.
+   */
+  readonly version: string
   /** The instructions shown to the client after connect: what the server is for, and how to start. */
   readonly instructions: string
   /** The tools, in the order of the spec. */
@@ -160,7 +165,7 @@ const needsTheUserResponse = (command: string) => {
  * stdout is the protocol channel; log with console.error or not at all.
  */
 export const serveMcp = async (options: ServeOptions): Promise<void> => {
-  const { instructions, tools, skills, call } = options
+  const { version, instructions, tools, skills, call } = options
   // The prompts are fixed when the client connects, as the tools are: a
   // skill added while a session is open is served to the next session.
   const prompts = options.prompts ?? []
@@ -181,7 +186,7 @@ export const serveMcp = async (options: ServeOptions): Promise<void> => {
   return new Promise<void>((resolve) => {
     serveStdio(() => {
       const server = new McpServer(
-        { name: 'krudo', version: '0.0.0' },
+        { name: 'krudo', version },
         {
           capabilities: { tools: {}, ...(prompts.length > 0 ? { prompts: {} } : {}) },
           instructions
