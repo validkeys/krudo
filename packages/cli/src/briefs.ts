@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
-import { resolveWorkspace, relativeTo } from './workspace.js'
+import { resolveWorkspace, relativeTo, WorkspaceError } from './workspace.js'
 import { list as listBriefs, type Brief } from './briefstore.js'
 import { head, quiet, good, caution, cmd } from './style.js'
 
@@ -162,11 +162,21 @@ Example:
       return { exit: 0, result: { briefs: [], at: '', next: '' }, text: help, diagnostics: [] }
     }
 
+    if (parsed.positionals.length > 1) {
+      throw new UsageError({ message: 'brief list takes at most one package' })
+    }
+    const target = parsed.positionals[0]
+
     let workspace
     try {
-      workspace = await Effect.runPromise(resolveWorkspace({ start: cwd, root: parsed.values.root }))
+      workspace = await Effect.runPromise(resolveWorkspace({ start: cwd, root: parsed.values.root, target }))
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
+      // A package that is named and cannot be resolved is the caller's mistake,
+      // not the environment's — unless there is no workspace to name one of.
+      if (target !== undefined && !(e instanceof WorkspaceError && e.noWorkspace === true)) {
+        throw new UsageError({ message: msg })
+      }
       return {
         exit: 1,
         result: { briefs: [], at: '', next: '' },
