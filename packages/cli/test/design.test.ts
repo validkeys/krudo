@@ -1061,6 +1061,32 @@ describe('krudo design assign', () => {
     expect(answer.result.next).toContain('krudo change open')
   })
 
+  it('the Orchestrator refused: the result names the design, its state and a next step, and nothing is written', async () => {
+    const { root, id } = await agreedDesign()
+    write(root, 'krudo/agents/shipper.md', SHIPPER)
+    const ghost = {
+      phases: [
+        {
+          name: 'Port',
+          goal: 'The domain saves through a port.',
+          tasks: [{ ...ASSIGNMENT.phases[0]!.tasks[0]!, assignee: 'ghost' }]
+        }
+      ]
+    }
+    const assigning = makeDesign({ runRole, modelPort: port([ghost, ghost, ghost]), ask: serving() })
+    const before = unchanged(root, id)
+    const answer = await assigning.assign.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics.join('\n')).toContain('the Orchestrator refused (3 attempts)')
+    expect(answer.diagnostics.join('\n')).toContain('the roster holds no such agent')
+    // The doors that read the result, not the diagnostics, learn which design and what to do next.
+    expect(answer.result.design).toBe(id)
+    expect(answer.result.state).toBe('agreed')
+    expect(answer.result.next).toBe(`Run krudo design assign ${id} again once the reasons are addressed.`)
+    expect(answer.result.tasks).toEqual([])
+    expect(unchanged(root, id)).toEqual(before)
+  })
+
   it('a root that is no workspace holds no claims: the assignment goes through, and the prompt names no claims', async () => {
     const { root, id } = await agreedDesign()
     write(root, 'krudo/agents/shipper.md', SHIPPER)
