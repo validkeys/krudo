@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
@@ -14,6 +14,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  rmSync(tmpDir, { recursive: true, force: true })
   delete process.env['KRUDO_MEMORY_HOME']
 })
 

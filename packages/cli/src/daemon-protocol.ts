@@ -17,6 +17,10 @@ export interface Request {
   /**
    * The caller's context, as far as the door knows it. Undefined when the
    * call comes from a plain CLI invocation.
+   *
+   * The session never puts a question to the user, so it does not take a
+   * context that carries `agreedBy` on its word: such a call runs as an
+   * agent's, whatever it claims, and the verb's own gate refuses it.
    */
   readonly context?: VerbContext | undefined
 }
