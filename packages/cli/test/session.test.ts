@@ -44,6 +44,8 @@ export const r = requirement('I can do it', ft).pipe(
 )
 `
 
+const dirs: Array<string> = []
+
 /** A scratch workspace with one claim, so a freeze would have something to record. */
 const scratchWithClaim = (): string => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-session-')))
@@ -53,8 +55,6 @@ const scratchWithClaim = (): string => {
   writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT)
   return dir
 }
-
-const dirs: Array<string> = []
 
 /** Builds a Request line for the given verb+args, with a sequential id. */
 let nextId = 1
@@ -111,6 +111,31 @@ describe('runSession', () => {
     expect(result.files).toEqual([])
     expect(existsSync(lockFile(dir))).toBe(false)
     expect(r.diagnostics.join(' ')).toContain('Only the user agrees')
+  })
+
+  it('a request with no context reaches the verb as it arrived, undefined', async () => {
+    // Whether a no-context request may count as the user's word is not
+    // decided (issue 73); what is pinned here is that the session passes it
+    // through untouched while that is so.
+    const contexts: Array<unknown> = []
+    const originalRun = verbs['claims']!.run.bind(verbs['claims'])
+    vi.spyOn(verbs['claims']!, 'run').mockImplementation(async (args, cwd, ctx) => {
+      contexts.push(ctx)
+      return originalRun(args, cwd, ctx)
+    })
+
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const done = runSession({ root: workspace, input, output })
+
+    input.write(req('claims', ['--json', '--root', workspace]))
+    input.end()
+
+    const responses = await collectResponses(output)
+    await done
+
+    expect(responses).toHaveLength(1)
+    expect(contexts).toEqual([undefined])
   })
 
   it('a claims request is answered with the same result krudo claims --json prints', async () => {

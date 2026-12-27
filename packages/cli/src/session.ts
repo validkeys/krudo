@@ -4,6 +4,7 @@ import type { Readable, Writable } from 'node:stream'
 import { claimFiles, resolveWorkspace } from './workspace.js'
 import { runEffect } from './command.js'
 import { encode, decode, isRequest } from './daemon-protocol.js'
+import { agentDoorContext } from './agree.js'
 import { verbs } from './index.js'
 import { UsageError } from './command.js'
 import { closeAllSessionMemories } from './roleport.js'
@@ -187,12 +188,9 @@ export const runSession = (options: SessionOptions): Promise<void> => {
         diagnostics = [`session: unknown verb "${request.verb}"`]
       } else {
         try {
-          // The daemon never puts a question to the user, so a context that
-          // carries an agreedBy names an elicitation that did not happen
-          // here: the call is taken for an agent's, and the verb's own gate
-          // refuses it before anything is read or written. A request with no
-          // context is passed as it arrived.
-          const context = request.context?.agreedBy !== undefined ? { channel: 'agent' as const } : request.context
+          // The session never puts a question to the user, so it does not
+          // take a claimed elicitation on its word.
+          const context = agentDoorContext(request.context)
           const verbResult = await verb.run(request.args, request.cwd, context)
           exit = verbResult.exit
           result = verbResult.result
