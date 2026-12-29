@@ -1,5 +1,4 @@
 import type { Cart, Product } from './domain.js'
-import { findCart } from './db.js'
 
 type CartWithTotal = Cart & { readonly subtotal: number; readonly tax: number; readonly total: number }
 
