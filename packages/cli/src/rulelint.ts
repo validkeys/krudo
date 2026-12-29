@@ -712,7 +712,12 @@ export const textOf = (result: RuleLintResult): string => {
         `${count(result.grandfathered.length, 'violation')} already at ${sinceLabel(result.baseline.from)}, kept on the record:`
       )
     )
-    for (const f of result.grandfathered) lines.push(quiet(`  ${f.path}:${f.line}  ${f.rule}`))
+    for (const f of result.grandfathered)
+      lines.push(
+        quiet(
+          `  ${f.path}:${f.line}  imports ${f.imported}  ${f.severity === 'warning' ? caution(f.rule) : f.rule}  [forbidden]`
+        )
+      )
     lines.push('')
   }
   for (const hint of result.hints) lines.push(caution(`${hint.rule}: ${hint.text}`), '')

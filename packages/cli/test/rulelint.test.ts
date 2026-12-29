@@ -842,6 +842,7 @@ describe('freeze semantics (A2)', () => {
     expect((text.result as RuleLintResult).baseline.from).toBe(first)
     expect(text.text).toContain(`1 violation new since ${first.slice(0, 7)}:`)
     expect(text.text).toContain(`1 violation already at ${first.slice(0, 7)}, kept on the record:`)
+    expect(text.text).toContain('internal/domain/old.go:3  imports internal/storage  domain/internal/storage  [forbidden]')
     expect(text.text).not.toContain(first)
   })
 
