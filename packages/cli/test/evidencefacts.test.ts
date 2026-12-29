@@ -104,7 +104,7 @@ describe('no source, or a stale one (F2, F10)', () => {
         {
           reason: 'no source is configured',
           verifiedBy:
-            'a source in designs.sources in krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph)'
+            'add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.'
         }
       ],
       disagreements: [],

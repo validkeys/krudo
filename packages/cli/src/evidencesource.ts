@@ -150,7 +150,7 @@ const at = (row: Located): string => `${row.path}:${row.line}${row.column === un
 /** The lines every source-backed answer ends with: who did not answer, the disagreements, the unverified, the sources, the coverage, then next (F1, F9, F12). */
 /** The unverified lines: why nothing could be verified, and what would. */
 const unverifiedLines = (result: Basis): ReadonlyArray<string> =>
-  result.unverified.map((u) => caution(`unverified: ${u.reason} — verified by ${u.verifiedBy}`))
+  result.unverified.map((u) => caution(`unverified: ${u.reason}. To verify: ${u.verifiedBy}`))
 
 /** The lines every source-backed answer ends with (F1, F9, F12). */
 const basisLines = (result: Basis, options: { readonly unverifiedFirst?: boolean } = {}): ReadonlyArray<string> => {

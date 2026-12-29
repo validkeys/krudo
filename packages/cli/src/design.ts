@@ -1522,7 +1522,7 @@ Example:
     The cart line gets a Remove button that calls DELETE /cart/items/:id.
 
   gates: touched-paths clean · layers clean · blast-radius unverified · interfaces clean
-    1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured — verified by a source in designs.sources
+    1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured. To verify: add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.
 
   next: krudo design agree d_1a2b3c4d5e6f shape`
 
@@ -1627,7 +1627,7 @@ Example:
   $ krudo design agree d_1a2b3c4d5e6f shape
   the shape of design d_1a2b3c4d5e6f is not agreed: 1 item still open
 
-    1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured — verified by a source in designs.sources
+    1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured. To verify: add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.
 
   next: krudo design agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"`
 

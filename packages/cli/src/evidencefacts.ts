@@ -133,7 +133,7 @@ const short = (revision: string): string => (revision === 'none' ? 'none' : revi
 const NO_SOURCE: UnverifiedEvidence = {
   reason: 'no source is configured',
   verifiedBy:
-    'a source in designs.sources in krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph)'
+    'add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.'
 }
 
 /** `path:name`: what makes two rows the same fact, whatever line each source gave it. */

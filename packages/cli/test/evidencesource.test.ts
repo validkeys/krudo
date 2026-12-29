@@ -245,7 +245,7 @@ describe('krudo evidence callers: the answer', () => {
       {
         reason: 'no source is configured',
         verifiedBy:
-          'a source in designs.sources in krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph)'
+          'add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.'
       }
     ])
     expect(result.coverage).toEqual([{ language: 'ts', files: 7, sources: [] }])
@@ -257,7 +257,7 @@ describe('krudo evidence callers: the answer', () => {
         'server wins a disagreement.'
     )
     expect(answer.text.split('\n')[0]).toBe('callers of total: nothing could verify it')
-    expect(answer.text).toContain('unverified: no source is configured — verified by a source in designs.sources')
+    expect(answer.text).toContain('unverified: no source is configured. To verify: add designs.sources')
   })
 
   it('--rev at the head is the default answer; another revision is stale, an unknown one is a usage error', async () => {
@@ -466,7 +466,7 @@ describe('krudo evidence callers: the answer', () => {
     // No language is in scope, and the coverage line says so rather than printing nothing.
     expect(search.text).toContain('coverage: nothing in scope')
     expect(search.text.split('\n')[2]).toBe(
-      'unverified: designs.languages in krudo.config.ts names go, and no file under the krudo root is written in it: nothing could be asked — verified by designs.languages in krudo.config.ts naming a language a file under the krudo root is written in'
+      'unverified: designs.languages in krudo.config.ts names go, and no file under the krudo root is written in it: nothing could be asked. To verify: designs.languages in krudo.config.ts naming a language a file under the krudo root is written in'
     )
   })
 
@@ -604,7 +604,7 @@ describe('krudo evidence search: the answer', () => {
       {
         reason: 'no source is configured',
         verifiedBy:
-          'a source in designs.sources in krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph)'
+          'add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.'
       }
     ])
     expect(answer.text).toContain('unverified: no source is configured')
