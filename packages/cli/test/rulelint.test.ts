@@ -400,8 +400,7 @@ describe('krudo rule lint', () => {
     write(root, 'internal/domain/order.go', GO_STORAGE)
     const answer = await ruleLintVerb.run(['--root', root], root)
     expect(answer.exit).toBe(1)
-    expect(answer.text).toContain('internal/domain/order.go:3  domain/internal/storage')
-    expect(answer.text).toContain('internal/domain/order.go → internal/storage')
+    expect(answer.text).toContain('internal/domain/order.go:3  imports internal/storage  domain/internal/storage  [forbidden]')
     expect(answer.text).toContain('Declare a port and wire it in internal/app')
     expect(answer.text).toContain('go 1 import resolved')
   })
@@ -678,8 +677,7 @@ layers:
   it('the text names each finding, then one coverage clause per language', async () => {
     const root = mixedRepo()
     const { text } = await ruleLintVerb.run(['--root', root], root)
-    expect(text).toContain(`${KOTLIN}domain/OrderService.kt:3  domain/internal/**`)
-    expect(text).toContain(`${KOTLIN}domain/OrderService.kt → ${JAVA}storage`)
+    expect(text).toContain(`${KOTLIN}domain/OrderService.kt:3  imports ${JAVA}storage  domain/internal/**  [forbidden]`)
     expect(text).toContain(
       'coverage: go 1 import resolved · ts 1 import resolved · python 1 import resolved · java 1 import resolved · kotlin 1 import resolved'
     )

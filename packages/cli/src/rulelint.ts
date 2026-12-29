@@ -648,8 +648,7 @@ export const lint = (options: LintOptions): LintAnswer => {
 // ---------------------------------------------------------------------------
 
 const findingLines = (f: Finding): ReadonlyArray<string> => [
-  `  ${bad(`${f.path}:${f.line}`)}  ${f.severity === 'warning' ? caution(f.rule) : f.rule}  [${f.severity}]`,
-  quiet(`    ${f.importer} → ${f.imported}`),
+  `  ${bad(`${f.path}:${f.line}`)}  imports ${f.imported}  ${f.severity === 'warning' ? caution(f.rule) : f.rule}  [forbidden]`,
   `    ${f.rationale}`,
   `    ${quiet('→')} ${f.remediation}`,
   ''
@@ -838,8 +837,7 @@ Example:
   $ krudo rule lint
   1 violation new since main:
 
-    internal/domain/order.go:3  domain/internal/storage  [error]
-      internal/domain/order.go → internal/storage
+    internal/domain/order.go:3  imports internal/storage  domain/internal/storage  [forbidden]
       The domain depends only on its own ports.
       → Declare a port and wire it in internal/app
 
