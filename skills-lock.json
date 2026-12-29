@@ -14,11 +14,32 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
+    "create-continuation-prompt": {
+      "commit": "da5c5d7184ecd284e548d1b1dd627a2e1fdffcb6",
+      "computedHash": "6f473bd7466ba82cbf525d0213814dc4913718daca6589ea8b5697c2e238797f",
+      "skillPath": "skills/create-continuation-prompt/SKILL.md",
+      "source": "validkeys/sherpy",
+      "sourceType": "github"
+    },
     "diagnosing-bugs": {
       "commit": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
       "computedHash": "87c78ae966e591f9ceb177789cc5cc9de69277cd26679ffd36ca5300f430d513",
       "skillPath": "skills/engineering/diagnosing-bugs/SKILL.md",
       "source": "mattpocock/skills",
+      "sourceType": "github"
+    },
+    "implementation-plan-best-practices": {
+      "commit": "da5c5d7184ecd284e548d1b1dd627a2e1fdffcb6",
+      "computedHash": "24818aab5db1c6feaa2ff845ca85ef3f3b257d4c21fef513484720ba1b6b1afa",
+      "skillPath": "skills/implementation-plan-best-practices/SKILL.md",
+      "source": "validkeys/sherpy",
+      "sourceType": "github"
+    },
+    "implementation-plan-review": {
+      "commit": "da5c5d7184ecd284e548d1b1dd627a2e1fdffcb6",
+      "computedHash": "42727c4b74451b453ff3518f4701ed2a3e1d8847792874a3ac5e24fb516ff956",
+      "skillPath": "skills/implementation-plan-review/SKILL.md",
+      "source": "validkeys/sherpy",
       "sourceType": "github"
     },
     "improve-codebase-architecture": {
