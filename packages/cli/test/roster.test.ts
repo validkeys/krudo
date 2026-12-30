@@ -179,7 +179,7 @@ describe('readRoster', () => {
 })
 
 // ---------------------------------------------------------------------------
-// roster list — the roster on one screen (R3, decision 104)
+// agents list — the roster on one screen (R3, decision 104)
 // ---------------------------------------------------------------------------
 
 const runVerb = async <R>(
@@ -188,7 +188,7 @@ const runVerb = async <R>(
   args: ReadonlyArray<string> = []
 ): Promise<VerbResult<R>> => verb.run(args, root)
 
-describe('roster list', () => {
+describe('agents list', () => {
   it('answers every agent with its fields, and the invalid files', async () => {
     const root = scratch()
     write(root, 'krudo/agents/shipper.md', agentFile('shipper'))
@@ -203,7 +203,7 @@ describe('roster list', () => {
     expect(answer.result.agents.map((a: { name: string }) => a.name)).toEqual(['pilot', 'shipper'])
     expect(answer.result.agents[0]).toMatchObject({ runner: 'headless-agent' })
     expect(answer.result.invalid.map((i: { path: string }) => i.path)).toEqual(['krudo/agents/Bad.md'])
-    expect(answer.result.next).toContain('roster lint')
+    expect(answer.result.next).toContain('agents lint')
     expect(answer.result.report).toBe('')
   })
 
@@ -242,16 +242,16 @@ describe('roster list', () => {
 })
 
 // ---------------------------------------------------------------------------
-// roster lint — the only gate (R2, decision 103)
+// agents lint — the only gate (R2, decision 103)
 // ---------------------------------------------------------------------------
 
-describe('roster lint', () => {
+describe('agents lint', () => {
   it('says the roster is empty when no agent file is there', async () => {
     const root = scratch()
     const answer = await runVerb(rosterLintVerb, root)
     expect(answer.exit).toBe(0)
     expect(answer.text).toBe(
-      'The roster is empty: nothing to lint.\n\nAdd the first: krudo/agents/<name>.md — no code, description required.'
+      'The agents list is empty: nothing to lint.\n\nAdd the first: krudo/agents/<name>.md — no code, description required.'
     )
     expect(answer.result.next).toBe('Add the first: krudo/agents/<name>.md')
   })
@@ -262,7 +262,11 @@ describe('roster lint', () => {
     const answer = await runVerb(rosterLintVerb, root)
     expect(answer.exit).toBe(1)
     expect(answer.result.findings).toEqual([
-      { file: 'krudo/agents/shipper.md', check: 'description', text: 'the frontmatter has no description' }
+      {
+        file: 'krudo/agents/shipper.md',
+        check: 'description',
+        text: 'the frontmatter has no description — add description: <what this agent does>'
+      }
     ])
   })
 
@@ -325,7 +329,11 @@ describe('roster lint', () => {
     expect(answer.exit).toBe(1)
     expect(answer.result.invalid.map((i: { path: string }) => i.path)).toEqual(['krudo/agents/broken.md'])
     expect(answer.result.findings).toEqual([
-      { file: 'krudo/agents/shipper.md', check: 'description', text: 'the frontmatter has no description' }
+      {
+        file: 'krudo/agents/shipper.md',
+        check: 'description',
+        text: 'the frontmatter has no description — add description: <what this agent does>'
+      }
     ])
   })
 

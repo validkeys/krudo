@@ -351,7 +351,7 @@ describe('the rules, guard and scope gates', () => {
     expect(ofGate(proposed, 'scope')).toEqual([
       expect.objectContaining({
         key: 'scope:d_0123456789ab:not-agreed',
-        text: 'the linked design d_0123456789ab is proposed, not agreed: krudo design agree d_0123456789ab shape'
+        text: 'the linked design d_0123456789ab is proposed, not agreed: krudo feature agree d_0123456789ab shape'
       })
     ])
     const none = await gates({ root, target })
@@ -477,13 +477,50 @@ describe('the contract and claims gates, and the review check', () => {
   it('C4: an interface whose file is not at the head is a finding, new or not', async () => {
     const { root } = designed({ path: 'internal/domain/save.go', new: true })
     const run = await gates({ root, target: await targetOf(root), design: theDesign(root) })
-    expect(run.ok && run.contract).toEqual([
-      { interface: 'Save', status: 'new', where: '', detail: 'the file is not at the head' }
-    ])
+    expect(run.ok && run.contract).toEqual([{ interface: 'Save', status: 'new', where: '', detail: 'marked new' }])
     expect(ofGate(run, 'contract')).toEqual([
       expect.objectContaining({
         kind: 'finding',
         text: 'interface "Save" is marked new, and internal/domain/save.go is not at the head'
+      })
+    ])
+  })
+
+  it('C4: an interface marked new whose file is already at the head produces status new without querying a source', async () => {
+    // `internal/domain/order.go` IS in the tree (the `designed()` helper commits it).
+    const { root } = designed({ new: true }) // path defaults to 'internal/domain/order.go'
+    const scripted = scriptedAsk()
+    const run = await gates({ root, target: await targetOf(root), design: theDesign(root), ask: scripted.ask })
+    // The source must NOT have been asked (no call to scripted.ask for this interface).
+    expect(scripted.asked).toHaveLength(0)
+    expect(run.ok && run.contract).toEqual([{ interface: 'Save', status: 'new', where: '', detail: 'marked new' }])
+    expect(ofGate(run, 'contract')).toEqual([
+      expect.objectContaining({
+        kind: 'finding',
+        key: 'contract:Save:not-at-head',
+        text: 'interface "Save" is marked new; its symbol is not yet expected at the head'
+      })
+    ])
+  })
+
+  it('C4: an interface whose name is not a valid identifier is unverified and does not query a source', async () => {
+    const { root } = designed({ name: 'DELETE /cart/items' })
+    const scripted = scriptedAsk()
+    const run = await gates({ root, target: await targetOf(root), design: theDesign(root), ask: scripted.ask })
+    expect(scripted.asked).toHaveLength(0)
+    expect(run.ok && run.contract).toEqual([
+      {
+        interface: 'DELETE /cart/items',
+        status: 'unverified',
+        where: '',
+        detail: 'name is not a valid symbol identifier'
+      }
+    ])
+    expect(ofGate(run, 'contract')).toEqual([
+      expect.objectContaining({
+        kind: 'unverified',
+        key: 'contract:DELETE /cart/items:not-an-identifier',
+        text: 'interface "DELETE /cart/items" has a name that is not a valid symbol identifier; the source check was skipped'
       })
     ])
   })

@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, matchesGlob, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
+import { Box, renderToString, Text } from 'ink'
+import React from 'react'
 import { parse as parseYaml } from 'yaml'
 import type { Command } from './command.js'
 import { frontmatterOf } from './frontmatter.js'
@@ -32,7 +34,7 @@ export interface AgentPermissions {
  */
 export interface AgentFile {
   readonly name: string
-  /** What the agent is for; the one field `roster lint` requires (R2). */
+  /** What the agent is for; the one field `agents lint` requires (R2). */
   readonly description: string
   readonly model: string | undefined
   readonly runner: AgentRunner
@@ -84,8 +86,8 @@ const readAgent = (text: string, file: string): { ok: true; agent: AgentFile } |
   if (parts === undefined) {
     return refuse(
       text.startsWith('---')
-        ? 'the frontmatter is never closed (--- or ...)'
-        : 'the file does not open with a frontmatter block (---)'
+        ? 'the frontmatter block is never closed — add a closing --- line'
+        : 'the file must start with a frontmatter block: add --- on the first line, then description: <what this agent does>, then ---'
     )
   }
   let fields: unknown
@@ -96,7 +98,7 @@ const readAgent = (text: string, file: string): { ok: true; agent: AgentFile } |
     return refuse(`the frontmatter is not valid YAML: ${why}`)
   }
   if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) {
-    return refuse('the frontmatter is not a mapping of fields')
+    return refuse('the frontmatter must be a mapping of fields — add description: <what this agent does>')
   }
   const record = fields as Record<string, unknown>
 
@@ -197,7 +199,7 @@ export const readRoster = (root: string, options?: { readonly roster?: string | 
 // The verbs (R3, decision 104)
 // ---------------------------------------------------------------------------
 
-/** One agent as `roster list` answers it. */
+/** One agent as `agents list` answers it. */
 export interface RosterListAgent {
   readonly name: string
   readonly description: string
@@ -206,7 +208,7 @@ export interface RosterListAgent {
   readonly skills: ReadonlyArray<string>
 }
 
-/** What `roster list` answers. */
+/** What `agents list` answers. */
 export interface RosterListResult {
   readonly agents: ReadonlyArray<RosterListAgent>
   readonly invalid: ReadonlyArray<InvalidAgentFile>
@@ -215,14 +217,14 @@ export interface RosterListResult {
   readonly report: ''
 }
 
-/** One refusal of `roster lint` (R2). */
+/** One refusal of `agents lint` (R2). */
 export interface RosterFinding {
   readonly file: string
   readonly check: 'description' | 'glob' | 'skill'
   readonly text: string
 }
 
-/** What `roster lint` answers. */
+/** What `agents lint` answers. */
 export interface RosterLintResult {
   readonly findings: ReadonlyArray<RosterFinding>
   readonly invalid: ReadonlyArray<InvalidAgentFile>
@@ -267,7 +269,7 @@ const readRosterRoot = async (
   }
 }
 
-const listHelp = `krudo roster list: the agents of the roster
+const listHelp = `krudo agents list: the agents of the roster
 
 One row per agent file under krudo/agents (designs.roster when the config
 names one): its name, what it is for, how it runs, what it may edit and
@@ -276,7 +278,7 @@ never hides the others.
 
 An agent is a file, not code: krudo/agents/<name>.md, the name lower-case
 letters, digits and hyphens, the frontmatter's description the one required
-field. roster lint is the only gate.
+field. agents lint is the only gate.
 
 No model is called. Nothing is written.
 
@@ -284,8 +286,8 @@ The krudo root is --root, else the nearest directory upward that uses krudo,
 else the git repository's top; --root is a path relative to the current directory.
 
 Usage:
-  krudo roster list [--root <dir>] [--json]
-  krudo roster list --help
+  krudo agents list [--root <dir>] [--json]
+  krudo agents list --help
 
 Options:
   --root <dir>   The krudo root. Default: found upward from the current directory
@@ -293,19 +295,19 @@ Options:
   -h, --help     Show what this command does
 
 Exit codes:
-  0  The roster, empty or not
+  0  The agents, empty or not
   2  Usage error
 
 Example:
-  $ krudo roster list
-  The roster, krudo/agents — 2 agents:
+  $ krudo agents list
+  The agents, krudo/agents — 2 agents:
 
     shipper  Ships the cart changes.
         runner model, edits src/cart/**
     pilot    Flies the releases.
         runner headless-agent, skills ship-it`
 
-const lintHelp = `krudo roster lint: the only gate of the roster
+const lintHelp = `krudo agents lint: the only gate of the roster
 
 Refuses, one finding each: a frontmatter with no description; a permission
 glob that is empty or that no path can match; a skill no root resolves.
@@ -318,8 +320,8 @@ The krudo root is --root, else the nearest directory upward that uses krudo,
 else the git repository's top; --root is a path relative to the current directory.
 
 Usage:
-  krudo roster lint [--root <dir>] [--json]
-  krudo roster lint --help
+  krudo agents lint [--root <dir>] [--json]
+  krudo agents lint --help
 
 Options:
   --root <dir>   The krudo root. Default: found upward from the current directory
@@ -327,17 +329,17 @@ Options:
   -h, --help     Show what this command does
 
 Exit codes:
-  0  The roster is clean
+  0  The agents list is clean
   1  Findings
   2  Usage error
 
 Example:
-  $ krudo roster lint
-  The roster, krudo/agents:
+  $ krudo agents lint
+  The agents, krudo/agents:
 
-    shipper.md — the frontmatter has no description
+    shipper.md — the frontmatter has no description — add description: <what this agent does>
 
-  1 finding. Fix the file; roster lint is the only gate.`
+  1 finding. Fix the file; agents lint is the only gate.`
 
 const emptyList = (): RosterListResult => ({ agents: [], invalid: [], next: '', report: '' })
 const emptyLint = (): RosterLintResult => ({ findings: [], invalid: [], next: '', report: '' })
@@ -366,32 +368,91 @@ const agentLine = (a: RosterListAgent): string => {
 
 const listText = (result: RosterListResult, folder: string, rel: string): string => {
   if (result.agents.length === 0 && result.invalid.length === 0) {
-    return `The roster is empty.\n\nAdd ${rel}/<name>.md — no code, description required.`
+    return `The agents list is empty.\n\nAdd ${rel}/<name>.md — no code, description required.`
   }
-  const lines: Array<string> = [`The roster, ${folder} — ${result.agents.length} agents:`, '']
-  for (const a of result.agents) {
-    lines.push(`  ${a.name}  ${a.description || '(no description)'}`, `      ${agentLine(a)}`)
-  }
-  if (result.invalid.length > 0) {
-    lines.push('', 'Invalid:')
-    for (const i of result.invalid) lines.push(`  ${i.path} — ${i.reason}`)
-  }
-  return lines.join('\n')
+
+  const cols = process.stdout.columns ?? 9999
+  const nameWidth = Math.max(0, ...result.agents.map((a) => a.name.length))
+
+  const agentRows = result.agents.map((a) =>
+    React.createElement(
+      Box,
+      { key: a.name, flexDirection: 'row', alignItems: 'flex-start' },
+      React.createElement(
+        Box,
+        { width: 2 + nameWidth + 2, flexShrink: 0 },
+        React.createElement(Text, { bold: true }, `  ${a.name.padEnd(nameWidth)}`)
+      ),
+      React.createElement(
+        Box,
+        { flexDirection: 'column', flexShrink: 1, flexGrow: 1 },
+        React.createElement(Text, { wrap: 'wrap' }, a.description || '(no description)'),
+        React.createElement(Text, { dimColor: true }, agentLine(a))
+      )
+    )
+  )
+
+  const invalidRows =
+    result.invalid.length > 0
+      ? [
+          React.createElement(Text, { key: 'blank-inv' }, ' '),
+          React.createElement(Text, { key: 'inv-header' }, 'Invalid:'),
+          ...result.invalid.map((i) =>
+            React.createElement(Text, { key: i.path, wrap: 'wrap' }, `  ${i.path} — ${i.reason}`)
+          )
+        ]
+      : []
+
+  const root = React.createElement(
+    Box,
+    { flexDirection: 'column' },
+    React.createElement(
+      Text,
+      {},
+      `The agents, ${folder} — ${result.agents.length} ${result.agents.length === 1 ? 'agent' : 'agents'}:`
+    ),
+    React.createElement(Text, {}, ' '),
+    ...agentRows,
+    ...invalidRows
+  )
+
+  return renderToString(root, { columns: cols })
 }
 
 const lintText = (result: RosterLintResult, folder: string, rel: string, agents: number): string => {
   if (agents === 0 && result.findings.length === 0 && result.invalid.length === 0) {
-    return `The roster is empty: nothing to lint.\n\nAdd the first: ${rel}/<name>.md — no code, description required.`
+    return `The agents list is empty: nothing to lint.\n\nAdd the first: ${rel}/<name>.md — no code, description required.`
   }
   if (result.findings.length === 0 && result.invalid.length === 0) {
-    return 'The roster is clean: every agent reads.'
+    return 'The agents list is clean: every agent reads.'
   }
-  const lines: Array<string> = [`The roster, ${folder}:`, '']
-  for (const f of result.findings) lines.push(`  ${f.file} — ${f.text}`)
-  for (const i of result.invalid) lines.push(`  ${i.path} — ${i.reason}`)
+
+  const cols = process.stdout.columns ?? 9999
   const count = result.findings.length + result.invalid.length
-  lines.push('', `${count} finding${count === 1 ? '' : 's'}. Fix the file; roster lint is the only gate.`)
-  return lines.join('\n')
+
+  const findingRows = result.findings.map((f, i) =>
+    React.createElement(Text, { key: i, wrap: 'wrap' }, `  ${f.file} — ${f.text}`)
+  )
+  const invalidRows = result.invalid.map((inv, i) =>
+    React.createElement(Text, { key: `inv-${i}`, wrap: 'wrap' }, `  ${inv.path} — ${inv.reason}`)
+  )
+
+  const root = React.createElement(
+    Box,
+    { flexDirection: 'column' },
+    React.createElement(Text, {}, `The agents, ${folder}:`),
+    React.createElement(Text, {}, ' '),
+    ...findingRows,
+    ...invalidRows,
+    React.createElement(Text, {}, ' '),
+    React.createElement(
+      Text,
+      {},
+      `${count} finding${count === 1 ? '' : 's'}. Fix the file; agents lint is the only gate.`
+    )
+  )
+
+  return renderToString(root, { columns: cols })
 }
 
 /** The glob check: an empty or blank glob, or one `matchesGlob` cannot take (decision 103). */
@@ -409,7 +470,11 @@ const globFinding = (field: 'read' | 'edit' | 'tools', glob: string): string | u
 const findingsOf = (agent: AgentFile, skillNames: ReadonlySet<string>): ReadonlyArray<RosterFinding> => {
   const findings: Array<RosterFinding> = []
   if (agent.description === '') {
-    findings.push({ file: agent.file, check: 'description', text: 'the frontmatter has no description' })
+    findings.push({
+      file: agent.file,
+      check: 'description',
+      text: 'the frontmatter has no description — add description: <what this agent does>'
+    })
   }
   for (const field of ['read', 'edit', 'tools'] as const) {
     for (const glob of agent.permissions?.[field] ?? []) {
@@ -453,13 +518,13 @@ const makeList = (): Command & { run: Verb<RosterListResult>['run'] } => {
       next:
         roster.agents.length === 0 && roster.invalid.length === 0
           ? `Add ${rel}/<name>.md — no code is needed.`
-          : 'krudo roster lint',
+          : 'krudo agents lint',
       report: ''
     }
     return { exit: 0, result, text: listText(result, folder, rel), diagnostics: [] }
   }
   const cmd: Command = {
-    name: 'roster list',
+    name: 'agents list',
     summary: 'The agents of the roster, read from the files',
     help: listHelp,
     main: async (args, cwd) => {
@@ -493,7 +558,7 @@ const makeLint = (): Command & { run: Verb<RosterLintResult>['run'] } => {
           ? `Fix the first: ${findings[0]?.text ?? roster.invalid[0]?.reason ?? ''}`
           : roster.agents.length === 0
             ? `Add the first: ${relativeTo(where.root, folder)}/<name>.md`
-            : 'The roster is clean — design assign can name these agents.',
+            : 'The agents list is clean — design assign can name these agents.',
       report: ''
     }
     return {
@@ -504,7 +569,7 @@ const makeLint = (): Command & { run: Verb<RosterLintResult>['run'] } => {
     }
   }
   const cmd: Command = {
-    name: 'roster lint',
+    name: 'agents lint',
     summary: 'The only gate of the roster: description, globs, skills',
     help: lintHelp,
     main: async (args, cwd) => {
@@ -516,20 +581,20 @@ const makeLint = (): Command & { run: Verb<RosterLintResult>['run'] } => {
   return { ...cmd, run }
 }
 
-/** The real `roster list` verb, as the daemon and the MCP door call it. */
+/** The real `agents list` verb, as the daemon and the MCP door call it. */
 export const rosterListVerb: Verb<RosterListResult> = {
-  name: 'roster_list',
+  name: 'agents_list',
   run: async (args, cwd) => makeList().run(args, cwd)
 }
 
-/** The real `roster lint` verb, as the daemon and the MCP door call it. */
+/** The real `agents lint` verb, as the daemon and the MCP door call it. */
 export const rosterLintVerb: Verb<RosterLintResult> = {
-  name: 'roster_lint',
+  name: 'agents_lint',
   run: async (args, cwd) => makeLint().run(args, cwd)
 }
 
-/** The `krudo roster list` command, on the real verb. */
+/** The `krudo agents list` command, on the real verb. */
 export const rosterList: Command = makeList()
 
-/** The `krudo roster lint` command, on the real verb. */
+/** The `krudo agents lint` command, on the real verb. */
 export const rosterLint: Command = makeLint()

@@ -54,7 +54,7 @@ const groups = new Set([
   'design',
   'change',
   'skill',
-  'roster',
+  'agents',
   'rule',
   'evidence',
   'recall',
@@ -139,8 +139,8 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
   krudo_skill_list: ['every skill this project has', 'resolves to the first', '~/.config/krudo/skills'],
   krudo_skill_show: ['frontmatter stripped', 'resolves to the first'],
   krudo_skill_lint: ['agent skills format', 'skills.<slot>', 'krudo.config.ts'],
-  krudo_roster_list: ['krudo/agents', 'no model is called'],
-  krudo_roster_lint: ['description', 'glob', 'skill', 'nothing is written'],
+  krudo_agents_list: ['krudo/agents', 'no model is called'],
+  krudo_agents_lint: ['description', 'glob', 'skill', 'nothing is written'],
   krudo_evidence_imports: ['where it resolves', 'unverified', 'what would verify it'],
   krudo_evidence_callers: ['who calls a symbol', 'coverage', 'the language server wins'],
   krudo_evidence_implementations: ['which types implement an interface', 'coverage', 'unverified'],
@@ -155,18 +155,18 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
     'id is itself a query',
     'each hit names its kind'
   ],
-  krudo_design_open: ['krudo/architecture/rules.yaml', 'krudo rule lint', 'unverified', 'krudo/designs/<id>'],
-  krudo_design_list: ['krudo/designs/', 'newest first', 'cannot be read', 'command that takes it further'],
-  krudo_design_lint: ['four code gates', 'pass-over', 'krudo design agree --pass <n>', 'nothing is written'],
-  krudo_design_agree: [
+  krudo_feature_plan: ['krudo/architecture/rules.yaml', 'krudo rule lint', 'unverified', 'krudo/designs/<id>'],
+  krudo_feature_list: ['krudo/designs/', 'newest first', 'cannot be read', 'command that takes it further'],
+  krudo_feature_lint: ['four code gates', 'pass-over', 'krudo feature agree --pass <n>', 'nothing is written'],
+  krudo_feature_agree: [
     'code gates run first',
     'recorded as refused',
     '--pass <n>',
     'krudo/designs/<id>/decisions.jsonl'
   ],
-  krudo_design_review: ['shape agreed', 'krudo/designs/<id>/findings.json', 'anchored'],
-  krudo_design_import: ['proposal.md', 'design.md', 'tasks.md', 'each checklist item', 'krudo design open'],
-  krudo_design_assign: [
+  krudo_feature_review: ['shape agreed', 'krudo/designs/<id>/findings.json', 'anchored'],
+  krudo_feature_import: ['proposal.md', 'design.md', 'tasks.md', 'each checklist item', 'krudo feature plan'],
+  krudo_feature_assign: [
     'krudo/designs/<id>/tasks.md',
     'krudo/designs/<id>/decisions.jsonl',
     'krudo/agents',
@@ -231,7 +231,11 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
 }
 
 /** A vocabulary tool whose command is spelled otherwise on the command line: `krudo brief` opens a brief. */
-const otherCommands: Readonly<Record<string, string>> = { krudo_brief_open: 'brief' }
+const otherCommands: Readonly<Record<string, string>> = {
+  krudo_brief_open: 'brief',
+  krudo_agents_list: 'agents list',
+  krudo_agents_lint: 'agents lint'
+}
 
 const described: ReadonlyArray<DescribedTool> = tools
 const commandByName = new Map(commands.map((command) => [command.name, command]))

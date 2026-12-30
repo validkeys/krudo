@@ -1614,7 +1614,7 @@ Example:
 
   gates: rules clean · guard finding · scope clean · contract unverified · claims not linked
     1  finding  guard  skipped-test: internal/domain/order_test.go:6 t.Skip("nope") — test is skipped
-    2  unverified  contract  whether interface "Save" is implemented could not be asked: no source is configured — verified by a source in designs.sources
+    2  unverified  contract  whether interface "Save" is implemented could not be asked: no source is configured. To verify: add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.
 
   next: Fix what the gates named, then run krudo change lint c_9f3c2d1e4b5a`
 
@@ -1682,7 +1682,7 @@ Example:
   change c_9f3c2d1e4b5a opened: branch:feat/save (3 files, 1ed08b0…9f3c2d1)
 
   gates: rules clean · guard clean · scope clean · contract unverified · claims not linked · review unverified
-    1  unverified  contract  whether interface "Save" is implemented could not be asked: no source is configured — verified by a source in designs.sources
+    1  unverified  contract  whether interface "Save" is implemented could not be asked: no source is configured. To verify: add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.
     2  unverified  review  no review exists at the head 9f3c2d1 — verified by krudo change review c_9f3c2d1e4b5a
 
   next: Fix what the gates named, or pass an item over with krudo change agree c_9f3c2d1e4b5a --pass <n> --reason "<why>"; then krudo change review c_9f3c2d1e4b5a.`

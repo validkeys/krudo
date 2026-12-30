@@ -94,13 +94,13 @@ a listing what a tool answers and what a call costs:
 | `krudo_evidence_implementations` | What implements this interface? Each type, per the sources                                                                   | ✓          |
 | `krudo_evidence_search`          | Where is this name? Symbols from the sources, files from the krudo root                                                      | ✓          |
 | `krudo_recall_search`            | What was decided before? Decisions, findings, report cards and lessons; no model                                             | ✓          |
-| `krudo_design_open`              | What shape should this work take? The Planner proposes; four code gates check                                                |            |
-| `krudo_design_list`              | Which designs are there? Every design with its state and next step                                                           | ✓          |
-| `krudo_design_lint`              | Does the design still hold? The code gates again at the head; nothing written                                                | ✓          |
-| `krudo_design_agree`             | The user agrees the design: the shape, or the tasks; gated like `krudo_agree`                                                |            |
-| `krudo_design_review`            | Do the tasks still deliver the agreed shape? Calls the model; findings anchored in touched files                             |            |
-| `krudo_design_import`            | Bring an OpenSpec change in as a design; the same code gates; no model                                                       |            |
-| `krudo_design_assign`            | Who builds each slice? The orchestrator assigns the agreed tasks to the roster; writes tasks.md and an assigned decision     |            |
+| `krudo_feature_plan`             | What shape should this work take? The Planner proposes; four code gates check                                                |            |
+| `krudo_feature_list`             | Which designs are there? Every design with its state and next step                                                           | ✓          |
+| `krudo_feature_lint`             | Does the design still hold? The code gates again at the head; nothing written                                                | ✓          |
+| `krudo_feature_agree`            | The user agrees the design: the shape, or the tasks; gated like `krudo_agree`                                                |            |
+| `krudo_feature_review`           | Do the tasks still deliver the agreed shape? Calls the model; findings anchored in touched files                             |            |
+| `krudo_feature_import`           | Bring an OpenSpec change in as a design; the same code gates; no model                                                       |            |
+| `krudo_feature_assign`           | Who builds each slice? The orchestrator assigns the agreed tasks to the roster; writes tasks.md and an assigned decision     |            |
 | `krudo_change_open`              | What does this change break? The five blocking checks over the diff; never a model                                           |            |
 | `krudo_change_list`              | Which changes are there? Every change with its state and next step                                                           | ✓          |
 | `krudo_change_lint`              | Is the change ready to agree? The checks again at the head; nothing written                                                  | ✓          |
@@ -135,12 +135,12 @@ prompts shows the project's skills with their descriptions:
 
 ## Only the user agrees
 
-Any tool marked as the user's decision — `krudo_agree`, `krudo_design_agree`
+Any tool marked as the user's decision — `krudo_agree`, `krudo_feature_agree`
 for the shape or the tasks of a design, `krudo_change_agree` and
 `krudo_change_reject` for a change — puts its question to the client
 through elicitation before the verb runs as your word. Only an accept (you
 confirmed in the harness) goes on. The server first calls each verb the way
-an agent would: `krudo_design_agree`, `krudo_change_agree` and
+an agent would: `krudo_feature_agree`, `krudo_change_agree` and
 `krudo_change_reject` then answer a usage error for a call that cannot be
 made, a design or a change that is not there for one, and the server returns
 it without a question. That holds for what is checked before anything is

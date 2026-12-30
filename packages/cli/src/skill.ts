@@ -1,4 +1,6 @@
 import { parseArgs } from 'node:util'
+import React from 'react'
+import { Box, renderToString, Text } from 'ink'
 import { type Command, err, messageOf, runEffect, UsageError } from './command.js'
 import {
   resolveSkills,
@@ -126,26 +128,71 @@ const listResult = (index: SkillIndex): SkillListResult => ({
   report: ''
 })
 
-/** The text of `krudo skill list`: each skill with its source and file, its description, and the copies it shadows. */
+/**
+ * The text of `krudo skill list`: each skill with its source and file, its
+ * description, and the copies it shadows. Description lines wrap within their
+ * column so continuation lines never land at column 0.
+ */
 export const listText = (result: SkillListResult): string => {
-  const lines: Array<string> = [`${plurality(result.skills.length, 'skill')}:`, '']
-  const width = Math.max(0, ...result.skills.map((skill) => skill.name.length))
-  for (const skill of result.skills) {
-    const where = skill.path === undefined ? '' : `  ${skill.path}`
-    lines.push(`  ${skill.name.padEnd(width)}  ${skill.source.padEnd(8)}${where}`)
-    // A description of several lines reads as one here; the JSON keeps it as written.
-    lines.push(`    ${skill.description.replace(/\s+/g, ' ').trim()}`)
-    for (const copy of skill.copies.slice(1)) lines.push(`    also ${copy.path ?? copy.source}`)
-  }
-  if (result.invalid.length > 0) {
-    const verb = result.invalid.length === 1 ? 'is' : 'are'
-    lines.push(
-      '',
-      `${plurality(result.invalid.length, 'file')} ${verb} not a skill krudo can read; krudo skill lint says why.`
+  const nameWidth = Math.max(0, ...result.skills.map((skill) => skill.name.length))
+  const pillWidth = Math.max(0, ...result.skills.map((skill) => `[${skill.source}]`.length))
+
+  const skillRows = result.skills.map((skill) => {
+    const pill = `[${skill.source}]`.padEnd(pillWidth)
+    // A description of several lines reads as one; path appended at the end.
+    const description = skill.description.replace(/\s+/g, ' ').trim()
+    const descWithPath = skill.path === undefined ? description : `${description}  (${skill.path})`
+    const shadows = skill.copies
+      .slice(1)
+      .map((copy, i) => React.createElement(Text, { key: i, wrap: 'wrap' }, `also ${copy.path ?? copy.source}`))
+
+    return React.createElement(
+      Box,
+      { key: skill.name, flexDirection: 'row', alignItems: 'flex-start' },
+      // Name column: fixed width, never shrinks.
+      React.createElement(
+        Box,
+        { width: 2 + nameWidth + 2, flexShrink: 0 },
+        React.createElement(Text, {}, `  ${skill.name.padEnd(nameWidth)}`)
+      ),
+      // Pill column: fixed width, never shrinks.
+      React.createElement(Box, { width: pillWidth + 2, flexShrink: 0 }, React.createElement(Text, {}, pill)),
+      // Description column: wraps within the remaining terminal width.
+      React.createElement(
+        Box,
+        { flexDirection: 'column', flexShrink: 1, flexGrow: 1 },
+        React.createElement(Text, { wrap: 'wrap' }, descWithPath),
+        ...shadows
+      )
     )
-  }
-  lines.push('', `next: ${result.next}`)
-  return lines.join('\n')
+  })
+
+  const invalidNodes: Array<React.ReactNode> =
+    result.invalid.length > 0
+      ? [
+          React.createElement(Text, { key: 'blank-invalid' }, ' '),
+          React.createElement(
+            Text,
+            { key: 'invalid' },
+            `${plurality(result.invalid.length, 'file')} ${result.invalid.length === 1 ? 'is' : 'are'} not a skill krudo can read; krudo skill lint says why.`
+          )
+        ]
+      : []
+
+  const root = React.createElement(
+    Box,
+    { flexDirection: 'column' },
+    React.createElement(Text, { key: 'header' }, `${plurality(result.skills.length, 'skill')}:`),
+    React.createElement(Text, { key: 'blank' }, ' '),
+    ...skillRows,
+    ...invalidNodes,
+    React.createElement(Text, { key: 'blank-next' }, ' '),
+    React.createElement(Text, { key: 'next' }, `next: ${result.next}`)
+  )
+
+  // Use the terminal width when available; fall back to a large value so that
+  // non-TTY contexts (pipes, tests) receive unwrapped lines.
+  return renderToString(root, { columns: process.stdout.columns ?? 9999 })
 }
 
 // ---------------------------------------------------------------------------
@@ -283,11 +330,11 @@ Example:
   $ krudo skill list
   2 skills:
 
-    code-review           agents      .agents/skills/code-review/SKILL.md
-      Review the changes since a fixed point along two axes.
-    krudo-done            built-in
-      Use before stopping any piece of work. Run \`krudo done\` and stop only when it passes.
-      also .agents/skills/krudo-done/SKILL.md`
+    code-review  [agents]  .agents/skills/code-review/SKILL.md
+                 Review the changes since a fixed point along two axes.
+    krudo-done   [built-in]
+                 Use before stopping any piece of work. Run \`krudo done\` and stop only when it passes.
+                 also .agents/skills/krudo-done/SKILL.md`
 
 const showHelp = `krudo skill show: read one skill
 

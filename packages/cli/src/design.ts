@@ -28,7 +28,7 @@ import { type Rules, defaultRulesPath } from './archrules.js'
 import { type Brief } from './briefstore.js'
 import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { codeMap } from './codemap.js'
-import { err, messageOf, runEffect, type Command, UsageError } from './command.js'
+import { err, messageOf, runEffect, spin, type Command, UsageError } from './command.js'
 import {
   decisionsOf,
   designFile,
@@ -119,8 +119,8 @@ export interface DesignAgreeResult {
   readonly gates: ReadonlyArray<{ readonly gate: GateName; readonly status: GateStatus }>
   readonly coverage: ReadonlyArray<Coverage>
   readonly sources: ReadonlyArray<Source>
-  /** The item passed over in this call, when one was. */
-  readonly passed?: { readonly n: number; readonly reason: string } | undefined
+  /** The items passed over in this call, when any were. */
+  readonly passed?: ReadonlyArray<{ readonly n: number; readonly reason: string }> | undefined
   /** Set when the call was an agent's: the agreement is refused (R9), nothing is written. */
   readonly blocked?: true | undefined
   readonly next: string
@@ -252,7 +252,8 @@ const usage = <R>(empty: R, message: string): VerbResult<R> => ({
 interface Parsed {
   readonly root: string | undefined
   readonly for: string | undefined
-  readonly pass: string | undefined
+  /** The raw pass values from the command line, before expansion. */
+  readonly pass: ReadonlyArray<string>
   readonly reason: string | undefined
   readonly positionals: ReadonlyArray<string>
   readonly help: boolean
@@ -267,7 +268,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       options: {
         root: { type: 'string' },
         for: { type: 'string' },
-        pass: { type: 'string' },
+        pass: { type: 'string', multiple: true },
         reason: { type: 'string' },
         json: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }
@@ -276,7 +277,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
     return {
       root: values.root,
       for: values.for,
-      pass: values.pass,
+      pass: values.pass ?? [],
       reason: values.reason,
       positionals,
       help: values.help ?? false
@@ -284,6 +285,31 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
   } catch (e) {
     throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
   }
+}
+
+/**
+ * Expands pass token(s) to a deduplicated sorted array of item numbers.
+ * Accepts: repeated flags already collected as an array, comma-separated values,
+ * and range syntax (e.g. "1-3" → [1, 2, 3]).
+ */
+const expandPass = (tokens: ReadonlyArray<string>): number[] => {
+  const result = new Set<number>()
+  for (const token of tokens) {
+    for (const part of token.split(',')) {
+      const trimmed = part.trim()
+      if (trimmed === '') continue
+      const range = /^(\d+)-(\d+)$/.exec(trimmed)
+      if (range !== null) {
+        const lo = Number(range[1])
+        const hi = Number(range[2])
+        for (let i = lo; i <= hi; i++) result.add(i)
+      } else {
+        const n = Number(trimmed)
+        if (!Number.isNaN(n)) result.add(n)
+      }
+    }
+  }
+  return [...result].sort((a, b) => a - b)
 }
 
 const short = (revision: string): string => (revision === 'none' ? 'none' : revision.slice(0, 7))
@@ -359,8 +385,6 @@ const sourcesLine = (sources: ReadonlyArray<Source>): string =>
   sources.length === 0
     ? 'sources: none'
     : `sources: ${sources.map((s) => `${s.source} at ${short(s.revision)}${s.query === 'imports' ? '' : ` (${s.query})`}`).join(' · ')}`
-
-const AGREE_NEXT = 'Fix what the gates named, or pass an item over with --pass <n> --reason "<why>", then agree again.'
 
 // ---------------------------------------------------------------------------
 // makeDesign
@@ -475,7 +499,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       passedOver: run.passedOver
     })
     const open = openItems(run.items)
-    const blocked = `Fix what the gates named, or pass an item over with krudo design agree ${design.id} shape --pass <n> --reason "<why>", then agree the shape.`
+    const blocked = `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${design.id} shape --pass <n>[,<n>...] --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${design.id} shape`
     const result = gatesResult(design, run, open.length > 0 ? blocked : nextOf(design), `krudo/designs/${design.id}/`)
     return {
       exit: open.length > 0 ? 1 : 0,
@@ -488,7 +512,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design open -----------------------------------------------------
 
   const openVerb: Verb<DesignGatesResult> = {
-    name: 'design_open',
+    name: 'feature_plan',
     run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
@@ -545,7 +569,8 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         files
       )
 
-      const proposal = await Effect.runPromise(runRole(planner, input, prompt, modelPort))
+      const spinner = spin('Planning…')
+      const proposal = await Effect.runPromise(runRole(planner, input, prompt, modelPort)).finally(() => spinner.stop())
       if (proposal.status === 'refused') {
         const attempts = `${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}`
         return {
@@ -578,7 +603,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design list -----------------------------------------------------
 
   const listVerb: Verb<DesignListResult> = {
-    name: 'design_list',
+    name: 'feature_list',
     run: async (args, cwd) => {
       let parsed: Parsed
       try {
@@ -594,7 +619,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       const result: DesignListResult = {
         ...listed,
         report: '',
-        next: listed.designs.length > 0 ? listed.designs[0]!.next : 'Open a design with krudo design open "<goal>".'
+        next: listed.designs.length > 0 ? listed.designs[0]!.next : 'Open a design with krudo feature plan "<goal>".'
       }
       return { exit: 0, result, text: listText(result), diagnostics: [] }
     }
@@ -603,7 +628,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design lint -----------------------------------------------------
 
   const lintVerb: Verb<DesignGatesResult> = {
-    name: 'design_lint',
+    name: 'feature_lint',
     run: async (args, cwd) => {
       let parsed: Parsed
       try {
@@ -626,7 +651,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         read.design,
         run,
         open.length > 0
-          ? `Fix what the gates named, or pass an item over with krudo design agree ${read.design.id} shape --pass <n> --reason "<why>", then agree.`
+          ? `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${read.design.id} shape --pass <n>[,<n>...] --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${read.design.id} shape`
           : nextOf(read.design),
         ''
       )
@@ -642,7 +667,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design agree ----------------------------------------------------
 
   const agreeVerb: Verb<DesignAgreeResult> = {
-    name: 'design_agree',
+    name: 'feature_agree',
     run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
@@ -656,8 +681,8 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         return usage(emptyAgree(), 'design agree takes a design id and a part: shape or tasks')
       if (part !== 'shape' && part !== 'tasks')
         return usage(emptyAgree(), `"${part}" is not a part of a design: shape or tasks`)
-      if ((parsed.pass === undefined) !== (parsed.reason === undefined)) {
-        return usage(emptyAgree(), '--pass <n> and --reason "<why>" go together')
+      if (parsed.pass.length > 0 !== (parsed.reason !== undefined)) {
+        return usage(emptyAgree(), '--pass <n>[,<n>...] and --reason "<why>" go together')
       }
       const prepared = await prepareRoot(cwd, parsed.root)
       if (!prepared.ok) return usage(emptyAgree(), prepared.message)
@@ -694,27 +719,34 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       const run = await runNumbered(read.design, prepared, ask)
       if (!run.ok) return usage(emptyAgree(), run.message)
       let items = run.items
-      let passed: { n: number; reason: string } | undefined
+      let passed: ReadonlyArray<{ n: number; reason: string }> | undefined
       let passedOver = run.passedOver
-      if (parsed.pass !== undefined && parsed.reason !== undefined) {
-        const n = Number(parsed.pass)
-        const item = items.find((i) => i.n === n)
-        if (item === undefined || !Number.isInteger(n))
-          return usage(emptyAgree(), `there is no item ${parsed.pass} in this gate run`)
-        if (item.passed !== undefined)
-          return usage(emptyAgree(), `item ${n} is already passed over: ${item.passed.reason}`)
-        const pass: PassOver = { key: item.key, reason: parsed.reason, at: now(), by: actor }
-        passedOver = [...passedOver, pass]
-        items = items.map((i) => (i.n === n ? { ...i, passed: { reason: pass.reason, at: pass.at, by: pass.by } } : i))
-        passed = { n, reason: parsed.reason }
-        record(prepared.root, read.design.id, {
-          at: pass.at,
-          actor,
-          channel,
-          decision: 'passed over',
-          reason: pass.reason,
-          targets: [item.key]
-        })
+      if (parsed.pass.length > 0 && parsed.reason !== undefined) {
+        const passNums = expandPass(parsed.pass)
+        if (passNums.length === 0) return usage(emptyAgree(), `--pass requires at least one item number`)
+        const batchPassed: Array<{ n: number; reason: string }> = []
+        for (const n of passNums) {
+          const item = items.find((i) => i.n === n)
+          if (item === undefined || !Number.isInteger(n))
+            return usage(emptyAgree(), `there is no item ${n} in this gate run`)
+          // An item passed over earlier is already satisfied: its first reason stands.
+          if (item.passed !== undefined) continue
+          const pass: PassOver = { key: item.key, reason: parsed.reason, at: now(), by: actor }
+          passedOver = [...passedOver, pass]
+          items = items.map((i) =>
+            i.n === n ? { ...i, passed: { reason: pass.reason, at: pass.at, by: pass.by } } : i
+          )
+          batchPassed.push({ n, reason: parsed.reason })
+          record(prepared.root, read.design.id, {
+            at: pass.at,
+            actor,
+            channel,
+            decision: 'passed over',
+            reason: pass.reason,
+            targets: [item.key]
+          })
+        }
+        passed = batchPassed
       }
       saveGateRun(prepared.root, read.design.id, {
         at: now(),
@@ -745,7 +777,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           items,
           ...gatesView,
           ...(passed === undefined ? {} : { passed }),
-          next: AGREE_NEXT,
+          next: `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${read.design.id} ${part} --pass <n>[,<n>...] --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${read.design.id} ${part}`,
           report: designFile(read.design.id, 'decisions.jsonl')
         }
         return { exit: 1, result, text: agreeText(result), diagnostics: [] }
@@ -780,7 +812,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design review ---------------------------------------------------
 
   const reviewVerb: Verb<DesignReviewResult> = {
-    name: 'design_review',
+    name: 'feature_review',
     run: async (args, cwd) => {
       let parsed: Parsed
       try {
@@ -798,7 +830,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (design.state !== 'agreed' && design.state !== 'shape-agreed') {
         return usage(
           emptyReview(),
-          `agree the shape of design ${design.id} first: krudo design agree ${design.id} shape`
+          `agree the shape of design ${design.id} first: krudo feature agree ${design.id} shape`
         )
       }
 
@@ -861,7 +893,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
                 : impl.status === 'unverified'
                   ? ('unverified' as const)
                   : ('missing' as const),
-            where: impl.where,
+            where: impl.status === 'implemented' ? impl.where : '',
             detail: impl.detail
           }))
         },
@@ -941,7 +973,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         unverified,
         coverage: run.coverage,
         sources,
-        next: offCourse ? 'Fix what the review named, then run krudo design review again.' : nextOf(design),
+        next: offCourse ? 'Fix what the review named, then run krudo feature review again.' : nextOf(design),
         report: designFile(design.id, 'findings.json')
       }
       const exit = offCourse || openItems(items).length > 0 || unverified.length > 0 ? 1 : 0
@@ -952,7 +984,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design import ---------------------------------------------------
 
   const importVerb: Verb<DesignGatesResult> = {
-    name: 'design_import',
+    name: 'feature_import',
     run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
@@ -1070,7 +1102,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   }
 
   const assignVerb: Verb<DesignAssignResult> = {
-    name: 'design_assign',
+    name: 'feature_assign',
     run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
@@ -1109,7 +1141,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           design: id,
           state: design.state,
           tasks: [],
-          next: `Add krudo/agents/<name>.md to ${relativeTo(prepared.root, folder)} — no code, description required — then krudo roster lint.`,
+          next: `Add krudo/agents/<name>.md to ${relativeTo(prepared.root, folder)} — no code, description required — then krudo agents lint.`,
           report: ''
         }
         return {
@@ -1128,7 +1160,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       try {
         claimIds = await claimIdsOf(cwd, parsed.root)
       } catch (error) {
-        const next = `Run krudo design assign ${id} again once the workspace can be read.`
+        const next = `Run krudo feature assign ${id} again once the workspace can be read.`
         return {
           exit: 1,
           result: { ...emptyAssign(), design: id, state: design.state, next },
@@ -1145,7 +1177,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       const proposal = await Effect.runPromise(runRole(orchestrator, input, assignPrompt(prepared, input), modelPort))
       if (proposal.status === 'refused') {
         const attempts = `${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}`
-        const next = `Run krudo design assign ${id} again once the reasons are addressed.`
+        const next = `Run krudo feature assign ${id} again once the reasons are addressed.`
         return {
           exit: 1,
           result: { ...emptyAssign(), design: id, state: design.state, next },
@@ -1400,14 +1432,18 @@ const listText = (result: DesignListResult): string => {
 }
 
 const agreeText = (result: DesignAgreeResult): string => {
+  const passedOver = result.items.filter((item) => item.passed !== undefined)
   const open = result.items.filter((item) => item.passed === undefined)
   const said = result.agreed
     ? good(`the ${result.part} of design ${result.design} is agreed (${result.state})`)
     : bad(`the ${result.part} of design ${result.design} is not agreed: ${count(open.length, 'item')} still open`)
   const lines: Array<string> = [said, '']
-  if (result.items.length > 0) lines.push(...itemLines(result.items), '')
-  if (result.passed !== undefined)
-    lines.push(quiet(`passed over: item ${result.passed.n} — ${result.passed.reason}`), '')
+  if (open.length > 0) lines.push(...itemLines(open), '')
+  if (passedOver.length > 0) lines.push(quiet(`${passedOver.length} passed over:`), ...itemLines(passedOver), '')
+  if (result.passed !== undefined && result.passed.length > 0) {
+    const ns = result.passed.map((p) => p.n).join(', ')
+    lines.push(quiet(`passed over in this call: items ${ns} — ${result.passed[0]!.reason}`), '')
+  }
   lines.push(`${quiet('next:')} ${result.next}`)
   return lines.join('\n')
 }
@@ -1478,7 +1514,7 @@ asked of the sources of designs.sources; an interface that is not new claims
 a count, and it must equal what they return) and interfaces (each names a file, and each annotation a rule of
 the rules file). A check that could not run is unverified, never clean.`
 
-const openHelp = `krudo design open: the Planner proposes the shape of the work
+const openHelp = `krudo feature plan: the Planner proposes the shape of the work
 
 Calls the model once. The Planner reads the goal, the architecture as
 krudo/architecture/rules.yaml states it, what krudo rule lint finds at the
@@ -1491,13 +1527,13 @@ ${GATES}
 
 The design is written under krudo/designs/<id>/ as five files: design.md,
 interfaces.md, tasks.md, findings.json and decisions.jsonl. Only you agree
-it: krudo design agree.
+it: krudo feature agree.
 
 ${ROOT_LINE}
 
 Usage:
-  krudo design open "<goal>" [--for <brief>] [--root <dir>] [--json]
-  krudo design open --help
+  krudo feature plan "<goal>" [--for <brief>] [--root <dir>] [--json]
+  krudo feature plan --help
 
 Arguments:
   goal   What is to be built, in your words. Quote it.
@@ -1516,17 +1552,17 @@ Exit codes:
   2  Usage error, including no rules file
 
 Example:
-  $ krudo design open "Let a shopper remove an item from the cart"
+  $ krudo feature plan "Let a shopper remove an item from the cart"
   design d_1a2b3c4d5e6f proposed: Let a shopper remove an item from the cart
 
     The cart line gets a Remove button that calls DELETE /cart/items/:id.
 
   gates: touched-paths clean · layers clean · blast-radius unverified · interfaces clean
-    1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured — verified by a source in designs.sources
+    1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured. To verify: add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.
 
-  next: krudo design agree d_1a2b3c4d5e6f shape`
+  next: krudo feature agree d_1a2b3c4d5e6f shape`
 
-const listHelp = `krudo design list: every design and what it waits for
+const listHelp = `krudo feature list: every design and what it waits for
 
 Reads krudo/designs/ and names each design with its state and the command
 that takes it further, newest first. A folder that cannot be read is named
@@ -1536,8 +1572,8 @@ is written.
 ${ROOT_LINE}
 
 Usage:
-  krudo design list [--root <dir>] [--json]
-  krudo design list --help
+  krudo feature list [--root <dir>] [--json]
+  krudo feature list --help
 
 Options:
   --root <dir>   The krudo root
@@ -1548,16 +1584,16 @@ Exit codes:
   0  Listed, whether or not there is a design
 
 Example:
-  $ krudo design list
+  $ krudo feature list
   1 design
     d_1a2b3c4d5e6f  proposed      Let a shopper remove an item from the cart
-      next: krudo design agree d_1a2b3c4d5e6f shape`
+      next: krudo feature agree d_1a2b3c4d5e6f shape`
 
-const lintHelp = `krudo design lint: the code gates again at the head
+const lintHelp = `krudo feature lint: the code gates again at the head
 
 Runs the four code gates over a design at the head of its krudo root, with
 every pass-over the design remembers, and numbers what they found: a finding
-or a check that could not run is item n, which krudo design agree --pass <n>
+or a check that could not run is item n, which krudo feature agree --pass <n>[,<n>...]
 names. No model is called, and nothing is written.
 
 ${GATES}
@@ -1565,11 +1601,11 @@ ${GATES}
 ${ROOT_LINE}
 
 Usage:
-  krudo design lint <design> [--root <dir>] [--json]
-  krudo design lint --help
+  krudo feature lint <design> [--root <dir>] [--json]
+  krudo feature lint --help
 
 Arguments:
-  design   The design's id, as krudo design list names it
+  design   The design's id, as krudo feature list names it
 
 Options:
   --root <dir>   The krudo root
@@ -1582,15 +1618,15 @@ Exit codes:
   2  Usage error
 
 Example:
-  $ krudo design lint d_1a2b3c4d5e6f
+  $ krudo feature lint d_1a2b3c4d5e6f
   design d_1a2b3c4d5e6f proposed: Let a shopper remove an item from the cart
 
   gates: touched-paths clean · layers finding · blast-radius clean · interfaces clean
     1  finding  layers  internal/domain/order.go:3 imports internal/storage, which the layer domain forbids: The domain depends only on its own ports.
 
-  next: krudo design agree d_1a2b3c4d5e6f shape`
+  next: krudo feature agree d_1a2b3c4d5e6f shape`
 
-const agreeHelp = `krudo design agree: the user agrees the shape, or the tasks
+const agreeHelp = `krudo feature agree: the user agrees the shape, or the tasks
 
 Only the user agrees. The code gates run first (no model is called), and the
 agreement is refused, and recorded as refused, while any item is open or any
@@ -1603,8 +1639,8 @@ time, who, through which channel, and why. Never run it for the user.
 ${ROOT_LINE}
 
 Usage:
-  krudo design agree <design> shape|tasks [--pass <n> --reason "<why>"] [--root <dir>] [--json]
-  krudo design agree --help
+  krudo feature agree <design> shape|tasks [--pass <n>[,<n>...] --reason "<why>"] [--root <dir>] [--json]
+  krudo feature agree --help
 
 Arguments:
   design   The design's id
@@ -1612,11 +1648,14 @@ Arguments:
            or tasks
 
 Options:
-  --pass <n>       Pass item n over, as krudo design lint numbered it
-  --reason "<why>" Why it is passed over; required with --pass
-  --root <dir>     The krudo root
-  --json           Print JSON instead of text
-  -h, --help       Show what this command does
+  --pass <n>[,<n>...]  Pass one or more items over, as krudo feature lint
+                       numbered them. Accepts repeated flags (--pass 1 --pass 2),
+                       comma-separated values (--pass 1,2,3), and ranges
+                       (--pass 1-3). All items in the call share the same reason.
+  --reason "<why>"     Why they are passed over; required with --pass
+  --root <dir>         The krudo root
+  --json               Print JSON instead of text
+  -h, --help           Show what this command does
 
 Exit codes:
   0  Agreed
@@ -1624,14 +1663,17 @@ Exit codes:
   2  Usage error
 
 Example:
-  $ krudo design agree d_1a2b3c4d5e6f shape
+  $ krudo feature agree d_1a2b3c4d5e6f shape
   the shape of design d_1a2b3c4d5e6f is not agreed: 1 item still open
 
-    1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured — verified by a source in designs.sources
+    1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured. To verify: add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.
 
-  next: krudo design agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"`
+  next: krudo feature agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"
 
-const reviewHelp = `krudo design review: the tasks against the agreed shape at the head
+  $ krudo feature agree d_1a2b3c4d5e6f shape --pass 1,2,3 --reason "No source on this machine"
+  $ krudo feature agree d_1a2b3c4d5e6f shape --pass 1-3 --reason "No source on this machine"`
+
+const reviewHelp = `krudo feature review: the tasks against the agreed shape at the head
 
 Needs the shape agreed. Calls the model once. The code gates run at the head
 first; then the Planner, as a reviewer, is given the design as agreed and
@@ -1647,8 +1689,8 @@ krudo/designs/<id>/findings.json.
 ${ROOT_LINE}
 
 Usage:
-  krudo design review <design> [--root <dir>] [--json]
-  krudo design review --help
+  krudo feature review <design> [--root <dir>] [--json]
+  krudo feature review --help
 
 Arguments:
   design   The design's id
@@ -1663,7 +1705,7 @@ Exit codes:
   1  Off course, a finding, an open item, or a check that could not run
   2  Usage error, including a shape not yet agreed`
 
-const importHelp = `krudo design import: bring an OpenSpec change in as a design
+const importHelp = `krudo feature import: bring an OpenSpec change in as a design
 
 Reads proposal.md, design.md and tasks.md from the folder of an OpenSpec
 change and writes a design from them; no model is called. The goal is the
@@ -1672,13 +1714,13 @@ of the proposal. Each fenced block of design.md is an interface, named by
 the heading above it and filed at the first path cited since that heading.
 Each checklist item of tasks.md is a task under its heading; a cited path
 that is not in the tree is marked new:. The code gates run as for krudo
-design open.
+feature plan.
 
 ${ROOT_LINE}
 
 Usage:
-  krudo design import <folder> [--root <dir>] [--json]
-  krudo design import --help
+  krudo feature import <folder> [--root <dir>] [--json]
+  krudo feature import --help
 
 Arguments:
   folder   The OpenSpec change's folder, relative to the current directory
@@ -1693,7 +1735,7 @@ Exit codes:
   1  Imported, with a finding or a check that could not run
   2  Usage error`
 
-const assignHelp = `krudo design assign: the Orchestrator builds the task tree
+const assignHelp = `krudo feature assign: the Orchestrator builds the task tree
 
 Calls the model once (the Orchestrator role; KRUDO_MODEL_REPLAY answers it in
 tests). Takes an agreed design and the roster (krudo/agents, or designs.roster
@@ -1712,8 +1754,8 @@ diff is accepted only through krudo change open — never applied directly.
 ${ROOT_LINE}
 
 Usage:
-  krudo design assign <design> [--root <dir>] [--json]
-  krudo design assign --help
+  krudo feature assign <design> [--root <dir>] [--json]
+  krudo feature assign --help
 
 Arguments:
   design   The design's id
@@ -1730,7 +1772,7 @@ Exit codes:
   2  Usage error
 
 Example:
-  $ krudo design assign d_1a2b3c4d5e6f
+  $ krudo feature assign d_1a2b3c4d5e6f
   design d_1a2b3c4d5e6f: assigned
 
     T1  Declare the port — shipper
@@ -1793,45 +1835,45 @@ const commandOf = (name: string, verb: Verb<unknown>, help: string, summary: str
   }
 })
 
-/** The six `krudo design` commands, on the real verbs. */
+/** The six `krudo feature` commands, on the real verbs. */
 export const designOpen: Command = commandOf(
-  'design open',
+  'feature plan',
   designVerbs.open,
   openHelp,
   'The Planner proposes the shape of the work; the code gates check it'
 )
 export const designList: Command = commandOf(
-  'design list',
+  'feature list',
   designVerbs.list,
   listHelp,
   'Every design, with its state and its next step'
 )
 export const designLint: Command = commandOf(
-  'design lint',
+  'feature lint',
   designVerbs.lint,
   lintHelp,
   'The code gates again at the head; no model'
 )
 export const designAgree: Command = commandOf(
-  'design agree',
+  'feature agree',
   designVerbs.agree,
   agreeHelp,
   'The user agrees the shape, or the tasks (user only)'
 )
 export const designReview: Command = commandOf(
-  'design review',
+  'feature review',
   designVerbs.review,
   reviewHelp,
   'The tasks against the agreed shape at the head'
 )
 export const designAssign: Command = commandOf(
-  'design assign',
+  'feature assign',
   designVerbs.assign,
   assignHelp,
   'The Orchestrator assigns the agreed tasks to the roster; a model is called'
 )
 export const designImport: Command = commandOf(
-  'design import',
+  'feature import',
   designVerbs.import,
   importHelp,
   'Bring an OpenSpec change in as a design; no model'

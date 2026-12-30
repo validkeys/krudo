@@ -563,6 +563,6 @@ describe('the items of a gate run are numbered, and a pass-over is remembered by
       { gate: 'interfaces', status: 'clean' }
     ])
     expect(run.ok && run.revision).toBe('none')
-    expect(nextOf({ id: 'd_0123456789ab', state: 'proposed' })).toBe('krudo design agree d_0123456789ab shape')
+    expect(nextOf({ id: 'd_0123456789ab', state: 'proposed' })).toBe('krudo feature agree d_0123456789ab shape')
   })
 })

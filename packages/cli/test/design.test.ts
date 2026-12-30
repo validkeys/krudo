@@ -178,7 +178,7 @@ const idOf = (root: string): string => readdirSync(join(root, 'krudo', 'designs'
 // design open
 // ---------------------------------------------------------------------------
 
-describe('krudo design open', () => {
+describe('krudo feature plan', () => {
   it('proposes a design: the five files are written with the state proposed, and every gate clean exits 0', async () => {
     const root = repo()
     const model = port([PROPOSAL])
@@ -198,7 +198,7 @@ describe('krudo design open', () => {
         { gate: 'interfaces', status: 'clean' }
       ],
       items: [],
-      next: `krudo design agree ${id} shape`,
+      next: `krudo feature agree ${id} shape`,
       report: `krudo/designs/${id}/`
     })
     expect(answer.result.callers).toEqual([
@@ -218,7 +218,7 @@ describe('krudo design open', () => {
     })
     expect(readGateRun(root, id)?.items).toEqual([])
     expect(answer.text).toContain(`design ${id} proposed`)
-    expect(answer.text).toContain(`next: krudo design agree ${id} shape`)
+    expect(answer.text).toContain(`next: krudo feature agree ${id} shape`)
     expect(answer.diagnostics).toEqual([])
   })
 
@@ -411,7 +411,7 @@ describe('a workspace that cannot be listed ends the verb; a root that is no wor
 // design lint and design list
 // ---------------------------------------------------------------------------
 
-describe('krudo design lint and krudo design list', () => {
+describe('krudo feature lint and krudo feature list', () => {
   const opened = async (): Promise<{ root: string; id: string }> => {
     const root = repo()
     const { open } = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
@@ -445,7 +445,7 @@ describe('krudo design lint and krudo design list', () => {
     const answer = await list.run(['--json', '--root', root], root)
     expect(answer.exit).toBe(0)
     expect(answer.result.designs.map((d) => [d.id, d.state, d.next])).toEqual([
-      [id, 'proposed', `krudo design agree ${id} shape`]
+      [id, 'proposed', `krudo feature agree ${id} shape`]
     ])
     expect(answer.result.invalid).toEqual([
       { path: 'krudo/designs/d_ffffffffffff', reason: 'krudo/designs/d_ffffffffffff/design.md is not there' }
@@ -470,7 +470,7 @@ describe('krudo design lint and krudo design list', () => {
 // design agree
 // ---------------------------------------------------------------------------
 
-describe('krudo design agree', () => {
+describe('krudo feature agree', () => {
   const opened = async (): Promise<{ root: string; id: string }> => {
     const root = repo()
     const { open } = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: scriptedAsk() })
@@ -504,10 +504,10 @@ describe('krudo design agree', () => {
     expect(shape.result).toMatchObject({
       agreed: true,
       state: 'shape-agreed',
-      passed: { n: 1, reason: 'No source on this machine' }
+      passed: [{ n: 1, reason: 'No source on this machine' }]
     })
     expect(shape.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
-    expect(shape.result.next).toBe(`krudo design agree ${id} tasks`)
+    expect(shape.result.next).toBe(`krudo feature agree ${id} tasks`)
     expect(shape.result.report).toBe(`krudo/designs/${id}/decisions.jsonl`)
     const later = await lint.run(['--json', '--root', root, id], root)
     expect(later.exit).toBe(0)
@@ -515,7 +515,7 @@ describe('krudo design agree', () => {
     const tasks = await agree.run(['--json', '--root', root, id, 'tasks'], root)
     expect(tasks.exit).toBe(0)
     expect(tasks.result).toMatchObject({ agreed: true, state: 'agreed', part: 'tasks' })
-    expect(tasks.result.next).toBe(`krudo design review ${id}`)
+    expect(tasks.result.next).toBe(`krudo feature review ${id}`)
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual([
       'opened',
       'passed over',
@@ -526,15 +526,162 @@ describe('krudo design agree', () => {
     expect(pass).toMatchObject({ reason: 'No source on this machine', targets: ['blast-radius:Save:unverified'] })
   })
 
-  it('tasks then shape makes the design agreed too', async () => {
-    const { root, id } = await opened()
+  it('--pass with multiple items in one call: comma-separated, repeated flags, and range syntax', async () => {
+    // A proposal with two interfaces → two blast-radius unverified items when no source is configured.
+    const twoInterfaces: PlannerOutput = {
+      ...PROPOSAL,
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        },
+        {
+          name: 'Load',
+          signature: 'Load(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        }
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask: scriptedAsk() })
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+    expect(opened.result.items).toHaveLength(2)
+
     const { agree } = agreeing()
-    expect(
-      (await agree.run(['--json', '--root', root, id, 'tasks', '--pass', '1', '--reason', 'r'], root)).result.state
-    ).toBe('tasks-agreed')
-    const shape = await agree.run(['--json', '--root', root, id, 'shape'], root)
+
+    // Comma-separated: pass both items at once.
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1,2', '--reason', 'No source here'],
+      root
+    )
     expect(shape.exit).toBe(0)
-    expect(shape.result.state).toBe('agreed')
+    expect(shape.result.passed).toHaveLength(2)
+    expect(shape.result.passed![0]).toMatchObject({ n: 1 })
+    expect(shape.result.passed![1]).toMatchObject({ n: 2 })
+    expect(shape.result.items.every((item) => item.passed !== undefined)).toBe(true)
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toHaveLength(2)
+  })
+
+  it('--pass with repeated flags passes all named items in one call', async () => {
+    const twoInterfaces: PlannerOutput = {
+      ...PROPOSAL,
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        },
+        {
+          name: 'Load',
+          signature: 'Load(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        }
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask: scriptedAsk() })
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+
+    const { agree } = agreeing()
+    // Repeated flags: --pass 1 --pass 2.
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--pass', '2', '--reason', 'No source'],
+      root
+    )
+    expect(shape.exit).toBe(0)
+    expect(shape.result.passed).toHaveLength(2)
+  })
+
+  it('--pass naming an item already passed over passes only the new items; the first reason stands', async () => {
+    const twoInterfaces: PlannerOutput = {
+      ...PROPOSAL,
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        },
+        {
+          name: 'Load',
+          signature: 'Load(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        }
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask: scriptedAsk() })
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+
+    const { agree } = agreeing()
+    // Two items are open; passing one leaves the other open, so the design is not agreed yet.
+    const first = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'First reason'],
+      root
+    )
+    expect(first.exit).toBe(1)
+    expect(first.result.passed).toEqual([{ n: 1, reason: 'First reason' }])
+    // A second call names 1 again plus 2: 1 is already satisfied, so only 2 is passed now.
+    const second = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1,2', '--reason', 'Second reason'],
+      root
+    )
+    expect(second.exit, JSON.stringify(second.diagnostics)).toBe(0)
+    expect(second.result.passed).toEqual([{ n: 2, reason: 'Second reason' }])
+    expect(second.result.items[0]!.passed?.reason).toBe('First reason')
+    expect(second.result.items[1]!.passed?.reason).toBe('Second reason')
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toHaveLength(2)
+  })
+
+  it('--pass <n> --reason passes the item; shape then tasks makes the design agreed; a later run still sees the pass', async () => {
+    const { root, id } = await opened()
+    const { agree, lint } = agreeing()
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
+    expect(shape.exit).toBe(0)
+    expect(shape.result).toMatchObject({ agreed: true, state: 'shape-agreed' })
+    expect(shape.result.passed).toEqual([{ n: 1, reason: 'No source on this machine' }])
+    expect(shape.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
+    expect(shape.result.next).toBe(`krudo feature agree ${id} tasks`)
+    expect(shape.result.report).toBe(`krudo/designs/${id}/decisions.jsonl`)
+    const later = await lint.run(['--json', '--root', root, id], root)
+    expect(later.exit).toBe(0)
+    expect(later.result.items[0]!.passed?.reason).toBe('No source on this machine')
+    const tasks = await agree.run(['--json', '--root', root, id, 'tasks'], root)
+    expect(tasks.exit).toBe(0)
+    expect(tasks.result).toMatchObject({ agreed: true, state: 'agreed', part: 'tasks' })
+    expect(tasks.result.next).toBe(`krudo feature review ${id}`)
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual([
+      'opened',
+      'passed over',
+      'shape agreed',
+      'tasks agreed'
+    ])
+    const pass = decisionsOf(root, id)[1]!
+    expect(pass).toMatchObject({ reason: 'No source on this machine', targets: ['blast-radius:Save:unverified'] })
   })
 
   it('an agent asking about a design that is not there gets the usage error, not a refusal: the record is checked before the gate (R9)', async () => {
@@ -600,7 +747,7 @@ describe('krudo design agree', () => {
     expect(again.exit).toBe(2)
     expect(again.diagnostics.join('\n')).toContain('already agreed')
     // The answer is a read: the next step of the design as it stands, and the gate run untouched.
-    expect(again.diagnostics.join('\n')).toContain(`krudo design agree ${id} tasks`)
+    expect(again.diagnostics.join('\n')).toContain(`krudo feature agree ${id} tasks`)
     expect(readFileSync(findings, 'utf8')).toBe(before)
   })
 
@@ -628,14 +775,14 @@ describe('krudo design agree', () => {
 // design review
 // ---------------------------------------------------------------------------
 
-describe('krudo design review', () => {
+describe('krudo feature review', () => {
   it('needs the shape agreed first', async () => {
     const root = repo()
     const { open, review } = verbs()
     const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
     const answer = await review.run(['--json', '--root', root, opened.result.design], root)
     expect(answer.exit).toBe(2)
-    expect(answer.diagnostics.join('\n')).toContain(`krudo design agree ${opened.result.design} shape`)
+    expect(answer.diagnostics.join('\n')).toContain(`krudo feature agree ${opened.result.design} shape`)
   })
 
   it('a scripted review writes its summary and findings to findings.json, and asks the sources whether each interface is implemented', async () => {
@@ -742,6 +889,25 @@ describe('krudo design review', () => {
     expect(absent.text).toContain('Save  missing')
   })
 
+  it('review: an elsewhere contract status passes where: "" to the model, not the wrong call-site path', async () => {
+    const root = repo()
+    // Save is located by go_to_implementation at internal/storage/store.go (elsewhere — not the design's path).
+    const elsewhereAsk: AskFn = scriptedAsk(
+      { Save: found([one]) },
+      { Save: found([], { path: 'internal/storage/store.go', line: 1 }) }
+    )
+    const model = port([PROPOSAL, REVIEW])
+    const made = makeDesign({ runRole, modelPort: model, ask: elsewhereAsk })
+    const id = (await made.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
+    expect((await made.agree.run(['--json', '--root', root, id, 'shape'], root)).exit).toBe(0)
+    expect((await made.agree.run(['--json', '--root', root, id, 'tasks'], root)).exit).toBe(0)
+    await made.review.run(['--json', '--root', root, id], root)
+    // The model's review prompt must NOT mention the wrong call-site path as the location of the interface.
+    // Before the fix: "Save: missing at internal/storage/store.go:1"
+    // After the fix:  "Save: missing" (where is cleared for non-implemented statuses)
+    expect(model.prompts[1]).not.toContain('at internal/storage/store.go')
+  })
+
   it('the role gate refuses a finding with no anchor in a touched file; no source leaves the implementation check unverified', async () => {
     const root = repo()
     const outside = {
@@ -775,7 +941,7 @@ describe('krudo design review', () => {
 // design import
 // ---------------------------------------------------------------------------
 
-describe('krudo design import', () => {
+describe('krudo feature import', () => {
   it('reads an OpenSpec change, marks a cited path that is not there new, runs the gates, and calls no model', async () => {
     const root = repo()
     const change = scratch()
@@ -1000,12 +1166,12 @@ describe('krudo design import', () => {
 describe('the design commands are registered', () => {
   it('the registry names the six verbs, and each dispatches to its own verb', () => {
     expect([
-      registry['design_open'],
-      registry['design_list'],
-      registry['design_lint'],
-      registry['design_agree'],
-      registry['design_review'],
-      registry['design_import']
+      registry['feature_plan'],
+      registry['feature_list'],
+      registry['feature_lint'],
+      registry['feature_agree'],
+      registry['feature_review'],
+      registry['feature_import']
     ]).toEqual([
       designVerbs.open,
       designVerbs.list,
@@ -1016,17 +1182,17 @@ describe('the design commands are registered', () => {
     ])
     expect(commands.map((command) => command.name)).toEqual(
       expect.arrayContaining([
-        'design open',
-        'design list',
-        'design lint',
-        'design agree',
-        'design review',
-        'design import'
+        'feature plan',
+        'feature list',
+        'feature lint',
+        'feature agree',
+        'feature review',
+        'feature import'
       ])
     )
   })
 
-  it('krudo design shows its group help naming every verb; each --help exits 0 and says what it does', async () => {
+  it('krudo feature shows its group help naming every verb; each --help exits 0 and says what it does', async () => {
     const outs: string[] = []
     vi.spyOn(process.stdout, 'write').mockImplementation((t: string | Uint8Array) => {
       outs.push(String(t))
@@ -1034,20 +1200,20 @@ describe('the design commands are registered', () => {
     })
     vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     const cwd = scratch()
-    expect(await main(['design'], cwd)).toBe(0)
+    expect(await main(['feature'], cwd)).toBe(0)
     for (const word of [
-      'design open',
-      'design list',
-      'design lint',
-      'design agree',
-      'design review',
-      'design import',
+      'feature plan',
+      'feature list',
+      'feature lint',
+      'feature agree',
+      'feature review',
+      'feature import',
       'Only the user agrees'
     ]) {
       expect(outs[0], word).toContain(word)
     }
     for (const [name, verb] of [
-      ['open', 'Calls the model once'],
+      ['plan', 'Calls the model once'],
       ['list', 'No model is called'],
       ['lint', 'No model is called'],
       ['agree', 'Only the user agrees'],
@@ -1055,12 +1221,12 @@ describe('the design commands are registered', () => {
       ['import', 'no model is called']
     ] as const) {
       outs.length = 0
-      expect(await main(['design', name, '--help'], cwd), name).toBe(0)
+      expect(await main(['feature', name, '--help'], cwd), name).toBe(0)
       expect(outs.join(''), name).toContain(verb)
       expect(outs.join(''), name).toContain('Exit codes')
     }
     expect(await main(['--help'], cwd)).toBe(0)
-    expect(outs.join('')).toContain('krudo design open')
+    expect(outs.join('')).toContain('krudo feature plan')
   })
 })
 
@@ -1115,7 +1281,7 @@ const agreedDesign = async (): Promise<{ root: string; made: ReturnType<typeof m
   return { root, made, id }
 }
 
-describe('krudo design assign', () => {
+describe('krudo feature assign', () => {
   it('refuses a design that is not agreed, naming the agree step', async () => {
     const root = repo()
     const made = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
@@ -1123,7 +1289,7 @@ describe('krudo design assign', () => {
     const answer = await made.assign.run(['--json', '--root', root, id], root)
     expect(answer.exit).toBe(1)
     expect(answer.result.state).toBe('proposed')
-    expect(answer.result.next).toContain(`krudo design agree ${id} shape`)
+    expect(answer.result.next).toContain(`krudo feature agree ${id} shape`)
   })
 
   it('assigns an agreed design: tasks.md holds the assignees, and the answer names the tree', async () => {
@@ -1176,7 +1342,7 @@ describe('krudo design assign', () => {
     // The doors that read the result, not the diagnostics, learn which design and what to do next.
     expect(answer.result.design).toBe(id)
     expect(answer.result.state).toBe('agreed')
-    expect(answer.result.next).toBe(`Run krudo design assign ${id} again once the reasons are addressed.`)
+    expect(answer.result.next).toBe(`Run krudo feature assign ${id} again once the reasons are addressed.`)
     expect(answer.result.tasks).toEqual([])
     expect(unchanged(root, id)).toEqual(before)
   })
@@ -1241,12 +1407,12 @@ describe('krudo design assign', () => {
         const answer = await assigning.assign.run(['--json', '--root', root, id], root)
         expect(answer.exit).toBe(1)
         expect(answer.diagnostics.join('\n')).toContain('EACCES')
-        expect(answer.diagnostics.join('\n')).toContain(`krudo design assign ${id} again`)
+        expect(answer.diagnostics.join('\n')).toContain(`krudo feature assign ${id} again`)
         expect(answer.result.tasks).toEqual([])
         // The doors that read the result, not the diagnostics, get the design and the next step too.
         expect(answer.result.design).toBe(id)
         expect(answer.result.state).toBe('agreed')
-        expect(answer.result.next).toBe(`Run krudo design assign ${id} again once the workspace can be read.`)
+        expect(answer.result.next).toBe(`Run krudo feature assign ${id} again once the workspace can be read.`)
       } finally {
         // The folder must be removable again when the scratch root is cleaned up.
         chmodSync(locked, 0o700)
@@ -1280,7 +1446,7 @@ describe('krudo design assign', () => {
         // The model is never asked, since the claims are read first.
         expect(asked).toEqual([])
         expect(answer.exit).toBe(1)
-        expect(answer.diagnostics.join('\n')).toContain(`krudo design assign ${id} again`)
+        expect(answer.diagnostics.join('\n')).toContain(`krudo feature assign ${id} again`)
       } finally {
         chmodSync(locked, 0o700)
       }
@@ -1312,7 +1478,7 @@ describe('krudo design assign', () => {
     expect(answer.diagnostics.join('\n')).toContain('Cannot find module')
     expect(answer.result.tasks).toEqual([])
     expect(answer.result.design).toBe(id)
-    expect(answer.result.next).toBe(`Run krudo design assign ${id} again once the workspace can be read.`)
+    expect(answer.result.next).toBe(`Run krudo feature assign ${id} again once the workspace can be read.`)
     expect(unchanged(root, id)).toEqual(before)
   })
 

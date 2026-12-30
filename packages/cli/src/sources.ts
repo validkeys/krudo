@@ -1,4 +1,6 @@
 import { realpathSync } from 'node:fs'
+import { readdir, readFile, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import {
   type CallToolResult,
   Client,
@@ -288,6 +290,72 @@ const canonical = (path: string): string => {
 /** A `file://` URI or a path, as a path. */
 const pathOfUri = (value: string): string => (value.startsWith('file://') ? fileURLToPath(value) : value)
 
+/** Source file extensions that prime a TypeScript/JavaScript project when opened. */
+const LSP_PRIMER_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs'])
+
+/**
+ * The first non-declaration source file under a directory tree, skipping
+ * `node_modules` and dot-directories.
+ */
+const firstSourceFile = async (dir: string): Promise<string | undefined> => {
+  let entries: string[]
+  try {
+    entries = await readdir(dir, { encoding: 'utf8' })
+  } catch {
+    return undefined
+  }
+  for (const entry of entries) {
+    if (entry.startsWith('.') || entry === 'node_modules') continue
+    const full = join(dir, entry)
+    let s: Awaited<ReturnType<typeof stat>>
+    try {
+      s = await stat(full)
+    } catch {
+      continue
+    }
+    if (s.isDirectory()) {
+      const found = await firstSourceFile(full)
+      if (found !== undefined) return found
+    } else if (LSP_PRIMER_EXTENSIONS.has(full.slice(full.lastIndexOf('.'))) && !full.endsWith('.d.ts')) {
+      return full
+    }
+  }
+  return undefined
+}
+
+/**
+ * Source files to open after `start_lsp` to prime typescript-language-server:
+ * one file from each directory listed in the nearest `tsconfig.json`'s
+ * `include` array, so tsserver loads all relevant projects. Falls back to the
+ * first source file in the root when no tsconfig is found or it has no
+ * include paths. Opening files primes workspace/symbol queries without
+ * affecting other language servers.
+ */
+const primerSourceFiles = async (root: string): Promise<ReadonlyArray<string>> => {
+  let tsconfig: unknown
+  try {
+    tsconfig = JSON.parse(await readFile(join(root, 'tsconfig.json'), 'utf8')) as unknown
+  } catch {
+    // No tsconfig or unreadable: fall back to first source file.
+    const first = await firstSourceFile(root)
+    return first !== undefined ? [first] : []
+  }
+  const includes = Array.isArray((tsconfig as Record<string, unknown>)['include'])
+    ? ((tsconfig as Record<string, unknown>)['include'] as unknown[]).filter((v): v is string => typeof v === 'string')
+    : []
+  if (includes.length === 0) {
+    const first = await firstSourceFile(root)
+    return first !== undefined ? [first] : []
+  }
+  const primers: Array<string> = []
+  for (const include of includes) {
+    const dir = join(root, include)
+    const first = await firstSourceFile(dir)
+    if (first !== undefined) primers.push(first)
+  }
+  return primers
+}
+
 /**
  * Points an open source at the krudo root. agent-lsp that krudo started is
  * told the root with `start_lsp`; one krudo expects running may serve other
@@ -303,6 +371,24 @@ export const pointAt = async (configured: ConfiguredSource, link: SourceLink, ro
   }
   if (configured.source.command !== undefined) {
     await link.call('start_lsp', { root_dir: root })
+    // typescript-language-server indexes asynchronously after the first document
+    // is opened: workspace/symbol queries return nothing until it is ready.
+    // Open one file from each tsconfig include path to prime all projects, then
+    // poll until the server responds with at least one symbol (or give up after
+    // 10 seconds). Other language servers handle open_document and find_symbol
+    // gracefully, so this does not break them.
+    const primers = await primerSourceFiles(root)
+    if (primers.length > 0) {
+      for (const primer of primers) {
+        await link.call('open_document', { file_path: primer }).catch(() => undefined)
+      }
+      const deadline = Date.now() + 10_000
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        const probe = await link.call('find_symbol', { query: 'a' }).catch(() => undefined)
+        if (Array.isArray(probe) && probe.length > 0) break
+      }
+    }
     return
   }
   const listed = recordOf(await link.call('list_workspace_folders', {}))

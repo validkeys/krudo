@@ -131,7 +131,7 @@ const designRows = (summary: DesignSummary, run: GateRun | undefined): ReadonlyA
       id: summary.id,
       title: summary.goal,
       openedAt: summary.openedAt,
-      ...itemStep(item, `krudo design agree ${summary.id} ${part} --pass ${item.n} --reason "<why>"`),
+      ...itemStep(item, `krudo feature agree ${summary.id} ${part} --pass ${item.n} --reason "<why>"`),
       item: { number: item.n, kind: item.kind, gate: item.gate, text: item.text }
     }))
   }

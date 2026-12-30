@@ -34,7 +34,7 @@ krudo/
 │   │                #              done, init, guard, up, brief, briefs, answer, agree, generate,
 │   │                #              gaps, heal, review, mcp, rule lint, skill list/show/lint, evidence
 │   │                #              imports/callers/implementations/search, recall search,
-│   │                #              design open/list/lint/agree/review/import,
+│   │                #              feature plan/list/lint/agree/review/import,
 │   │                #              change open/list/lint/review/ask/agree/reject,
 │   │                #              inbox list
 ├── examples/
@@ -153,15 +153,15 @@ pnpm krudo evidence imports <path>     # the imports of one file, and where each
 pnpm krudo evidence callers <symbol>    # who calls a symbol, per the sources in designs.sources
 pnpm krudo evidence implementations <interface>  # what implements an interface
 pnpm krudo recall search "<query>"     # what was decided before, and why; no model
-pnpm krudo design open "<goal>"    # the Planner proposes the shape; the code gates check it; only the user agrees
-pnpm krudo design list                 # every design, with its state and its next step
-pnpm krudo design agree <id> shape     # the user agrees the shape, or the tasks (user only)
-pnpm krudo design lint <id>          # the four code gates again at the head; no model
-pnpm krudo design review <id>       # the tasks against the agreed shape at the head
-pnpm krudo design import <folder>    # bring an OpenSpec change in as a design; no model
-pnpm krudo design assign <id>        # the orchestrator assigns the agreed tasks to the roster
-pnpm krudo roster list               # every agent file under krudo/agents/, and every one it cannot read
-pnpm krudo roster lint               # the one gate of the roster: description, edit glob, skill
+pnpm krudo feature plan "<goal>"   # the Planner proposes the shape; the code gates check it; only the user agrees
+pnpm krudo feature list                # every design, with its state and its next step
+pnpm krudo feature agree <id> shape    # the user agrees the shape, or the tasks (user only)
+pnpm krudo feature lint <id>         # the four code gates again at the head; no model
+pnpm krudo feature review <id>      # the tasks against the agreed shape at the head
+pnpm krudo feature import <folder>   # bring an OpenSpec change in as a design; no model
+pnpm krudo feature assign <id>       # the orchestrator assigns the agreed tasks to the roster
+pnpm krudo agents list               # every agent file under krudo/agents/, and every one it cannot read
+pnpm krudo agents lint               # the one gate of the roster: description, edit glob, skill
 pnpm krudo change open <target>   # gather a diff and run the blocking checks; no model
 pnpm krudo change list                 # every change, with its state and its next step
 pnpm krudo change lint <id>            # the blocking checks again at the head; no model

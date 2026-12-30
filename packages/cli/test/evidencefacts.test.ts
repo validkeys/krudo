@@ -104,7 +104,7 @@ describe('no source, or a stale one (F2, F10)', () => {
         {
           reason: 'no source is configured',
           verifiedBy:
-            'a source in designs.sources in krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph)'
+            'add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.'
         }
       ],
       disagreements: [],
@@ -492,6 +492,10 @@ describe('the real opener: a configured source started, pointed at the root, ask
     ])
     expect(answer.coverage).toEqual([{ language: 'ts', files: 3, sources: ['agent-lsp', 'codebase-memory'] }])
     expect(callsOf(lspFile)[0]).toEqual({ name: 'start_lsp', arguments: { root_dir: dir } })
+    expect(callsOf(lspFile)[1]).toMatchObject({
+      name: 'open_document',
+      arguments: { file_path: expect.stringContaining(dir) }
+    })
     expect(callsOf(graphFile)[0]).toEqual({ name: 'index_repository', arguments: { repo_path: dir } })
     const { readFileSync } = await import('node:fs')
     expect(alive(Number(readFileSync(`${lspFile}.pid`, 'utf8')))).toBe(false)

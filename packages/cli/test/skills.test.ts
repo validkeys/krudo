@@ -90,12 +90,12 @@ describe('skills', () => {
   it('the krudo-design skill names every design verb, the four gates, and tells the agent never to agree for the user (S8)', () => {
     const text = skills.find((shipped) => shipped.name === 'krudo-design')!.text
     for (const word of [
-      'krudo design open',
-      'krudo design list',
-      'krudo design lint',
-      'krudo design agree',
-      'krudo design review',
-      'krudo design import',
+      'krudo feature plan',
+      'krudo feature list',
+      'krudo feature lint',
+      'krudo feature agree',
+      'krudo feature review',
+      'krudo feature import',
       'touched-paths',
       'layers',
       'blast-radius',
@@ -104,12 +104,12 @@ describe('skills', () => {
     ]) {
       expect(text, word).toContain(word)
     }
-    expect(text).toMatch(/Never call `krudo design agree`[^.]*\./)
+    expect(text).toMatch(/Never call `krudo feature agree`[^.]*\./)
   })
 
   it('the krudo-inbox skill points from the rows to the tools that tell a thing its story', () => {
     const text = skills.find((shipped) => shipped.name === 'krudo-inbox')!.text
-    for (const word of ['krudo design list', 'krudo change list', 'krudo recall search', 'what was decided']) {
+    for (const word of ['krudo feature list', 'krudo change list', 'krudo recall search', 'what was decided']) {
       expect(text, word).toContain(word)
     }
     expect(text).not.toContain('before you read any file')

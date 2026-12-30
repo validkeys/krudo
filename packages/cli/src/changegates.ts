@@ -278,7 +278,7 @@ export const contractOf = async (
   const sources: Array<Source> = []
   for (const iface of design.interfaces) {
     const there = tree.files.includes(iface.path)
-    if (!there) {
+    if (!there || iface.new) {
       const status = iface.new ? 'new' : 'missing'
       items.push({
         kind: 'finding',
@@ -286,11 +286,37 @@ export const contractOf = async (
         key: `contract:${iface.name}:not-at-head`,
         path: iface.path,
         severity: 'error',
-        text: iface.new
-          ? `interface "${iface.name}" is marked new, and ${iface.path} is not at the head`
-          : `interface "${iface.name}" names ${iface.path}, which is not at the head`
+        text:
+          iface.new && there
+            ? `interface "${iface.name}" is marked new; its symbol is not yet expected at the head`
+            : iface.new
+              ? `interface "${iface.name}" is marked new, and ${iface.path} is not at the head`
+              : `interface "${iface.name}" names ${iface.path}, which is not at the head`
       })
-      contract.push({ interface: iface.name, status, where: '', detail: 'the file is not at the head' })
+      contract.push({
+        interface: iface.name,
+        status,
+        where: '',
+        detail: iface.new ? 'marked new' : 'the file is not at the head'
+      })
+      continue
+    }
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(iface.name)) {
+      items.push({
+        kind: 'unverified',
+        gate: 'contract',
+        key: `contract:${iface.name}:not-an-identifier`,
+        path: iface.path,
+        severity: 'error',
+        text: `interface "${iface.name}" has a name that is not a valid symbol identifier; the source check was skipped`,
+        verifiedBy: 'rename the interface to a valid identifier'
+      })
+      contract.push({
+        interface: iface.name,
+        status: 'unverified',
+        where: '',
+        detail: 'name is not a valid symbol identifier'
+      })
       continue
     }
     // The sources answer for the working tree (decision 31): another revision is stale, and `ask` says so.

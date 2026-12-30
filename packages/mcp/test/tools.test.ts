@@ -192,15 +192,15 @@ describe('the tools', () => {
       krudo_evidence_implementations: [{ interface: 'app.Store', root: 'examples/cart' }],
       krudo_evidence_search: [{ query: 'cart', root: 'examples/cart' }],
       krudo_recall_search: [{ query: 'cart', tag: 'Cart', root: 'examples/cart' }],
-      krudo_design_open: [{ goal: 'Add a cart', for: 'b_a1b2c3d4e5f6', root: 'examples/cart' }],
-      krudo_design_list: [{ root: 'examples/cart' }],
-      krudo_design_lint: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
-      krudo_design_agree: [
+      krudo_feature_plan: [{ goal: 'Add a cart', for: 'b_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_feature_list: [{ root: 'examples/cart' }],
+      krudo_feature_lint: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_feature_agree: [
         { design: 'd_a1b2c3d4e5f6', part: 'shape', pass: 2, reason: 'Not now', root: 'examples/cart' }
       ],
-      krudo_design_review: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
-      krudo_design_import: [{ folder: 'openspec/changes/add-cart', root: 'examples/cart' }],
-      krudo_design_assign: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_feature_review: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_feature_import: [{ folder: 'openspec/changes/add-cart', root: 'examples/cart' }],
+      krudo_feature_assign: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
       krudo_change_open: [
         { target: 'branch:main', design: 'd_a1b2c3d4e5f6', brief: 'b_a1b2c3d4e5f6', root: 'examples/cart' }
       ],
@@ -273,7 +273,7 @@ describe('the tools', () => {
 // ---------------------------------------------------------------------------
 
 describe('the vocabulary tools (P6–P9)', () => {
-  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; roster list and lint; evidence imports, callers, implementations and search; recall search; design open, list, lint, agree, review, import and assign; change open, list, lint, review, ask, agree and reject', () => {
+  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; roster list and lint; evidence imports, callers, implementations and search; recall search; feature plan, list, lint, agree, review, import and assign; change open, list, lint, review, ask, agree and reject', () => {
     expect(vocabTools.map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_list',
@@ -286,13 +286,13 @@ describe('the vocabulary tools (P6–P9)', () => {
       'krudo_evidence_implementations',
       'krudo_evidence_search',
       'krudo_recall_search',
-      'krudo_design_open',
-      'krudo_design_list',
-      'krudo_design_lint',
-      'krudo_design_agree',
-      'krudo_design_review',
-      'krudo_design_import',
-      'krudo_design_assign',
+      'krudo_feature_plan',
+      'krudo_feature_list',
+      'krudo_feature_lint',
+      'krudo_feature_agree',
+      'krudo_feature_review',
+      'krudo_feature_import',
+      'krudo_feature_assign',
       'krudo_change_open',
       'krudo_change_list',
       'krudo_change_lint',
@@ -314,7 +314,7 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(recall.description).toContain("every design's decisions")
     expect(recall.description).toContain("every change's decisions")
     const inbox = vocabTools.find((t) => t.name === 'krudo_inbox_list')!
-    for (const name of ['krudo_briefs', 'krudo_design_list', 'krudo_change_list', 'krudo_recall_search']) {
+    for (const name of ['krudo_briefs', 'krudo_feature_list', 'krudo_change_list', 'krudo_recall_search']) {
       expect(inbox.description, name).toContain(name)
     }
     expect(inbox.description).not.toContain('a decision of its own')
@@ -352,7 +352,7 @@ describe('the vocabulary tools (P6–P9)', () => {
   })
 
   it('the registry refuses a user-gated tool that gives no question, as the door could not elicit for it', () => {
-    for (const name of ['krudo_design_agree', 'krudo_change_agree', 'krudo_change_reject']) {
+    for (const name of ['krudo_feature_agree', 'krudo_change_agree', 'krudo_change_reject']) {
       const gated = vocabTools.find((t) => t.name === name)!
       const reasons = checkTool({ ...gated, userQuestion: undefined })
       expect(reasons.join('\n'), name).toContain('gives no question to put to the user')
@@ -419,7 +419,7 @@ describe('the vocabulary tools (P6–P9)', () => {
       'krudo_rule_lint',
       'krudo_skill_lint',
       'krudo_roster_lint',
-      'krudo_design_lint',
+      'krudo_feature_lint',
       'krudo_change_lint'
     ])
   })
@@ -1083,13 +1083,13 @@ describe('the source tools and the recall tool', () => {
 // ---------------------------------------------------------------------------
 
 describe('the design tools', () => {
-  const open = vocabTools.find((t) => t.name === 'krudo_design_open')!
-  const list = vocabTools.find((t) => t.name === 'krudo_design_list')!
-  const lint = vocabTools.find((t) => t.name === 'krudo_design_lint')!
-  const agree = vocabTools.find((t) => t.name === 'krudo_design_agree')!
-  const review = vocabTools.find((t) => t.name === 'krudo_design_review')!
-  const bring = vocabTools.find((t) => t.name === 'krudo_design_import')!
-  const assign = vocabTools.find((t) => t.name === 'krudo_design_assign')!
+  const open = vocabTools.find((t) => t.name === 'krudo_feature_plan')!
+  const list = vocabTools.find((t) => t.name === 'krudo_feature_list')!
+  const lint = vocabTools.find((t) => t.name === 'krudo_feature_lint')!
+  const agree = vocabTools.find((t) => t.name === 'krudo_feature_agree')!
+  const review = vocabTools.find((t) => t.name === 'krudo_feature_review')!
+  const bring = vocabTools.find((t) => t.name === 'krudo_feature_import')!
+  const assign = vocabTools.find((t) => t.name === 'krudo_feature_assign')!
   const item = {
     n: 1,
     kind: 'unverified' as const,
@@ -1123,7 +1123,7 @@ describe('the design tools', () => {
 
   it("each reads only, calls a model or is the user's decision as its verb says, and its first line is the derived one", () => {
     expect([open.verb, list.verb, lint.verb, agree.verb, review.verb, bring.verb]).toEqual([
-      'open',
+      'plan',
       'list',
       'lint',
       'agree',
@@ -1153,9 +1153,9 @@ describe('the design tools', () => {
   })
 
   it('they say what they answer: the gates, unverified never clean, and that only the user agrees', () => {
-    for (const word of ['krudo/architecture/rules.yaml', 'unverified', 'krudo design agree'])
+    for (const word of ['krudo/architecture/rules.yaml', 'unverified', 'krudo feature agree'])
       expect(open.description, word).toContain(word)
-    for (const tool of [lint, agree]) expect(tool.description, tool.name).toContain('krudo design agree')
+    for (const tool of [lint, agree]) expect(tool.description, tool.name).toContain('krudo feature agree')
     expect(agree.description).toContain('--pass')
     expect(review.description).toContain('designs.sources')
     expect(bring.description).toContain('OpenSpec')
@@ -1190,7 +1190,7 @@ describe('the design tools', () => {
     expect(bring.inputSchema.safeParse({}).success).toBe(false)
   })
 
-  it('krudo_design_agree puts the decision to the user in one question naming the design and the part', () => {
+  it('krudo_feature_agree puts the decision to the user in one question naming the design and the part', () => {
     expect(agree.userQuestion!({ design: 'd_0123456789ab', part: 'shape' })).toBe(
       'Do you, the user, agree the shape of design d_0123456789ab? Only the user agrees.'
     )
@@ -1205,7 +1205,7 @@ describe('the design tools', () => {
       state: 'proposed',
       goal: 'Keep the domain clean',
       revision: 'abc123',
-      next: 'krudo design agree d_0123456789ab shape',
+      next: 'krudo feature agree d_0123456789ab shape',
       report: 'krudo/designs/d_0123456789ab/',
       ...basis
     }
@@ -1230,7 +1230,7 @@ describe('the design tools', () => {
             state: 'shape-agreed',
             brief: 'b_1',
             openedAt: '2026-12-22T10:00:00.000Z',
-            next: 'krudo design agree d_0123456789ab tasks',
+            next: 'krudo feature agree d_0123456789ab tasks',
             tasks: { done: 1, total: 2 }
           }
         ],
@@ -1245,9 +1245,9 @@ describe('the design tools', () => {
       part: 'tasks',
       agreed: true,
       state: 'agreed',
-      next: 'krudo design review d_0123456789ab',
+      next: 'krudo feature review d_0123456789ab',
       report: 'krudo/designs/d_0123456789ab/decisions.jsonl',
-      passed: { n: 1, reason: 'No source here' },
+      passed: [{ n: 1, reason: 'No source here' }],
       ...basis
     }
     expect(agree.outputSchema.safeParse(agreed).success).toBe(true)
@@ -1287,7 +1287,7 @@ describe('the design tools', () => {
     ).toBe(false)
   })
 
-  it('krudo_design_assign says it calls the model and writes the tasks, and takes the design only', () => {
+  it('krudo_feature_assign says it calls the model and writes the tasks, and takes the design only', () => {
     expect(assign.description.split('\n')[0]).toBe('Who builds each slice? Calls the model to build the task tree.')
     expect(assign.annotations.readOnlyHint).toBe(false)
     expect(assign.userGate).toBe(false)
@@ -1312,7 +1312,7 @@ describe('the design tools', () => {
           line: 5
         }
       ],
-      next: 'krudo design review d_0123456789ab',
+      next: 'krudo feature review d_0123456789ab',
       report: 'krudo/designs/d_0123456789ab/tasks.md'
     }
     expect(assign.outputSchema.safeParse(run).success).toBe(true)
@@ -1731,7 +1731,7 @@ describe('the inbox tool', () => {
       id: 'd_0123456789ab',
       title: 'Let a shopper remove an item',
       openedAt: '2026-12-23T10:00:00.000Z',
-      next: 'krudo design agree d_0123456789ab shape --pass 1 --reason "<why>"',
+      next: 'krudo feature agree d_0123456789ab shape --pass 1 --reason "<why>"',
       blocked: true,
       item: { number: 1, kind: 'finding', gate: 'blast-radius', text: 'who calls removeItem could not be asked' }
     }

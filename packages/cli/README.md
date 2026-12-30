@@ -92,15 +92,15 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `evidence implementations` | What implements an interface, per the sources; unverified without one                                                                                                                               |
 | `evidence search`          | Symbols by name from the sources, and the files of the krudo root by path, keyword and fuzzy                                                                                                        |
 | `recall search`            | What was decided before, and why: decisions, findings, report cards and lessons; no model                                                                                                           |
-| `design open`              | The Planner proposes the shape of the work: interfaces, phases and tasks; four code gates check it                                                                                                  |
-| `design list`              | Every design, with its state, its next step, and how many tasks are done                                                                                                                            |
-| `design lint`              | The four code gates again at the head; no model, nothing written                                                                                                                                    |
-| `design agree`             | The user agrees the shape, or the tasks, passing an item over with a reason when one is named (user only)                                                                                           |
-| `design review`            | The tasks against the agreed shape at the head; calls the model once                                                                                                                                |
-| `design import`            | Bring an OpenSpec change in as a design; the same code gates; no model                                                                                                                              |
-| `design assign`            | The orchestrator assigns the agreed tasks to the roster; the R6 gate refuses a redesign; writes tasks.md and an assigned decision                                                                   |
-| `roster list`              | Every agent file under `krudo/agents/`, and every one krudo cannot read; no model                                                                                                                   |
-| `roster lint`              | The one gate of the roster: a description, an edit glob the path matches read, a skill that resolves; no model                                                                                      |
+| `feature plan`             | The Planner proposes the shape of the work: interfaces, phases and tasks; four code gates check it                                                                                                  |
+| `feature list`             | Every design, with its state, its next step, and how many tasks are done                                                                                                                            |
+| `feature lint`             | The four code gates again at the head; no model, nothing written                                                                                                                                    |
+| `feature agree`            | The user agrees the shape, or the tasks, passing an item over with a reason when one is named (user only)                                                                                           |
+| `feature review`           | The tasks against the agreed shape at the head; calls the model once                                                                                                                                |
+| `feature import`           | Bring an OpenSpec change in as a design; the same code gates; no model                                                                                                                              |
+| `feature assign`           | The orchestrator assigns the agreed tasks to the agents; the R6 gate refuses a redesign; writes tasks.md and an assigned decision                                                                   |
+| `agents list`              | Every agent file under `krudo/agents/`, and every one krudo cannot read; no model                                                                                                                   |
+| `agents lint`              | The one gate of the agents list: a description, an edit glob the path matches read, a skill that resolves; no model                                                                                 |
 | `change open`              | Gathers the diff of a pull request, a branch or a range and runs the five blocking checks; no model                                                                                                 |
 | `change list`              | Every change, with its state and its next step                                                                                                                                                      |
 | `change lint`              | The blocking checks again at the head the target now has, and the review check; no model, nothing written                                                                                           |
@@ -619,9 +619,9 @@ same verb is `krudo_recall_search`, read-only.
 **Exit codes:** 0 searched, found or not · 1 the memory file could not be
 read (the briefs were still searched) · 2 usage.
 
-## krudo design
+## krudo feature
 
-`krudo design open "<goal>"` asks the Planner for the **shape** of a piece of
+`krudo feature plan "<goal>"` asks the Planner for the **shape** of a piece of
 work — how it should be built — and refuses the shape the code cannot back.
 The Planner is a role: it proposes, and four code gates decide. Only you
 agree.
@@ -661,8 +661,8 @@ review) and `decisions.jsonl`, which is only ever appended to: the time, who,
 through which channel, what was decided and why. `krudo setup init` keeps the folder out of git. `krudo recall search` finds a
 design's decisions.
 
-**Only the user agrees.** `krudo design agree <id> shape` accepts the summary,
-the interfaces and the phases; `krudo design agree <id> tasks` accepts the
+**Only the user agrees.** `krudo feature agree <id> shape` accepts the summary,
+the interfaces and the phases; `krudo feature agree <id> tasks` accepts the
 task list; a design is agreed when both are, in either order. The gates run
 first, and the agreement is refused, and recorded as refused, while an item is
 open or a check could not run — unless you pass it over:
@@ -671,11 +671,11 @@ sees it. On MCP the door puts the question to you through elicitation; a
 client that cannot ask gets `needsTheUser` and the command to type.
 
 **How krudo tells an agent's call from yours.** Every agree verb is for the
-user: `brief agree`, the `claim agree` freeze, `design agree`, `change agree`
+user: `brief agree`, the `claim agree` freeze, `feature agree`, `change agree`
 and `change reject`. A call that came through the agent channel, or that runs
 in a shell carrying an agent host's marker (`CLAUDECODE`, `OPENCODE`,
 `PI_CODING_AGENT`), is refused with `blocked: true` and nothing is written.
-For `design agree`, `change agree` and `change reject` that refusal comes once
+For `feature agree`, `change agree` and `change reject` that refusal comes once
 the arguments and the record are checked: a call for a design or a change that
 is not there gets the usage error instead, and the MCP server returns it
 without asking the user.
@@ -685,21 +685,21 @@ agent host, or answer the question `krudo_agree` puts to you through the
 client.
 
 ```sh
-pnpm krudo design open "Let a shopper remove an item from the cart"
-pnpm krudo design list
-pnpm krudo design lint d_1a2b3c4d5e6f
-pnpm krudo design agree d_1a2b3c4d5e6f shape
-pnpm krudo design agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"
-pnpm krudo design review d_1a2b3c4d5e6f
-pnpm krudo design import openspec/changes/add-auth
-pnpm krudo roster list
-pnpm krudo design assign d_1a2b3c4d5e6f
+pnpm krudo feature plan "Let a shopper remove an item from the cart"
+pnpm krudo feature list
+pnpm krudo feature lint d_1a2b3c4d5e6f
+pnpm krudo feature agree d_1a2b3c4d5e6f shape
+pnpm krudo feature agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"
+pnpm krudo feature review d_1a2b3c4d5e6f
+pnpm krudo feature import openspec/changes/add-auth
+pnpm krudo agents list
+pnpm krudo feature assign d_1a2b3c4d5e6f
 ```
 
-**The rest.** `krudo design list` names every design with its state and its
+**The rest.** `krudo feature list` names every design with its state and its
 next step, and, beside the goal, how many of its tasks the checklist marks
-done (`tasks 1/3`): what the changes agreed under it have delivered so far. `krudo design lint <id>` runs the gates again at the head and
-writes nothing. `krudo design review <id>`, once the shape is agreed, calls
+done (`tasks 1/3`): what the changes agreed under it have delivered so far. `krudo feature lint <id>` runs the gates again at the head and
+writes nothing. `krudo feature review <id>`, once the shape is agreed, calls
 the model once more: the Planner, as a reviewer, reads the design and what the
 head shows of it — which paths of each task are there, whether each interface
 is implemented, asked of the sources — and says what the tasks amount to and
@@ -707,30 +707,30 @@ every risk it can see, each anchored at a file and line. An interface is
 _implemented_ when a source locates its symbol in the file the design names —
 the same reading as `krudo change open`'s contract gate; located in another
 file it is `elsewhere`, and a source that knows no such symbol says `missing`.
-`krudo design assign
+`krudo feature assign
 <id>` calls the model once — the Orchestrator — to assign the agreed tasks to
 the roster under `krudo/agents/`; the R6 gate in code refuses a task invented,
 a task missing or a path changed, and the answer is written to `tasks.md`, with an `assigned`
-decision naming the agents appended to `decisions.jsonl`. `krudo roster list`
-names every agent file and every one krudo cannot read; `krudo roster lint`
+decision naming the agents appended to `decisions.jsonl`. `krudo agents list`
+names every agent file and every one krudo cannot read; `krudo agents lint`
 is the one gate of the roster. An agent's `permissions.edit` may be empty —
 a legal roster file — but then no task can be assigned to it, because no
-path is inside its edit globs. `krudo design import
+path is inside its edit globs. `krudo feature import
 <folder>` brings an OpenSpec change in (`proposal.md`, `design.md`, `tasks.md`)
 without a model: each fenced block of `design.md` an interface, each checklist
 item of `tasks.md` a task with the paths it cites.
 
-**Exit codes:** `design open` and `design import`: 0 proposed and every gate
+**Exit codes:** `feature plan` and `feature import`: 0 proposed and every gate
 clean · 1 proposed with a finding or an unverified check (the design is
 written), or the Planner refused (nothing is written) · 2 usage, including no
-rules file. `design lint`: 0 clean · 1 a finding or an unverified check · 2
-usage. `design agree`: 0 agreed · 1 refused · 2 usage. `design review`: 0 on
+rules file. `feature lint`: 0 clean · 1 a finding or an unverified check · 2
+usage. `feature agree`: 0 agreed · 1 refused · 2 usage. `feature review`: 0 on
 course · 1 off course, a finding, or a check that could not run · 2 usage,
 including a shape not yet agreed.
 
-Through MCP the same verbs are `krudo_design_open`, `krudo_design_list`,
-`krudo_design_lint`, `krudo_design_agree`, `krudo_design_review` and
-`krudo_design_import`; `krudo_design_agree` is gated like `krudo_agree`.
+Through MCP the same verbs are `krudo_feature_plan`, `krudo_feature_list`,
+`krudo_feature_lint`, `krudo_feature_agree`, `krudo_feature_review` and
+`krudo_feature_import`; `krudo_feature_agree` is gated like `krudo_agree`.
 
 ## krudo change
 

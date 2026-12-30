@@ -165,13 +165,13 @@ describe('the MCP server', () => {
         'krudo_evidence_implementations',
         'krudo_evidence_search',
         'krudo_recall_search',
-        'krudo_design_open',
-        'krudo_design_list',
-        'krudo_design_lint',
-        'krudo_design_agree',
-        'krudo_design_review',
-        'krudo_design_import',
-        'krudo_design_assign',
+        'krudo_feature_plan',
+        'krudo_feature_list',
+        'krudo_feature_lint',
+        'krudo_feature_agree',
+        'krudo_feature_review',
+        'krudo_feature_import',
+        'krudo_feature_assign',
         'krudo_change_open',
         'krudo_change_list',
         'krudo_change_lint',
@@ -477,8 +477,8 @@ describe('the MCP server', () => {
         'krudo_change_list',
         'krudo_claim_next',
         'krudo_claims',
-        'krudo_design_lint',
-        'krudo_design_list',
+        'krudo_feature_lint',
+        'krudo_feature_list',
         'krudo_done',
         'krudo_evidence_callers',
         'krudo_evidence_implementations',
@@ -748,29 +748,29 @@ describe('the user gate of any tool marked userGate (P3)', () => {
       part: 'shape',
       agreed: true,
       state: 'shape-agreed',
-      next: 'krudo design agree d_0123456789ab tasks',
+      next: 'krudo feature agree d_0123456789ab tasks',
       report: 'krudo/designs/d_0123456789ab/decisions.jsonl'
     },
     text: 'agreed',
     diagnostics: []
   }
 
-  it("krudo_design_agree looks the record up as an agent before it asks, and runs the verb as the user's word only when they confirm", async () => {
-    const { client, stop, calls, asked } = await startServer({ krudo_design_agree: agreed }, [], () => ({
+  it("krudo_feature_agree looks the record up as an agent before it asks, and runs the verb as the user's word only when they confirm", async () => {
+    const { client, stop, calls, asked } = await startServer({ krudo_feature_agree: agreed }, [], () => ({
       action: 'accept',
       content: { confirmed: true }
     }))
     try {
       const answer = await client.callTool({
-        name: 'krudo_design_agree',
+        name: 'krudo_feature_agree',
         arguments: { design: 'd_0123456789ab', part: 'shape' }
       })
       expect(answer.isError).toBeFalsy()
       expect(answer.structuredContent).toMatchObject({ agreed: true })
       expect(asked()).toEqual(['Do you, the user, agree the shape of design d_0123456789ab? Only the user agrees.'])
       expect(calls()).toEqual([
-        { name: 'krudo_design_agree', context: { channel: 'agent' } },
-        { name: 'krudo_design_agree', context: { channel: 'agent', agreedBy: 'elicitation' } }
+        { name: 'krudo_feature_agree', context: { channel: 'agent' } },
+        { name: 'krudo_feature_agree', context: { channel: 'agent', agreedBy: 'elicitation' } }
       ])
     } finally {
       await stop()
@@ -779,10 +779,10 @@ describe('the user gate of any tool marked userGate (P3)', () => {
 
   it('when the user declines or cancels, the verb has run only as the lookup, and the answer is needsTheUser', async () => {
     for (const action of ['decline', 'cancel'] as const) {
-      const { client, stop, calls, asked } = await startServer({ krudo_design_agree: agreed }, [], () => ({ action }))
+      const { client, stop, calls, asked } = await startServer({ krudo_feature_agree: agreed }, [], () => ({ action }))
       try {
         const answer = await client.callTool({
-          name: 'krudo_design_agree',
+          name: 'krudo_feature_agree',
           arguments: { design: 'd_0123456789ab', part: 'tasks' }
         })
         expect(answer.isError).toBe(true)
@@ -790,11 +790,11 @@ describe('the user gate of any tool marked userGate (P3)', () => {
         expect(JSON.parse(content[0]!.text!)).toMatchObject({
           error: true,
           blocked: true,
-          next: 'krudo design agree d_0123456789ab tasks'
+          next: 'krudo feature agree d_0123456789ab tasks'
         })
         expect(content[0]!.text).toContain('Only the user can run this')
         expect(asked()).toHaveLength(1)
-        expect(calls()).toEqual([{ name: 'krudo_design_agree', context: { channel: 'agent' } }])
+        expect(calls()).toEqual([{ name: 'krudo_feature_agree', context: { channel: 'agent' } }])
       } finally {
         await stop()
       }
@@ -802,19 +802,19 @@ describe('the user gate of any tool marked userGate (P3)', () => {
   }, 60_000)
 
   it('a client that cannot elicit gets needsTheUser, and the verb has run only as the lookup', async () => {
-    const { client, stop, calls } = await startServer({ krudo_design_agree: agreed })
+    const { client, stop, calls } = await startServer({ krudo_feature_agree: agreed })
     try {
       const answer = await client.callTool({
-        name: 'krudo_design_agree',
+        name: 'krudo_feature_agree',
         arguments: { design: 'd_0123456789ab', part: 'shape' }
       })
       expect(answer.isError).toBe(true)
       const content = answer.content as Array<{ text?: string }>
       expect(JSON.parse(content[0]!.text!)).toMatchObject({
         blocked: true,
-        next: 'krudo design agree d_0123456789ab shape'
+        next: 'krudo feature agree d_0123456789ab shape'
       })
-      expect(calls()).toEqual([{ name: 'krudo_design_agree', context: { channel: 'agent' } }])
+      expect(calls()).toEqual([{ name: 'krudo_feature_agree', context: { channel: 'agent' } }])
     } finally {
       await stop()
     }
@@ -909,7 +909,7 @@ describe('the user gate of any tool marked userGate (P3)', () => {
   it('a record that is not there is answered with the usage error, and the user is not asked', async () => {
     const { client, stop, calls, asked } = await startServer(
       {
-        krudo_design_agree: {
+        krudo_feature_agree: {
           exit: 2,
           result: {
             design: '',
@@ -932,17 +932,17 @@ describe('the user gate of any tool marked userGate (P3)', () => {
     )
     try {
       const answer = await client.callTool({
-        name: 'krudo_design_agree',
+        name: 'krudo_feature_agree',
         arguments: { design: 'd_000000000000', part: 'shape' }
       })
       expect(answer.isError).toBe(true)
       const content = answer.content as Array<{ text?: string }>
       expect(content[0]!.text).toContain('no design d_000000000000')
       // The next is the command without its arguments, as for any usage error through the door.
-      expect(JSON.parse(content[0]!.text!)).toMatchObject({ error: true, next: 'krudo design agree' })
+      expect(JSON.parse(content[0]!.text!)).toMatchObject({ error: true, next: 'krudo feature agree' })
       expect(JSON.parse(content[0]!.text!)).not.toMatchObject({ blocked: true })
       expect(asked()).toEqual([])
-      expect(calls()).toEqual([{ name: 'krudo_design_agree', context: { channel: 'agent' } }])
+      expect(calls()).toEqual([{ name: 'krudo_feature_agree', context: { channel: 'agent' } }])
     } finally {
       await stop()
     }
@@ -960,15 +960,15 @@ describe('the user gate of any tool marked userGate (P3)', () => {
         { name: 'krudo_agree', context: { channel: 'agent' } },
         { name: 'krudo_agree', context: { channel: 'agent', agreedBy: 'elicitation' } }
       ])
-      await client.callTool({ name: 'krudo_design_list', arguments: {} })
+      await client.callTool({ name: 'krudo_feature_list', arguments: {} })
       expect(asked()).toHaveLength(1)
-      expect(calls()[2]).toEqual({ name: 'krudo_design_list', context: { channel: 'agent' } })
+      expect(calls()[2]).toEqual({ name: 'krudo_feature_list', context: { channel: 'agent' } })
       const listed = (await client.listTools()).tools.filter(
-        (t) => t.name === 'krudo_agree' || t.name === 'krudo_design_agree'
+        (t) => t.name === 'krudo_agree' || t.name === 'krudo_feature_agree'
       )
       expect(listed.map((t) => [t.name, t.annotations?.readOnlyHint, t.annotations?.idempotentHint])).toEqual([
         ['krudo_agree', false, true],
-        ['krudo_design_agree', false, true]
+        ['krudo_feature_agree', false, true]
       ])
     } finally {
       await stop()

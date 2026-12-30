@@ -217,9 +217,9 @@ describe('krudo inbox list — the rows', () => {
     saveDesign(dir, design({ id: 'd_dddddddddddd', state: 'agreed', goal: 'The fourth' }))
     const { result } = await run(['--json', '--root', dir], dir)
     expect(rowsOf(result)).toEqual([
-      ['design', 'd_aaaaaaaaaaaa', true, 'krudo design agree d_aaaaaaaaaaaa shape'],
-      ['design', 'd_bbbbbbbbbbbb', true, 'krudo design agree d_bbbbbbbbbbbb tasks'],
-      ['design', 'd_cccccccccccc', true, 'krudo design agree d_cccccccccccc shape']
+      ['design', 'd_aaaaaaaaaaaa', true, 'krudo feature agree d_aaaaaaaaaaaa shape'],
+      ['design', 'd_bbbbbbbbbbbb', true, 'krudo feature agree d_bbbbbbbbbbbb tasks'],
+      ['design', 'd_cccccccccccc', true, 'krudo feature agree d_cccccccccccc shape']
     ])
     expect(result.rows.map((r) => r.title)).toEqual(['Let a shopper remove an item', 'The second', 'The third'])
   })
@@ -350,7 +350,7 @@ describe('krudo inbox list — the rows', () => {
         'design',
         'd_aaaaaaaaaaaa',
         true,
-        'Fix what item 1 names, or krudo design agree d_aaaaaaaaaaaa shape --pass 1 --reason "<why>"'
+        'Fix what item 1 names, or krudo feature agree d_aaaaaaaaaaaa shape --pass 1 --reason "<why>"'
       ],
       [
         'change',
@@ -418,7 +418,7 @@ describe('krudo inbox list — the rows', () => {
         'design',
         'd_aaaaaaaaaaaa',
         true,
-        'Fix what item 1 names, or krudo design agree d_aaaaaaaaaaaa tasks --pass 1 --reason "<why>"'
+        'Fix what item 1 names, or krudo feature agree d_aaaaaaaaaaaa tasks --pass 1 --reason "<why>"'
       ]
     ])
   })
@@ -469,8 +469,8 @@ describe('krudo inbox list — the rows', () => {
     const { result } = await run(['--json', '--root', dir], dir)
     // The passed-over item is no longer open, so the design itself is the row again.
     expect(rowsOf(result)).toEqual([
-      ['design', 'd_aaaaaaaaaaaa', true, 'krudo design agree d_aaaaaaaaaaaa shape'],
-      ['design', 'd_bbbbbbbbbbbb', true, 'krudo design agree d_bbbbbbbbbbbb shape']
+      ['design', 'd_aaaaaaaaaaaa', true, 'krudo feature agree d_aaaaaaaaaaaa shape'],
+      ['design', 'd_bbbbbbbbbbbb', true, 'krudo feature agree d_bbbbbbbbbbbb shape']
     ])
   })
 })

@@ -194,3 +194,17 @@ After construction, pipe a one-sentence description with `.pipe(context('...'))`
 ## Approval
 
 The project owner approves requirements, claims and `observe` changes. Agreements are recorded through krudo itself: `krudo agree <brief> requirements` for the claim list, `krudo agree <brief> tests` to freeze the goalposts, after which `krudo guard` raises `observe-changed` on any quiet edit.
+
+## Design integrity (guidance — not yet a gate)
+
+An agent assigned a task from an agreed design must not edit `krudo/designs/*/tasks.md`, `shape.md` or `rules.yaml`. Those files record what the project owner agreed; they are the contract, not the workspace. If a task's scope is wrong, stop and ask the owner rather than widening it.
+
+When a gate item is passed over with `--pass <n> --reason "<why>"`, the reason must name the finding and explain why it is safe to proceed. "ok", "minor" or "acknowledged" is not a reason. A pass-over is on the ledger with your name on it.
+
+## Architecture rules (guidance — not yet a gate)
+
+Never remove or weaken a rule in `krudo/architecture/rules.yaml` as part of implementing a feature. A rule that genuinely must change gets its own brief and its own agreed change, so the owner sees the weakening on its own rather than buried in a feature diff.
+
+## Rules a linter cannot check
+
+Some rules are worth agreeing on even though no gate enforces them yet: every new export carries a JSDoc, no new `any`, relative imports end in `.js`. These belong in `krudo/plan-rules.yaml` once it exists (issue #115), so the Reviewer can check each one against the diff with a cited `path:line`. Keep the list short: scope, contracts, claims and layer boundaries are already enforced by gates, and a rule that repeats them only adds noise.

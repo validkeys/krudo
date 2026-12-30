@@ -500,13 +500,13 @@ export interface DesignSummary {
 export const nextOf = (design: Pick<Design, 'id' | 'state'>): string => {
   switch (design.state) {
     case 'proposed':
-      return `krudo design agree ${design.id} shape`
+      return `krudo feature agree ${design.id} shape`
     case 'shape-agreed':
-      return `krudo design agree ${design.id} tasks`
+      return `krudo feature agree ${design.id} tasks`
     case 'tasks-agreed':
-      return `krudo design agree ${design.id} shape`
+      return `krudo feature agree ${design.id} shape`
     case 'agreed':
-      return `krudo design review ${design.id}`
+      return `krudo feature review ${design.id}`
   }
 }
 

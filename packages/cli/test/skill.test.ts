@@ -215,20 +215,23 @@ describe('krudo skill list', () => {
     const lines = answer.text.split('\n')
 
     expect(lines[0]).toBe('12 skills:')
-    const width = Math.max(...names().map((name) => name.length), 'ship-it'.length)
-    const row = (name: string, source: string, where?: string): string =>
-      `  ${name.padEnd(width)}  ${source.padEnd(8)}${where === undefined ? '' : `  ${where}`}`
-    expect(lines).toContain(row('krudo-brief', 'built-in'))
-    expect(lines).toContain(row('krudo-done', 'agents', '.agents/skills/krudo-done/SKILL.md'))
-    expect(lines).toContain(row('ship-it', 'repo', 'krudo/skills/ship-it/SKILL.md'))
-    expect(lines).toContain(`    ${shipped('krudo-brief').description}`)
-    expect(lines).toContain('    also built-in')
+    // Two fixed columns (name, pill) then description with path appended in parens.
+    expect(answer.text).toContain('[built-in]')
+    expect(answer.text).toContain('[agents]')
+    expect(answer.text).toContain(shipped('krudo-brief').description)
+    expect(answer.text).toContain('Use before a release.')
+    // Path appears in parentheses at the end of the description line.
+    expect(answer.text).toContain('(.agents/skills/krudo-done/SKILL.md)')
+    expect(answer.text).toContain('(krudo/skills/ship-it/SKILL.md)')
+    // Shadow copies appear below the description.
+    expect(answer.text).toContain('also built-in')
+    // Every skill name appears at the start of its row (after the 2-char indent).
     expect(
       lines
         .filter((line) => line.startsWith('  ') && !line.startsWith('    '))
         .map((line) => line.trim().split(/\s+/)[0])
     ).toEqual([...names(), 'mine', 'notes', 'ship-it'])
-    // A file that is not a skill is counted and points at the lint; the reason itself is the lint's to give.
+    // A file that is not a skill is counted and points at the lint.
     expect(lines).toContain('1 file is not a skill krudo can read; krudo skill lint says why.')
     expect(lines.at(-1)).toBe('next: krudo skill show <name> reads one in full.')
   })
@@ -529,7 +532,7 @@ describe('krudo skill through the command line', () => {
 // ---------------------------------------------------------------------------
 
 describe('a description of several lines in the list', () => {
-  it('reads as one line in the text, indented like the others; the JSON keeps it as written', async () => {
+  it('reads as one line in the text, in the right column of its row; the JSON keeps it as written', async () => {
     const { root } = project()
     write(
       root,
@@ -548,10 +551,10 @@ describe('a description of several lines in the list', () => {
     )
 
     const answer = await skillListVerb.run(['--root', root], root)
-    const lines = answer.text.split('\n')
 
-    expect(lines).toContain('    A first paragraph, and a second one.')
-    expect(lines).not.toContain('and a second one.')
+    // The description is collapsed to one line; path in parens at the end.
+    expect(answer.text).toContain('A first paragraph, and a second one.')
+    expect(answer.text).not.toContain('\nand a second one.')
     expect((answer.result as SkillListResult).skills.find((skill) => skill.name === 'essay')?.description).toBe(
       'A first paragraph,\nand a second one.'
     )

@@ -1,0 +1,14 @@
+{
+  "servers": [
+    {
+      "extensions": ["ts", "tsx", "js", "jsx"],
+      "language_id": "typescript",
+      "command": ["typescript-language-server", "--stdio"],
+      "initialization_options": {
+        "tsserver": {
+          "path": "/Users/kydavis/.local/share/ts-server/node_modules/typescript/lib/tsserver.js"
+        }
+      }
+    }
+  ]
+}
