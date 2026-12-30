@@ -607,6 +607,53 @@ describe('krudo feature agree', () => {
     expect(shape.result.passed).toHaveLength(2)
   })
 
+  it('--pass naming an item already passed over passes only the new items; the first reason stands', async () => {
+    const twoInterfaces: PlannerOutput = {
+      ...PROPOSAL,
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        },
+        {
+          name: 'Load',
+          signature: 'Load(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        }
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask: scriptedAsk() })
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+
+    const { agree } = agreeing()
+    // Two items are open; passing one leaves the other open, so the design is not agreed yet.
+    const first = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'First reason'],
+      root
+    )
+    expect(first.exit).toBe(1)
+    expect(first.result.passed).toEqual([{ n: 1, reason: 'First reason' }])
+    // A second call names 1 again plus 2: 1 is already satisfied, so only 2 is passed now.
+    const second = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1,2', '--reason', 'Second reason'],
+      root
+    )
+    expect(second.exit, JSON.stringify(second.diagnostics)).toBe(0)
+    expect(second.result.passed).toEqual([{ n: 2, reason: 'Second reason' }])
+    expect(second.result.items[0]!.passed?.reason).toBe('First reason')
+    expect(second.result.items[1]!.passed?.reason).toBe('Second reason')
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toHaveLength(2)
+  })
+
   it('--pass <n> --reason passes the item; shape then tasks makes the design agreed; a later run still sees the pass', async () => {
     const { root, id } = await opened()
     const { agree, lint } = agreeing()

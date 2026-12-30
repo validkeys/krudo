@@ -1247,7 +1247,7 @@ describe('the design tools', () => {
       state: 'agreed',
       next: 'krudo feature review d_0123456789ab',
       report: 'krudo/designs/d_0123456789ab/decisions.jsonl',
-      passed: { n: 1, reason: 'No source here' },
+      passed: [{ n: 1, reason: 'No source here' }],
       ...basis
     }
     expect(agree.outputSchema.safeParse(agreed).success).toBe(true)

@@ -729,8 +729,8 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           const item = items.find((i) => i.n === n)
           if (item === undefined || !Number.isInteger(n))
             return usage(emptyAgree(), `there is no item ${n} in this gate run`)
-          if (item.passed !== undefined)
-            return usage(emptyAgree(), `item ${n} is already passed over: ${item.passed.reason}`)
+          // An item passed over earlier is already satisfied: its first reason stands.
+          if (item.passed !== undefined) continue
           const pass: PassOver = { key: item.key, reason: parsed.reason, at: now(), by: actor }
           passedOver = [...passedOver, pass]
           items = items.map((i) =>

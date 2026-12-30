@@ -1608,7 +1608,7 @@ const krudo_feature_agree: Tool = {
       part: z.enum(['shape', 'tasks']).optional(),
       agreed: z.boolean().optional(),
       state: designState.optional(),
-      passed: z.object({ n: z.number(), reason: z.string() }).optional(),
+      passed: z.array(z.object({ n: z.number(), reason: z.string() })).optional(),
       ...designBasis
     }),
     toArgs: (args) => {

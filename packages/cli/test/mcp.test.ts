@@ -808,7 +808,7 @@ layers:
         part: 'shape',
         agreed: true,
         state: 'shape-agreed',
-        passed: { n: 1 }
+        passed: [{ n: 1 }]
       })
       expect(readDesign(root, id)).toMatchObject({ ok: true, design: { state: 'shape-agreed' } })
       expect(decisionsOf(root, id).map((d) => [d.decision, d.channel, d.actor])).toEqual([
