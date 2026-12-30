@@ -329,7 +329,7 @@ Options:
   -h, --help     Show what this command does
 
 Exit codes:
-  0  The roster is clean
+  0  The agents list is clean
   1  Findings
   2  Usage error
 
@@ -368,7 +368,7 @@ const agentLine = (a: RosterListAgent): string => {
 
 const listText = (result: RosterListResult, folder: string, rel: string): string => {
   if (result.agents.length === 0 && result.invalid.length === 0) {
-    return `The roster is empty.\n\nAdd ${rel}/<name>.md — no code, description required.`
+    return `The agents list is empty.\n\nAdd ${rel}/<name>.md — no code, description required.`
   }
 
   const cols = process.stdout.columns ?? 9999
@@ -421,10 +421,10 @@ const listText = (result: RosterListResult, folder: string, rel: string): string
 
 const lintText = (result: RosterLintResult, folder: string, rel: string, agents: number): string => {
   if (agents === 0 && result.findings.length === 0 && result.invalid.length === 0) {
-    return `The roster is empty: nothing to lint.\n\nAdd the first: ${rel}/<name>.md — no code, description required.`
+    return `The agents list is empty: nothing to lint.\n\nAdd the first: ${rel}/<name>.md — no code, description required.`
   }
   if (result.findings.length === 0 && result.invalid.length === 0) {
-    return 'The roster is clean: every agent reads.'
+    return 'The agents list is clean: every agent reads.'
   }
 
   const cols = process.stdout.columns ?? 9999
@@ -554,7 +554,7 @@ const makeLint = (): Command & { run: Verb<RosterLintResult>['run'] } => {
           ? `Fix the first: ${findings[0]?.text ?? roster.invalid[0]?.reason ?? ''}`
           : roster.agents.length === 0
             ? `Add the first: ${relativeTo(where.root, folder)}/<name>.md`
-            : 'The roster is clean — design assign can name these agents.',
+            : 'The agents list is clean — design assign can name these agents.',
       report: ''
     }
     return {
