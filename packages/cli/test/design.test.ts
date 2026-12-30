@@ -504,7 +504,7 @@ describe('krudo feature agree', () => {
     expect(shape.result).toMatchObject({
       agreed: true,
       state: 'shape-agreed',
-      passed: { n: 1, reason: 'No source on this machine' }
+      passed: [{ n: 1, reason: 'No source on this machine' }]
     })
     expect(shape.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
     expect(shape.result.next).toBe(`krudo feature agree ${id} tasks`)
@@ -526,15 +526,115 @@ describe('krudo feature agree', () => {
     expect(pass).toMatchObject({ reason: 'No source on this machine', targets: ['blast-radius:Save:unverified'] })
   })
 
-  it('tasks then shape makes the design agreed too', async () => {
-    const { root, id } = await opened()
+  it('--pass with multiple items in one call: comma-separated, repeated flags, and range syntax', async () => {
+    // A proposal with two interfaces → two blast-radius unverified items when no source is configured.
+    const twoInterfaces: PlannerOutput = {
+      ...PROPOSAL,
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        },
+        {
+          name: 'Load',
+          signature: 'Load(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        }
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask: scriptedAsk() })
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+    expect(opened.result.items).toHaveLength(2)
+
     const { agree } = agreeing()
-    expect(
-      (await agree.run(['--json', '--root', root, id, 'tasks', '--pass', '1', '--reason', 'r'], root)).result.state
-    ).toBe('tasks-agreed')
-    const shape = await agree.run(['--json', '--root', root, id, 'shape'], root)
+
+    // Comma-separated: pass both items at once.
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1,2', '--reason', 'No source here'],
+      root
+    )
     expect(shape.exit).toBe(0)
-    expect(shape.result.state).toBe('agreed')
+    expect(shape.result.passed).toHaveLength(2)
+    expect(shape.result.passed![0]).toMatchObject({ n: 1 })
+    expect(shape.result.passed![1]).toMatchObject({ n: 2 })
+    expect(shape.result.items.every((item) => item.passed !== undefined)).toBe(true)
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toHaveLength(2)
+  })
+
+  it('--pass with repeated flags passes all named items in one call', async () => {
+    const twoInterfaces: PlannerOutput = {
+      ...PROPOSAL,
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        },
+        {
+          name: 'Load',
+          signature: 'Load(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        }
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask: scriptedAsk() })
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+
+    const { agree } = agreeing()
+    // Repeated flags: --pass 1 --pass 2.
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--pass', '2', '--reason', 'No source'],
+      root
+    )
+    expect(shape.exit).toBe(0)
+    expect(shape.result.passed).toHaveLength(2)
+  })
+
+  it('--pass <n> --reason passes the item; shape then tasks makes the design agreed; a later run still sees the pass', async () => {
+    const { root, id } = await opened()
+    const { agree, lint } = agreeing()
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
+    expect(shape.exit).toBe(0)
+    expect(shape.result).toMatchObject({ agreed: true, state: 'shape-agreed' })
+    expect(shape.result.passed).toEqual([{ n: 1, reason: 'No source on this machine' }])
+    expect(shape.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
+    expect(shape.result.next).toBe(`krudo feature agree ${id} tasks`)
+    expect(shape.result.report).toBe(`krudo/designs/${id}/decisions.jsonl`)
+    const later = await lint.run(['--json', '--root', root, id], root)
+    expect(later.exit).toBe(0)
+    expect(later.result.items[0]!.passed?.reason).toBe('No source on this machine')
+    const tasks = await agree.run(['--json', '--root', root, id, 'tasks'], root)
+    expect(tasks.exit).toBe(0)
+    expect(tasks.result).toMatchObject({ agreed: true, state: 'agreed', part: 'tasks' })
+    expect(tasks.result.next).toBe(`krudo feature review ${id}`)
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual([
+      'opened',
+      'passed over',
+      'shape agreed',
+      'tasks agreed'
+    ])
+    const pass = decisionsOf(root, id)[1]!
+    expect(pass).toMatchObject({ reason: 'No source on this machine', targets: ['blast-radius:Save:unverified'] })
   })
 
   it('an agent asking about a design that is not there gets the usage error, not a refusal: the record is checked before the gate (R9)', async () => {

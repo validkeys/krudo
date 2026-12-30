@@ -119,8 +119,8 @@ export interface DesignAgreeResult {
   readonly gates: ReadonlyArray<{ readonly gate: GateName; readonly status: GateStatus }>
   readonly coverage: ReadonlyArray<Coverage>
   readonly sources: ReadonlyArray<Source>
-  /** The item passed over in this call, when one was. */
-  readonly passed?: { readonly n: number; readonly reason: string } | undefined
+  /** The items passed over in this call, when any were. */
+  readonly passed?: ReadonlyArray<{ readonly n: number; readonly reason: string }> | undefined
   /** Set when the call was an agent's: the agreement is refused (R9), nothing is written. */
   readonly blocked?: true | undefined
   readonly next: string
@@ -252,7 +252,8 @@ const usage = <R>(empty: R, message: string): VerbResult<R> => ({
 interface Parsed {
   readonly root: string | undefined
   readonly for: string | undefined
-  readonly pass: string | undefined
+  /** The raw pass values from the command line, before expansion. */
+  readonly pass: ReadonlyArray<string>
   readonly reason: string | undefined
   readonly positionals: ReadonlyArray<string>
   readonly help: boolean
@@ -267,7 +268,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       options: {
         root: { type: 'string' },
         for: { type: 'string' },
-        pass: { type: 'string' },
+        pass: { type: 'string', multiple: true },
         reason: { type: 'string' },
         json: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }
@@ -276,7 +277,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
     return {
       root: values.root,
       for: values.for,
-      pass: values.pass,
+      pass: values.pass ?? [],
       reason: values.reason,
       positionals,
       help: values.help ?? false
@@ -284,6 +285,31 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
   } catch (e) {
     throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
   }
+}
+
+/**
+ * Expands pass token(s) to a deduplicated sorted array of item numbers.
+ * Accepts: repeated flags already collected as an array, comma-separated values,
+ * and range syntax (e.g. "1-3" → [1, 2, 3]).
+ */
+const expandPass = (tokens: ReadonlyArray<string>): number[] => {
+  const result = new Set<number>()
+  for (const token of tokens) {
+    for (const part of token.split(',')) {
+      const trimmed = part.trim()
+      if (trimmed === '') continue
+      const range = /^(\d+)-(\d+)$/.exec(trimmed)
+      if (range !== null) {
+        const lo = Number(range[1])
+        const hi = Number(range[2])
+        for (let i = lo; i <= hi; i++) result.add(i)
+      } else {
+        const n = Number(trimmed)
+        if (!Number.isNaN(n)) result.add(n)
+      }
+    }
+  }
+  return [...result].sort((a, b) => a - b)
 }
 
 const short = (revision: string): string => (revision === 'none' ? 'none' : revision.slice(0, 7))
@@ -473,7 +499,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       passedOver: run.passedOver
     })
     const open = openItems(run.items)
-    const blocked = `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${design.id} shape --pass <n> --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${design.id} shape`
+    const blocked = `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${design.id} shape --pass <n>[,<n>...] --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${design.id} shape`
     const result = gatesResult(design, run, open.length > 0 ? blocked : nextOf(design), `krudo/designs/${design.id}/`)
     return {
       exit: open.length > 0 ? 1 : 0,
@@ -625,7 +651,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         read.design,
         run,
         open.length > 0
-          ? `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${read.design.id} shape --pass <n> --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${read.design.id} shape`
+          ? `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${read.design.id} shape --pass <n>[,<n>...] --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${read.design.id} shape`
           : nextOf(read.design),
         ''
       )
@@ -655,8 +681,8 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         return usage(emptyAgree(), 'design agree takes a design id and a part: shape or tasks')
       if (part !== 'shape' && part !== 'tasks')
         return usage(emptyAgree(), `"${part}" is not a part of a design: shape or tasks`)
-      if ((parsed.pass === undefined) !== (parsed.reason === undefined)) {
-        return usage(emptyAgree(), '--pass <n> and --reason "<why>" go together')
+      if (parsed.pass.length > 0 !== (parsed.reason !== undefined)) {
+        return usage(emptyAgree(), '--pass <n>[,<n>...] and --reason "<why>" go together')
       }
       const prepared = await prepareRoot(cwd, parsed.root)
       if (!prepared.ok) return usage(emptyAgree(), prepared.message)
@@ -693,27 +719,34 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       const run = await runNumbered(read.design, prepared, ask)
       if (!run.ok) return usage(emptyAgree(), run.message)
       let items = run.items
-      let passed: { n: number; reason: string } | undefined
+      let passed: ReadonlyArray<{ n: number; reason: string }> | undefined
       let passedOver = run.passedOver
-      if (parsed.pass !== undefined && parsed.reason !== undefined) {
-        const n = Number(parsed.pass)
-        const item = items.find((i) => i.n === n)
-        if (item === undefined || !Number.isInteger(n))
-          return usage(emptyAgree(), `there is no item ${parsed.pass} in this gate run`)
-        if (item.passed !== undefined)
-          return usage(emptyAgree(), `item ${n} is already passed over: ${item.passed.reason}`)
-        const pass: PassOver = { key: item.key, reason: parsed.reason, at: now(), by: actor }
-        passedOver = [...passedOver, pass]
-        items = items.map((i) => (i.n === n ? { ...i, passed: { reason: pass.reason, at: pass.at, by: pass.by } } : i))
-        passed = { n, reason: parsed.reason }
-        record(prepared.root, read.design.id, {
-          at: pass.at,
-          actor,
-          channel,
-          decision: 'passed over',
-          reason: pass.reason,
-          targets: [item.key]
-        })
+      if (parsed.pass.length > 0 && parsed.reason !== undefined) {
+        const passNums = expandPass(parsed.pass)
+        if (passNums.length === 0) return usage(emptyAgree(), `--pass requires at least one item number`)
+        const batchPassed: Array<{ n: number; reason: string }> = []
+        for (const n of passNums) {
+          const item = items.find((i) => i.n === n)
+          if (item === undefined || !Number.isInteger(n))
+            return usage(emptyAgree(), `there is no item ${n} in this gate run`)
+          if (item.passed !== undefined)
+            return usage(emptyAgree(), `item ${n} is already passed over: ${item.passed.reason}`)
+          const pass: PassOver = { key: item.key, reason: parsed.reason, at: now(), by: actor }
+          passedOver = [...passedOver, pass]
+          items = items.map((i) =>
+            i.n === n ? { ...i, passed: { reason: pass.reason, at: pass.at, by: pass.by } } : i
+          )
+          batchPassed.push({ n, reason: parsed.reason })
+          record(prepared.root, read.design.id, {
+            at: pass.at,
+            actor,
+            channel,
+            decision: 'passed over',
+            reason: pass.reason,
+            targets: [item.key]
+          })
+        }
+        passed = batchPassed
       }
       saveGateRun(prepared.root, read.design.id, {
         at: now(),
@@ -744,7 +777,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           items,
           ...gatesView,
           ...(passed === undefined ? {} : { passed }),
-          next: `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${read.design.id} ${part} --pass <n> --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${read.design.id} ${part}`,
+          next: `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${read.design.id} ${part} --pass <n>[,<n>...] --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${read.design.id} ${part}`,
           report: designFile(read.design.id, 'decisions.jsonl')
         }
         return { exit: 1, result, text: agreeText(result), diagnostics: [] }
@@ -1399,14 +1432,18 @@ const listText = (result: DesignListResult): string => {
 }
 
 const agreeText = (result: DesignAgreeResult): string => {
+  const passedOver = result.items.filter((item) => item.passed !== undefined)
   const open = result.items.filter((item) => item.passed === undefined)
   const said = result.agreed
     ? good(`the ${result.part} of design ${result.design} is agreed (${result.state})`)
     : bad(`the ${result.part} of design ${result.design} is not agreed: ${count(open.length, 'item')} still open`)
   const lines: Array<string> = [said, '']
-  if (result.items.length > 0) lines.push(...itemLines(result.items), '')
-  if (result.passed !== undefined)
-    lines.push(quiet(`passed over: item ${result.passed.n} — ${result.passed.reason}`), '')
+  if (open.length > 0) lines.push(...itemLines(open), '')
+  if (passedOver.length > 0) lines.push(quiet(`${passedOver.length} passed over:`), ...itemLines(passedOver), '')
+  if (result.passed !== undefined && result.passed.length > 0) {
+    const ns = result.passed.map((p) => p.n).join(', ')
+    lines.push(quiet(`passed over in this call: items ${ns} — ${result.passed[0]!.reason}`), '')
+  }
   lines.push(`${quiet('next:')} ${result.next}`)
   return lines.join('\n')
 }
@@ -1556,7 +1593,7 @@ const lintHelp = `krudo feature lint: the code gates again at the head
 
 Runs the four code gates over a design at the head of its krudo root, with
 every pass-over the design remembers, and numbers what they found: a finding
-or a check that could not run is item n, which krudo feature agree --pass <n>
+or a check that could not run is item n, which krudo feature agree --pass <n>[,<n>...]
 names. No model is called, and nothing is written.
 
 ${GATES}
@@ -1602,7 +1639,7 @@ time, who, through which channel, and why. Never run it for the user.
 ${ROOT_LINE}
 
 Usage:
-  krudo feature agree <design> shape|tasks [--pass <n> --reason "<why>"] [--root <dir>] [--json]
+  krudo feature agree <design> shape|tasks [--pass <n>[,<n>...] --reason "<why>"] [--root <dir>] [--json]
   krudo feature agree --help
 
 Arguments:
@@ -1611,11 +1648,14 @@ Arguments:
            or tasks
 
 Options:
-  --pass <n>       Pass item n over, as krudo feature lint numbered it
-  --reason "<why>" Why it is passed over; required with --pass
-  --root <dir>     The krudo root
-  --json           Print JSON instead of text
-  -h, --help       Show what this command does
+  --pass <n>[,<n>...]  Pass one or more items over, as krudo feature lint
+                       numbered them. Accepts repeated flags (--pass 1 --pass 2),
+                       comma-separated values (--pass 1,2,3), and ranges
+                       (--pass 1-3). All items in the call share the same reason.
+  --reason "<why>"     Why they are passed over; required with --pass
+  --root <dir>         The krudo root
+  --json               Print JSON instead of text
+  -h, --help           Show what this command does
 
 Exit codes:
   0  Agreed
@@ -1628,7 +1668,10 @@ Example:
 
     1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured. To verify: add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.
 
-  next: krudo feature agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"`
+  next: krudo feature agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"
+
+  $ krudo feature agree d_1a2b3c4d5e6f shape --pass 1,2,3 --reason "No source on this machine"
+  $ krudo feature agree d_1a2b3c4d5e6f shape --pass 1-3 --reason "No source on this machine"`
 
 const reviewHelp = `krudo feature review: the tasks against the agreed shape at the head
 
