@@ -139,8 +139,8 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
   krudo_skill_list: ['every skill this project has', 'resolves to the first', '~/.config/krudo/skills'],
   krudo_skill_show: ['frontmatter stripped', 'resolves to the first'],
   krudo_skill_lint: ['agent skills format', 'skills.<slot>', 'krudo.config.ts'],
-  krudo_roster_list: ['krudo/agents', 'no model is called'],
-  krudo_roster_lint: ['description', 'glob', 'skill', 'nothing is written'],
+  krudo_agents_list: ['krudo/agents', 'no model is called'],
+  krudo_agents_lint: ['description', 'glob', 'skill', 'nothing is written'],
   krudo_evidence_imports: ['where it resolves', 'unverified', 'what would verify it'],
   krudo_evidence_callers: ['who calls a symbol', 'coverage', 'the language server wins'],
   krudo_evidence_implementations: ['which types implement an interface', 'coverage', 'unverified'],
@@ -233,8 +233,8 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
 /** A vocabulary tool whose command is spelled otherwise on the command line: `krudo brief` opens a brief. */
 const otherCommands: Readonly<Record<string, string>> = {
   krudo_brief_open: 'brief',
-  krudo_roster_list: 'agents list',
-  krudo_roster_lint: 'agents lint'
+  krudo_agents_list: 'agents list',
+  krudo_agents_lint: 'agents lint'
 }
 
 const described: ReadonlyArray<DescribedTool> = tools

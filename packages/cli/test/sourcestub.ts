@@ -127,6 +127,7 @@ const range = (startLine: number, startCharacter: number, endLine: number, endCh
 /** What agent-lsp answers for the fixture, as its tool reference documents (JSON output; `find_callers` is 0-based). */
 export const agentLspAnswers = (overrides: Answers = {}): Answers => ({
   start_lsp: { text: 'LSP server started successfully' },
+  open_document: { text: 'Document opened: $ROOT/src/app/cart.ts' },
   list_workspace_folders: { result: { workspace_folders: [{ uri: 'file://$ROOT/src', name: 'src' }] } },
   add_workspace_folder: { result: { added: '$ROOT', workspace_folders: [{ uri: 'file://$ROOT', name: 'root' }] } },
   detect_lsp_servers: {

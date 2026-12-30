@@ -206,13 +206,18 @@ const notFound = <T>(): Answer<T> => ({ ok: true, found: false, target: undefine
  */
 export const agentLspAdapter = (link: SourceLink, root: string): SourceAdapter => {
   const locate = async (symbol: string): Promise<Located | undefined> => {
-    const found = recordsOf(
-      jsonOf(
-        await link.call('go_to_symbol', { symbol_path: symbol, workspace_root: root }),
-        'go_to_symbol',
-        AGENT_LSP_JSON
-      )
-    )
+    // typescript-language-server indexes asynchronously after the first document
+    // is opened: go_to_symbol returns a plain-text string ("no symbols found...")
+    // while the project is loading and a JSON array once it is ready. Retry on
+    // string answers (which jsonOf would throw on) until the project responds
+    // with JSON, distinguishing "not ready yet" from "not found" (empty array).
+    let raw: unknown
+    for (let wait = 200; wait <= 4000; wait *= 2) {
+      raw = await link.call('go_to_symbol', { symbol_path: symbol, workspace_root: root })
+      if (typeof raw !== 'string') break
+      await new Promise((resolve) => setTimeout(resolve, wait))
+    }
+    const found = recordsOf(jsonOf(raw, 'go_to_symbol', AGENT_LSP_JSON))
     const first = found[0]
     const file = text(first?.['file'])
     const line = num(first?.['line'])

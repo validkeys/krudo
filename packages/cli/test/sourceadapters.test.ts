@@ -73,11 +73,15 @@ const openStub = async (
 const pidOf = (file: string): number => Number(readFileSync(`${file}.pid`, 'utf8'))
 
 describe('a source is pointed at the krudo root (decision 32)', () => {
-  it('agent-lsp that krudo starts is told the root with start_lsp', async () => {
+  it('agent-lsp that krudo starts is told the root with start_lsp, then opens a source file to prime the project', async () => {
     const { root, file, link, close } = await openStub('agentLsp', agentLspAnswers())
     try {
       await pointAt({ kind: 'agentLsp', source: stdioCommand('agent-lsp', file) }, link, root)
-      expect(callsOf(file)).toEqual([{ name: 'start_lsp', arguments: { root_dir: root } }])
+      expect(callsOf(file)[0]).toEqual({ name: 'start_lsp', arguments: { root_dir: root } })
+      expect(callsOf(file)[1]).toMatchObject({
+        name: 'open_document',
+        arguments: { file_path: expect.stringContaining(root) }
+      })
     } finally {
       await close()
     }

@@ -18,5 +18,16 @@ export default defineConfig({
   runners: [
     { runner: 'vitest', tags: [App, Api], executors: apiEnv },
     { runner: 'playwright', tags: [Web], executors: webEnv }
-  ]
+  ],
+  designs: {
+    sources: {
+      agentLsp: {
+        command: 'agent-lsp',
+        // TS 7 ships without tsserver.js, which typescript-language-server requires.
+        // Pass the TS 6 path via agent-lsp's --config file (initialization_options.tsserver.path).
+        // The config file is relative to the krudo root (cwd when agent-lsp is started).
+        args: ['--config', 'krudo/agent-lsp.json']
+      }
+    }
+  }
 })
