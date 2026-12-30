@@ -893,7 +893,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
                 : impl.status === 'unverified'
                   ? ('unverified' as const)
                   : ('missing' as const),
-            where: impl.where,
+            where: impl.status === 'implemented' ? impl.where : '',
             detail: impl.detail
           }))
         },

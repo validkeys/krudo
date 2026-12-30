@@ -889,6 +889,25 @@ describe('krudo feature review', () => {
     expect(absent.text).toContain('Save  missing')
   })
 
+  it('review: an elsewhere contract status passes where: "" to the model, not the wrong call-site path', async () => {
+    const root = repo()
+    // Save is located by go_to_implementation at internal/storage/store.go (elsewhere — not the design's path).
+    const elsewhereAsk: AskFn = scriptedAsk(
+      { Save: found([one]) },
+      { Save: found([], { path: 'internal/storage/store.go', line: 1 }) }
+    )
+    const model = port([PROPOSAL, REVIEW])
+    const made = makeDesign({ runRole, modelPort: model, ask: elsewhereAsk })
+    const id = (await made.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
+    expect((await made.agree.run(['--json', '--root', root, id, 'shape'], root)).exit).toBe(0)
+    expect((await made.agree.run(['--json', '--root', root, id, 'tasks'], root)).exit).toBe(0)
+    await made.review.run(['--json', '--root', root, id], root)
+    // The model's review prompt must NOT mention the wrong call-site path as the location of the interface.
+    // Before the fix: "Save: missing at internal/storage/store.go:1"
+    // After the fix:  "Save: missing" (where is cleared for non-implemented statuses)
+    expect(model.prompts[1]).not.toContain('at internal/storage/store.go')
+  })
+
   it('the role gate refuses a finding with no anchor in a touched file; no source leaves the implementation check unverified', async () => {
     const root = repo()
     const outside = {
