@@ -255,3 +255,124 @@ it.effect('runRole with a scripted port proposes on the first answer', () =>
     expect(proposal.output?.files).toHaveLength(2)
   })
 )
+
+// ---------------------------------------------------------------------------
+// renderAuthorInput — annotation rendering for .feature.ts files
+// ---------------------------------------------------------------------------
+
+it('renderAuthorInput annotates .feature.ts files when exportAnnotations is given', () => {
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-F.shopping-cart.feature.ts', 'krudo/SHOP-R.existing-claim.ts']
+  })
+  const annotations = new Map([
+    [
+      'krudo/SHOP-F.shopping-cart.feature.ts',
+      'ShoppingCart (class — Context.Tag), ShoppingCartFeature (const — Feature)'
+    ]
+  ])
+  const rendered = renderAuthorInput(input, annotations)
+  expect(rendered).toContain('krudo/SHOP-F.shopping-cart.feature.ts')
+  expect(rendered).toContain('exports: ShoppingCart (class — Context.Tag), ShoppingCartFeature (const — Feature)')
+  expect(rendered).toContain('krudo/SHOP-R.existing-claim.ts')
+  // The un-annotated file must not have an exports: line after it
+  const lines = rendered.split('\n')
+  const claimLineIdx = lines.findIndex((l) => l.includes('SHOP-R.existing-claim.ts'))
+  expect(claimLineIdx).toBeGreaterThan(-1)
+  const nextLine = lines[claimLineIdx + 1] ?? ''
+  expect(nextLine).not.toContain('exports:')
+})
+
+it('renderAuthorInput renders bare paths when no exportAnnotations given', () => {
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-F.shopping-cart.feature.ts']
+  })
+  const rendered = renderAuthorInput(input)
+  expect(rendered).toContain('krudo/SHOP-F.shopping-cart.feature.ts')
+  expect(rendered).not.toContain('exports:')
+})
+
+// ---------------------------------------------------------------------------
+// Gate — Context.Tag class detection
+// ---------------------------------------------------------------------------
+
+it('gate refuses when requirement() receives a Context.Tag class as its second argument', () => {
+  const featureExports = new Map([
+    [
+      'krudo/SHOP-F.shopping-cart.feature.ts',
+      [
+        { name: 'ShoppingCart', isClass: true },
+        { name: 'ShoppingCartFeature', isClass: false }
+      ] as const
+    ]
+  ])
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-F.shopping-cart.feature.ts'],
+    featureFileExports: featureExports
+  })
+  const output: AuthorOutput = {
+    files: [
+      {
+        path: 'krudo/SHOP-R.add-item.ts',
+        exportName: 'addItem',
+        what: 'requirement',
+        requirementNumber: 1,
+        source: [
+          "import { requirement, executor } from '@krudo/core'",
+          "import { ShoppingCart } from './SHOP-F.shopping-cart.feature.js'",
+          "import { Effect } from 'effect'",
+          "export const addItem = requirement('A shopper can add an item', ShoppingCart).pipe(",
+          '  executor(Api, {',
+          '    act: () => Effect.succeed(undefined),',
+          '    observe: () => Effect.succeed(undefined)',
+          '  })',
+          ')'
+        ].join('\n')
+      }
+    ],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('ShoppingCart')
+  expect(reasons.join(' ')).toMatch(/class.*Context\.Tag|Context\.Tag.*class/)
+})
+
+it('gate passes when requirement() receives the correct Feature const', () => {
+  const featureExports = new Map([
+    [
+      'krudo/SHOP-F.shopping-cart.feature.ts',
+      [
+        { name: 'ShoppingCart', isClass: true },
+        { name: 'ShoppingCartFeature', isClass: false }
+      ] as const
+    ]
+  ])
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-F.shopping-cart.feature.ts'],
+    featureFileExports: featureExports
+  })
+  const output: AuthorOutput = {
+    files: [
+      {
+        path: 'krudo/SHOP-R.add-item.ts',
+        exportName: 'addItem',
+        what: 'requirement',
+        requirementNumber: 1,
+        source: [
+          "import { requirement, executor } from '@krudo/core'",
+          "import { ShoppingCartFeature } from './SHOP-F.shopping-cart.feature.js'",
+          "import { Effect } from 'effect'",
+          "export const addItem = requirement('A shopper can add an item', ShoppingCartFeature).pipe(",
+          '  executor(Api, {',
+          '    act: () => Effect.succeed(undefined),',
+          '    observe: () => Effect.succeed(undefined)',
+          '  })',
+          ')'
+        ].join('\n')
+      }
+    ],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.filter((r) => r.includes('Context.Tag') || r.includes('class'))).toHaveLength(0)
+})

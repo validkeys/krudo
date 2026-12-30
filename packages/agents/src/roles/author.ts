@@ -67,6 +67,14 @@ export interface AuthorInput {
    * Author revises it: every file not named by the refusal stays as it was.
    */
   readonly previousFiles?: ReadonlyArray<{ readonly path: string; readonly source: string }> | undefined
+  /**
+   * OXC-extracted export shapes from each .feature.ts file in existingClaimFiles.
+   * Key: relative path (same string as in existingClaimFiles).
+   * Value: exports found in that file, each marked isClass=true for a Context.Tag
+   *   class declaration, false for a const (feature(...) or other).
+   * Absent when generate.ts did not populate it; gate falls back gracefully.
+   */
+  readonly featureFileExports?: ReadonlyMap<string, ReadonlyArray<{ readonly name: string; readonly isClass: boolean }>>
 }
 
 // ---------------------------------------------------------------------------
@@ -151,6 +159,11 @@ Rules:
 - A Given is a Context.Key — yield it directly with \`yield* myGiven\`, never
   cast it to Effect or any other type. \`yield* (myGiven as Effect<...>)\` is
   always wrong. The correct form is always \`const data = yield* myGiven\`.
+- The second argument to \`requirement()\` must always be the return value of \`feature(...)\`.
+  Never pass a \`Context.Tag\` class. A class import from a \`.feature.ts\` file is always
+  wrong in this position: the class is the Effect service tag, not the Feature object.
+  If the file exports both \`MyFeature\` (class) and \`MyFeatureFeature\` (const), always
+  use \`MyFeatureFeature\`.
 
 ${renderRules(testRules)}
 
@@ -260,6 +273,70 @@ Respond with valid JSON matching the AuthorOutput schema:
         reasons.push(`File "${file.path}" does not parse: ${message}`)
       }
 
+      // Check that requirement() is not passed a Context.Tag class as its second argument.
+      // Uses the featureFileExports map (populated by generate.ts) to detect class exports.
+      if (file.what === 'requirement' && input.featureFileExports !== undefined && parsed.errors.length === 0) {
+        // Build a map of imported identifier → source file path from import declarations.
+        const importedFrom = new Map<string, string>()
+        for (const node of parsed.program.body as unknown as Array<Record<string, unknown>>) {
+          if (node['type'] === 'ImportDeclaration') {
+            const specifiers = node['specifiers'] as Array<Record<string, unknown>>
+            const sourceVal = (node['source'] as Record<string, unknown>)?.['value'] as string | undefined
+            if (sourceVal === undefined) continue
+            for (const specifier of specifiers) {
+              if (specifier['type'] === 'ImportSpecifier') {
+                const local = (specifier['local'] as Record<string, unknown>)?.['name'] as string | undefined
+                if (local !== undefined) importedFrom.set(local, sourceVal)
+              }
+            }
+          }
+        }
+
+        // Walk the AST for requirement() calls and check the second argument.
+        const visitNode = (node: unknown): void => {
+          if (node === null || typeof node !== 'object') return
+          const n = node as Record<string, unknown>
+          if (
+            n['type'] === 'CallExpression' &&
+            typeof n['callee'] === 'object' &&
+            n['callee'] !== null &&
+            (n['callee'] as Record<string, unknown>)['type'] === 'Identifier' &&
+            (n['callee'] as Record<string, unknown>)['name'] === 'requirement'
+          ) {
+            const args = n['arguments'] as Array<unknown> | undefined
+            if (args && args.length >= 2) {
+              const secondArg = args[1] as Record<string, unknown>
+              if (secondArg['type'] === 'Identifier') {
+                const identName = secondArg['name'] as string
+                const importPath = importedFrom.get(identName)
+                if (importPath !== undefined) {
+                  // Normalise: strip leading ./, swap .js for .ts to match existingClaimFiles keys.
+                  const normalised = importPath.replace(/^\.\//, '').replace(/\.js$/, '.ts')
+                  for (const [featurePath, exports] of input.featureFileExports!) {
+                    if (featurePath.endsWith(normalised)) {
+                      const entry = exports.find((e) => e.name === identName)
+                      if (entry?.isClass === true) {
+                        reasons.push(
+                          `requirement() in "${file.path}" passes \`${identName}\` which is a class (Context.Tag), not a Feature object — ` +
+                            `import the Feature const from the same file instead (e.g. \`${identName}Feature\` or another const export from ${featurePath}).`
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          // Recurse into all child nodes.
+          for (const key of Object.keys(n)) {
+            const child = n[key]
+            if (Array.isArray(child)) child.forEach(visitNode)
+            else if (typeof child === 'object' && child !== null) visitNode(child)
+          }
+        }
+        visitNode(parsed.program)
+      }
+
       // An existing claim file (not in rewriteFiles) must not be proposed.
       if (input.existingClaimFiles.includes(file.path) && !input.rewriteFiles.includes(file.path)) {
         reasons.push(
@@ -283,7 +360,7 @@ Respond with valid JSON matching the AuthorOutput schema:
  * the files that already exist so the Author imports from them instead of
  * writing them again.
  */
-export const renderAuthorInput = (input: AuthorInput): string => {
+export const renderAuthorInput = (input: AuthorInput, exportAnnotations?: ReadonlyMap<string, string>): string => {
   const lines: Array<string> = ['## Requirements', '']
   for (const r of input.requirements) {
     lines.push(`${r.n}. ${r.name}`)
@@ -298,12 +375,29 @@ export const renderAuthorInput = (input: AuthorInput): string => {
   lines.push(`Boundaries the project has: ${input.boundaries.length > 0 ? input.boundaries.join(', ') : 'none'}`)
   if (input.rewriteFiles.length > 0) {
     lines.push('')
-    lines.push(`Files you may rewrite (replacing the named export): ${input.rewriteFiles.join(', ')}`)
+    lines.push('Files you may rewrite (replacing the named export):')
+    for (const f of input.rewriteFiles) {
+      const annotation = exportAnnotations?.get(f)
+      if (annotation !== undefined) {
+        lines.push(`  ${f}`)
+        lines.push(`    exports: ${annotation}`)
+      } else {
+        lines.push(`  ${f}`)
+      }
+    }
   }
   if (input.existingClaimFiles.length > 0) {
     lines.push('')
     lines.push('Files that already exist in the package. Import from them; never write them again:')
-    for (const f of input.existingClaimFiles) lines.push(`  ${f}`)
+    for (const f of input.existingClaimFiles) {
+      const annotation = exportAnnotations?.get(f)
+      if (annotation !== undefined) {
+        lines.push(`  ${f}`)
+        lines.push(`    exports: ${annotation}`)
+      } else {
+        lines.push(`  ${f}`)
+      }
+    }
   }
 
   // The previous attempt, when a refused run left one behind: revise it, do
