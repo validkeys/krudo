@@ -340,9 +340,14 @@ export const agentLspAdapter = (link: SourceLink, root: string, krudoStarted = t
     return {
       ok: true,
       found: true,
-      target: resolved !== undefined
-        ? { path: resolved.path, line: resolved.line, ...(resolved.column !== undefined ? { column: resolved.column } : {}) }
-        : target,
+      target:
+        resolved !== undefined
+          ? {
+              path: resolved.path,
+              line: resolved.line,
+              ...(resolved.column !== undefined ? { column: resolved.column } : {})
+            }
+          : target,
       rows,
       stale: []
     }

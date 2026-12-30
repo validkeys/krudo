@@ -477,9 +477,7 @@ describe('the contract and claims gates, and the review check', () => {
   it('C4: an interface whose file is not at the head is a finding, new or not', async () => {
     const { root } = designed({ path: 'internal/domain/save.go', new: true })
     const run = await gates({ root, target: await targetOf(root), design: theDesign(root) })
-    expect(run.ok && run.contract).toEqual([
-      { interface: 'Save', status: 'new', where: '', detail: 'marked new' }
-    ])
+    expect(run.ok && run.contract).toEqual([{ interface: 'Save', status: 'new', where: '', detail: 'marked new' }])
     expect(ofGate(run, 'contract')).toEqual([
       expect.objectContaining({
         kind: 'finding',
@@ -495,9 +493,7 @@ describe('the contract and claims gates, and the review check', () => {
     const run = await gates({ root, target: await targetOf(root), design: theDesign(root), ask: scripted.ask })
     // The source must NOT have been asked (no call to scripted.ask for this interface).
     expect(scripted.asked).toHaveLength(0)
-    expect(run.ok && run.contract).toEqual([
-      { interface: 'Save', status: 'new', where: '', detail: 'marked new' }
-    ])
+    expect(run.ok && run.contract).toEqual([{ interface: 'Save', status: 'new', where: '', detail: 'marked new' }])
     expect(ofGate(run, 'contract')).toEqual([
       expect.objectContaining({
         kind: 'finding',
@@ -513,7 +509,12 @@ describe('the contract and claims gates, and the review check', () => {
     const run = await gates({ root, target: await targetOf(root), design: theDesign(root), ask: scripted.ask })
     expect(scripted.asked).toHaveLength(0)
     expect(run.ok && run.contract).toEqual([
-      { interface: 'DELETE /cart/items', status: 'unverified', where: '', detail: 'name is not a valid symbol identifier' }
+      {
+        interface: 'DELETE /cart/items',
+        status: 'unverified',
+        where: '',
+        detail: 'name is not a valid symbol identifier'
+      }
     ])
     expect(ofGate(run, 'contract')).toEqual([
       expect.objectContaining({
