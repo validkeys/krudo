@@ -688,12 +688,15 @@ const runAuthorPhase = async (
           writeFileSync(dest, file.source, 'utf8')
         }
 
-        const retryBatchApplied = applyFiles(pkgPath, retryOutput.files.map((f) => ({
-          path: f.path,
-          action: (batchRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
-          exportName: f.exportName,
-          source: f.source
-        })))
+        const retryBatchApplied = applyFiles(
+          pkgPath,
+          retryOutput.files.map((f) => ({
+            path: f.path,
+            action: (batchRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
+            exportName: f.exportName,
+            source: f.source
+          }))
+        )
         applied.push(...retryBatchApplied)
         for (const entry of retryBatchApplied) written.add(entry.path)
 
