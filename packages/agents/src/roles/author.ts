@@ -359,6 +359,11 @@ Respond with valid JSON matching the AuthorOutput schema:
  * requirements to write, which numbers this call owns, the boundaries, and
  * the files that already exist so the Author imports from them instead of
  * writing them again.
+ *
+ * @param exportAnnotations - Optional map of relative file path to human-readable
+ *   export annotation string (e.g. "Foo (class — Context.Tag), FooFeature (const — Feature)").
+ *   When present, .feature.ts paths in existingClaimFiles and rewriteFiles are rendered
+ *   with an exports: line so the Author can distinguish classes from Feature objects.
  */
 export const renderAuthorInput = (input: AuthorInput, exportAnnotations?: ReadonlyMap<string, string>): string => {
   const lines: Array<string> = ['## Requirements', '']

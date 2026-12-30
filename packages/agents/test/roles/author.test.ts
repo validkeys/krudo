@@ -291,6 +291,27 @@ it('renderAuthorInput renders bare paths when no exportAnnotations given', () =>
   expect(rendered).not.toContain('exports:')
 })
 
+it('renderAuthorInput annotates rewriteFiles entries when exportAnnotations is given', () => {
+  const input = makeInput({
+    rewriteFiles: ['krudo/SHOP-F.shopping-cart.feature.ts'],
+    existingClaimFiles: ['krudo/SHOP-F.shopping-cart.feature.ts']
+  })
+  const annotations = new Map([
+    [
+      'krudo/SHOP-F.shopping-cart.feature.ts',
+      'ShoppingCart (class — Context.Tag), ShoppingCartFeature (const — Feature)'
+    ]
+  ])
+  const rendered = renderAuthorInput(input, annotations)
+  // The rewriteFiles section must also show the exports line
+  const lines = rendered.split('\n')
+  const rewriteLineIdx = lines.findIndex((l) => l.includes('Files you may rewrite'))
+  expect(rewriteLineIdx).toBeGreaterThan(-1)
+  const rewriteSection = lines.slice(rewriteLineIdx).join('\n')
+  expect(rewriteSection).toContain('krudo/SHOP-F.shopping-cart.feature.ts')
+  expect(rewriteSection).toContain('exports: ShoppingCart (class — Context.Tag), ShoppingCartFeature (const — Feature)')
+})
+
 // ---------------------------------------------------------------------------
 // Gate — Context.Tag class detection
 // ---------------------------------------------------------------------------

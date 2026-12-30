@@ -433,13 +433,18 @@ const runAuthorPhase = async (
       const parsed = parseSync(relPath, source, { lang: 'ts' })
       if (parsed.errors.length > 0) return
       const entries: Array<FeatureExportEntry> = []
+      // Track render labels separately: class vs feature() const vs other const.
+      const labels: Array<string> = []
       for (const node of parsed.program.body as unknown as Array<Record<string, unknown>>) {
         if (node['type'] !== 'ExportNamedDeclaration') continue
         const decl = node['declaration'] as Record<string, unknown> | undefined
         if (!decl) continue
         if (decl['type'] === 'ClassDeclaration') {
           const name = (decl['id'] as Record<string, unknown> | undefined)?.['name'] as string | undefined
-          if (name) entries.push({ name, isClass: true })
+          if (name) {
+            entries.push({ name, isClass: true })
+            labels.push(`${name} (class — Context.Tag)`)
+          }
         } else if (decl['type'] === 'VariableDeclaration') {
           for (const declarator of (decl['declarations'] as Array<Record<string, unknown>>) ?? []) {
             const name = (declarator['id'] as Record<string, unknown> | undefined)?.['name'] as string | undefined
@@ -449,16 +454,14 @@ const runAuthorPhase = async (
               init?.['type'] === 'CallExpression' &&
               (init['callee'] as Record<string, unknown> | undefined)?.['type'] === 'Identifier' &&
               (init['callee'] as Record<string, unknown> | undefined)?.['name'] === 'feature'
-            entries.push({ name, isClass: false, ...(!isFeatureCall ? {} : {}) })
+            entries.push({ name, isClass: false })
+            labels.push(`${name} (${isFeatureCall ? 'const — Feature' : 'const'})`)
           }
         }
       }
       if (entries.length === 0) return
       featureExportsMeta.set(relPath, entries)
-      const annotation = entries
-        .map((e) => `${e.name} (${e.isClass ? 'class — Context.Tag' : 'const — Feature'})`)
-        .join(', ')
-      featureExportsRender.set(relPath, annotation)
+      featureExportsRender.set(relPath, labels.join(', '))
     } catch {
       // Annotation is best-effort; never fail the whole run.
     }
