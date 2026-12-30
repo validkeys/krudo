@@ -28,7 +28,7 @@ import { type Rules, defaultRulesPath } from './archrules.js'
 import { type Brief } from './briefstore.js'
 import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { codeMap } from './codemap.js'
-import { err, messageOf, runEffect, type Command, UsageError } from './command.js'
+import { err, messageOf, runEffect, spin, type Command, UsageError } from './command.js'
 import {
   decisionsOf,
   designFile,
@@ -360,8 +360,6 @@ const sourcesLine = (sources: ReadonlyArray<Source>): string =>
     ? 'sources: none'
     : `sources: ${sources.map((s) => `${s.source} at ${short(s.revision)}${s.query === 'imports' ? '' : ` (${s.query})`}`).join(' · ')}`
 
-const AGREE_NEXT = 'Fix what the gates named, or pass an item over with --pass <n> --reason "<why>", then agree again.'
-
 // ---------------------------------------------------------------------------
 // makeDesign
 // ---------------------------------------------------------------------------
@@ -475,7 +473,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       passedOver: run.passedOver
     })
     const open = openItems(run.items)
-    const blocked = `Fix what the gates named, or pass an item over with krudo feature agree ${design.id} shape --pass <n> --reason "<why>", then agree the shape.`
+    const blocked = `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${design.id} shape --pass <n> --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${design.id} shape`
     const result = gatesResult(design, run, open.length > 0 ? blocked : nextOf(design), `krudo/designs/${design.id}/`)
     return {
       exit: open.length > 0 ? 1 : 0,
@@ -545,7 +543,8 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         files
       )
 
-      const proposal = await Effect.runPromise(runRole(planner, input, prompt, modelPort))
+      const spinner = spin('Planning…')
+      const proposal = await Effect.runPromise(runRole(planner, input, prompt, modelPort)).finally(() => spinner.stop())
       if (proposal.status === 'refused') {
         const attempts = `${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}`
         return {
@@ -626,7 +625,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         read.design,
         run,
         open.length > 0
-          ? `Fix what the gates named, or pass an item over with krudo feature agree ${read.design.id} shape --pass <n> --reason "<why>", then agree.`
+          ? `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${read.design.id} shape --pass <n> --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${read.design.id} shape`
           : nextOf(read.design),
         ''
       )
@@ -745,7 +744,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           items,
           ...gatesView,
           ...(passed === undefined ? {} : { passed }),
-          next: AGREE_NEXT,
+          next: `The findings above must be resolved before you can agree. Fix each one, or accept it with:\n  krudo feature agree ${read.design.id} ${part} --pass <n> --reason "<why>"\nOnce all items are clear, run:\n  krudo feature agree ${read.design.id} ${part}`,
           report: designFile(read.design.id, 'decisions.jsonl')
         }
         return { exit: 1, result, text: agreeText(result), diagnostics: [] }
