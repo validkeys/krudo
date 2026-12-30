@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
+import { parseSync } from 'oxc-parser'
 import { readClaimSource, replaceRange } from './source.js'
 import {
   disguisedTestsInScope,
@@ -419,6 +420,64 @@ const runAuthorPhase = async (
 
   const { rewriteFiles, importOnly, nameByPath } = resolveConflicts(pkgPath, preExisting, inScope)
 
+  // Build OXC-based export annotation maps for .feature.ts files in a single pass per file.
+  // featureExportsMeta: gate metadata (name + isClass), threaded into AuthorInput.featureFileExports
+  // featureExportsRender: human-readable string per file, passed to renderAuthorInput
+  type FeatureExportEntry = { readonly name: string; readonly isClass: boolean }
+  const featureExportsMeta = new Map<string, ReadonlyArray<FeatureExportEntry>>()
+  const featureExportsRender = new Map<string, string>()
+
+  const buildFeatureAnnotations = (relPath: string, source: string): void => {
+    if (!relPath.endsWith('.feature.ts')) return
+    try {
+      const parsed = parseSync(relPath, source, { lang: 'ts' })
+      if (parsed.errors.length > 0) return
+      const entries: Array<FeatureExportEntry> = []
+      // Track render labels separately: class vs feature() const vs other const.
+      const labels: Array<string> = []
+      for (const node of parsed.program.body as unknown as Array<Record<string, unknown>>) {
+        if (node['type'] !== 'ExportNamedDeclaration') continue
+        const decl = node['declaration'] as Record<string, unknown> | undefined
+        if (!decl) continue
+        if (decl['type'] === 'ClassDeclaration') {
+          const name = (decl['id'] as Record<string, unknown> | undefined)?.['name'] as string | undefined
+          if (name) {
+            entries.push({ name, isClass: true })
+            labels.push(`${name} (class — Context.Tag)`)
+          }
+        } else if (decl['type'] === 'VariableDeclaration') {
+          for (const declarator of (decl['declarations'] as Array<Record<string, unknown>>) ?? []) {
+            const name = (declarator['id'] as Record<string, unknown> | undefined)?.['name'] as string | undefined
+            if (!name) continue
+            const init = declarator['init'] as Record<string, unknown> | undefined
+            const isFeatureCall =
+              init?.['type'] === 'CallExpression' &&
+              (init['callee'] as Record<string, unknown> | undefined)?.['type'] === 'Identifier' &&
+              (init['callee'] as Record<string, unknown> | undefined)?.['name'] === 'feature'
+            entries.push({ name, isClass: false })
+            labels.push(`${name} (${isFeatureCall ? 'const — Feature' : 'const'})`)
+          }
+        }
+      }
+      if (entries.length === 0) return
+      featureExportsMeta.set(relPath, entries)
+      featureExportsRender.set(relPath, labels.join(', '))
+    } catch {
+      // Annotation is best-effort; never fail the whole run.
+    }
+  }
+
+  // Scan .feature.ts files already on disk.
+  for (const relPath of preExisting) {
+    if (!relPath.endsWith('.feature.ts')) continue
+    try {
+      const source = readFileSync(join(pkgPath, relPath), 'utf8')
+      buildFeatureAnnotations(relPath, source)
+    } catch {
+      // Skip unreadable files.
+    }
+  }
+
   if (rewriteFiles.length > 0) {
     // Surface the auto-rewrite decision to the user so it is not invisible.
     const fileList = rewriteFiles.map((f) => `  ${f}`).join('\n')
@@ -511,7 +570,8 @@ const runAuthorPhase = async (
       boundaries: dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries)),
       patterns,
       previousFiles,
-      existingClaimFiles: [...importOnly, ...written]
+      existingClaimFiles: [...importOnly, ...written],
+      featureFileExports: featureExportsMeta
     }
 
     // Run the Author for this batch (up to 3 attempts). A gate refusal a
@@ -524,9 +584,15 @@ const runAuthorPhase = async (
             .join('\n')}\nFix every named reason in this attempt.`
         : ''
     const authorProposal = await Effect.runPromise(
-      runRole(author, batchInput, `${authorCtx.context}\n\n${renderAuthorInput(batchInput)}${refusalNote}`, modelPort, {
-        attempts: 4
-      })
+      runRole(
+        author,
+        batchInput,
+        `${authorCtx.context}\n\n${renderAuthorInput(batchInput, featureExportsRender)}${refusalNote}`,
+        modelPort,
+        {
+          attempts: 4
+        }
+      )
     )
 
     if (authorProposal.status === 'refused') {
@@ -571,6 +637,88 @@ const runAuthorPhase = async (
 
     authorFiles.push(...authorOutput.files)
     authorNotes.push(...authorOutput.notes)
+
+    // Per-batch typecheck: if deps.typecheckOf is provided, run it now while
+    // only this batch's files are placed. Errors go back to the Author as a
+    // gate refusal on the next attempt rather than surfacing at the final gate
+    // stage where only the Reviser is in scope (and it cannot fix imports).
+    if (deps.typecheckOf !== undefined) {
+      err(quiet(`krudo: typechecking batch ${bi + 1}…`))
+      spinner.update(`typechecking batch ${bi + 1}…`)
+      const batchTypecheckReport = await deps.typecheckOf(pkgPath)
+      if (batchTypecheckReport.errors.length > 0) {
+        // Undo this batch's placed files and re-run the Author with the
+        // typecheck errors injected as a refusal note, up to 2 extra attempts.
+        undoFiles(pkgPath, batchApplied)
+        for (const entry of batchApplied) written.delete(entry.path)
+        // Remove batchApplied from the accumulated applied list and the author outputs.
+        applied.splice(applied.length - batchApplied.length)
+        authorFiles.splice(authorFiles.length - authorOutput.files.length)
+        authorNotes.splice(authorNotes.length - authorOutput.notes.length)
+
+        const typecheckNote =
+          `\n\nThe previous attempt had TypeScript errors. Fix them in this attempt:\n` +
+          batchTypecheckReport.errors.map((e) => `- ${e}`).join('\n')
+
+        const retryProposal = await Effect.runPromise(
+          runRole(
+            author,
+            batchInput,
+            `${authorCtx.context}\n\n${renderAuthorInput(batchInput, featureExportsRender)}${refusalNote}${typecheckNote}`,
+            modelPort,
+            { attempts: 3 }
+          )
+        )
+
+        if (retryProposal.status === 'refused') {
+          undoFiles(pkgPath, applied)
+          return refused(
+            'author',
+            retryProposal.reasons,
+            `krudo: the Author refused after typecheck feedback (batch ${bi + 1} of ${batches.length}):\n${retryProposal.reasons.map((r) => `  - ${r}`).join('\n')}`
+          )
+        }
+
+        const retryOutput = retryProposal.output!
+
+        mkdirSync(propDir, { recursive: true })
+        for (const file of retryOutput.files) {
+          const dest = join(propDir, file.path)
+          mkdirSync(dirname(dest), { recursive: true })
+          writeFileSync(dest, file.source, 'utf8')
+        }
+
+        const retryBatchApplied = applyFiles(
+          pkgPath,
+          retryOutput.files.map((f) => ({
+            path: f.path,
+            action: (batchRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
+            exportName: f.exportName,
+            source: f.source
+          }))
+        )
+        applied.push(...retryBatchApplied)
+        for (const entry of retryBatchApplied) written.add(entry.path)
+
+        authorFiles.push(...retryOutput.files)
+        authorNotes.push(...retryOutput.notes)
+
+        for (const f of retryOutput.files) {
+          if (f.what === 'feature' && f.path.endsWith('.feature.ts')) {
+            buildFeatureAnnotations(f.path, f.source)
+          }
+        }
+        continue
+      }
+    }
+
+    // Update annotations for feature files produced in this batch so later batches
+    // see the exports from feature files produced earlier in the same run.
+    for (const f of authorOutput.files) {
+      if (f.what === 'feature' && f.path.endsWith('.feature.ts')) {
+        buildFeatureAnnotations(f.path, f.source)
+      }
+    }
   }
 
   // -------------------------------------------------------------------------
