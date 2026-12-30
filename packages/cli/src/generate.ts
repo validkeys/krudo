@@ -638,6 +638,77 @@ const runAuthorPhase = async (
     authorFiles.push(...authorOutput.files)
     authorNotes.push(...authorOutput.notes)
 
+    // Per-batch typecheck: if deps.typecheckOf is provided, run it now while
+    // only this batch's files are placed. Errors go back to the Author as a
+    // gate refusal on the next attempt rather than surfacing at the final gate
+    // stage where only the Reviser is in scope (and it cannot fix imports).
+    if (deps.typecheckOf !== undefined) {
+      err(quiet(`krudo: typechecking batch ${bi + 1}…`))
+      spinner.update(`typechecking batch ${bi + 1}…`)
+      const batchTypecheckReport = await deps.typecheckOf(pkgPath)
+      if (batchTypecheckReport.errors.length > 0) {
+        // Undo this batch's placed files and re-run the Author with the
+        // typecheck errors injected as a refusal note, up to 2 extra attempts.
+        undoFiles(pkgPath, batchApplied)
+        for (const entry of batchApplied) written.delete(entry.path)
+        // Remove batchApplied from the accumulated applied list and the author outputs.
+        applied.splice(applied.length - batchApplied.length)
+        authorFiles.splice(authorFiles.length - authorOutput.files.length)
+        authorNotes.splice(authorNotes.length - authorOutput.notes.length)
+
+        const typecheckNote =
+          `\n\nThe previous attempt had TypeScript errors. Fix them in this attempt:\n` +
+          batchTypecheckReport.errors.map((e) => `- ${e}`).join('\n')
+
+        const retryProposal = await Effect.runPromise(
+          runRole(
+            author,
+            batchInput,
+            `${authorCtx.context}\n\n${renderAuthorInput(batchInput, featureExportsRender)}${refusalNote}${typecheckNote}`,
+            modelPort,
+            { attempts: 3 }
+          )
+        )
+
+        if (retryProposal.status === 'refused') {
+          undoFiles(pkgPath, applied)
+          return refused(
+            'author',
+            retryProposal.reasons,
+            `krudo: the Author refused after typecheck feedback (batch ${bi + 1} of ${batches.length}):\n${retryProposal.reasons.map((r) => `  - ${r}`).join('\n')}`
+          )
+        }
+
+        const retryOutput = retryProposal.output!
+
+        mkdirSync(propDir, { recursive: true })
+        for (const file of retryOutput.files) {
+          const dest = join(propDir, file.path)
+          mkdirSync(dirname(dest), { recursive: true })
+          writeFileSync(dest, file.source, 'utf8')
+        }
+
+        const retryBatchApplied = applyFiles(pkgPath, retryOutput.files.map((f) => ({
+          path: f.path,
+          action: (batchRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
+          exportName: f.exportName,
+          source: f.source
+        })))
+        applied.push(...retryBatchApplied)
+        for (const entry of retryBatchApplied) written.add(entry.path)
+
+        authorFiles.push(...retryOutput.files)
+        authorNotes.push(...retryOutput.notes)
+
+        for (const f of retryOutput.files) {
+          if (f.what === 'feature' && f.path.endsWith('.feature.ts')) {
+            buildFeatureAnnotations(f.path, f.source)
+          }
+        }
+        continue
+      }
+    }
+
     // Update annotations for feature files produced in this batch so later batches
     // see the exports from feature files produced earlier in the same run.
     for (const f of authorOutput.files) {

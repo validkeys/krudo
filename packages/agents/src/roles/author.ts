@@ -71,10 +71,10 @@ export interface AuthorInput {
    * OXC-extracted export shapes from each .feature.ts file in existingClaimFiles.
    * Key: relative path (same string as in existingClaimFiles).
    * Value: exports found in that file, each marked isClass=true for a Context.Tag
-   *   class declaration, false for a const (feature(...) or other).
-   * Absent when generate.ts did not populate it; gate falls back gracefully.
+   * class declaration, false for a const (feature(...) or other).
+   * Empty map when no .feature.ts files are in scope.
    */
-  readonly featureFileExports?: ReadonlyMap<string, ReadonlyArray<{ readonly name: string; readonly isClass: boolean }>>
+  readonly featureFileExports: ReadonlyMap<string, ReadonlyArray<{ readonly name: string; readonly isClass: boolean }>>
 }
 
 // ---------------------------------------------------------------------------
@@ -274,8 +274,7 @@ Respond with valid JSON matching the AuthorOutput schema:
       }
 
       // Check that requirement() is not passed a Context.Tag class as its second argument.
-      // Uses the featureFileExports map (populated by generate.ts) to detect class exports.
-      if (file.what === 'requirement' && input.featureFileExports !== undefined && parsed.errors.length === 0) {
+      if (file.what === 'requirement' && input.featureFileExports.size > 0 && parsed.errors.length === 0) {
         // Build a map of imported identifier → source file path from import declarations.
         const importedFrom = new Map<string, string>()
         for (const node of parsed.program.body as unknown as Array<Record<string, unknown>>) {
@@ -312,7 +311,7 @@ Respond with valid JSON matching the AuthorOutput schema:
                 if (importPath !== undefined) {
                   // Normalise: strip leading ./, swap .js for .ts to match existingClaimFiles keys.
                   const normalised = importPath.replace(/^\.\//, '').replace(/\.js$/, '.ts')
-                  for (const [featurePath, exports] of input.featureFileExports!) {
+                  for (const [featurePath, exports] of input.featureFileExports) {
                     if (featurePath.endsWith(normalised)) {
                       const entry = exports.find((e) => e.name === identName)
                       if (entry?.isClass === true) {
@@ -360,13 +359,20 @@ Respond with valid JSON matching the AuthorOutput schema:
  * the files that already exist so the Author imports from them instead of
  * writing them again.
  *
- * @param exportAnnotations - Optional map of relative file path to human-readable
+ * @param exportAnnotations - Map of relative file path to human-readable
  *   export annotation string (e.g. "Foo (class — Context.Tag), FooFeature (const — Feature)").
- *   When present, .feature.ts paths in existingClaimFiles and rewriteFiles are rendered
- *   with an exports: line so the Author can distinguish classes from Feature objects.
+ *   For .feature.ts paths in existingClaimFiles and rewriteFiles, an exports: line is
+ *   rendered below the path so the Author can distinguish classes from Feature objects.
+ *   Pass an empty map when no annotations are available.
  */
-export const renderAuthorInput = (input: AuthorInput, exportAnnotations?: ReadonlyMap<string, string>): string => {
+export const renderAuthorInput = (input: AuthorInput, exportAnnotations: ReadonlyMap<string, string>): string => {
   const lines: Array<string> = ['## Requirements', '']
+
+  const pushFileEntry = (f: string): void => {
+    lines.push(`  ${f}`)
+    const annotation = exportAnnotations.get(f)
+    if (annotation !== undefined) lines.push(`    exports: ${annotation}`)
+  }
   for (const r of input.requirements) {
     lines.push(`${r.n}. ${r.name}`)
     lines.push(`   outcome: ${r.outcome}`)
@@ -381,28 +387,12 @@ export const renderAuthorInput = (input: AuthorInput, exportAnnotations?: Readon
   if (input.rewriteFiles.length > 0) {
     lines.push('')
     lines.push('Files you may rewrite (replacing the named export):')
-    for (const f of input.rewriteFiles) {
-      const annotation = exportAnnotations?.get(f)
-      if (annotation !== undefined) {
-        lines.push(`  ${f}`)
-        lines.push(`    exports: ${annotation}`)
-      } else {
-        lines.push(`  ${f}`)
-      }
-    }
+    for (const f of input.rewriteFiles) pushFileEntry(f)
   }
   if (input.existingClaimFiles.length > 0) {
     lines.push('')
     lines.push('Files that already exist in the package. Import from them; never write them again:')
-    for (const f of input.existingClaimFiles) {
-      const annotation = exportAnnotations?.get(f)
-      if (annotation !== undefined) {
-        lines.push(`  ${f}`)
-        lines.push(`    exports: ${annotation}`)
-      } else {
-        lines.push(`  ${f}`)
-      }
-    }
+    for (const f of input.existingClaimFiles) pushFileEntry(f)
   }
 
   // The previous attempt, when a refused run left one behind: revise it, do

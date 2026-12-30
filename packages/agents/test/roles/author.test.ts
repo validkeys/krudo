@@ -62,6 +62,7 @@ const makeInput = (overrides?: Partial<AuthorInput>): AuthorInput => ({
     config: undefined
   },
   existingClaimFiles: [],
+  featureFileExports: new Map(),
   ...overrides
 })
 
@@ -222,7 +223,7 @@ it('every pattern the input carries is rendered into the prompt', () => {
       config: 'defineConfig({ runners: [...] })'
     }
   })
-  const rendered = renderAuthorInput(input)
+  const rendered = renderAuthorInput(input, new Map())
   expect(rendered).toContain('export class Api extends Context.Service')
   expect(rendered).toContain('export const createUser = (name: string)')
   expect(rendered).toContain('executor(Api, ...)')
@@ -235,7 +236,7 @@ it('pattern parts that are undefined are left out of the prompt', () => {
   const input = makeInput({
     patterns: { handles: 'export class Api', factories: undefined, exampleClaim: undefined, config: undefined }
   })
-  const rendered = renderAuthorInput(input)
+  const rendered = renderAuthorInput(input, new Map())
   expect(rendered).toContain('export class Api')
   expect(rendered).not.toContain('Factories')
   expect(rendered).not.toContain('Example claim')
@@ -282,11 +283,11 @@ it('renderAuthorInput annotates .feature.ts files when exportAnnotations is give
   expect(nextLine).not.toContain('exports:')
 })
 
-it('renderAuthorInput renders bare paths when no exportAnnotations given', () => {
+it('renderAuthorInput renders bare paths when exportAnnotations has no entry for the file', () => {
   const input = makeInput({
     existingClaimFiles: ['krudo/SHOP-F.shopping-cart.feature.ts']
   })
-  const rendered = renderAuthorInput(input)
+  const rendered = renderAuthorInput(input, new Map())
   expect(rendered).toContain('krudo/SHOP-F.shopping-cart.feature.ts')
   expect(rendered).not.toContain('exports:')
 })
