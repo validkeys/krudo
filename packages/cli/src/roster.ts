@@ -2,6 +2,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, matchesGlob, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
+import { Box, renderToString, Text } from 'ink'
+import React from 'react'
 import { parse as parseYaml } from 'yaml'
 import type { Command } from './command.js'
 import { frontmatterOf } from './frontmatter.js'
@@ -368,15 +370,53 @@ const listText = (result: RosterListResult, folder: string, rel: string): string
   if (result.agents.length === 0 && result.invalid.length === 0) {
     return `The roster is empty.\n\nAdd ${rel}/<name>.md — no code, description required.`
   }
-  const lines: Array<string> = [`The roster, ${folder} — ${result.agents.length} agents:`, '']
-  for (const a of result.agents) {
-    lines.push(`  ${a.name}  ${a.description || '(no description)'}`, `      ${agentLine(a)}`)
-  }
-  if (result.invalid.length > 0) {
-    lines.push('', 'Invalid:')
-    for (const i of result.invalid) lines.push(`  ${i.path} — ${i.reason}`)
-  }
-  return lines.join('\n')
+
+  const cols = process.stdout.columns ?? 9999
+  const nameWidth = Math.max(0, ...result.agents.map((a) => a.name.length))
+
+  const agentRows = result.agents.map((a) =>
+    React.createElement(
+      Box,
+      { key: a.name, flexDirection: 'row', alignItems: 'flex-start' },
+      React.createElement(
+        Box,
+        { width: 2 + nameWidth + 2, flexShrink: 0 },
+        React.createElement(Text, { bold: true }, `  ${a.name.padEnd(nameWidth)}`)
+      ),
+      React.createElement(
+        Box,
+        { flexDirection: 'column', flexShrink: 1, flexGrow: 1 },
+        React.createElement(Text, { wrap: 'wrap' }, a.description || '(no description)'),
+        React.createElement(Text, { dimColor: true }, agentLine(a))
+      )
+    )
+  )
+
+  const invalidRows =
+    result.invalid.length > 0
+      ? [
+          React.createElement(Text, { key: 'blank-inv' }, ' '),
+          React.createElement(Text, { key: 'inv-header' }, 'Invalid:'),
+          ...result.invalid.map((i) =>
+            React.createElement(Text, { key: i.path, wrap: 'wrap' }, `  ${i.path} — ${i.reason}`)
+          )
+        ]
+      : []
+
+  const root = React.createElement(
+    Box,
+    { flexDirection: 'column' },
+    React.createElement(
+      Text,
+      {},
+      `The roster, ${folder} — ${result.agents.length} ${result.agents.length === 1 ? 'agent' : 'agents'}:`
+    ),
+    React.createElement(Text, {}, ' '),
+    ...agentRows,
+    ...invalidRows
+  )
+
+  return renderToString(root, { columns: cols })
 }
 
 const lintText = (result: RosterLintResult, folder: string, rel: string, agents: number): string => {
@@ -386,12 +426,33 @@ const lintText = (result: RosterLintResult, folder: string, rel: string, agents:
   if (result.findings.length === 0 && result.invalid.length === 0) {
     return 'The roster is clean: every agent reads.'
   }
-  const lines: Array<string> = [`The roster, ${folder}:`, '']
-  for (const f of result.findings) lines.push(`  ${f.file} — ${f.text}`)
-  for (const i of result.invalid) lines.push(`  ${i.path} — ${i.reason}`)
+
+  const cols = process.stdout.columns ?? 9999
   const count = result.findings.length + result.invalid.length
-  lines.push('', `${count} finding${count === 1 ? '' : 's'}. Fix the file; roster lint is the only gate.`)
-  return lines.join('\n')
+
+  const findingRows = result.findings.map((f, i) =>
+    React.createElement(Text, { key: i, wrap: 'wrap' }, `  ${f.file} — ${f.text}`)
+  )
+  const invalidRows = result.invalid.map((inv, i) =>
+    React.createElement(Text, { key: `inv-${i}`, wrap: 'wrap' }, `  ${inv.path} — ${inv.reason}`)
+  )
+
+  const root = React.createElement(
+    Box,
+    { flexDirection: 'column' },
+    React.createElement(Text, {}, `The roster, ${folder}:`),
+    React.createElement(Text, {}, ' '),
+    ...findingRows,
+    ...invalidRows,
+    React.createElement(Text, {}, ' '),
+    React.createElement(
+      Text,
+      {},
+      `${count} finding${count === 1 ? '' : 's'}. Fix the file; roster lint is the only gate.`
+    )
+  )
+
+  return renderToString(root, { columns: cols })
 }
 
 /** The glob check: an empty or blank glob, or one `matchesGlob` cannot take (decision 103). */
