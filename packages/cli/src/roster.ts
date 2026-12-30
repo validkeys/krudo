@@ -295,12 +295,12 @@ Options:
   -h, --help     Show what this command does
 
 Exit codes:
-  0  The roster, empty or not
+  0  The agents, empty or not
   2  Usage error
 
 Example:
   $ krudo agents list
-  The roster, krudo/agents — 2 agents:
+  The agents, krudo/agents — 2 agents:
 
     shipper  Ships the cart changes.
         runner model, edits src/cart/**
@@ -335,7 +335,7 @@ Exit codes:
 
 Example:
   $ krudo agents lint
-  The roster, krudo/agents:
+  The agents, krudo/agents:
 
     shipper.md — the frontmatter has no description
 
@@ -409,7 +409,7 @@ const listText = (result: RosterListResult, folder: string, rel: string): string
     React.createElement(
       Text,
       {},
-      `The roster, ${folder} — ${result.agents.length} ${result.agents.length === 1 ? 'agent' : 'agents'}:`
+      `The agents, ${folder} — ${result.agents.length} ${result.agents.length === 1 ? 'agent' : 'agents'}:`
     ),
     React.createElement(Text, {}, ' '),
     ...agentRows,
@@ -440,7 +440,7 @@ const lintText = (result: RosterLintResult, folder: string, rel: string, agents:
   const root = React.createElement(
     Box,
     { flexDirection: 'column' },
-    React.createElement(Text, {}, `The roster, ${folder}:`),
+    React.createElement(Text, {}, `The agents, ${folder}:`),
     React.createElement(Text, {}, ' '),
     ...findingRows,
     ...invalidRows,
