@@ -144,11 +144,7 @@ const attempted = async <T>(asked: Promise<T>): Promise<T | { ok: false; reason:
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** Why agent-lsp would answer in a form krudo cannot read: its default wire format is not JSON. */
-const AGENT_LSP_JSON =
-  'A server krudo did not start must run with AGENT_LSP_OUTPUT_FORMAT=json, or its answers are not JSON.'
-
-/** Why codebase-memory would: krudo asked for JSON and it answered in its tree format instead. */
+/** Why codebase-memory would answer in a form krudo cannot read: krudo asked for JSON and it answered in its tree format instead. */
 const GRAPH_JSON = 'krudo asked for JSON (format: json) and the graph answered in another format.'
 
 /**
@@ -162,6 +158,9 @@ const jsonOf = (answer: unknown, tool: string, hint: string): unknown => {
   }
   return answer
 }
+
+/** The prefix agent-lsp uses when a symbol genuinely does not exist in the workspace. */
+const AGENT_LSP_NO_SYMBOLS_PREFIX = 'no symbols found for symbol_path:'
 
 // ---------------------------------------------------------------------------
 // agent-lsp: real language servers
@@ -203,21 +202,58 @@ const notFound = <T>(): Answer<T> => ({ ok: true, found: false, target: undefine
  * `find_callers` reads the call hierarchy (`incoming`, in LSP's 0-based
  * lines); when the server has no call hierarchy for the item, or none at
  * all, `find_references` answers and its rows say they are references.
+ *
+ * @param krudoStarted - true when krudo launched the server (command source);
+ *   false when krudo connects to one the user started (url source). The hint
+ *   for an unreadable non-JSON answer only mentions AGENT_LSP_OUTPUT_FORMAT
+ *   when krudo did not start the server, because krudo always passes that env
+ *   var when it starts one itself.
  */
-export const agentLspAdapter = (link: SourceLink, root: string): SourceAdapter => {
+export const agentLspAdapter = (link: SourceLink, root: string, krudoStarted = true): SourceAdapter => {
+  /** The hint for a non-JSON answer that is not a known agent-lsp message. */
+  const unreadableHint = krudoStarted
+    ? 'the server answered in a form krudo cannot read; this is unexpected when krudo starts it.'
+    : 'A server krudo did not start must run with AGENT_LSP_OUTPUT_FORMAT=json, or its answers are not JSON.'
+
+  /**
+   * Interprets a plain-text `go_to_symbol` answer. agent-lsp returns plain
+   * text in two known cases:
+   *   (a) the symbol genuinely does not exist — clean not-found
+   *   (b) the workspace is still indexing — retry with backoff
+   * Any other plain-text answer is an unreadable format error.
+   */
+  const goToSymbolStringAnswer = (answer: string): 'not-found' | 'retry' => {
+    if (answer.startsWith(AGENT_LSP_NO_SYMBOLS_PREFIX)) return 'not-found'
+    // Any plain-text that is not the known "no symbols" prefix is treated as a
+    // not-ready indexing signal, so future agent-lsp variants that phrase
+    // "still indexing" differently are also retried, as the original logic intended.
+    return 'retry'
+  }
+
   const locate = async (symbol: string): Promise<Located | undefined> => {
     // typescript-language-server indexes asynchronously after the first document
-    // is opened: go_to_symbol returns a plain-text string ("no symbols found...")
-    // while the project is loading and a JSON array once it is ready. Retry on
-    // string answers (which jsonOf would throw on) until the project responds
-    // with JSON, distinguishing "not ready yet" from "not found" (empty array).
+    // is opened: go_to_symbol returns a plain-text string while the project is
+    // loading and a JSON array once it is ready. agent-lsp also returns a known
+    // plain-text string ("no symbols found for symbol_path: ...") when the
+    // symbol does not exist in the workspace — that is a clean not-found, not
+    // an error; any other plain-text string means indexing is in progress.
     let raw: unknown
     for (let wait = 200; wait <= 4000; wait *= 2) {
       raw = await link.call('go_to_symbol', { symbol_path: symbol, workspace_root: root })
       if (typeof raw !== 'string') break
+      if (goToSymbolStringAnswer(raw) === 'not-found') return undefined
+      // workspace still indexing — wait and try again
       await new Promise((resolve) => setTimeout(resolve, wait))
     }
-    const found = recordsOf(jsonOf(raw, 'go_to_symbol', AGENT_LSP_JSON))
+    // After retries the answer should be JSON. If it is still a string, check
+    // once more for the "no symbols" case before raising an error.
+    if (typeof raw === 'string') {
+      if (goToSymbolStringAnswer(raw) === 'not-found') return undefined
+      throw new Error(
+        `go_to_symbol answered in a form krudo cannot read (not JSON): ${raw.slice(0, 200).trim()}. ${unreadableHint}`
+      )
+    }
+    const found = recordsOf(jsonOf(raw, 'go_to_symbol', unreadableHint))
     const first = found[0]
     const file = text(first?.['file'])
     const line = num(first?.['line'])
@@ -290,7 +326,7 @@ export const agentLspAdapter = (link: SourceLink, root: string): SourceAdapter =
     const target = await locate(symbol)
     if (target === undefined) return notFound()
     const found = recordsOf(
-      jsonOf(await link.call('go_to_implementation', position(target)), 'go_to_implementation', AGENT_LSP_JSON)
+      jsonOf(await link.call('go_to_implementation', position(target)), 'go_to_implementation', unreadableHint)
     )
     const rows = found.flatMap((item) => {
       const path = text(item['file'])
@@ -304,7 +340,7 @@ export const agentLspAdapter = (link: SourceLink, root: string): SourceAdapter =
   }
 
   const search = async (query: string): Promise<Answer<SymbolHit>> => {
-    const found = jsonOf(await link.call('find_symbol', { query }), 'find_symbol', AGENT_LSP_JSON)
+    const found = jsonOf(await link.call('find_symbol', { query }), 'find_symbol', unreadableHint)
     const list = Array.isArray(found) ? found : recordsOf(recordOf(found)?.['symbols'])
     const rows = list.flatMap((item) => {
       const name = text(item['name'])

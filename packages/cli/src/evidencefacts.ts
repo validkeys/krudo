@@ -96,7 +96,10 @@ export const openConfigured: Opener = async (configured, root) => {
     const serves = await languagesServed(configured, link, root)
     return {
       name: link.name,
-      adapter: configured.kind === 'agentLsp' ? agentLspAdapter(link, root) : codebaseMemoryAdapter(link, root),
+      adapter:
+        configured.kind === 'agentLsp'
+          ? agentLspAdapter(link, root, configured.source.url === undefined)
+          : codebaseMemoryAdapter(link, root),
       serves,
       close: link.close
     }

@@ -295,6 +295,27 @@ describe('the agent-lsp adapter', () => {
     }
   })
 
+  it('a "no symbols found for symbol_path:" string from agent-lsp is a clean not-found, not an error — PROPOSED interfaces that do not exist yet return this', async () => {
+    const { root, file, link, close } = await openStub(
+      'agentLsp',
+      agentLspAnswers({ go_to_symbol: { text: 'no symbols found for symbol_path: Carts.clearCart' } })
+    )
+    try {
+      expect(await agentLspAdapter(link, root).callers('Carts.clearCart')).toEqual({
+        ok: true,
+        found: false,
+        target: undefined,
+        rows: [],
+        stale: []
+      })
+      // No retry: the "no symbols found" string is recognised immediately and
+      // nothing further is asked.
+      expect(callsOf(file).map((call) => call.name)).toEqual(['go_to_symbol'])
+    } finally {
+      await close()
+    }
+  })
+
   it('a server with no call hierarchy provider is answered from find_references, as agent-lsp documents that it errors there', async () => {
     const { root, file, link, close } = await openStub(
       'agentLsp',
@@ -362,8 +383,9 @@ describe('the agent-lsp adapter', () => {
     }
   })
 
-  it('an answer that is not JSON where krudo expects it is a failure saying how to get JSON: a server krudo did not start must run with AGENT_LSP_OUTPUT_FORMAT=json', async () => {
-    // agent-lsp's default wire format is not JSON; krudo starts it with JSON, but a url source is the user's to start.
+  it('a url-source answer that is not JSON is a failure saying to run with AGENT_LSP_OUTPUT_FORMAT=json (the user started it without that env var)', async () => {
+    // agent-lsp's default wire format is not JSON; krudo starts it with AGENT_LSP_OUTPUT_FORMAT=json,
+    // but a url source is the user's server to start. krudoStarted=false passes the env-var hint.
     const { root, link, close } = await openStub(
       'agentLsp',
       agentLspAnswers({
@@ -374,11 +396,34 @@ describe('the agent-lsp adapter', () => {
     )
     try {
       for (const answer of [
-        await agentLspAdapter(link, root).callers('total'),
-        await agentLspAdapter(link, root).search('ord')
+        await agentLspAdapter(link, root, false).callers('total'),
+        await agentLspAdapter(link, root, false).search('ord')
       ]) {
         expect(answer).toEqual({ ok: false, reason: expect.stringContaining('AGENT_LSP_OUTPUT_FORMAT=json') })
         expect(answer.ok ? '' : answer.reason).toContain('not JSON')
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  it('a command-source answer that is not JSON is a failure saying it is unexpected when krudo starts the server', async () => {
+    // krudo always passes AGENT_LSP_OUTPUT_FORMAT=json when it starts the server, so a non-JSON
+    // answer there is not a misconfiguration — it is a server bug or unknown format.
+    const { root, link, close } = await openStub(
+      'agentLsp',
+      agentLspAnswers({
+        go_to_symbol: { text: 'go_to_symbol: file line column end_line end_column\nGCF v1 …' },
+        find_symbol: { text: 'find_symbol: name kind …' }
+      })
+    )
+    try {
+      for (const answer of [
+        await agentLspAdapter(link, root, true).callers('total'),
+        await agentLspAdapter(link, root, true).search('ord')
+      ]) {
+        expect(answer).toEqual({ ok: false, reason: expect.stringContaining('not JSON') })
+        expect(answer.ok ? '' : answer.reason).not.toContain('AGENT_LSP_OUTPUT_FORMAT=json')
       }
     } finally {
       await close()
