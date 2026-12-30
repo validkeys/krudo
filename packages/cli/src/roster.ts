@@ -86,8 +86,8 @@ const readAgent = (text: string, file: string): { ok: true; agent: AgentFile } |
   if (parts === undefined) {
     return refuse(
       text.startsWith('---')
-        ? 'the frontmatter is never closed (--- or ...)'
-        : 'the file does not open with a frontmatter block (---)'
+        ? 'the frontmatter block is never closed — add a closing --- line'
+        : 'the file must start with a frontmatter block: add --- on the first line, then description: <what this agent does>, then ---'
     )
   }
   let fields: unknown
@@ -98,7 +98,7 @@ const readAgent = (text: string, file: string): { ok: true; agent: AgentFile } |
     return refuse(`the frontmatter is not valid YAML: ${why}`)
   }
   if (typeof fields !== 'object' || fields === null || Array.isArray(fields)) {
-    return refuse('the frontmatter is not a mapping of fields')
+    return refuse('the frontmatter must be a mapping of fields — add description: <what this agent does>')
   }
   const record = fields as Record<string, unknown>
 
@@ -337,7 +337,7 @@ Example:
   $ krudo agents lint
   The agents, krudo/agents:
 
-    shipper.md — the frontmatter has no description
+    shipper.md — the frontmatter has no description — add description: <what this agent does>
 
   1 finding. Fix the file; agents lint is the only gate.`
 
@@ -470,7 +470,11 @@ const globFinding = (field: 'read' | 'edit' | 'tools', glob: string): string | u
 const findingsOf = (agent: AgentFile, skillNames: ReadonlySet<string>): ReadonlyArray<RosterFinding> => {
   const findings: Array<RosterFinding> = []
   if (agent.description === '') {
-    findings.push({ file: agent.file, check: 'description', text: 'the frontmatter has no description' })
+    findings.push({
+      file: agent.file,
+      check: 'description',
+      text: 'the frontmatter has no description — add description: <what this agent does>'
+    })
   }
   for (const field of ['read', 'edit', 'tools'] as const) {
     for (const glob of agent.permissions?.[field] ?? []) {

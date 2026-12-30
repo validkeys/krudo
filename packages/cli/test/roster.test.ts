@@ -262,7 +262,11 @@ describe('agents lint', () => {
     const answer = await runVerb(rosterLintVerb, root)
     expect(answer.exit).toBe(1)
     expect(answer.result.findings).toEqual([
-      { file: 'krudo/agents/shipper.md', check: 'description', text: 'the frontmatter has no description' }
+      {
+        file: 'krudo/agents/shipper.md',
+        check: 'description',
+        text: 'the frontmatter has no description — add description: <what this agent does>'
+      }
     ])
   })
 
@@ -325,7 +329,11 @@ describe('agents lint', () => {
     expect(answer.exit).toBe(1)
     expect(answer.result.invalid.map((i: { path: string }) => i.path)).toEqual(['krudo/agents/broken.md'])
     expect(answer.result.findings).toEqual([
-      { file: 'krudo/agents/shipper.md', check: 'description', text: 'the frontmatter has no description' }
+      {
+        file: 'krudo/agents/shipper.md',
+        check: 'description',
+        text: 'the frontmatter has no description — add description: <what this agent does>'
+      }
     ])
   })
 
