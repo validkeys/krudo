@@ -350,13 +350,32 @@ describe('the agent-lsp adapter', () => {
       expect(answer).toEqual({
         ok: true,
         found: true,
-        target: { path: 'src/app/cart.ts', line: 3, column: 14 },
+        target: { path: 'src/app/memory-store.ts', line: 7, column: 14 },
         rows: [{ path: 'src/app/memory-store.ts', line: 7, column: 14, name: 'MemoryStore' }],
         stale: []
       })
       expect(callsOf(file)[1]).toEqual({
         name: 'go_to_implementation',
         arguments: { file_path: `${root}/src/app/cart.ts`, line: 3, column: 14 }
+      })
+    } finally {
+      await close()
+    }
+  })
+
+  it('implementations: when go_to_implementation returns rows, target is the first row (declaration), not the locate position (call site)', async () => {
+    // go_to_symbol (locate) finds "Store" at cart.ts:3 — a call site.
+    // go_to_implementation returns memory-store.ts:7 — the declaration.
+    // After the fix, target should be memory-store.ts:7, not cart.ts:3.
+    const { root, link, close } = await openStub('agentLsp', agentLspAnswers())
+    try {
+      const answer = await agentLspAdapter(link, root).implementations('Store')
+      expect(answer).toEqual({
+        ok: true,
+        found: true,
+        target: { path: 'src/app/memory-store.ts', line: 7, column: 14 },
+        rows: [{ path: 'src/app/memory-store.ts', line: 7, column: 14, name: 'MemoryStore' }],
+        stale: []
       })
     } finally {
       await close()

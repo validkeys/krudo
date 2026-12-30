@@ -520,7 +520,7 @@ describe('krudo evidence implementations: the answer', () => {
     expect(answer.result as ImplementationsResult).toEqual({
       interface: 'Store',
       found: true,
-      target: { path: 'src/app/cart.ts', line: 3, column: 14 },
+      target: { path: 'src/app/memory-store.ts', line: 7, column: 14 },
       implementations: [
         { path: 'src/app/memory-store.ts', line: 7, column: 14, name: 'MemoryStore', source: 'agent-lsp' }
       ],

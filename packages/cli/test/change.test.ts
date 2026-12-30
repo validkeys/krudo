@@ -919,7 +919,7 @@ describe('krudo change agree and krudo change reject', () => {
       ['rules', 'clean'],
       ['guard', 'clean'],
       ['scope', 'clean'],
-      ['contract', 'clean'],
+      ['contract', 'finding'],
       ['claims', 'not-linked']
     ])
     const recordSummary = {
@@ -930,7 +930,7 @@ describe('krudo change agree and krudo change reject', () => {
       }))
     }
     const { review, agree } = made({ modelPort: port([recordSummary, REVIEW]), ask: answers.ask })
-    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(1)
     // The design loses T2 before the agreement: the record names a task that is gone.
     const read = readDesign(root, 'd_0123456789ab')
     if (!read.ok) throw new Error(read.message)

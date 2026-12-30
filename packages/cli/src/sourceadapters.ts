@@ -336,7 +336,16 @@ export const agentLspAdapter = (link: SourceLink, root: string, krudoStarted = t
       const located = { path: pathUnder(path, root), line, ...(column !== undefined ? { column } : {}) }
       return [{ ...located, name: identifierAt(located, root) }]
     })
-    return { ok: true, found: true, target, rows, stale: [] }
+    const resolved = rows[0]
+    return {
+      ok: true,
+      found: true,
+      target: resolved !== undefined
+        ? { path: resolved.path, line: resolved.line, ...(resolved.column !== undefined ? { column: resolved.column } : {}) }
+        : target,
+      rows,
+      stale: []
+    }
   }
 
   const search = async (query: string): Promise<Answer<SymbolHit>> => {
