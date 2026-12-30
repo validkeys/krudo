@@ -236,7 +236,7 @@ ${registerCalls}
     let configFile_: string
     if (binding.runner === 'vitest') {
       configFile_ = join(shimDir, 'vitest.config.ts')
-      configText = `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { include: [${JSON.stringify(shimFile)}], testTimeout: 90_000 } })\n`
+      configText = `import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { include: [${JSON.stringify(shimFile)}], testTimeout: 90_000 }, resolve: { dedupe: ['vitest', '@effect/vitest', 'effect'] } })\n`
     } else {
       configFile_ = join(shimDir, 'playwright.config.ts')
       configText = `import { defineConfig } from '@playwright/test'\nexport default defineConfig({ testDir: ${JSON.stringify(shimDir)}, testMatch: ${JSON.stringify(basename(shimFile))}, fullyParallel: false, workers: 1, reporter: 'list', timeout: 120_000, use: { headless: true, actionTimeout: 5_000 } })\n`

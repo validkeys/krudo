@@ -298,11 +298,13 @@ export const diffFingerprint = (
     changes.push({ kind: 'registrations-changed', key, before: locked.registrations, after: now.registrations })
   }
 
-  // Observes — compare by boundary, keeping order.
-  const lockedByBoundary = new Map(locked.observes.map((o) => [o.boundary, o]))
-  for (const nowObs of now.observes) {
-    const lockedObs = lockedByBoundary.get(nowObs.boundary)
-    if (!lockedObs) continue // new boundary — not a change here (guard handles unagreed-claim)
+  // Observes — compare positionally to handle multiple executors on the same boundary.
+  // FIX #123: use positional comparison, not Map-by-boundary (which deduplicates same-boundary entries).
+  for (let i = 0; i < now.observes.length; i++) {
+    const nowObs = now.observes[i]!
+    const lockedObs = locked.observes[i]
+    if (!lockedObs) continue // new registration — not a change here (guard handles unagreed-claim)
+    if (lockedObs.boundary !== nowObs.boundary) continue // boundary mismatch — skip
     if (lockedObs.hash !== nowObs.hash) {
       // A boundary that is currently a todo had its observe replaced with an empty placeholder.
       // This is an intentional deferral — not a promise edit. Suppress observe-changed.
