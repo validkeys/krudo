@@ -99,8 +99,8 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `design review`            | The tasks against the agreed shape at the head; calls the model once                                                                                                                                |
 | `design import`            | Bring an OpenSpec change in as a design; the same code gates; no model                                                                                                                              |
 | `design assign`            | The orchestrator assigns the agreed tasks to the roster; the R6 gate refuses a redesign; writes tasks.md and an assigned decision                                                                   |
-| `roster list`              | Every agent file under `krudo/agents/`, and every one krudo cannot read; no model                                                                                                                   |
-| `roster lint`              | The one gate of the roster: a description, an edit glob the path matches read, a skill that resolves; no model                                                                                      |
+| `agents list`              | Every agent file under `krudo/agents/`, and every one krudo cannot read; no model                                                                                                                   |
+| `agents lint`              | The one gate of the roster: a description, an edit glob the path matches read, a skill that resolves; no model                                                                                      |
 | `change open`              | Gathers the diff of a pull request, a branch or a range and runs the five blocking checks; no model                                                                                                 |
 | `change list`              | Every change, with its state and its next step                                                                                                                                                      |
 | `change lint`              | The blocking checks again at the head the target now has, and the review check; no model, nothing written                                                                                           |
@@ -692,7 +692,7 @@ pnpm krudo design agree d_1a2b3c4d5e6f shape
 pnpm krudo design agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"
 pnpm krudo design review d_1a2b3c4d5e6f
 pnpm krudo design import openspec/changes/add-auth
-pnpm krudo roster list
+pnpm krudo agents list
 pnpm krudo design assign d_1a2b3c4d5e6f
 ```
 
@@ -711,8 +711,8 @@ file it is `elsewhere`, and a source that knows no such symbol says `missing`.
 <id>` calls the model once — the Orchestrator — to assign the agreed tasks to
 the roster under `krudo/agents/`; the R6 gate in code refuses a task invented,
 a task missing or a path changed, and the answer is written to `tasks.md`, with an `assigned`
-decision naming the agents appended to `decisions.jsonl`. `krudo roster list`
-names every agent file and every one krudo cannot read; `krudo roster lint`
+decision naming the agents appended to `decisions.jsonl`. `krudo agents list`
+names every agent file and every one krudo cannot read; `krudo agents lint`
 is the one gate of the roster. An agent's `permissions.edit` may be empty —
 a legal roster file — but then no task can be assigned to it, because no
 path is inside its edit globs. `krudo design import

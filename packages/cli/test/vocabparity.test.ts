@@ -187,7 +187,9 @@ describe('the CLI through the daemon prints what the in-process CLI prints (P1)'
       // Through the daemon: the text.
       const text = await throughDaemon(socket, ['rule', 'lint', '--root', root], root)
       expect(text.status, text.stderr).toBe(1)
-      expect(text.stdout).toContain('internal/domain/order.go:3  imports internal/storage  domain/internal/storage  [forbidden]')
+      expect(text.stdout).toContain(
+        'internal/domain/order.go:3  imports internal/storage  domain/internal/storage  [forbidden]'
+      )
       expect(text.stdout).toContain('coverage: go 1 import resolved')
 
       // Through the daemon: a usage error prints nothing on stdout, the diagnostic on stderr.
@@ -261,7 +263,9 @@ describe('one verb, three doors (P1): krudo rule lint', () => {
     vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
     const cli = await throughCli(['rule', 'lint', '--root', root], root)
     expect(cli.exit).toBe(1)
-    expect(cli.stdout).toContain('internal/domain/order.go:3  imports internal/storage  domain/internal/storage  [forbidden]')
+    expect(cli.stdout).toContain(
+      'internal/domain/order.go:3  imports internal/storage  domain/internal/storage  [forbidden]'
+    )
     expect(cli.stdout).toContain('coverage: go 1 import resolved')
   })
 

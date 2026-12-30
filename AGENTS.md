@@ -160,8 +160,8 @@ pnpm krudo design lint <id>          # the four code gates again at the head; no
 pnpm krudo design review <id>       # the tasks against the agreed shape at the head
 pnpm krudo design import <folder>    # bring an OpenSpec change in as a design; no model
 pnpm krudo design assign <id>        # the orchestrator assigns the agreed tasks to the roster
-pnpm krudo roster list               # every agent file under krudo/agents/, and every one it cannot read
-pnpm krudo roster lint               # the one gate of the roster: description, edit glob, skill
+pnpm krudo agents list               # every agent file under krudo/agents/, and every one it cannot read
+pnpm krudo agents lint               # the one gate of the roster: description, edit glob, skill
 pnpm krudo change open <target>   # gather a diff and run the blocking checks; no model
 pnpm krudo change list                 # every change, with its state and its next step
 pnpm krudo change lint <id>            # the blocking checks again at the head; no model

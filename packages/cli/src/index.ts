@@ -349,8 +349,8 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('design assign', { verb: 'design_assign', cmd: designAssign })
 
   // roster group
-  map.set('roster list', { verb: 'roster_list', cmd: rosterList })
-  map.set('roster lint', { verb: 'roster_lint', cmd: rosterLint })
+  map.set('agents list', { verb: 'roster_list', cmd: rosterList })
+  map.set('agents lint', { verb: 'roster_lint', cmd: rosterLint })
 
   // change group
   map.set('change open', { verb: 'change_open', cmd: changeOpen })
@@ -454,9 +454,9 @@ krudo design — how the work should be shaped
   krudo design import <folder>    bring an OpenSpec change in; no model
   krudo design assign <id>        the orchestrator assigns the agreed tasks to the roster
 
-krudo roster — who is on the roster
-  krudo roster list               every agent file under krudo/agents/, and every one it cannot read
-  krudo roster lint               does every agent say what it is for? the one gate of the roster
+krudo agents — who is on the roster
+  krudo agents list               every agent file under krudo/agents/, and every one it cannot read
+  krudo agents lint               does every agent say what it is for? the one gate of the roster
 
 krudo change — what changed, and whether it may be agreed
   krudo change open <target>     gather a diff and run the blocking checks; no model
@@ -559,10 +559,10 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo design import <folder>                bring an OpenSpec change in as a design; no model
   krudo design assign <id>                    the orchestrator assigns the agreed tasks to the roster; writes tasks.md and the assigned decision`,
 
-  roster: `krudo roster — who is on the roster
+  agents: `krudo agents — who is on the roster
 
-  krudo roster list                           every agent file under krudo/agents/, and every one it cannot read; no model
-  krudo roster lint                           the one gate of the roster: description, edit glob, skill; no model`,
+  krudo agents list                           every agent file under krudo/agents/, and every one it cannot read; no model
+  krudo agents lint                           the one gate of the roster: description, edit glob, skill; no model`,
 
   change: `krudo change — what changed, and whether it may be agreed
 

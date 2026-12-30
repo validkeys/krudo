@@ -1109,7 +1109,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
           design: id,
           state: design.state,
           tasks: [],
-          next: `Add krudo/agents/<name>.md to ${relativeTo(prepared.root, folder)} — no code, description required — then krudo roster lint.`,
+          next: `Add krudo/agents/<name>.md to ${relativeTo(prepared.root, folder)} — no code, description required — then krudo agents lint.`,
           report: ''
         }
         return {

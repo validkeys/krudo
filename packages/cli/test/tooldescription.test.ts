@@ -54,7 +54,7 @@ const groups = new Set([
   'design',
   'change',
   'skill',
-  'roster',
+  'agents',
   'rule',
   'evidence',
   'recall',
@@ -231,7 +231,11 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
 }
 
 /** A vocabulary tool whose command is spelled otherwise on the command line: `krudo brief` opens a brief. */
-const otherCommands: Readonly<Record<string, string>> = { krudo_brief_open: 'brief' }
+const otherCommands: Readonly<Record<string, string>> = {
+  krudo_brief_open: 'brief',
+  krudo_roster_list: 'agents list',
+  krudo_roster_lint: 'agents lint'
+}
 
 const described: ReadonlyArray<DescribedTool> = tools
 const commandByName = new Map(commands.map((command) => [command.name, command]))

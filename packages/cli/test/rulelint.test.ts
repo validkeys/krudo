@@ -400,7 +400,9 @@ describe('krudo rule lint', () => {
     write(root, 'internal/domain/order.go', GO_STORAGE)
     const answer = await ruleLintVerb.run(['--root', root], root)
     expect(answer.exit).toBe(1)
-    expect(answer.text).toContain('internal/domain/order.go:3  imports internal/storage  domain/internal/storage  [forbidden]')
+    expect(answer.text).toContain(
+      'internal/domain/order.go:3  imports internal/storage  domain/internal/storage  [forbidden]'
+    )
     expect(answer.text).toContain('Declare a port and wire it in internal/app')
     expect(answer.text).toContain('go 1 import resolved')
   })
@@ -842,7 +844,9 @@ describe('freeze semantics (A2)', () => {
     expect((text.result as RuleLintResult).baseline.from).toBe(first)
     expect(text.text).toContain(`1 violation new since ${first.slice(0, 7)}:`)
     expect(text.text).toContain(`1 violation already at ${first.slice(0, 7)}, kept on the record:`)
-    expect(text.text).toContain('internal/domain/old.go:3  imports internal/storage  domain/internal/storage  [forbidden]')
+    expect(text.text).toContain(
+      'internal/domain/old.go:3  imports internal/storage  domain/internal/storage  [forbidden]'
+    )
     expect(text.text).not.toContain(first)
   })
 
