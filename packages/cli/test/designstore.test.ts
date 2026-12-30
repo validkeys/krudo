@@ -287,8 +287,8 @@ describe('design list', () => {
     mkdirSync(join(designsDir(root), 'd_cccccccccccc'), { recursive: true })
     const listed = listDesigns(root)
     expect(listed.designs.map((d) => [d.id, d.state, d.next])).toEqual([
-      ['d_ba0000000000', 'agreed', 'krudo design review d_ba0000000000'],
-      ['d_0123456789ab', 'proposed', 'krudo design agree d_0123456789ab shape']
+      ['d_ba0000000000', 'agreed', 'krudo feature review d_ba0000000000'],
+      ['d_0123456789ab', 'proposed', 'krudo feature agree d_0123456789ab shape']
     ])
     expect(listed.designs[1]!.brief).toBe('b_111111111111')
     // The checklist's progress: nothing done yet, both tasks counted.
@@ -299,7 +299,7 @@ describe('design list', () => {
     expect(listed.invalid).toEqual([
       { path: 'krudo/designs/d_cccccccccccc', reason: 'krudo/designs/d_cccccccccccc/design.md is not there' }
     ])
-    expect(nextOf({ id: 'd_x', state: 'shape-agreed' })).toBe('krudo design agree d_x tasks')
+    expect(nextOf({ id: 'd_x', state: 'shape-agreed' })).toBe('krudo feature agree d_x tasks')
   })
 
   it('the done count of the list is the checklist: a ticked task is done, and ticking changes the count', () => {

@@ -475,7 +475,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       passedOver: run.passedOver
     })
     const open = openItems(run.items)
-    const blocked = `Fix what the gates named, or pass an item over with krudo design agree ${design.id} shape --pass <n> --reason "<why>", then agree the shape.`
+    const blocked = `Fix what the gates named, or pass an item over with krudo feature agree ${design.id} shape --pass <n> --reason "<why>", then agree the shape.`
     const result = gatesResult(design, run, open.length > 0 ? blocked : nextOf(design), `krudo/designs/${design.id}/`)
     return {
       exit: open.length > 0 ? 1 : 0,
@@ -488,7 +488,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design open -----------------------------------------------------
 
   const openVerb: Verb<DesignGatesResult> = {
-    name: 'design_open',
+    name: 'feature_plan',
     run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
@@ -578,7 +578,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design list -----------------------------------------------------
 
   const listVerb: Verb<DesignListResult> = {
-    name: 'design_list',
+    name: 'feature_list',
     run: async (args, cwd) => {
       let parsed: Parsed
       try {
@@ -594,7 +594,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       const result: DesignListResult = {
         ...listed,
         report: '',
-        next: listed.designs.length > 0 ? listed.designs[0]!.next : 'Open a design with krudo design open "<goal>".'
+        next: listed.designs.length > 0 ? listed.designs[0]!.next : 'Open a design with krudo feature plan "<goal>".'
       }
       return { exit: 0, result, text: listText(result), diagnostics: [] }
     }
@@ -603,7 +603,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design lint -----------------------------------------------------
 
   const lintVerb: Verb<DesignGatesResult> = {
-    name: 'design_lint',
+    name: 'feature_lint',
     run: async (args, cwd) => {
       let parsed: Parsed
       try {
@@ -626,7 +626,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         read.design,
         run,
         open.length > 0
-          ? `Fix what the gates named, or pass an item over with krudo design agree ${read.design.id} shape --pass <n> --reason "<why>", then agree.`
+          ? `Fix what the gates named, or pass an item over with krudo feature agree ${read.design.id} shape --pass <n> --reason "<why>", then agree.`
           : nextOf(read.design),
         ''
       )
@@ -642,7 +642,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design agree ----------------------------------------------------
 
   const agreeVerb: Verb<DesignAgreeResult> = {
-    name: 'design_agree',
+    name: 'feature_agree',
     run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
@@ -780,7 +780,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design review ---------------------------------------------------
 
   const reviewVerb: Verb<DesignReviewResult> = {
-    name: 'design_review',
+    name: 'feature_review',
     run: async (args, cwd) => {
       let parsed: Parsed
       try {
@@ -798,7 +798,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (design.state !== 'agreed' && design.state !== 'shape-agreed') {
         return usage(
           emptyReview(),
-          `agree the shape of design ${design.id} first: krudo design agree ${design.id} shape`
+          `agree the shape of design ${design.id} first: krudo feature agree ${design.id} shape`
         )
       }
 
@@ -941,7 +941,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         unverified,
         coverage: run.coverage,
         sources,
-        next: offCourse ? 'Fix what the review named, then run krudo design review again.' : nextOf(design),
+        next: offCourse ? 'Fix what the review named, then run krudo feature review again.' : nextOf(design),
         report: designFile(design.id, 'findings.json')
       }
       const exit = offCourse || openItems(items).length > 0 || unverified.length > 0 ? 1 : 0
@@ -952,7 +952,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   // ----- design import ---------------------------------------------------
 
   const importVerb: Verb<DesignGatesResult> = {
-    name: 'design_import',
+    name: 'feature_import',
     run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
@@ -1070,7 +1070,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   }
 
   const assignVerb: Verb<DesignAssignResult> = {
-    name: 'design_assign',
+    name: 'feature_assign',
     run: async (args, cwd, context) => {
       let parsed: Parsed
       try {
@@ -1128,7 +1128,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       try {
         claimIds = await claimIdsOf(cwd, parsed.root)
       } catch (error) {
-        const next = `Run krudo design assign ${id} again once the workspace can be read.`
+        const next = `Run krudo feature assign ${id} again once the workspace can be read.`
         return {
           exit: 1,
           result: { ...emptyAssign(), design: id, state: design.state, next },
@@ -1145,7 +1145,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       const proposal = await Effect.runPromise(runRole(orchestrator, input, assignPrompt(prepared, input), modelPort))
       if (proposal.status === 'refused') {
         const attempts = `${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}`
-        const next = `Run krudo design assign ${id} again once the reasons are addressed.`
+        const next = `Run krudo feature assign ${id} again once the reasons are addressed.`
         return {
           exit: 1,
           result: { ...emptyAssign(), design: id, state: design.state, next },
@@ -1478,7 +1478,7 @@ asked of the sources of designs.sources; an interface that is not new claims
 a count, and it must equal what they return) and interfaces (each names a file, and each annotation a rule of
 the rules file). A check that could not run is unverified, never clean.`
 
-const openHelp = `krudo design open: the Planner proposes the shape of the work
+const openHelp = `krudo feature plan: the Planner proposes the shape of the work
 
 Calls the model once. The Planner reads the goal, the architecture as
 krudo/architecture/rules.yaml states it, what krudo rule lint finds at the
@@ -1491,13 +1491,13 @@ ${GATES}
 
 The design is written under krudo/designs/<id>/ as five files: design.md,
 interfaces.md, tasks.md, findings.json and decisions.jsonl. Only you agree
-it: krudo design agree.
+it: krudo feature agree.
 
 ${ROOT_LINE}
 
 Usage:
-  krudo design open "<goal>" [--for <brief>] [--root <dir>] [--json]
-  krudo design open --help
+  krudo feature plan "<goal>" [--for <brief>] [--root <dir>] [--json]
+  krudo feature plan --help
 
 Arguments:
   goal   What is to be built, in your words. Quote it.
@@ -1516,7 +1516,7 @@ Exit codes:
   2  Usage error, including no rules file
 
 Example:
-  $ krudo design open "Let a shopper remove an item from the cart"
+  $ krudo feature plan "Let a shopper remove an item from the cart"
   design d_1a2b3c4d5e6f proposed: Let a shopper remove an item from the cart
 
     The cart line gets a Remove button that calls DELETE /cart/items/:id.
@@ -1524,9 +1524,9 @@ Example:
   gates: touched-paths clean · layers clean · blast-radius unverified · interfaces clean
     1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured. To verify: add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.
 
-  next: krudo design agree d_1a2b3c4d5e6f shape`
+  next: krudo feature agree d_1a2b3c4d5e6f shape`
 
-const listHelp = `krudo design list: every design and what it waits for
+const listHelp = `krudo feature list: every design and what it waits for
 
 Reads krudo/designs/ and names each design with its state and the command
 that takes it further, newest first. A folder that cannot be read is named
@@ -1536,8 +1536,8 @@ is written.
 ${ROOT_LINE}
 
 Usage:
-  krudo design list [--root <dir>] [--json]
-  krudo design list --help
+  krudo feature list [--root <dir>] [--json]
+  krudo feature list --help
 
 Options:
   --root <dir>   The krudo root
@@ -1548,16 +1548,16 @@ Exit codes:
   0  Listed, whether or not there is a design
 
 Example:
-  $ krudo design list
+  $ krudo feature list
   1 design
     d_1a2b3c4d5e6f  proposed      Let a shopper remove an item from the cart
-      next: krudo design agree d_1a2b3c4d5e6f shape`
+      next: krudo feature agree d_1a2b3c4d5e6f shape`
 
-const lintHelp = `krudo design lint: the code gates again at the head
+const lintHelp = `krudo feature lint: the code gates again at the head
 
 Runs the four code gates over a design at the head of its krudo root, with
 every pass-over the design remembers, and numbers what they found: a finding
-or a check that could not run is item n, which krudo design agree --pass <n>
+or a check that could not run is item n, which krudo feature agree --pass <n>
 names. No model is called, and nothing is written.
 
 ${GATES}
@@ -1565,11 +1565,11 @@ ${GATES}
 ${ROOT_LINE}
 
 Usage:
-  krudo design lint <design> [--root <dir>] [--json]
-  krudo design lint --help
+  krudo feature lint <design> [--root <dir>] [--json]
+  krudo feature lint --help
 
 Arguments:
-  design   The design's id, as krudo design list names it
+  design   The design's id, as krudo feature list names it
 
 Options:
   --root <dir>   The krudo root
@@ -1582,15 +1582,15 @@ Exit codes:
   2  Usage error
 
 Example:
-  $ krudo design lint d_1a2b3c4d5e6f
+  $ krudo feature lint d_1a2b3c4d5e6f
   design d_1a2b3c4d5e6f proposed: Let a shopper remove an item from the cart
 
   gates: touched-paths clean · layers finding · blast-radius clean · interfaces clean
     1  finding  layers  internal/domain/order.go:3 imports internal/storage, which the layer domain forbids: The domain depends only on its own ports.
 
-  next: krudo design agree d_1a2b3c4d5e6f shape`
+  next: krudo feature agree d_1a2b3c4d5e6f shape`
 
-const agreeHelp = `krudo design agree: the user agrees the shape, or the tasks
+const agreeHelp = `krudo feature agree: the user agrees the shape, or the tasks
 
 Only the user agrees. The code gates run first (no model is called), and the
 agreement is refused, and recorded as refused, while any item is open or any
@@ -1603,8 +1603,8 @@ time, who, through which channel, and why. Never run it for the user.
 ${ROOT_LINE}
 
 Usage:
-  krudo design agree <design> shape|tasks [--pass <n> --reason "<why>"] [--root <dir>] [--json]
-  krudo design agree --help
+  krudo feature agree <design> shape|tasks [--pass <n> --reason "<why>"] [--root <dir>] [--json]
+  krudo feature agree --help
 
 Arguments:
   design   The design's id
@@ -1612,7 +1612,7 @@ Arguments:
            or tasks
 
 Options:
-  --pass <n>       Pass item n over, as krudo design lint numbered it
+  --pass <n>       Pass item n over, as krudo feature lint numbered it
   --reason "<why>" Why it is passed over; required with --pass
   --root <dir>     The krudo root
   --json           Print JSON instead of text
@@ -1624,14 +1624,14 @@ Exit codes:
   2  Usage error
 
 Example:
-  $ krudo design agree d_1a2b3c4d5e6f shape
+  $ krudo feature agree d_1a2b3c4d5e6f shape
   the shape of design d_1a2b3c4d5e6f is not agreed: 1 item still open
 
     1  unverified  blast-radius  who calls interface "removeItem" could not be asked: no source is configured. To verify: add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.
 
-  next: krudo design agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"`
+  next: krudo feature agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"`
 
-const reviewHelp = `krudo design review: the tasks against the agreed shape at the head
+const reviewHelp = `krudo feature review: the tasks against the agreed shape at the head
 
 Needs the shape agreed. Calls the model once. The code gates run at the head
 first; then the Planner, as a reviewer, is given the design as agreed and
@@ -1647,8 +1647,8 @@ krudo/designs/<id>/findings.json.
 ${ROOT_LINE}
 
 Usage:
-  krudo design review <design> [--root <dir>] [--json]
-  krudo design review --help
+  krudo feature review <design> [--root <dir>] [--json]
+  krudo feature review --help
 
 Arguments:
   design   The design's id
@@ -1663,7 +1663,7 @@ Exit codes:
   1  Off course, a finding, an open item, or a check that could not run
   2  Usage error, including a shape not yet agreed`
 
-const importHelp = `krudo design import: bring an OpenSpec change in as a design
+const importHelp = `krudo feature import: bring an OpenSpec change in as a design
 
 Reads proposal.md, design.md and tasks.md from the folder of an OpenSpec
 change and writes a design from them; no model is called. The goal is the
@@ -1672,13 +1672,13 @@ of the proposal. Each fenced block of design.md is an interface, named by
 the heading above it and filed at the first path cited since that heading.
 Each checklist item of tasks.md is a task under its heading; a cited path
 that is not in the tree is marked new:. The code gates run as for krudo
-design open.
+feature plan.
 
 ${ROOT_LINE}
 
 Usage:
-  krudo design import <folder> [--root <dir>] [--json]
-  krudo design import --help
+  krudo feature import <folder> [--root <dir>] [--json]
+  krudo feature import --help
 
 Arguments:
   folder   The OpenSpec change's folder, relative to the current directory
@@ -1693,7 +1693,7 @@ Exit codes:
   1  Imported, with a finding or a check that could not run
   2  Usage error`
 
-const assignHelp = `krudo design assign: the Orchestrator builds the task tree
+const assignHelp = `krudo feature assign: the Orchestrator builds the task tree
 
 Calls the model once (the Orchestrator role; KRUDO_MODEL_REPLAY answers it in
 tests). Takes an agreed design and the roster (krudo/agents, or designs.roster
@@ -1712,8 +1712,8 @@ diff is accepted only through krudo change open — never applied directly.
 ${ROOT_LINE}
 
 Usage:
-  krudo design assign <design> [--root <dir>] [--json]
-  krudo design assign --help
+  krudo feature assign <design> [--root <dir>] [--json]
+  krudo feature assign --help
 
 Arguments:
   design   The design's id
@@ -1730,7 +1730,7 @@ Exit codes:
   2  Usage error
 
 Example:
-  $ krudo design assign d_1a2b3c4d5e6f
+  $ krudo feature assign d_1a2b3c4d5e6f
   design d_1a2b3c4d5e6f: assigned
 
     T1  Declare the port — shipper
@@ -1793,45 +1793,45 @@ const commandOf = (name: string, verb: Verb<unknown>, help: string, summary: str
   }
 })
 
-/** The six `krudo design` commands, on the real verbs. */
+/** The six `krudo feature` commands, on the real verbs. */
 export const designOpen: Command = commandOf(
-  'design open',
+  'feature plan',
   designVerbs.open,
   openHelp,
   'The Planner proposes the shape of the work; the code gates check it'
 )
 export const designList: Command = commandOf(
-  'design list',
+  'feature list',
   designVerbs.list,
   listHelp,
   'Every design, with its state and its next step'
 )
 export const designLint: Command = commandOf(
-  'design lint',
+  'feature lint',
   designVerbs.lint,
   lintHelp,
   'The code gates again at the head; no model'
 )
 export const designAgree: Command = commandOf(
-  'design agree',
+  'feature agree',
   designVerbs.agree,
   agreeHelp,
   'The user agrees the shape, or the tasks (user only)'
 )
 export const designReview: Command = commandOf(
-  'design review',
+  'feature review',
   designVerbs.review,
   reviewHelp,
   'The tasks against the agreed shape at the head'
 )
 export const designAssign: Command = commandOf(
-  'design assign',
+  'feature assign',
   designVerbs.assign,
   assignHelp,
   'The Orchestrator assigns the agreed tasks to the roster; a model is called'
 )
 export const designImport: Command = commandOf(
-  'design import',
+  'feature import',
   designVerbs.import,
   importHelp,
   'Bring an OpenSpec change in as a design; no model'

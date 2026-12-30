@@ -9,6 +9,7 @@
  */
 export type Verb =
   | 'open'
+  | 'plan'
   | 'list'
   | 'show'
   | 'lint'
@@ -26,6 +27,7 @@ export type Verb =
 /** The fourteen verbs, in the order of the spec. */
 export const verbs: ReadonlyArray<Verb> = [
   'open',
+  'plan',
   'list',
   'show',
   'lint',
@@ -70,6 +72,7 @@ const decide = (verb: Verb): VerbContract => ({ verb, readOnly: false, callsMode
 
 const contracts: Readonly<Record<Verb, VerbContract>> = {
   open: write('open', 'proposal-only'),
+  plan: write('plan', 'proposal-only'),
   list: read('list'),
   show: read('show'),
   lint: read('lint'),

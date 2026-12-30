@@ -1441,7 +1441,7 @@ const designState = z.enum(['proposed', 'shape-agreed', 'tasks-agreed', 'agreed'
 const designId = z
   .string()
   .regex(/^d_[0-9a-f]{12}$/)
-  .describe('The design id, as krudo design list names it.')
+  .describe('The design id, as krudo feature list names it.')
 const designRoot = commandText(z.string())
   .optional()
   .describe('The krudo root, relative to the current directory. Default: found upward.')
@@ -1486,15 +1486,15 @@ const designBasis = {
   ...factOutput
 }
 
-const krudo_design_open: Tool = vocabTool({
-  noun: 'design',
-  verb: 'open',
+const krudo_feature_plan: Tool = vocabTool({
+  noun: 'feature',
+  verb: 'plan',
   title: 'What shape should this work take?',
   more:
     'The Planner reads the goal, the architecture as krudo/architecture/rules.yaml states it, what krudo rule lint finds at the head, ' +
     'and the brief when one is named; it proposes the interfaces, the phases and the tasks with the paths they touch, and the decisions it needs from the user. ' +
     'Four code gates then check the proposal against the tree, the rules and the sources of designs.sources; a check that could not run is unverified, never clean. ' +
-    'The design is written under krudo/designs/<id>/. Only the user agrees it: krudo design agree.',
+    'The design is written under krudo/designs/<id>/. Only the user agrees it: krudo feature agree.',
   inputSchema: z.strictObject({
     root: designRoot,
     goal: commandText(z.string().min(1)).describe("What is to be built, in the user's words."),
@@ -1517,8 +1517,8 @@ const krudo_design_open: Tool = vocabTool({
   }
 })
 
-const krudo_design_list: Tool = vocabTool({
-  noun: 'design',
+const krudo_feature_list: Tool = vocabTool({
+  noun: 'feature',
   verb: 'list',
   title: 'Which designs are there?',
   more:
@@ -1545,13 +1545,13 @@ const krudo_design_list: Tool = vocabTool({
   toArgs: (args) => (typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : [])
 })
 
-const krudo_design_lint: Tool = vocabTool({
-  noun: 'design',
+const krudo_feature_lint: Tool = vocabTool({
+  noun: 'feature',
   verb: 'lint',
   title: 'Does the design still hold?',
   more:
     'The four code gates again at the head of a design, with every pass-over it remembers, numbering what they found: ' +
-    'item n is what krudo design agree --pass <n> names. Nothing is written.',
+    'item n is what krudo feature agree --pass <n> names. Nothing is written.',
   inputSchema: z.strictObject({ root: designRoot, design: designId }),
   outputSchema: z.object({
     ...baseOutput,
@@ -1569,7 +1569,7 @@ const krudo_design_lint: Tool = vocabTool({
   }
 })
 
-/** The question krudo_design_agree puts to the user: the part of the design, and any item passed over. */
+/** The question krudo_feature_agree puts to the user: the part of the design, and any item passed over. */
 const designAgreeQuestion = (args: Record<string, unknown>): string => {
   const design = typeof args['design'] === 'string' ? args['design'] : 'this design'
   const part = args['part'] === 'tasks' ? 'tasks' : 'shape'
@@ -1577,14 +1577,14 @@ const designAgreeQuestion = (args: Record<string, unknown>): string => {
   return `Do you, the user, agree the ${part} of design ${design}${pass}? Only the user agrees.`
 }
 
-const krudo_design_agree: Tool = {
+const krudo_feature_agree: Tool = {
   ...vocabTool({
-    noun: 'design',
+    noun: 'feature',
     verb: 'agree',
     title: 'The user agrees the design',
     more:
       'Only the user. The code gates run first; the agreement is refused, and recorded as refused, while an item is open or a check ' +
-      'could not run, unless it is passed over with --pass <n> and --reason, as in krudo design agree <id> shape --pass 2 --reason "why". ' +
+      'could not run, unless it is passed over with --pass <n> and --reason, as in krudo feature agree <id> shape --pass 2 --reason "why". ' +
       'Agreeing the shape accepts the summary, the interfaces ' +
       'and the phases; agreeing the tasks accepts the task list; a design is agreed when both are. ' +
       'Every decision is appended to krudo/designs/<id>/decisions.jsonl.',
@@ -1595,7 +1595,7 @@ const krudo_design_agree: Tool = {
         part: z
           .enum(['shape', 'tasks'])
           .describe('What to agree: the shape (summary, interfaces, phases) or the tasks.'),
-        pass: z.number().int().min(1).optional().describe('Pass this item over, as krudo design lint numbered it.'),
+        pass: z.number().int().min(1).optional().describe('Pass this item over, as krudo feature lint numbered it.'),
         reason: commandText(z.string()).optional().describe('Why it is passed over; required with pass.')
       })
       .refine((value) => value.pass === undefined || (typeof value.reason === 'string' && value.reason !== ''), {
@@ -1624,8 +1624,8 @@ const krudo_design_agree: Tool = {
   userQuestion: designAgreeQuestion
 }
 
-const krudo_design_review: Tool = vocabTool({
-  noun: 'design',
+const krudo_feature_review: Tool = vocabTool({
+  noun: 'feature',
   verb: 'review',
   title: 'Do the tasks still deliver the agreed shape?',
   more:
@@ -1670,14 +1670,14 @@ const krudo_design_review: Tool = vocabTool({
   }
 })
 
-const krudo_design_import: Tool = vocabTool({
-  noun: 'design',
+const krudo_feature_import: Tool = vocabTool({
+  noun: 'feature',
   verb: 'import',
   title: 'Bring an OpenSpec change in',
   more:
     'Reads proposal.md, design.md and tasks.md from the folder of an OpenSpec change and writes a design from them: ' +
     'each fenced block of design.md an interface, each checklist item of tasks.md a task with the paths it cites. ' +
-    'The code gates then run as for krudo design open.',
+    'The code gates then run as for krudo feature plan.',
   inputSchema: z.strictObject({
     root: designRoot,
     folder: commandText(z.string().min(1)).describe("The OpenSpec change's folder, relative to the current directory.")
@@ -1699,8 +1699,8 @@ const krudo_design_import: Tool = vocabTool({
 })
 
 /** The question the orchestrator answers: assign the agreed tasks of one design. */
-const krudo_design_assign: Tool = vocabTool({
-  noun: 'design',
+const krudo_feature_assign: Tool = vocabTool({
+  noun: 'feature',
   verb: 'assign',
   title: 'Who builds each slice?',
   more:
@@ -1708,7 +1708,7 @@ const krudo_design_assign: Tool = vocabTool({
     'assignee and dependsOn per task, and writes it to krudo/designs/<id>/tasks.md (R4); an assigned decision naming ' +
     'the agents is appended to krudo/designs/<id>/decisions.jsonl. The orchestrator may not ' +
     'redesign: every agreed task must be assigned, none invented, no path changed, and the R6 gate in code refuses ' +
-    'a drifted answer. It needs agents under krudo/agents/ — see krudo_roster_list.',
+    'a drifted answer. It needs agents under krudo/agents/ — see krudo_agents_list.',
   inputSchema: z.strictObject({ root: designRoot, design: designId }),
   outputSchema: z.object({
     ...baseOutput,
@@ -1767,14 +1767,14 @@ const rosterRoot = commandText(z.string())
   .optional()
   .describe('The krudo root, relative to the current directory. Default: found upward.')
 
-const krudo_roster_list: Tool = vocabTool({
-  noun: 'roster',
+const krudo_agents_list: Tool = vocabTool({
+  noun: 'agents',
   verb: 'list',
-  title: 'Who is on the roster?',
+  title: 'Who is on the agents list?',
   more:
     'Every agent file under krudo/agents/ — or the folder designs.roster names (R1): one entry per agent krudo can read — its name, its description, ' +
     'its runner and permissions, the skills it is bound to — and every file it cannot read, with the reason, ' +
-    'never fatal to another agent (R2). No model is called; it is the answer `design assign` assigns the agreed tasks to.',
+    'never fatal to another agent (R2). No model is called; it is the answer `feature assign` assigns the agreed tasks to.',
   inputSchema: z.strictObject({ root: rosterRoot }),
   outputSchema: z.object({
     ...baseOutput,
@@ -1784,12 +1784,12 @@ const krudo_roster_list: Tool = vocabTool({
   toArgs: (args) => (typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : [])
 })
 
-const krudo_roster_lint: Tool = vocabTool({
-  noun: 'roster',
+const krudo_agents_lint: Tool = vocabTool({
+  noun: 'agents',
   verb: 'lint',
   title: 'Does every agent say what it is for?',
   more:
-    'The one gate of the roster (R2, R3): every agent file needs a description, an edit glob the path matches read, ' +
+    'The one gate of the agents list (R2, R3): every agent file needs a description, an edit glob the path matches read, ' +
     'and a skill that resolves through the agent slot (R6). It names the check of every finding — description, glob ' +
     'or skill — and every file it cannot read, with the reason. Nothing is written.',
   inputSchema: z.strictObject({ root: rosterRoot }),
@@ -2230,7 +2230,7 @@ const krudo_inbox_list: Tool = vocabTool({
     'and one row for every finding or unverified check a design or a change still holds. A finding waits on the user, who fixes it or passes it ' +
     'over; an unverified check names the step that verifies it, which an agent may run. ' +
     'The user’s own decisions come first, then the oldest; a row carries blocked when only the user can do it. ' +
-    'Behind the rows, krudo_briefs, krudo_design_list and krudo_change_list give each brief, design and change its state and its next step, and krudo_recall_search tells what was decided in them, and why. ' +
+    'Behind the rows, krudo_briefs, krudo_feature_list and krudo_change_list give each brief, design and change its state and its next step, and krudo_recall_search tells what was decided in them, and why. ' +
     'Below the rows, the first-pass approval rate per noun. It reads and resolves nothing: no git, no gh.',
   inputSchema: z.strictObject({
     root: changeRoot
@@ -2386,20 +2386,20 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_skill_list,
   krudo_skill_show,
   krudo_skill_lint,
-  krudo_roster_list,
-  krudo_roster_lint,
+  krudo_agents_list,
+  krudo_agents_lint,
   krudo_evidence_imports,
   krudo_evidence_callers,
   krudo_evidence_implementations,
   krudo_evidence_search,
   krudo_recall_search,
-  krudo_design_open,
-  krudo_design_list,
-  krudo_design_lint,
-  krudo_design_agree,
-  krudo_design_review,
-  krudo_design_import,
-  krudo_design_assign,
+  krudo_feature_plan,
+  krudo_feature_list,
+  krudo_feature_lint,
+  krudo_feature_agree,
+  krudo_feature_review,
+  krudo_feature_import,
+  krudo_feature_assign,
   krudo_change_open,
   krudo_change_list,
   krudo_change_lint,

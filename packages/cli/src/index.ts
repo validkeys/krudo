@@ -340,13 +340,13 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('recall search', { verb: 'recall_search', cmd: recallSearch })
 
   // design group
-  map.set('design open', { verb: 'design_open', cmd: designOpen })
-  map.set('design list', { verb: 'design_list', cmd: designList })
-  map.set('design lint', { verb: 'design_lint', cmd: designLint })
-  map.set('design agree', { verb: 'design_agree', cmd: designAgree })
-  map.set('design review', { verb: 'design_review', cmd: designReview })
-  map.set('design import', { verb: 'design_import', cmd: designImport })
-  map.set('design assign', { verb: 'design_assign', cmd: designAssign })
+  map.set('feature plan', { verb: 'feature_plan', cmd: designOpen })
+  map.set('feature list', { verb: 'feature_list', cmd: designList })
+  map.set('feature lint', { verb: 'feature_lint', cmd: designLint })
+  map.set('feature agree', { verb: 'feature_agree', cmd: designAgree })
+  map.set('feature review', { verb: 'feature_review', cmd: designReview })
+  map.set('feature import', { verb: 'feature_import', cmd: designImport })
+  map.set('feature assign', { verb: 'feature_assign', cmd: designAssign })
 
   // roster group
   map.set('agents list', { verb: 'roster_list', cmd: rosterList })
@@ -445,14 +445,14 @@ krudo evidence — facts about the code
 krudo recall — what was decided before
   krudo recall search "<query>"   decisions, findings, report cards and lessons; no model
 
-krudo design — how the work should be shaped
-  krudo design open "<goal>"      the Planner proposes interfaces, phases and tasks; the code gates check
-  krudo design list               every design, with its state and its next step
-  krudo design lint <id>          the code gates again at the head; no model
-  krudo design agree <id> shape|tasks   the user agrees (user only)
-  krudo design review <id>        the tasks against the agreed shape at the head
-  krudo design import <folder>    bring an OpenSpec change in; no model
-  krudo design assign <id>        the orchestrator assigns the agreed tasks to the roster
+krudo feature — how the work should be shaped
+  krudo feature plan "<goal>"     the Planner proposes interfaces, phases and tasks; the code gates check
+  krudo feature list              every design, with its state and its next step
+  krudo feature lint <id>         the code gates again at the head; no model
+  krudo feature agree <id> shape|tasks   the user agrees (user only)
+  krudo feature review <id>       the tasks against the agreed shape at the head
+  krudo feature import <folder>   bring an OpenSpec change in; no model
+  krudo feature assign <id>       the orchestrator assigns the agreed tasks to the roster
 
 krudo agents — who is on the roster
   krudo agents list               every agent file under krudo/agents/, and every one it cannot read
@@ -549,15 +549,15 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo evidence implementations <interface>   what implements an interface, per the sources
   krudo evidence search "<query>"          symbols and files by name`,
 
-  design: `krudo design — how the work should be shaped
+  feature: `krudo feature — how the work should be shaped
 
-  krudo design open "<goal>" [--for <brief>]   the Planner proposes the interfaces, the phases and the tasks; the code gates check
-  krudo design list                           every design, with its state and its next step; no model
-  krudo design lint <id>                      the code gates again at the head; no model, nothing written
-  krudo design agree <id> shape|tasks         the user agrees the shape, or the tasks; Only the user agrees
-  krudo design review <id>                    the tasks against the agreed shape at the head
-  krudo design import <folder>                bring an OpenSpec change in as a design; no model
-  krudo design assign <id>                    the orchestrator assigns the agreed tasks to the roster; writes tasks.md and the assigned decision`,
+  krudo feature plan "<goal>" [--for <brief>]   the Planner proposes the interfaces, the phases and the tasks; the code gates check
+  krudo feature list                           every design, with its state and its next step; no model
+  krudo feature lint <id>                      the code gates again at the head; no model, nothing written
+  krudo feature agree <id> shape|tasks         the user agrees the shape, or the tasks; Only the user agrees
+  krudo feature review <id>                    the tasks against the agreed shape at the head
+  krudo feature import <folder>                bring an OpenSpec change in as a design; no model
+  krudo feature assign <id>                    the orchestrator assigns the agreed tasks to the roster; writes tasks.md and the assigned decision`,
 
   agents: `krudo agents — who is on the roster
 

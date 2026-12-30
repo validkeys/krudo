@@ -375,15 +375,15 @@ describe('the folder scope and the baseline wording of krudo rule lint are docum
 // ---------------------------------------------------------------------------
 
 describe('the design noun is documented where it ships', () => {
-  it("the CLI README's krudo design section names the verbs, the gates, the files, the pass and the door", () => {
-    const section = read('packages/cli/README.md').split('## krudo design')[1]!.split('\n## ')[0]!
+  it("the CLI README's krudo feature section names the verbs, the gates, the files, the pass and the door", () => {
+    const section = read('packages/cli/README.md').split('## krudo feature')[1]!.split('\n## ')[0]!
     for (const word of [
-      'krudo design open',
-      'krudo design list',
-      'krudo design lint',
-      'krudo design agree',
-      'krudo design review',
-      'krudo design import',
+      'krudo feature plan',
+      'krudo feature list',
+      'krudo feature lint',
+      'krudo feature agree',
+      'krudo feature review',
+      'krudo feature import',
       'touched-paths',
       'layers',
       'blast-radius',
@@ -393,7 +393,7 @@ describe('the design noun is documented where it ships', () => {
       'decisions.jsonl',
       'findings.json',
       '--pass',
-      'krudo_design_agree',
+      'krudo_feature_agree',
       'OpenSpec',
       'Exit codes',
       'Only the user agrees'
@@ -405,12 +405,12 @@ describe('the design noun is documented where it ships', () => {
   it('the MCP README names the six design tools and the gate that elicits for each of them; AGENTS.md and CONTRIBUTING name where the design lives', () => {
     const mcp = read('packages/mcp/README.md')
     for (const name of [
-      'krudo_design_open',
-      'krudo_design_list',
-      'krudo_design_lint',
-      'krudo_design_agree',
-      'krudo_design_review',
-      'krudo_design_import'
+      'krudo_feature_plan',
+      'krudo_feature_list',
+      'krudo_feature_lint',
+      'krudo_feature_agree',
+      'krudo_feature_review',
+      'krudo_feature_import'
     ]) {
       expect(mcp, name).toContain(name)
     }

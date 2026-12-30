@@ -351,7 +351,7 @@ describe('the rules, guard and scope gates', () => {
     expect(ofGate(proposed, 'scope')).toEqual([
       expect.objectContaining({
         key: 'scope:d_0123456789ab:not-agreed',
-        text: 'the linked design d_0123456789ab is proposed, not agreed: krudo design agree d_0123456789ab shape'
+        text: 'the linked design d_0123456789ab is proposed, not agreed: krudo feature agree d_0123456789ab shape'
       })
     ])
     const none = await gates({ root, target })

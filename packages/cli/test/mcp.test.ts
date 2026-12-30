@@ -199,13 +199,13 @@ describe('krudo mcp through the real binary', () => {
         'krudo_evidence_implementations',
         'krudo_evidence_search',
         'krudo_recall_search',
-        'krudo_design_open',
-        'krudo_design_list',
-        'krudo_design_lint',
-        'krudo_design_agree',
-        'krudo_design_review',
-        'krudo_design_import',
-        'krudo_design_assign',
+        'krudo_feature_plan',
+        'krudo_feature_list',
+        'krudo_feature_lint',
+        'krudo_feature_agree',
+        'krudo_feature_review',
+        'krudo_feature_import',
+        'krudo_feature_assign',
         'krudo_change_open',
         'krudo_change_list',
         'krudo_change_lint',
@@ -738,10 +738,10 @@ describe('krudo mcp elicitation (m10-009)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// P3 through the real binary: krudo_design_agree is gated like krudo_agree (decision 60)
+// P3 through the real binary: krudo_feature_agree is gated like krudo_agree (decision 60)
 // ---------------------------------------------------------------------------
 
-describe('the user gate of krudo_design_agree through the real binary (P3)', () => {
+describe('the user gate of krudo_feature_agree through the real binary (P3)', () => {
   /** A krudo root with the rules file and one proposed design whose only item is a check no source can run. */
   const designed = (): { root: string; id: string } => {
     const root = makePackage('@test/design-pkg')
@@ -799,7 +799,7 @@ layers:
     }))
     try {
       const answer = await client.callTool({
-        name: 'krudo_design_agree',
+        name: 'krudo_feature_agree',
         arguments: { design: id, part: 'shape', pass: 1, reason: 'No source on this machine' }
       })
       expect(answer.isError).toBeFalsy()
@@ -825,7 +825,7 @@ layers:
     const declining = await startMcpServerWithElicitation(root, () => ({ action: 'decline' as const }))
     try {
       const answer = await declining.client.callTool({
-        name: 'krudo_design_agree',
+        name: 'krudo_feature_agree',
         arguments: { design: id, part: 'shape' }
       })
       expect(answer.isError).toBe(true)
@@ -833,7 +833,7 @@ layers:
       expect(JSON.parse(content[0]!.text!)).toMatchObject({
         error: true,
         blocked: true,
-        next: `krudo design agree ${id} shape`
+        next: `krudo feature agree ${id} shape`
       })
       expect(readDesign(root, id)).toMatchObject({ ok: true, design: { state: 'proposed' } })
       expect(decisionsOf(root, id)).toEqual([])
@@ -843,7 +843,7 @@ layers:
     const silent = await startMcpServer(root)
     try {
       const answer = await silent.client.callTool({
-        name: 'krudo_design_agree',
+        name: 'krudo_feature_agree',
         arguments: { design: id, part: 'tasks' }
       })
       expect(answer.isError).toBe(true)
@@ -864,7 +864,7 @@ layers:
     })
     try {
       for (const [name, args, missing] of [
-        ['krudo_design_agree', { design: 'd_000000000000', part: 'shape' }, 'no design d_000000000000'],
+        ['krudo_feature_agree', { design: 'd_000000000000', part: 'shape' }, 'no design d_000000000000'],
         ['krudo_change_agree', { change: 'c_000000000000' }, 'no change c_000000000000'],
         ['krudo_change_reject', { change: 'c_000000000000', reason: 'No.' }, 'no change c_000000000000']
       ] as const) {
@@ -889,7 +889,7 @@ layers:
       return { action: 'accept' as const, content: { confirmed: true } }
     })
     try {
-      const answer = await client.callTool({ name: 'krudo_design_agree', arguments: { design: id, part: 'shape' } })
+      const answer = await client.callTool({ name: 'krudo_feature_agree', arguments: { design: id, part: 'shape' } })
       expect(answer.isError).toBe(true)
       const content = answer.content as Array<{ text?: string }>
       expect(content[0]!.text).toContain('no rules file')
@@ -907,7 +907,7 @@ layers:
     }))
     try {
       const answer = await first.client.callTool({
-        name: 'krudo_design_agree',
+        name: 'krudo_feature_agree',
         arguments: { design: id, part: 'shape', pass: 1, reason: 'No source on this machine' }
       })
       expect(answer.isError).toBeFalsy()
@@ -920,7 +920,7 @@ layers:
       return { action: 'accept' as const, content: { confirmed: true } }
     })
     try {
-      const answer = await client.callTool({ name: 'krudo_design_agree', arguments: { design: id, part: 'shape' } })
+      const answer = await client.callTool({ name: 'krudo_feature_agree', arguments: { design: id, part: 'shape' } })
       expect(answer.isError).toBe(true)
       const content = answer.content as Array<{ text?: string }>
       expect(content[0]!.text).toContain('already agreed')
@@ -938,7 +938,7 @@ layers:
       return { action: 'accept' as const, content: { confirmed: true } }
     })
     try {
-      const listed = await client.callTool({ name: 'krudo_design_list', arguments: {} })
+      const listed = await client.callTool({ name: 'krudo_feature_list', arguments: {} })
       expect(listed.isError).toBeFalsy()
       expect(listed.structuredContent).toMatchObject({ designs: [{ id, state: 'proposed' }] })
       expect(asked).toBe(0)

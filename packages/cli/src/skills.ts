@@ -224,7 +224,7 @@ Ask these before you change what a symbol promises, when you need to know what a
 
 The evidence questions ask the sources that \`designs.sources\` in \`krudo.config.ts\` names: language servers, or a graph; \`krudo evidence imports\` reads the file itself, and the files of \`krudo evidence search\` are found without a source. The answer carries coverage per language and a record of who answered, at which revision. A question that could not be asked is unverified and is never clean: it counts as a failure until what its reason names is there. With no source, the answer says how to configure one.
 
-\`krudo recall search\` reads the record krudo keeps: every brief's decisions and findings, every design's decisions and open findings, every change's decisions, open items and review findings, the report cards beside the briefs, and the lessons, findings and report cards of the memory file. Every word of the query must be in a document, as a whole word, the start of one, or a near miss, so search for a few of the words a decision would use. A design's or a change's id is itself a query, and lists that record's decisions and open findings: search for its id, as \`krudo design list\` and \`krudo change list\` give it. \`--tag\` keeps the search to the briefs of one feature. Each hit names its kind, where it is and when. Nothing is written.
+\`krudo recall search\` reads the record krudo keeps: every brief's decisions and findings, every design's decisions and open findings, every change's decisions, open items and review findings, the report cards beside the briefs, and the lessons, findings and report cards of the memory file. Every word of the query must be in a document, as a whole word, the start of one, or a near miss, so search for a few of the words a decision would use. A design's or a change's id is itself a query, and lists that record's decisions and open findings: search for its id, as \`krudo feature list\` and \`krudo change list\` give it. \`--tag\` keeps the search to the briefs of one feature. Each hit names its kind, where it is and when. Nothing is written.
 
 ## Never
 
@@ -234,24 +234,24 @@ The evidence questions ask the sources that \`designs.sources\` in \`krudo.confi
   {
     name: 'krudo-design',
     description:
-      'Use before a change that crosses files, packages or layers. Runs `krudo design open` to have the Planner propose the shape, reads what the code gates found, and leaves every agreement to the user.',
+      'Use before a change that crosses files, packages or layers. Runs `krudo feature plan` to have the Planner propose the shape, reads what the code gates found, and leaves every agreement to the user.',
     text: skill(
       'krudo-design',
-      'Use before a change that crosses files, packages or layers. Runs `krudo design open` to have the Planner propose the shape, reads what the code gates found, and leaves every agreement to the user.',
+      'Use before a change that crosses files, packages or layers. Runs `krudo feature plan` to have the Planner propose the shape, reads what the code gates found, and leaves every agreement to the user.',
       `## When to design
 
-Run \`krudo design open "<goal>"\` before a change that crosses files, packages or layers: a feature, an endpoint, a port. It calls the Planner once and writes a design under \`krudo/designs/<id>/\`: a summary, the interfaces, the phases and their tasks with the paths they touch, and the decisions it needs from the user.
+Run \`krudo feature plan "<goal>"\` before a change that crosses files, packages or layers: a feature, an endpoint, a port. It calls the Planner once and writes a design under \`krudo/designs/<id>/\`: a summary, the interfaces, the phases and their tasks with the paths they touch, and the decisions it needs from the user.
 
 ## How to read it
 
 Four code gates run before you see the design, and no model is in them: touched-paths (every task lists a path, and each is in the tree or marked new:), layers (the imports of the touched files against the architecture rules, and a cycle through a touched file), blast-radius (who calls each interface, asked of the sources in designs.sources) and interfaces (each names a file, and each annotation a rule of the rules file). Every item is numbered.
 
-A check that could not run is unverified and is never clean: it counts against the design until what its reason names is there, or the user passes it over. To see the gates again at the head, run \`krudo design list\` for every design and \`krudo design lint <id>\` for one; once the shape is agreed, \`krudo design review <id>\` sets the tasks against the head. To bring an OpenSpec change in, run \`krudo design import <folder>\`.
+A check that could not run is unverified and is never clean: it counts against the design until what its reason names is there, or the user passes it over. To see the gates again at the head, run \`krudo feature list\` for every design and \`krudo feature lint <id>\` for one; once the shape is agreed, \`krudo feature review <id>\` sets the tasks against the head. To bring an OpenSpec change in, run \`krudo feature import <folder>\`.
 
 ## Never
 
-- Never call \`krudo design agree\` on behalf of the user. Only the user agrees the shape, and only the user agrees the tasks.
-- Never edit the files under \`krudo/designs/\` to make a gate pass. Fix the design, or the code, and run \`krudo design lint <id>\` again.
+- Never call \`krudo feature agree\` on behalf of the user. Only the user agrees the shape, and only the user agrees the tasks.
+- Never edit the files under \`krudo/designs/\` to make a gate pass. Fix the design, or the code, and run \`krudo feature lint <id>\` again.
 - Never call an unverified check clean. Name it to the user with what would verify it.`
     )
   },
@@ -295,9 +295,9 @@ Run \`krudo inbox list\` when work stalls and before you say you are done. It re
 
 Each row says what to do next, as a command. A row with \`blocked\` is one only the user may act on: name it to the user, with the command it wants. A row without \`blocked\` you may run yourself — usually \`krudo change review\`.
 
-An item row is one finding or unverified check. A check that could not run is unverified and is never clean: it counts until what its reason names is there, or the user passes it over. Find the design or change the item belongs to and read its own screen: \`krudo design lint <id>\` or \`krudo change lint <id>\`.
+An item row is one finding or unverified check. A check that could not run is unverified and is never clean: it counts until what its reason names is there, or the user passes it over. Find the design or change the item belongs to and read its own screen: \`krudo feature lint <id>\` or \`krudo change lint <id>\`.
 
-Behind the rows: \`krudo design list\` and \`krudo change list\` give every design and change its state and its next step, and \`krudo recall search "<query>"\` finds what was decided before, and why — a pass-over with its reason, an agreement, a refusal. For the records of a brief, a design or a change, ask them rather than reading the files under \`krudo/\`: a row names the thing; these tell its story.
+Behind the rows: \`krudo feature list\` and \`krudo change list\` give every design and change its state and its next step, and \`krudo recall search "<query>"\` finds what was decided before, and why — a pass-over with its reason, an agreement, a refusal. For the records of a brief, a design or a change, ask them rather than reading the files under \`krudo/\`: a row names the thing; these tell its story.
 
 ## Never
 
