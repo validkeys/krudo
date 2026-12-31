@@ -417,13 +417,55 @@ const jvmRead =
       return hit === null ? [] : [{ spec: { specifier: specifierOf(hit), line: lineOf(stmt) }, node: stmt }]
     })
 
+/** The java kinds that read straight off the name token's parent node. */
+const JAVA_KINDS: Record<string, Declaration['kind']> = {
+  class_declaration: 'class',
+  interface_declaration: 'interface',
+  variable_declarator: 'constant'
+}
+
 const java: Extractor = {
   language: 'java',
   extensions: ['.java'],
   grammar: { pkg: 'tree-sitter-java' },
   query: '(import_declaration) @stmt',
   all: '(import_declaration) @stmt',
-  read: jvmRead((hit) => `${hit[1]}${hit[2] ?? ''}`)
+  read: jvmRead((hit) => `${hit[1]}${hit[2] ?? ''}`),
+  /**
+   * Java has no `type` or `function` kind: classes and interfaces cover the
+   * types, and every function is a method. Constants are `static final`
+   * fields — the modifiers must stand in that order, the usual convention.
+   */
+  declarations: {
+    query: `
+(class_declaration name: (identifier) @name)
+(interface_declaration name: (identifier) @name)
+(method_declaration name: (identifier) @name)
+(field_declaration (modifiers "static" "final") (variable_declarator name: (identifier) @name))
+`,
+    read: (matches) =>
+      matches.flatMap((match): ReadonlyArray<Declaration> => {
+        const name = capture(match, 'name')
+        const parent = name.parent
+        if (parent === null) return []
+        const kind = parent.type === 'method_declaration' ? 'method' : JAVA_KINDS[parent.type]
+        return kind === undefined ? [] : [{ name: name.text, kind, line: lineOf(name) }]
+      })
+  }
+}
+
+/**
+ * Whether a node sits inside a class body: a fun declared there is a method,
+ * a top-level one a function. Object and companion bodies are class bodies
+ * too, so their funs read as methods.
+ */
+const kotlinInClassBody = (node: SyntaxNode): boolean => {
+  let up: SyntaxNode | null = node.parent
+  while (up !== null) {
+    if (up.type === 'class_body') return true
+    up = up.parent
+  }
+  return false
 }
 
 const kotlin: Extractor = {
@@ -432,7 +474,36 @@ const kotlin: Extractor = {
   grammar: { pkg: '@tree-sitter-grammars/tree-sitter-kotlin' },
   query: '(import) @stmt',
   all: '(import) @stmt',
-  read: java.read
+  read: java.read,
+  /**
+   * A fun whose name sits in a class body is a method, a top-level one a
+   * function. The grammar reads interface and class alike as a
+   * `class_declaration`; the anonymous keyword child tells them apart.
+   * Constants are `const val` properties, wherever they stand (top level or
+   * in a companion object). There is no `type` kind: the grammar's
+   * `type_alias` names no field to read, so aliases are not covered.
+   */
+  declarations: {
+    query: `
+(function_declaration name: (identifier) @name)
+(class_declaration name: (identifier) @name)
+(property_declaration (modifiers (property_modifier "const")) (variable_declaration (identifier) @name))
+`,
+    read: (matches) =>
+      matches.flatMap((match): ReadonlyArray<Declaration> => {
+        const name = capture(match, 'name')
+        const parent = name.parent
+        if (parent === null) return []
+        if (parent.type === 'function_declaration')
+          return [{ name: name.text, kind: kotlinInClassBody(parent) ? 'method' : 'function', line: lineOf(name) }]
+        if (parent.type === 'class_declaration') {
+          // The keyword is an anonymous child: "interface" reads as an interface, the rest as a class.
+          const isInterface = parent.children.some((child) => child !== null && child.type === 'interface')
+          return [{ name: name.text, kind: isInterface ? 'interface' : 'class', line: lineOf(name) }]
+        }
+        return parent.type === 'variable_declaration' ? [{ name: name.text, kind: 'constant', line: lineOf(name) }] : []
+      })
+  }
 }
 
 const extractors: ReadonlyArray<Extractor> = [go, tsJs, tsx, js, python, java, kotlin]

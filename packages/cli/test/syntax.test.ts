@@ -62,6 +62,41 @@ def fetch(url):
     return url
 `
 
+const javaDeclarations = `package com.example.app;
+
+import java.util.List;
+
+public final class Order {
+    private static final int MAX_ITEMS = 10;
+    private String name;
+
+    public String getName() { return name; }
+}
+
+interface Named {
+    String name();
+}
+`
+
+const kotlinDeclarations = `package com.example.app
+
+import java.util.List
+
+const val MAX_DEPTH = 4
+
+class Tree : Named {
+    override fun name(): String = "tree"
+
+    fun depth(): Int = 0
+}
+
+interface Named {
+    fun name(): String
+}
+
+fun fromNodes(nodes: List<String>): Int = nodes.size
+`
+
 describe('languageOf: the file types krudo knows, by extension', () => {
   it('maps extensions to languages', () => {
     expect(languageOf('a/b.go')).toBe('go')
@@ -388,5 +423,45 @@ describe('extractDeclarations: names, kinds and lines per language', () => {
       { name: 'get', kind: 'function', line: 8 },
       { name: 'fetch', kind: 'function', line: 12 }
     ])
+  })
+
+  it('java: a class, a static final field, methods and an interface method', () => {
+    expect(extractDeclarations(javaDeclarations, 'src/main/java/com/example/app/Order.java')).toEqual([
+      { name: 'Order', kind: 'class', line: 5 },
+      { name: 'MAX_ITEMS', kind: 'constant', line: 6 },
+      { name: 'getName', kind: 'method', line: 9 },
+      { name: 'Named', kind: 'interface', line: 12 },
+      { name: 'name', kind: 'method', line: 13 }
+    ])
+  })
+
+  it('kotlin: a const val, a class, methods in a class body, an interface and a top-level fun', () => {
+    expect(extractDeclarations(kotlinDeclarations, 'src/main/kotlin/com/example/app/Tree.kt')).toEqual([
+      { name: 'MAX_DEPTH', kind: 'constant', line: 5 },
+      { name: 'Tree', kind: 'class', line: 7 },
+      { name: 'name', kind: 'method', line: 8 },
+      { name: 'depth', kind: 'method', line: 10 },
+      { name: 'Named', kind: 'interface', line: 13 },
+      { name: 'name', kind: 'method', line: 14 },
+      { name: 'fromNodes', kind: 'function', line: 17 }
+    ])
+  })
+})
+
+describe('grammar smoke: every declaration query really captures on a trivial file', () => {
+  it('go', () => {
+    expect(extractDeclarations('func One() {}\n', 'x.go')!.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('python', () => {
+    expect(extractDeclarations('def one():\n    pass\n', 'x.py')!.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('java', () => {
+    expect(extractDeclarations('class A {}\n', 'A.java')!.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('kotlin', () => {
+    expect(extractDeclarations('fun one() = 1\n', 'a.kt')!.length).toBeGreaterThanOrEqual(1)
   })
 })
