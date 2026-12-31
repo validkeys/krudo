@@ -468,7 +468,12 @@ export const healAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
   return result
 }
 
-/** `reviewAnswer`: whether the work is on course and any findings. */
+/**
+ * `reviewAnswer`: whether the work is on course and any findings. When the
+ * guard rails could not be asked, next routes to model setup before any
+ * onCourse routing: the caller registers a model before "on course" means
+ * anything.
+ */
 export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
   const err = failureOf(answer, 'krudo brief review <brief>')
   if (err) return err
@@ -477,8 +482,10 @@ export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
     answer.result !== null && typeof answer.result === 'object'
       ? (answer.result as Record<string, unknown>)['onCourse'] === true
       : false
+  const refereeSkipped = stringFrom(answer.result, 'refereeSkipped') || undefined
   const result: ReviewAnswer = {
-    next: onCourse ? 'krudo done' : 'krudo claim heal <brief> <claim>',
+    // The skipped Referee overrides the onCourse routing.
+    next: refereeSkipped ? 'krudo setup config' : onCourse ? 'krudo done' : 'krudo claim heal <brief> <claim>',
     report: reportFrom(answer.result),
     onCourse,
     // One line per foul and per guard rail, worded as `krudo brief review` prints them.
@@ -486,10 +493,13 @@ export const reviewAnswer = (answer: VerbAnswer): ReviewAnswer | ToolError => {
       ...arrayFrom(answer.result, 'fouls').map((foul) => stringField(foul, 'message')),
       ...arrayFrom(answer.result, 'rails').map(
         (rail) => `[${stringField(rail, 'fact')}] ${stringField(rail, 'advice')} — ${stringField(rail, 'reason')}`
-      )
+      ),
+      // The rails were never asked, so the absence of rail lines is not a pass.
+      ...(refereeSkipped ? [`Guard rails not checked: ${refereeSkipped}`] : [])
     ]
   }
   if (briefId) result.brief = briefId
+  if (refereeSkipped) result.refereeSkipped = refereeSkipped
   return result
 }
 
