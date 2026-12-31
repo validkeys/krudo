@@ -35,7 +35,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
   Effect.gen(function* () {
     const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
     const indexed = yield* index(w)
-    // `product` is not exported by its file, so it has no name to report.
+    // `product` is not exported by its file, but the call site names it.
     expect(indexed.claims).toEqual([
       {
         id: 'shopping-cart.i-can-add-a-product-to-my-shopping-cart',
@@ -77,7 +77,7 @@ it.effect('every exported requirement is a claim, with its givens by export name
         file: `${inDir}stock.feature.ts`,
         package: 'shop',
         dir: '',
-        givens: ['shopper', null],
+        givens: ['shopper', 'product'],
         registrationCount: 0,
         executors: [],
         meta: {}
@@ -259,7 +259,7 @@ it.effect('text lists the claims under their feature hierarchy', () =>
     const w = yield* resolveWorkspace({ start: workspace, root: shopDir })
     const text = format(yield* index(w))
     expect(text).toContain('\nshop\n')
-    expect(text).toContain('I can see whether a product is in stock  (showsStock, given shopper, ?)')
+    expect(text).toContain('I can see whether a product is in stock  (showsStock, given shopper, product)')
   })
 )
 
@@ -331,6 +331,65 @@ it.effect("a claim's file is the file that declares it, not one that re-exports 
     // canDo is declared in main.ts; aaa.ts only re-exports it, so the file must be main.ts.
     expect(canDoEntry?.file).toBe('krudo/main.ts')
   })
+)
+
+// ---------------------------------------------------------------------------
+// m1: a given shared across files is named from the declaring file's source,
+// whichever instance each module holds
+// ---------------------------------------------------------------------------
+
+it.effect(
+  'a given shared across files is named from the source in every position, whichever instance each module holds',
+  () =>
+    Effect.gen(function* () {
+      // Build a temporary package: two feature files with real source on disk
+      // (the index reads their text), each declaring a given under the same
+      // export name.
+      const pkg = join(scratch(), 'pkg')
+      write(join(pkg, 'package.json'), '{ "name": "pkg" }\n')
+      const aaa = join(pkg, 'krudo', 'aaa.feature.ts')
+      const zzz = join(pkg, 'krudo', 'zzz.feature.ts')
+      write(
+        aaa,
+        [
+          "import { Effect } from 'effect'",
+          "import { feature, given, requirement } from '@krudo/core'",
+          '',
+          "export const shopper = given(Effect.succeed({ user: 'Sam' }))",
+          '',
+          "const product = given(Effect.succeed({ sku: 'K-1' }))",
+          '',
+          "export const Stock = feature('Stock')",
+          '',
+          "export const showsStock = requirement('I can see whether a product is in stock', Stock, shopper, product)"
+        ].join('\n')
+      )
+      write(
+        zzz,
+        [
+          "import { Effect } from 'effect'",
+          "import { given } from '@krudo/core'",
+          '',
+          "export const shopper = given(Effect.succeed({ user: 'Sam' }))"
+        ].join('\n')
+      )
+      // What Node's ESM loader can produce under load: each module holds its
+      // own distinct given instances, and the exports the index loaded need not
+      // be the objects a requirement captured — so the only `shopper` an
+      // identity-keyed map holds is zzz's instance.
+      const shopperA = given(Effect.succeed({ user: 'Sam' }))
+      const productA = given(Effect.succeed({ sku: 'K-1' }))
+      const shopperB = given(Effect.succeed({ user: 'Sam' }))
+      const Stock = feature('Stock')
+      const showsStock = requirement('I can see whether a product is in stock', Stock, shopperA, productA)
+      const loader = (file: string): Promise<unknown> =>
+        Promise.resolve(file === aaa ? { Stock, showsStock } : file === zzz ? { shopper: shopperB } : {})
+      const w = yield* resolveWorkspace({ start: pkg, root: pkg })
+      const indexed = yield* index(w, loader)
+      // The names must come from the declaring file's source, whichever
+      // instance each module holds — both positions, every run.
+      expect(indexed.claims[0]!.givens).toEqual(['shopper', 'product'])
+    })
 )
 
 // ---------------------------------------------------------------------------

@@ -21,7 +21,7 @@ import { gh, type GhPort } from './github.js'
 import { parseLock, type LockFile } from './lock.js'
 import { isKrudoOwn, isTestFile, lint, treeAt, type Tree } from './rulelint.js'
 import { reportCard } from './reportcard.js'
-import { readClaimSource, type ClaimSource } from './source.js'
+import { readClaimSource, type ClaimFileSource } from './source.js'
 import type { ConfiguredSource } from './sources.js'
 import { type Language } from './syntax.js'
 import { resolveWorkspace } from './workspace.js'
@@ -489,7 +489,7 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   } else {
     const texts: FoulsInput['texts'] = new Map()
     const claims: Array<FoulsInput['claims'][number]> = []
-    const claimSources = new Map<string, ClaimSource>()
+    const claimSources = new Map<string, ClaimFileSource>()
     for (const path of present) {
       const text = tree.read(path)
       if (text === undefined) continue
@@ -499,8 +499,8 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
       if (!isKrudoOwn(path) && !isTestFile(path) && claim === undefined) continue
       texts.set(join(root, path), { text, mtimeMs: 0 })
       if (claim === undefined) continue
+      claimSources.set(join(root, path), claim)
       for (const src of claim.claims) {
-        claimSources.set(join(root, path), src)
         claims.push({
           id: src.export,
           code: undefined,
