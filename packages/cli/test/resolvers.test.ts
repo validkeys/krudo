@@ -404,10 +404,7 @@ describe('a bare alias resolves to the file its target names', () => {
 
   it('a target is joined to the baseUrl it is written against, not to the directory that declared it', () => {
     const context = tree(
-      [
-        'packages/web/tsconfig.json',
-        '{ "compilerOptions": { "baseUrl": "./src", "paths": { "@app/*": ["app/*"] } } }'
-      ],
+      ['packages/web/tsconfig.json', '{ "compilerOptions": { "baseUrl": "./src", "paths": { "@app/*": ["app/*"] } } }'],
       ['packages/web/src/app/deep/x.ts', '']
     )
     expect(at('@app/deep/x', 'packages/web/src/app/order.ts', context)).toEqual({
