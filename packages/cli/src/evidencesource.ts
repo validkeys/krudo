@@ -11,7 +11,7 @@ import {
   type UnverifiedEvidence,
   type SourceCoverage
 } from './evidencefacts.js'
-import { codeRoot, revParse } from './gitrev.js'
+import { codeRoot, revParse, throwIfNotRevision } from './gitrev.js'
 import { designConfig, krudoConfigFile, languagesOf, workingTree } from './rulelint.js'
 import type { Caller, Implementation, Located, SymbolHit } from './sourceadapters.js'
 import { type ConfiguredSource, sourcesOf, type SourceName } from './sources.js'
@@ -125,9 +125,6 @@ const parse = (args: ReadonlyArray<string>, takesRev: boolean): Parsed => {
     throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
   }
 }
-
-/** What git can name a revision by: a sha, a branch or tag, as gitrev's REVISION, and `HEAD~1`, `HEAD^`. No shell metacharacter. */
-const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/^~-]*$/
 
 /** A folder as the system names it: macOS hands out `/var/…` where it reports `/private/var/…` for one folder. A folder that is not there is kept as given. */
 const canonical = (path: string): string => {
@@ -460,14 +457,16 @@ const prepare = async (
   let parsed: Parsed
   try {
     parsed = parse(args, options.takesRev)
+    // The one revision guard (issue 17): the same message rule lint refuses
+    // with, and the same pattern evidence takes. Git is the only judge of
+    // whether a revision the pattern accepts exists.
+    if (parsed.rev !== undefined) throwIfNotRevision(parsed.rev)
   } catch (error) {
     return { ok: false, message: messageOf(error) }
   }
   if (parsed.help) return { help: true }
   if (parsed.positionals.length !== 1) return { ok: false, message: options.takesOne }
   const target = parsed.positionals[0]!
-  if (parsed.rev !== undefined && !REVISION.test(parsed.rev))
-    return { ok: false, message: `not a revision: "${parsed.rev}"` }
 
   const root = canonical(codeRoot(canonical(cwd), parsed.root))
   // The config is read first: one that cannot be read stops the verb before any source is started.
