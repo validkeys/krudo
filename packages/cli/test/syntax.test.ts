@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { extractImports, languageOf, languages, sourceFiles } from '../src/syntax.js'
+import {
+  constMapOf,
+  extractImports,
+  languageOf,
+  languages,
+  parseTree,
+  resolveDynamicImport,
+  sourceFiles
+} from '../src/syntax.js'
 
 const go = `package domain
 
@@ -323,5 +331,151 @@ describe('sourceFiles: the files of a tree that krudo can read, in a stable orde
 
   it('sorts and de-duplicates', () => {
     expect(sourceFiles(['b.go', 'a.go', 'b.go'])).toEqual(['a.go', 'b.go'])
+  })
+})
+
+describe('resolveDynamicImport: what a computed import call names', () => {
+  /** The argument node of the first `import(...)` call in the source, parsed as TypeScript. */
+  const argOf = (source: string) => {
+    const parsed = parseTree(source, 'a.ts')!
+    // walk: find the first call_expression whose function child is the anonymous `import` node
+    const stack = [parsed.root]
+    while (stack.length > 0) {
+      const node = stack.pop()!
+      if (node.type === 'call_expression' && node.childForFieldName('function')?.type === 'import') {
+        const args = node.childForFieldName('arguments')!
+        return args.namedChildren[0]!
+      }
+      for (let i = node.childCount - 1; i >= 0; i--) {
+        const child = node.child(i)
+        if (child !== null) stack.push(child)
+      }
+    }
+    throw new Error('no dynamic import call in the source')
+  }
+
+  /** What the resolver says for the first dynamic import of the source, against the const map of the same source. */
+  const resolve = (source: string) => {
+    const parsed = parseTree(source, 'a.ts')!
+    return resolveDynamicImport(argOf(source), constMapOf(parsed.root))
+  }
+
+  it('a string literal names one module exactly', () => {
+    expect(resolve(`import('./foo.ts')`)).toEqual({ kind: 'exact', values: ['./foo.ts'] })
+  })
+
+  it('a template literal with nothing to fill in names one module exactly', () => {
+    expect(resolve('import(`./foo.ts`)')).toEqual({ kind: 'exact', values: ['./foo.ts'] })
+  })
+
+  it('a template that starts with text and then substitutes names the prefix the file reads under', () => {
+    expect(resolve('import(`./plugins/${name}.ts`)')).toEqual({ kind: 'prefix', values: ['./plugins/'] })
+  })
+
+  it('a template that opens with the substitution gives no prefix: undefined', () => {
+    expect(resolve('import(`${base}/foo.ts`)')).toBeUndefined()
+    expect(resolve('import(`${base}`)')).toBeUndefined()
+  })
+
+  it('an exported const of a string literal is read through the export wrapper', () => {
+    expect(
+      resolve(`export const ENV_REL_PATH = './env.ts'
+import(ENV_REL_PATH)`)
+    ).toEqual({ kind: 'exact', values: ['./env.ts'] })
+  })
+
+  it('a plain top-level const of a string literal is read from the map', () => {
+    expect(
+      resolve(`const WEB_REL_PATH = './web.ts'
+import(WEB_REL_PATH)`)
+    ).toEqual({ kind: 'exact', values: ['./web.ts'] })
+  })
+
+  it('a let or a var binds nothing the map trusts: undefined', () => {
+    expect(
+      resolve(`let p = './p.ts'
+import(p)`)
+    ).toBeUndefined()
+    expect(
+      resolve(`var p = './p.ts'
+import(p)`)
+    ).toBeUndefined()
+  })
+
+  it('a const whose initialiser is a call is not a literal: undefined', () => {
+    expect(
+      resolve(`const url = pathToFileURL(x).href
+import(url)`)
+    ).toBeUndefined()
+  })
+
+  it('a parameter is not in the file const map: undefined', () => {
+    expect(resolve(`const load = (f: string) => import(f)`)).toBeUndefined()
+  })
+
+  it('a call argument no tier reaches: undefined', () => {
+    expect(resolve(`import(pathToFileURL(file).href)`)).toBeUndefined()
+  })
+
+  it('an as or a satisfies cast on the initialiser is seen through', () => {
+    expect(
+      resolve(`export const P = './p.ts' as string
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+    expect(
+      resolve(`const Q = './q.ts' satisfies string
+import(Q)`)
+    ).toEqual({ kind: 'exact', values: ['./q.ts'] })
+  })
+
+  it('a type assertion on the argument is seen through', () => {
+    expect(
+      resolve(`const P = './p.ts'
+import(<string>P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+  })
+
+  it('a parenthesised, non-null and cast initialiser is seen through', () => {
+    expect(
+      resolve(`const P = (('./p.ts'!) as string)
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+  })
+
+  it('a double cast is seen through', () => {
+    expect(
+      resolve(`const P = ('./p.ts' as unknown) as string
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+  })
+
+  it('a pure template initialiser is a literal', () => {
+    expect(
+      resolve(`const P = \`./p.ts\`
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+  })
+
+  it('a type annotation on the declarator leaves the literal in place, the shape the generated runners use', () => {
+    expect(
+      resolve(`const P: string = './p.ts'
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+  })
+
+  it('a destructuring declarator binds no name the map could key: undefined', () => {
+    expect(
+      resolve(`const { a } = paths
+import(a)`)
+    ).toBeUndefined()
+  })
+
+  it('the last binding of a name wins: the map reads the file top to bottom, and a redeclaration replaces', () => {
+    expect(
+      resolve(`const P = './p.ts'
+import(P)
+const P = './other.ts'
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./other.ts'] })
   })
 })
