@@ -8,16 +8,24 @@ import {
   type SourceAdapter,
   type SymbolHit
 } from '../src/sourceadapters.js'
-import { type ConfiguredSource, SourceFailure, sourceNames, type SourceName } from '../src/sources.js'
+import {
+  closeAllSessionSources,
+  type ConfiguredSource,
+  SourceFailure,
+  sourceNames,
+  type SourceName
+} from '../src/sources.js'
 import {
   agentLspAnswers,
   alive,
   answersFile,
   callsOf,
   codebaseMemoryAnswers,
+  processesOf,
   rmdirs,
   scratch,
   stdioCommand,
+  until,
   write
 } from './sourcestub.js'
 
@@ -38,10 +46,14 @@ type Script =
   | Partial<{ callers: Answer<Caller>; implementations: Answer<Implementation>; search: Answer<SymbolHit> }>
   | 'unreachable'
 
+/** Why a scripted source could not confirm its answer is current, when the test gives one. */
+type Freshness = { readonly stale: boolean; readonly reason?: string }
+
 /** An opener that answers from scripts, without a process; what it opened is closed through `closed`. */
 const scripted = (
   scripts: Partial<Record<'agent-lsp' | 'codebase-memory', Script>>,
-  closed: Array<string> = []
+  closed: Array<string> = [],
+  freshness: Partial<Record<'agent-lsp' | 'codebase-memory', Freshness>> = {}
 ): Opener => {
   const opener: Opener = async (configured) => {
     const name = sourceNames[configured.kind]
@@ -54,10 +66,12 @@ const scripted = (
       implementations: async () => script.implementations ?? none,
       search: async () => script.search ?? none
     }
+    const fresh = freshness[name]
     return {
       name,
       serves: ['ts'],
       adapter,
+      ...(fresh !== undefined ? { freshness: fresh } : {}),
       close: async () => {
         closed.push(name)
       }
@@ -500,5 +514,160 @@ describe('the real opener: a configured source started, pointed at the root, ask
     const { readFileSync } = await import('node:fs')
     expect(alive(Number(readFileSync(`${lspFile}.pid`, 'utf8')))).toBe(false)
     expect(alive(Number(readFileSync(`${graphFile}.pid`, 'utf8')))).toBe(false)
+  })
+})
+
+describe('staleness: a source that cannot confirm its answer is current (issue 25)', () => {
+  it('an answer through a source that could not confirm freshness carries the staleness, named with its reason', async () => {
+    const answer = await callersOf({
+      open: scripted({ 'agent-lsp': { callers: answering([caller('src/app/order.ts', 'checkout')]) } }, [], {
+        'agent-lsp': { stale: true, reason: 'no revision protocol' }
+      })
+    })
+    expect(answer.rows.map((row) => row.source)).toEqual(['agent-lsp'])
+    expect(answer.staleness).toEqual([{ source: 'agent-lsp', stale: true, reason: 'no revision protocol' }])
+  })
+
+  it('a source that confirmed freshness marks nothing: the field is absent', async () => {
+    const answer = await callersOf({
+      open: scripted(
+        {
+          'agent-lsp': { callers: answering([caller('src/app/order.ts', 'checkout')]) },
+          'codebase-memory': { callers: answering([caller('src/app/cart.ts', 'render')]) }
+        },
+        [],
+        { 'agent-lsp': { stale: false } }
+      )
+    })
+    expect(answer.rows.map((row) => row.source)).toEqual(['agent-lsp'])
+    expect('staleness' in answer).toBe(false)
+  })
+
+  it('the early returns — no source, another revision — carry no staleness field', async () => {
+    expect('staleness' in (await callersOf({ configured: [] }))).toBe(false)
+    expect('staleness' in (await callersOf({ wanted: other, open: scripted({}) }))).toBe(false)
+  })
+})
+
+describe('asking in a session (issue 25)', () => {
+  afterEach(async () => {
+    await closeAllSessionSources()
+    delete process.env['KRUDO_SESSION']
+    delete process.env['KRUDO_SESSION_ID']
+  })
+
+  const REUSED_REASON =
+    'the answer came through a connection an earlier question opened, and agent-lsp has no revision protocol to confirm it is current'
+
+  /** A scratch tree with both stub sources, as a session asks its questions of. */
+  const sessionProject = (): {
+    dir: string
+    lspFile: string
+    graphFile: string
+    configured: ReadonlyArray<ConfiguredSource>
+  } => {
+    const dir = scratch()
+    write(
+      dir,
+      'src/app/cart.ts',
+      '// The sum of a cart.\n\nexport const total = (items: number[]) => items.reduce((a, b) => a + b, 0)\n'
+    )
+    write(
+      dir,
+      'src/app/checkout.ts',
+      "import { total } from './cart.js'\n\nexport function checkout(cart: string[]) {\n  return total(cart) + 1\n}\n"
+    )
+    write(
+      dir,
+      'src/app/render.tsx',
+      "import { total } from './cart.js'\n\nexport function render(cart: string[]) {\n  const sum = total(cart)\n  return <p>{sum}</p>\n}\n"
+    )
+    const lspFile = answersFile(agentLspAnswers())
+    const graphFile = answersFile(
+      codebaseMemoryAnswers({
+        query_graph: {
+          result: {
+            columns: ['name', 'file', 'line'],
+            rows: [
+              ['checkout', 'src/app/checkout.ts', '1'],
+              ['render', 'src/app/render.tsx', '1']
+            ],
+            returned: 2,
+            total: 2,
+            total_relation: 'eq',
+            has_more: false,
+            truncated: false
+          }
+        }
+      })
+    )
+    return {
+      dir,
+      lspFile,
+      graphFile,
+      configured: [
+        { kind: 'agentLsp', source: stdioCommand('agent-lsp', lspFile) },
+        { kind: 'codebaseMemory', source: stdioCommand('codebase-memory', graphFile) }
+      ]
+    }
+  }
+
+  it('openConfigured through sourceFor: two questions, one start; the reused agent-lsp answer marks staleness, a fresh open and the graph do not', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'evidence-open'
+    const { dir, lspFile, graphFile, configured } = sessionProject()
+    const options = {
+      root: dir,
+      files: ['src/app/cart.ts', 'src/app/checkout.ts', 'src/app/render.tsx'],
+      revision: 'none',
+      wanted: 'none',
+      configured,
+      languages: undefined,
+      question: 'callers' as const,
+      target: 'total',
+      open: openConfigured
+    }
+    const first = await ask<CallerRow>(options)
+    const second = await ask<CallerRow>(options)
+    // Both questions answer, from the one process each: the second reused the session's connections.
+    const rows = ['src/app/checkout.ts:checkout', 'src/app/render.tsx:render', 'src/app/render.tsx:render']
+    expect(first.rows.map((row) => `${row.path}:${row.name}`)).toEqual(rows)
+    expect(second.rows.map((row) => `${row.path}:${row.name}`)).toEqual(rows)
+    expect(callsOf(lspFile).filter((call) => call.name === 'start_lsp')).toHaveLength(1)
+    expect(processesOf(lspFile)).toBe(1)
+    expect(processesOf(graphFile)).toBe(1)
+    // The first question opened both sources: nothing could be doubted, so no staleness.
+    expect('staleness' in first).toBe(false)
+    // The second answered through connections an earlier question opened: agent-lsp cannot prove its answer
+    // is current, the graph's index check can.
+    expect(second.staleness).toEqual([{ source: 'agent-lsp', stale: true, reason: REUSED_REASON }])
+    // The ask loop closed nothing: the session owns the connections, and stops them here.
+    const { readFileSync } = await import('node:fs')
+    const lspPid = Number(readFileSync(`${lspFile}.pid`, 'utf8'))
+    const graphPid = Number(readFileSync(`${graphFile}.pid`, 'utf8'))
+    await closeAllSessionSources()
+    await until(() => !alive(lspPid) && !alive(graphPid))
+  })
+
+  it('ask without an injected opener: the same reuse, and the same staleness the verbs surface', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'evidence-ask'
+    const { dir, lspFile, configured } = sessionProject()
+    const options = {
+      root: dir,
+      files: ['src/app/cart.ts', 'src/app/checkout.ts', 'src/app/render.tsx'],
+      revision: 'none',
+      wanted: 'none',
+      configured,
+      languages: undefined,
+      question: 'callers' as const,
+      target: 'total'
+    }
+    const first = await ask<CallerRow>(options)
+    const second = await ask<CallerRow>(options)
+    expect(first.staleness).toBeUndefined()
+    expect(second.staleness).toEqual([{ source: 'agent-lsp', stale: true, reason: REUSED_REASON }])
+    expect(callsOf(lspFile).filter((call) => call.name === 'start_lsp')).toHaveLength(1)
+    await closeAllSessionSources()
   })
 })

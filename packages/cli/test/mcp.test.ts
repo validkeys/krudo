@@ -760,7 +760,12 @@ layers:
 `
     )
     mkdirSync(join(root, 'internal', 'domain'), { recursive: true })
-    writeFileSync(join(root, 'internal', 'domain', 'order.go'), 'package domain\n\nvar X = 1\n')
+    // The domain declares the Save port the design names, so the interfaces gate
+    // finds its symbol in process and the one open item is the source's.
+    writeFileSync(
+      join(root, 'internal', 'domain', 'order.go'),
+      'package domain\n\ntype Save interface {\n\tSave(key string) error\n}\n\nvar X = 1\n'
+    )
     const design = saveDesign(root, {
       id: 'd_0123456789ab',
       goal: 'Keep the domain clean',

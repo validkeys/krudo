@@ -65,6 +65,7 @@ import { modelPort } from './roleport.js'
 import { readRoster, rosterFolder } from './roster.js'
 import { index as claimIndex } from './claims.js'
 import { boundSkill, withSkill } from './skillfiles.js'
+import { buildSymbolTable } from './symbols.js'
 import { sourceFiles } from './syntax.js'
 import { bad, caution, good, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
@@ -335,12 +336,16 @@ const runNumbered = async (
   prepared: Prepared,
   ask: AskFn
 ): Promise<Run | { readonly ok: false; readonly message: string }> => {
+  // One table per run, over the same tree the gates read: the symbol check
+  // sees what the layer gate sees, and no gate builds a table itself.
+  const symbols = await buildSymbolTable(prepared.root, workingTree(prepared.root).files)
   const run = await runGates({
     root: prepared.root,
     design,
     configured: prepared.configured,
     languages: prepared.languages,
-    ask
+    ask,
+    symbols
   })
   if (!run.ok) return run
   const passedOver = readGateRun(prepared.root, design.id)?.passedOver ?? []

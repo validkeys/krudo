@@ -81,7 +81,7 @@ krudo/
 - **Commits:** Conventional commits — `feat:`, `fix:`, `test:`, `refactor:`, `chore:`, `docs:`.
 - **The krudo root:** krudo treats a repository as one unit. It keeps one folder, `krudo/`, at the root of the repository, and every command works on that directory (`resolveWorkspace` in `packages/cli/src/workspace.ts`): the nearest directory upward that uses krudo, else the only workspace package that uses krudo, else the repository root. Every folder directly under `examples/` is its own krudo root, before or after it has krudo: a command run inside it writes there, never at the top of this repository, and from the top, several examples using krudo are named and refused. `examples/cart` is the example here: a command run at the root works on it, and a command run inside it writes there.
 - **Layout (CONTRIBUTING.md):**
-  - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `context.ts`, `plan.ts`, `slug.ts`, `config.ts`; `index.ts` is the public surface.
+  - `packages/core/src` — kernel: `hierarchy.ts`, `given.ts`, `meta.ts`, `context.ts`, `plan.ts`, `slug.ts`, `config.ts`, `symbols.ts`; `index.ts` is the public surface.
   - `packages/ai/src` — AI provider configuration and OS keychain credential management.
   - `packages/agents/src` — the rules, the roles and their gates; `index.ts` is the public surface.
   - `packages/mcp/src` — the tools with names, asks and answer shapes (`legacyTools`, `vocabTools`); `server.ts` serves them, and one prompt per skill, over stdio.

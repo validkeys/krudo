@@ -190,6 +190,7 @@ describe('every v1 language and krudo evidence imports are documented where they
       'krudo.config.ts',
       'parse error',
       'a tsconfig path alias',
+      'the file a target names',
       'test file',
       'krudo_rule_lint'
     ]) {

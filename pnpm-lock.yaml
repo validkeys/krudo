@@ -186,6 +186,9 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
+      '@blackwell-systems/agent-lsp':
+        specifier: 0.30.3
+        version: 0.30.3
       '@effect/vitest':
         specifier: ^4.2.1
         version: 4.2.1(effect@4.2.3)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
@@ -368,6 +371,40 @@ packages:
   '@aws/lambda-invoke-store@0.3.0':
     resolution: {integrity: sha512-sl4Bm6yiMNYrZKkqqDFWN0UfnWhlS8ivKxrYl+6t0gCLrqr8y3B2IqZZbFRkfaVVp7C/baApyh71P+LeE1A2sQ==}
     engines: {node: '>=18.0.0'}
+
+  '@blackwell-systems/agent-lsp-darwin-arm64@0.30.3':
+    resolution: {integrity: sha512-0OS3aF/j1fS49EcuZGqbapw8xPAQUuF6NUMHLd2AhH4e5mBAcS26k174yBKqmdp5qvZ1P1PKXZ+YXorApnUFkw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@blackwell-systems/agent-lsp-darwin-x64@0.30.3':
+    resolution: {integrity: sha512-P9ErAKRWn8lwKkOwy6w7M84MJOhUk1pY7UCVVVD/u1hrjcBdmmhHt5+VURoZIzms65i0+Oz9gZ22ygsDkXlAYA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@blackwell-systems/agent-lsp-linux-arm64@0.30.3':
+    resolution: {integrity: sha512-17OlMO8RgDL2yKsqFdvCbZHVnQ2TP6IyEHzS41Oq12ankUV7ilO+xEv6CbKqZWFc+oE6EdUEn2YNdKTgWVFZkg==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@blackwell-systems/agent-lsp-linux-x64@0.30.3':
+    resolution: {integrity: sha512-qz5R48KpuunC3i6M7b+FXLDWwk4P1e/zgrDyCBOB4FicgXXlHCVIcoeF2/eRWz0JSuswsfcQHbtNvN20ZCa3pQ==}
+    cpu: [x64]
+    os: [linux]
+
+  '@blackwell-systems/agent-lsp-win32-arm64@0.30.3':
+    resolution: {integrity: sha512-CGGSwDKhakO/I3YLLZ45qXokGcyDAFAeAbEzSCSKdF1fgjdjntZA3OznFwlr1jNH0mGuksuhPrAbV6A2edAaWw==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@blackwell-systems/agent-lsp-win32-x64@0.30.3':
+    resolution: {integrity: sha512-yxwRpEnJke4iJ/bFfR+Hujq6LlKhRMYM8X1SSP6ThWS9NplooEyhMiW4cE+PGegqgrRkp2iSu6onrbi7gA3E+Q==}
+    cpu: [x64]
+    os: [win32]
+
+  '@blackwell-systems/agent-lsp@0.30.3':
+    resolution: {integrity: sha512-bjcJdsFWix1NIrhWQlc1nB+56/AMzpAYjau20G07LSD9M4zctNf7got4N50dzNyeALROnIAyo82A8LWLV95l0A==}
+    hasBin: true
 
   '@effect/ai-amazon-bedrock@4.2.1':
     resolution: {integrity: sha512-WxSLBDvkWdelBlnHRgOc11OieAMB8v3zRi6ZtrB7JU9FzUNHk18OPGmEwDxdceRUSPC+/3hPgXQvI2uPOhQmNg==}
@@ -2037,6 +2074,33 @@ snapshots:
       tslib: 2.9.1
 
   '@aws/lambda-invoke-store@0.3.0': {}
+
+  '@blackwell-systems/agent-lsp-darwin-arm64@0.30.3':
+    optional: true
+
+  '@blackwell-systems/agent-lsp-darwin-x64@0.30.3':
+    optional: true
+
+  '@blackwell-systems/agent-lsp-linux-arm64@0.30.3':
+    optional: true
+
+  '@blackwell-systems/agent-lsp-linux-x64@0.30.3':
+    optional: true
+
+  '@blackwell-systems/agent-lsp-win32-arm64@0.30.3':
+    optional: true
+
+  '@blackwell-systems/agent-lsp-win32-x64@0.30.3':
+    optional: true
+
+  '@blackwell-systems/agent-lsp@0.30.3':
+    optionalDependencies:
+      '@blackwell-systems/agent-lsp-darwin-arm64': 0.30.3
+      '@blackwell-systems/agent-lsp-darwin-x64': 0.30.3
+      '@blackwell-systems/agent-lsp-linux-arm64': 0.30.3
+      '@blackwell-systems/agent-lsp-linux-x64': 0.30.3
+      '@blackwell-systems/agent-lsp-win32-arm64': 0.30.3
+      '@blackwell-systems/agent-lsp-win32-x64': 0.30.3
 
   '@effect/ai-amazon-bedrock@4.2.1(effect@4.2.3)':
     dependencies:

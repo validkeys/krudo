@@ -1251,9 +1251,11 @@ const krudo_evidence_search: Tool = vocabTool({
   verb: 'search',
   title: 'Where is this name?',
   more:
-    'Asks the sources of designs.sources for the symbols whose name matches a query, and reads the krudo root for the ' +
-    'files whose path matches it, keyword and fuzzy. A symbol needs a source and is unverified without one; a file ' +
-    'is found without one. The answer carries coverage and the record of who answered.',
+    'Asks the sources of designs.sources for the symbols whose name matches a query, and reads the krudo root in ' +
+    'process for them too — the declarations oxc and the tree-sitter grammars find — so a search finds symbols ' +
+    'without a source. The files whose path matches the query are read in process, by keyword and fuzzily. A call ' +
+    'site still needs a source. When no source answered and the tree named no symbol, the answer is unverified. ' +
+    'The answer carries coverage and the record of who answered.',
   inputSchema: z.strictObject({
     query: commandText(z.string().min(1)).describe(
       'Words every symbol name or file path must contain; a part of a word matches.'

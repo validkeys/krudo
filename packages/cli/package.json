@@ -68,6 +68,7 @@
     "effect": ">=4.0.0"
   },
   "devDependencies": {
+    "@blackwell-systems/agent-lsp": "0.30.3",
     "@effect/vitest": "^4.2.1",
     "@types/node": "^26.0.0",
     "@types/react": "^19.3.4",

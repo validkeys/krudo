@@ -164,6 +164,14 @@ export interface EvidenceSource {
   readonly args?: ReadonlyArray<string> | undefined
   /** The Streamable HTTP endpoint of a server that is already running. */
   readonly url?: string | undefined
+  /**
+   * The name of the environment variable that holds the bearer token of a
+   * url source, read from the environment at connection time: the secret
+   * itself never enters krudo.config.ts. A url source only; a command
+   * source that names one is refused. Example: `'AGENT_LSP_TOKEN'`, what
+   * agent-lsp's HTTP mode reads.
+   */
+  readonly tokenEnv?: string | undefined
 }
 
 /** The sources a repository can configure: agent-lsp (real language servers) and codebase-memory (an approximated graph). */

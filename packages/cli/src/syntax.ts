@@ -63,6 +63,15 @@ interface Read {
   readonly node: SyntaxNode
 }
 
+/** One declaration as the reader gives it: the name token, its kind, and the line. */
+export interface Declaration {
+  /** The declaration's name, as written: `Greet`, `Speaker`, `MAX_ITEMS`. */
+  readonly name: string
+  readonly kind: 'function' | 'class' | 'interface' | 'method' | 'type' | 'constant'
+  /** The 1-based line of the name token, not of the whole statement. */
+  readonly line: number
+}
+
 /** How to extract imports from one set of file extensions: a grammar, two queries, and a reader of their matches. */
 interface Extractor {
   readonly language: Language
@@ -83,6 +92,15 @@ interface Extractor {
     stmt: SyntaxNode,
     constMap: ReadonlyMap<string, ReadonlyArray<string>>
   ) => ReadonlyArray<ImportSpec> | undefined
+  /**
+   * The declarations with their name token captured as `@name`, and the reader
+   * that turns the matches into rows. A language whose symbols come from
+   * another reader (ts and js, read by oxc) has none.
+   */
+  readonly declarations?: {
+    readonly query: string
+    readonly read: (matches: ReadonlyArray<QueryMatch>) => ReadonlyArray<Declaration>
+  }
 }
 
 // tree-sitter ships a CommonJS module whose named exports Node's ESM loader
@@ -154,6 +172,24 @@ export const queryTree = (parsed: ParsedTree, query: string): ReadonlyArray<Quer
 const lineOf = (node: SyntaxNode): number => node.startPosition.row + 1
 
 const capture = (match: QueryMatch, name: string): SyntaxNode => match.captures.find((c) => c.name === name)!.node
+
+/**
+ * Asserts a `@name` capture is a leaf node — the name token itself, so the
+ * line the table reports is the name's line. A failing assertion means the
+ * query is wrong, not the data: the message names the query's first line and
+ * the node type the query wrongly captured whole.
+ */
+export const assertNameLeaf = (node: SyntaxNode, query: string): void => {
+  if (node.childCount === 0) return
+  const firstLine =
+    query
+      .split('\n')
+      .find((line) => line.trim() !== '')
+      ?.trim() ?? ''
+  throw new Error(
+    `@name must capture the name token, but the query '${firstLine}' captured a ${node.type} node with children`
+  )
+}
 
 /** Every import a reader reached, in the order of the file. */
 const specsOf = (read: ReadonlyArray<Read>): ReadonlyArray<ImportSpec> =>
@@ -422,6 +458,14 @@ const js: Extractor = {
   query: jsQuery
 }
 
+/** The go kinds that read straight off the name token's parent node. */
+const GO_KINDS: Record<string, Declaration['kind']> = {
+  function_declaration: 'function',
+  method_declaration: 'method',
+  const_spec: 'constant',
+  type_alias: 'type'
+}
+
 /** Go: `import_spec` nodes; the path is a string literal, interpreted or raw. */
 const go: Extractor = {
   language: 'go',
@@ -436,7 +480,34 @@ const go: Extractor = {
         spec: { specifier: capture(match, 'path').text.replace(/^["`]|["`]$/g, ''), line: lineOf(stmt) },
         node: stmt
       }
-    })
+    }),
+  /**
+   * The kinds off the name token's parent, so one query serves every shape:
+   * a struct `type_spec` reads as a class, an `interface_type` as an
+   * interface, any other `type_spec` or `type_alias` as a type.
+   */
+  declarations: {
+    query: `
+(function_declaration name: (identifier) @name)
+(method_declaration name: (field_identifier) @name)
+(type_spec name: (type_identifier) @name)
+(type_alias name: (type_identifier) @name)
+(const_declaration (const_spec name: (identifier) @name))
+`,
+    read: (matches) =>
+      matches.flatMap((match) => {
+        const name = capture(match, 'name')
+        const parent = name.parent
+        if (parent === null) return []
+        if (parent.type === 'type_spec') {
+          const type = parent.childForFieldName('type')
+          const kind = type?.type === 'struct_type' ? 'class' : type?.type === 'interface_type' ? 'interface' : 'type'
+          return [{ name: name.text, kind, line: lineOf(name) }]
+        }
+        const kind = GO_KINDS[parent.type]
+        return kind === undefined ? [] : [{ name: name.text, kind, line: lineOf(name) }]
+      })
+  }
 }
 
 const pythonStatements = '(import_statement) @stmt (import_from_statement) @stmt (future_import_statement) @stmt'
@@ -444,6 +515,24 @@ const pythonStatements = '(import_statement) @stmt (import_from_statement) @stmt
 /** The module a Python child names: a dotted name, or the name an alias renames. */
 const pythonModuleOf = (node: SyntaxNode): string =>
   node.type === 'aliased_import' ? node.childForFieldName('name')!.text : node.text
+
+/** Python constants are ALL_CAPS by convention (PEP 8); anything else is not read as one. */
+const PYTHON_CONSTANT = /^[A-Z][A-Z0-9_]*$/
+
+/**
+ * Whether an assignment stands at the top of its module. The assignment's
+ * parent is an `expression_statement` even at the top level, so "module
+ * level" means no function or class sits between it and the module node.
+ */
+const pythonAtModuleLevel = (node: SyntaxNode): boolean => {
+  let up: SyntaxNode | null = node.parent
+  while (up !== null) {
+    if (up.type === 'module') return true
+    if (up.type === 'function_definition' || up.type === 'class_definition') return false
+    up = up.parent
+  }
+  return false
+}
 
 /**
  * Python: `import a.b`, an alias, several on one line; `from m import …`
@@ -473,7 +562,32 @@ const python: Extractor = {
       const module = stmt.childForFieldName('module_name')!
       const names = bound.filter((child) => child.type !== 'wildcard_import' && child !== module).map(pythonModuleOf)
       return [read({ specifier: module.text, line, names })]
-    })
+    }),
+  /**
+   * Constants are module-level `ALL_CAPS` assignments by convention (PEP 8):
+   * lowercase, nested or underscore-led assignments are skipped. There is no
+   * method kind: a def inside a class reads as a function.
+   */
+  declarations: {
+    query: `
+(function_definition name: (identifier) @name)
+(class_definition name: (identifier) @name)
+(assignment left: (identifier) @name)
+`,
+    read: (matches) =>
+      matches.flatMap((match): ReadonlyArray<Declaration> => {
+        const name = capture(match, 'name')
+        const parent = name.parent
+        if (parent === null) return []
+        if (parent.type === 'assignment') {
+          return pythonAtModuleLevel(parent) && PYTHON_CONSTANT.test(name.text)
+            ? [{ name: name.text, kind: 'constant', line: lineOf(name) }]
+            : []
+        }
+        const kind = parent.type === 'class_definition' ? 'class' : 'function'
+        return [{ name: name.text, kind, line: lineOf(name) }]
+      })
+  }
 }
 
 /** Java and Kotlin write an import as `import [static] a.b.C[.*][ as d];`: the text is the specifier. */
@@ -489,13 +603,55 @@ const jvmRead =
       return hit === null ? [] : [{ spec: { specifier: specifierOf(hit), line: lineOf(stmt) }, node: stmt }]
     })
 
+/** The java kinds that read straight off the name token's parent node. */
+const JAVA_KINDS: Record<string, Declaration['kind']> = {
+  class_declaration: 'class',
+  interface_declaration: 'interface',
+  variable_declarator: 'constant'
+}
+
 const java: Extractor = {
   language: 'java',
   extensions: ['.java'],
   grammar: { pkg: 'tree-sitter-java' },
   query: '(import_declaration) @stmt',
   all: '(import_declaration) @stmt',
-  read: jvmRead((hit) => `${hit[1]}${hit[2] ?? ''}`)
+  read: jvmRead((hit) => `${hit[1]}${hit[2] ?? ''}`),
+  /**
+   * Java has no `type` or `function` kind: classes and interfaces cover the
+   * types, and every function is a method. Constants are `static final`
+   * fields — the modifiers must stand in that order, the usual convention.
+   */
+  declarations: {
+    query: `
+(class_declaration name: (identifier) @name)
+(interface_declaration name: (identifier) @name)
+(method_declaration name: (identifier) @name)
+(field_declaration (modifiers "static" "final") (variable_declarator name: (identifier) @name))
+`,
+    read: (matches) =>
+      matches.flatMap((match): ReadonlyArray<Declaration> => {
+        const name = capture(match, 'name')
+        const parent = name.parent
+        if (parent === null) return []
+        const kind = parent.type === 'method_declaration' ? 'method' : JAVA_KINDS[parent.type]
+        return kind === undefined ? [] : [{ name: name.text, kind, line: lineOf(name) }]
+      })
+  }
+}
+
+/**
+ * Whether a node sits inside a class body: a fun declared there is a method,
+ * a top-level one a function. Object and companion bodies are class bodies
+ * too, so their funs read as methods.
+ */
+const kotlinInClassBody = (node: SyntaxNode): boolean => {
+  let up: SyntaxNode | null = node.parent
+  while (up !== null) {
+    if (up.type === 'class_body') return true
+    up = up.parent
+  }
+  return false
 }
 
 const kotlin: Extractor = {
@@ -504,10 +660,61 @@ const kotlin: Extractor = {
   grammar: { pkg: '@tree-sitter-grammars/tree-sitter-kotlin' },
   query: '(import) @stmt',
   all: '(import) @stmt',
-  read: java.read
+  read: java.read,
+  /**
+   * A fun whose name sits in a class body is a method, a top-level one a
+   * function. The grammar reads interface and class alike as a
+   * `class_declaration`; the anonymous keyword child tells them apart.
+   * Constants are `const val` properties, wherever they stand (top level or
+   * in a companion object). There is no `type` kind: the grammar's
+   * `type_alias` names no field to read, so aliases are not covered.
+   */
+  declarations: {
+    query: `
+(function_declaration name: (identifier) @name)
+(class_declaration name: (identifier) @name)
+(property_declaration (modifiers (property_modifier "const")) (variable_declaration (identifier) @name))
+`,
+    read: (matches) =>
+      matches.flatMap((match): ReadonlyArray<Declaration> => {
+        const name = capture(match, 'name')
+        const parent = name.parent
+        if (parent === null) return []
+        if (parent.type === 'function_declaration')
+          return [{ name: name.text, kind: kotlinInClassBody(parent) ? 'method' : 'function', line: lineOf(name) }]
+        if (parent.type === 'class_declaration') {
+          // The keyword is an anonymous child: "interface" reads as an interface, the rest as a class.
+          const isInterface = parent.children.some((child) => child !== null && child.type === 'interface')
+          return [{ name: name.text, kind: isInterface ? 'interface' : 'class', line: lineOf(name) }]
+        }
+        return parent.type === 'variable_declaration' ? [{ name: name.text, kind: 'constant', line: lineOf(name) }] : []
+      })
+  }
 }
 
 const extractors: ReadonlyArray<Extractor> = [go, tsJs, tsx, js, python, java, kotlin]
+
+/**
+ * File types krudo reads no symbols of, with the reason, so callers can say
+ * what is not covered. They have no language entry: extracting on one gives
+ * no answer, never a throw.
+ */
+export const unsupportedExtensions: Readonly<Record<string, string>> = {
+  '.vue': 'no grammar: vue single-file components are not read for symbols',
+  '.svelte': 'no grammar: svelte components are not read for symbols',
+  '.astro': 'no grammar: astro components are not read for symbols'
+}
+
+/**
+ * Why krudo reads a path for no symbols, or undefined when its kind is read.
+ * The one ends-with test, so every caller agrees with the table above on
+ * what is unsupported.
+ */
+export const unsupportedNoteOf = (path: string): string | undefined => {
+  const lower = path.toLowerCase()
+  const extension = Object.keys(unsupportedExtensions).find((extension) => lower.endsWith(extension))
+  return extension === undefined ? undefined : unsupportedExtensions[extension]
+}
 
 /** The language of a file, by its extension; undefined when krudo does not read that kind of file. */
 export const languageOf = (path: string): Language | undefined => specOf(path)?.language
@@ -548,4 +755,30 @@ export const extractImports = (source: string, path: string): Extraction | undef
     parseError: parsed.parseError,
     listShort
   }
+}
+
+/**
+ * Extracts the declarations of one file: functions, types, constants — the
+ * names a symbol search will find. Undefined when krudo does not read that
+ * kind of file. Empty when the language has no declaration query: ts and js
+ * return empty here, since their symbols come from the oxc parser instead
+ * (m2), and tree-sitter would read them a second time. The rows come in the
+ * order of the file, sorted by line. Every `@name` capture is checked to be
+ * a leaf before reading, so a wrong query fails loudly here rather than
+ * quietly reporting a statement's line.
+ */
+export const extractDeclarations = (source: string, path: string): ReadonlyArray<Declaration> | undefined => {
+  const parsed = parseTree(source, path)
+  if (parsed === undefined) return undefined
+  const spec = specOf(path)!
+  if (spec.declarations === undefined) return []
+  const query = spec.declarations.query
+  const matches = queryTree(parsed, query)
+  for (const match of matches) {
+    for (const cap of match.captures) {
+      if (cap.name === 'name') assertNameLeaf(cap.node, query)
+    }
+  }
+  const read = spec.declarations.read(matches)
+  return [...read].sort((a, b) => a.line - b.line)
 }

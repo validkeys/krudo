@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -31,6 +31,8 @@ export const write = (root: string, path: string, text: string): void => {
 export interface Canned {
   readonly result?: unknown
   readonly text?: string
+  /** Several text parts in one answer — the JSON payload first, hint texts after — as the real agent-lsp sends them; rendered with no `structuredContent`. */
+  readonly parts?: ReadonlyArray<string>
   readonly structured?: boolean
   readonly isError?: boolean
   readonly sleepMs?: number
@@ -46,12 +48,19 @@ export interface Canned {
 /** The canned results of one stub: the tool name to what it answers. */
 export type Answers = Readonly<Record<string, Canned>>
 
-/** Writes canned answers to a file and gives its path. */
-export const answersFile = (answers: Answers, dir: string = scratch()): string => {
+/** Writes canned answers, plus whatever else the stub should read from its file, and gives its path. */
+export const answersFileWith = (answers: Answers, extra: Record<string, unknown>, dir: string = scratch()): string => {
   const file = join(dir, 'answers.json')
-  writeFileSync(file, JSON.stringify({ tools: answers }))
+  writeFileSync(file, JSON.stringify({ tools: answers, ...extra }))
   return file
 }
+
+/** Writes canned answers to a file and gives its path. */
+export const answersFile = (answers: Answers, dir: string = scratch()): string => answersFileWith(answers, {}, dir)
+
+/** Writes canned answers the stub answers 401 to, unless a request carries this bearer token. */
+export const bearerFile = (answers: Answers, token: string, dir: string = scratch()): string =>
+  answersFileWith(answers, { requireBearer: token }, dir)
 
 /** The command that runs the stdio stub with these answers. */
 export const stdioCommand = (
@@ -91,6 +100,16 @@ export const callsOf = (file: string): ReadonlyArray<{ name: string; arguments: 
     .map((line) => JSON.parse(line) as { name: string; arguments: Record<string, unknown> })
 }
 
+/** Every Authorization header the http stub saw on a POST, in order. */
+export const headersOf = (file: string): ReadonlyArray<{ authorization: string }> => {
+  const log = `${file}.headers.jsonl`
+  if (!existsSync(log)) return []
+  return readFileSync(log, 'utf8')
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as { authorization: string })
+}
+
 /** What the stdio stub saw when it started: its working directory and the output format krudo asked for. */
 export const stubSaw = (file: string): { cwd: string; format: string | null } =>
   JSON.parse(readFileSync(`${file}.env.json`, 'utf8')) as { cwd: string; format: string | null }
@@ -103,6 +122,17 @@ export const alive = (pid: number): boolean => {
   } catch {
     return false
   }
+}
+
+/**
+ * How many stub processes are running with this answers file, counted from the
+ * process table: the pid file only holds the last process that started, so
+ * telling one live process from two needs the table.
+ */
+export const processesOf = (file: string): number => {
+  const table = execFileSync('ps', ['-axww', '-o', 'command'], { encoding: 'utf8' })
+  const runner = join(fixtures, 'stdio.mjs')
+  return table.split('\n').filter((line) => line.includes(runner) && line.includes(file)).length
 }
 
 /** Waits until `ready` holds, for at most `ms`. */
@@ -124,11 +154,12 @@ const range = (startLine: number, startCharacter: number, endLine: number, endCh
   end: { line: endLine, character: endCharacter }
 })
 
-/** What agent-lsp answers for the fixture, as its tool reference documents (JSON output; `find_callers` is 0-based). */
+/** What agent-lsp 0.30.3 answered for the fixture, as recorded from the real server on 2026-12-30 (`agentlsp-recorded.json`; `find_callers` ranges are LSP 0-based). */
 export const agentLspAnswers = (overrides: Answers = {}): Answers => ({
   start_lsp: { text: 'LSP server started successfully' },
   open_document: { text: 'Document opened: $ROOT/src/app/cart.ts' },
-  list_workspace_folders: { result: { workspace_folders: [{ uri: 'file://$ROOT/src', name: 'src' }] } },
+  // The real answer names the folder with its full path, not a basename.
+  list_workspace_folders: { result: { workspace_folders: [{ uri: 'file://$ROOT/src', name: '$ROOT/src' }] } },
   add_workspace_folder: { result: { added: '$ROOT', workspace_folders: [{ uri: 'file://$ROOT', name: 'root' }] } },
   detect_lsp_servers: {
     result: {
@@ -146,13 +177,21 @@ export const agentLspAnswers = (overrides: Answers = {}): Answers => ({
       not_installed: []
     }
   },
-  go_to_symbol: { result: [{ file: '$ROOT/src/app/cart.ts', line: 3, column: 14, end_line: 3, end_column: 19 }] },
+  // The real answer carries the declaration start (column 1 of the declaration line) and a hint
+  // part after the payload; the adapter's ontoName() moves the column onto the name, as in the real flow.
+  go_to_symbol: {
+    parts: [
+      '[{"file":"$ROOT/src/app/cart.ts","line":3,"column":1,"end_line":3,"end_column":75}]',
+      'Next step: Use inspect_symbol for type info, or find_references for all usages.'
+    ]
+  },
   find_callers: {
     result: {
       items: [
         {
           name: 'total',
           kind: 12,
+          detail: '',
           uri: 'file://$ROOT/src/app/cart.ts',
           range: range(2, 13, 4, 1),
           selectionRange: range(2, 13, 2, 18)
@@ -192,9 +231,11 @@ export const agentLspAnswers = (overrides: Answers = {}): Answers => ({
     result: [{ file: '$ROOT/src/app/memory-store.ts', line: 7, column: 14, end_line: 30, end_column: 2 }]
   },
   find_symbol: {
-    result: [
-      { name: 'total', kind: 12, location: { uri: 'file://$ROOT/src/app/cart.ts', range: range(2, 13, 4, 1) } },
-      { name: 'Order', kind: 5, location: { uri: 'file://$ROOT/src/app/order.ts', range: range(3, 0, 20, 1) } }
+    // The real answer carries hint parts after the payload; payloadOf reads the first part alone.
+    parts: [
+      '[{"name":"total","kind":12,"location":{"uri":"file://$ROOT/src/app/cart.ts","range":{"start":{"line":2,"character":13},"end":{"line":4,"character":1}}}},{"name":"Order","kind":5,"location":{"uri":"file://$ROOT/src/app/order.ts","range":{"start":{"line":3,"character":0},"end":{"line":20,"character":1}}}}]',
+      'Next step: Use inspect_symbol on a symbol for type details.',
+      'indexed=true'
     ]
   },
   ...overrides

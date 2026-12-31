@@ -8,6 +8,8 @@ import { agentDoorContext } from './agree.js'
 import { verbs } from './index.js'
 import { UsageError } from './command.js'
 import { closeAllSessionMemories } from './roleport.js'
+import { closeAllSessionSources } from './sources.js'
+import { canonical, headSha } from './gitrev.js'
 import { inFlightRegistry } from './generate.js'
 
 // ---------------------------------------------------------------------------
@@ -81,6 +83,11 @@ export const signature = async (root: string): Promise<string> => {
   }
   visitKrudo(krudoDir)
 
+  // HEAD moves on a branch switch or a new commit, which means the checkout
+  // the sources were started for is gone, so it belongs to the signature.
+  const head = headSha(root)
+  parts.push(`head:${head ?? 'none'}`)
+
   return parts.sort().join('\n')
 }
 
@@ -100,6 +107,11 @@ export const runSession = (options: SessionOptions): Promise<void> => {
 
   // Prevent a session from routing back to the daemon.
   process.env['KRUDO_SESSION'] = '1'
+
+  // The session identity is the session root, canonicalised the way the repo
+  // names folders, so sources opened for the session key on one name for its life.
+  const sessionId = canonical(root)
+  process.env['KRUDO_SESSION_ID'] = sessionId
 
   // The concurrency budget: at most two verb runs at a time per session.
   const MAX_CONCURRENT = 2
@@ -226,6 +238,13 @@ export const runSession = (options: SessionOptions): Promise<void> => {
       if (sigInfo.changed && !sessionEnded) {
         log?.(`session: files changed, session will end after this request`)
         sessionEnded = true
+        // The checkout moved, so the sources opened for this session are closed
+        // for its id; a throw is logged, not raised — the response was already written.
+        try {
+          await closeAllSessionSources(sessionId)
+        } catch (error) {
+          log?.(`session: closing sources failed: ${error instanceof Error ? error.message : String(error)}`)
+        }
       }
     }
 
@@ -268,6 +287,14 @@ export const runSession = (options: SessionOptions): Promise<void> => {
         if (inFlight.length > 0) {
           log?.(`session: waiting for ${inFlight.length} in-flight generate work to finish`)
           await Promise.allSettled(inFlight)
+        }
+        // Sources close first so no in-flight source call outlives the output stream. A close that
+        // gives up waiting is logged, not raised: the responses are written, and the client must
+        // always see the output end.
+        try {
+          await closeAllSessionSources(sessionId)
+        } catch (error) {
+          log?.(`session: ${error instanceof Error ? error.message : String(error)}`)
         }
         output.end()
         // Close all session memories before the session resolves.

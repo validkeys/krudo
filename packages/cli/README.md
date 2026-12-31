@@ -90,7 +90,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `evidence imports`         | Gives the imports of one file and where each resolves, read in process; an import krudo could not place is unverified with what would place it                                                      |
 | `evidence callers`         | Who calls a symbol, per the sources `designs.sources` names; unverified, never clean, without one                                                                                                   |
 | `evidence implementations` | What implements an interface, per the sources; unverified without one                                                                                                                               |
-| `evidence search`          | Symbols by name from the sources, and the files of the krudo root by path, keyword and fuzzy                                                                                                        |
+| `evidence search`          | Symbols by name from the sources and read in process (oxc, tree-sitter), so a search finds symbols without a source; a call site still needs one; files by path, keyword and fuzzy                  |
 | `recall search`            | What was decided before, and why: decisions, findings, report cards and lessons; no model                                                                                                           |
 | `feature plan`             | The Planner proposes the shape of the work: interfaces, phases and tasks; four code gates check it                                                                                                  |
 | `feature list`             | Every design, with its state, its next step, and how many tasks are done                                                                                                                            |
@@ -371,12 +371,12 @@ extractor and one resolver, and one evaluator reads them all, so a finding has
 the same shape wherever the import was seen. A resolver places an import of
 this repository under the krudo root and keeps everything else as written:
 
-| Language               | An import of this repository resolves to                                                                                                    | Kept as written                                                                                                                                       |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Go                     | the package directory, under the module path of `go.mod`                                                                                    | the standard library and other modules                                                                                                                |
-| TypeScript, JavaScript | the file a relative import names, with TypeScript's extension and index lookup (a `.js` may name a `.ts`)                                   | a bare module name: a package — unless the nearest `tsconfig.json` declares a `paths` alias it matches, which is `unverified (a tsconfig path alias)` |
-| Python                 | the module's file or the package's directory, found by the longest dotted name in the tree; a relative `from` is read against the file      | the standard library and a third-party package                                                                                                        |
-| Java, Kotlin           | the class file a type names (a nested type or a static member names its class); `a.b.*` is the package directory, the one the files declare | a library                                                                                                                                             |
+| Language               | An import of this repository resolves to                                                                                                    | Kept as written                                                                                                                                                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Go                     | the package directory, under the module path of `go.mod`                                                                                    | the standard library and other modules                                                                                                                                                                                                                  |
+| TypeScript, JavaScript | the file a relative import names, with TypeScript's extension and index lookup (a `.js` may name a `.ts`)                                   | a bare module name: a package — unless the nearest `tsconfig.json` declares a `paths` alias it matches, in which case the file a target names is placed, and a bare import whose target file is not in the tree is `unverified (a tsconfig path alias)` |
+| Python                 | the module's file or the package's directory, found by the longest dotted name in the tree; a relative `from` is read against the file      | the standard library and a third-party package                                                                                                                                                                                                          |
+| Java, Kotlin           | the class file a type names (a nested type or a static member names its class); `a.b.*` is the package directory, the one the files declare | a library                                                                                                                                                                                                                                               |
 
 **A target names what the resolver places.** A Go import resolves to a
 directory and a TypeScript import to a file, so `internal/storage` matches the
@@ -445,13 +445,14 @@ pnpm krudo evidence imports --json src/app/order.ts
 ```
 
 ```text
-src/app/order.ts (ts): 3 imports, 2 placed, 1 unverified
+src/app/order.ts (ts): 4 imports, 3 placed, 1 unverified
 
     1  react                       package
     2  ./storage.js                → src/app/storage.ts
     3  @/config                    unverified: a tsconfig path alias — verified by a tsconfig paths resolver
+    4  @/storage                   → src/app/storage.ts
 
-coverage: ts 2 imports resolved, 1 import unresolved, 1 file unverified (a tsconfig path alias)
+coverage: ts 3 imports resolved, 1 import unresolved, 1 file unverified (a tsconfig path alias)
 source: tree-sitter at 1a2b3c4
 
 next: Some imports could not be placed; krudo rule lint names every file of the krudo root that could not be evaluated.
@@ -494,10 +495,15 @@ serves the architecture alone, and `krudo run` says it has nothing to run.
 - **agent-lsp** wraps real language servers; **codebase-memory** is an
   approximated graph. Each is a `command` krudo starts in the krudo root and
   stops when it is done, or a `url` of a server krudo expects to be running
-  (krudo adds the krudo root to its workspace and never stops it). A source
-  that names both, or neither, is refused. krudo reads JSON: it starts agent-lsp
-  with `AGENT_LSP_OUTPUT_FORMAT=json`, and a server you start yourself must run
-  with it too, or its answers are refused as unreadable.
+  (krudo adds the krudo root to its workspace and never stops it; against
+  agent-lsp 0.30.3, observed 2026-12-30, it also starts the server's LSP
+  client itself when none runs yet, so a freshly started server answers). A
+  source that names both, or neither, is refused. krudo reads JSON: it starts
+  agent-lsp with `AGENT_LSP_OUTPUT_FORMAT=json`, and a server you start
+  yourself must run with it too, or its answers are refused as unreadable.
+  The env is honoured (observed 2026-12-30): every answer arrived as JSON,
+  often as several text parts — the payload first, then "Next step" hints;
+  krudo reads the first.
 - **Precedence (F3).** With both, every source is asked. When they name the
   same callers the list is one and `sources` names both. When they disagree,
   the language server's rows are the answer and `disagreements` records what
@@ -512,6 +518,14 @@ serves the architecture alone, and `krudo run` says it has nothing to run.
   and says what would verify it. Every answer carries `coverage` (per
   language: its files and the sources that serve it) and `sources` (what
   answered, asked what, at which revision, from which digest).
+
+This package pins `@blackwell-systems/agent-lsp` at exactly `0.30.3` in its
+`devDependencies` (the npm bare name `agent-lsp` is an unrelated placeholder).
+The pin exists so the recorded fixture (`test/fixtures/sources/agentlsp-recorded.json`,
+captured from the real server on 2026-12-30) and the integration tests
+(`test/agentlsp-live.test.ts`, which run only when `AGENT_LSP_AVAILABLE=1` is
+set — CI never sets it, so a normal run skips them) describe one exact server:
+the one every observed answer came from.
 
 ```sh
 pnpm krudo evidence callers total [--rev <sha>]
@@ -535,17 +549,46 @@ coverage: ts 6 files (agent-lsp)
 next: The callers are the blast radius of total: change what it promises with them in mind.
 ```
 
+```text
+$ pnpm krudo evidence search "order"
+search "order": 2 symbols per agent-lsp · 1 file in process
+
+  symbols:
+    Order       class       src/app/order.ts:5   (agent-lsp)
+    orderTotal  constant    src/app/order.ts:12  (oxc)
+
+  files:
+    src/app/order.ts
+
+sources: agent-lsp at 1a2b3c4 (search order)
+coverage: ts 6 files (agent-lsp)
+
+next: krudo evidence callers Order gives who calls a symbol.
+```
+
 The shape of a `callers` row depends on the source that answers. A language
 server gives one row per call site: its `path`, `line` and `column`, the
 `name` of the function that makes it, whether a test makes it (`test`), and
 its `source`. The graph gives one row per caller symbol: its `path`, the
 `line` where that caller is declared, its `name` and `source`, and no column.
-A server with no call hierarchy for the item answers from references instead,
-and those rows say `kind: 'reference'`. A symbol is a
+Bases observed 2026-12-30, agent-lsp 0.30.3: the tools take 1-BASED positions
+(a 0 line is refused: "line must be >= 1, got 0"); `go_to_symbol` and
+`find_references` answer 1-based rows, and the LSP ranges (`find_symbol`,
+`incoming`, `fromRanges`) are 0-based, mapped +1 by the adapter. A server
+with no call hierarchy for the item answers from references instead, and
+those rows say `kind: 'reference'`: observed as `find_callers` answering the
+plain text "No call hierarchy item found at \<file\>:\<line\>:\<col\>" when the
+position is not on a symbol, and krudo falls back to `find_references` there;
+the missing-`callHierarchyProvider` branch of that fallback was never
+observed live (neither installed server lacks the provider) and is covered by
+the stub test. A symbol is a
 name, or a dotted path as agent-lsp takes it (`Order.total`). `search` asks
-the sources for symbols and reads the krudo root in process for the files
-whose path matches, by keyword and fuzzily: a symbol needs a source, a file
-does not. No model is called; the verbs write nothing.
+the sources for symbols and reads the krudo root in process for them too —
+the declarations oxc and the tree-sitter grammars find — so a search finds
+symbols without a source. Every symbol row names where it came from: the
+source that answered, or `oxc`/`tree-sitter` for a symbol read in process.
+A call site still needs a source. The files whose path matches are read in
+process, by keyword and fuzzily. No model is called; the verbs write nothing.
 
 **Exit codes:** 0 a source answered · 1 unverified or stale, or no source
 knows the symbol · 2 usage: no symbol, an unknown `--rev`, a

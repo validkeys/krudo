@@ -9,7 +9,18 @@ import {
   type SourceAdapter,
   type StaleFile
 } from './sourceadapters.js'
-import { type ConfiguredSource, languagesServed, openSource, pointAt, sourceNames, type SourceName } from './sources.js'
+import { canonical } from './gitrev.js'
+import {
+  type ConfiguredSource,
+  languagesServed,
+  openSource,
+  pointAt,
+  sourceFor,
+  sourceNames,
+  type SourcedLink,
+  type SourceLink,
+  type SourceName
+} from './sources.js'
 import { type Language, languageOf, languages, sourceFiles } from './syntax.js'
 
 // ---------------------------------------------------------------------------
@@ -36,6 +47,13 @@ export interface SourceCoverage {
 export interface FailedSource {
   readonly source: SourceName
   readonly reason: string
+}
+
+/** A source that answered without proving its answer is current: which one, and why (issue 25). */
+export interface StaleSource {
+  readonly source: SourceName
+  readonly stale: boolean
+  readonly reason?: string
 }
 
 /** Two sources answering differently: what each said beyond the other (F3). */
@@ -70,6 +88,11 @@ export interface Evidence<T> {
   readonly coverage: ReadonlyArray<SourceCoverage>
   /** Every source that answered: what, asked what, for which revision, from which digest (F1). */
   readonly sources: ReadonlyArray<Source>
+  /**
+   * Every source that could not confirm its answer is current, and why; present only when there is
+   * one (issue 25). A source that confirmed freshness — or was opened for this question — leaves it out.
+   */
+  readonly staleness?: ReadonlyArray<StaleSource>
 }
 
 /** A source as it is asked: its adapter, the languages it serves, and how to stop it. */
@@ -78,36 +101,98 @@ export interface Opened {
   readonly adapter: SourceAdapter
   /** The languages it serves; undefined when it could not say, and then every language of the tree. */
   readonly serves: ReadonlyArray<Language> | undefined
+  /**
+   * Why the source could not confirm what it read is current (issue 25). Undefined when it could:
+   * the source was opened for this question, or it confirmed freshness itself.
+   */
+  readonly freshness?: { readonly stale: boolean; readonly reason?: string }
   readonly close: () => Promise<void>
 }
 
 /** Opens a configured source for a question. Rejects when the source cannot be reached. */
 export type Opener = (configured: ConfiguredSource, root: string) => Promise<Opened>
 
+/** The session id when krudo serves a session's verbs, else undefined: what `sourceFor` keys a connection on. Unset falls back to the canonical root, so two sessions in one process never share a cache. */
+const sessionIdOf = (root: string): string | undefined =>
+  process.env['KRUDO_SESSION'] === '1' ? process.env['KRUDO_SESSION_ID'] || canonical(root) : undefined
+
+/** The adapter of one link, as the configured kind reads its answers. */
+const adapterOf = (configured: ConfiguredSource, root: string, link: SourceLink): SourceAdapter =>
+  configured.kind === 'agentLsp'
+    ? agentLspAdapter(link, root, configured.source.url === undefined)
+    : codebaseMemoryAdapter(link, root)
+
 /**
- * The real opener: the source is started or reached, pointed at the krudo
- * root (decision 32), and asked what languages it serves. What it started
- * is stopped by `close`.
+ * What the source could confirm about freshness (issue 25): undefined when it confirmed it.
+ * agent-lsp has no revision or index protocol, so an answer through a connection an earlier
+ * question opened cannot prove it is current; a fresh open was pointed at the root just now, and
+ * the graph indexes again when its checkout moved.
  */
-export const openConfigured: Opener = async (configured, root) => {
-  const link = await openSource(configured, root)
-  try {
-    await pointAt(configured, link, root)
-    const serves = await languagesServed(configured, link, root)
-    return {
-      name: link.name,
-      adapter:
-        configured.kind === 'agentLsp'
-          ? agentLspAdapter(link, root, configured.source.url === undefined)
-          : codebaseMemoryAdapter(link, root),
-      serves,
-      close: link.close
-    }
-  } catch (error) {
-    await link.close()
-    throw error
+const freshnessOf = (
+  configured: ConfiguredSource,
+  sourced: SourcedLink
+): { readonly stale: boolean; readonly reason?: string } | undefined =>
+  sourced.reused && configured.kind === 'agentLsp'
+    ? {
+        stale: true,
+        reason:
+          'the answer came through a connection an earlier question opened, and agent-lsp has no revision protocol to confirm it is current'
+      }
+    : undefined
+
+/** The Opened one SourcedLink stands for: the seam `sourceFor` slots into. */
+const openedOf = (configured: ConfiguredSource, root: string, sourced: SourcedLink): Opened => {
+  const freshness = freshnessOf(configured, sourced)
+  return {
+    name: sourced.link.name,
+    adapter: adapterOf(configured, root, sourced.link),
+    serves: sourced.serves,
+    ...(freshness !== undefined ? { freshness } : {}),
+    // sourceFor owns the real lifecycle now, so a session-owned connection is never closed by the
+    // ask loop; the injected-opener path still closes through the ask finally.
+    close: () => Promise.resolve()
   }
 }
+
+/**
+ * The real opener (decision 32). Inside a session the question's connection comes from
+ * `sourceFor`, which keeps it for the life of the session and retries a question the source died
+ * under — so the Opened hands back a close that does nothing, and the session host stops the
+ * source. Outside one, the source is started or reached, pointed at the krudo root, and asked what
+ * languages it serves; what it started is stopped by `close`.
+ */
+export const openConfigured: Opener = async (configured, root) => {
+  const sessionId = sessionIdOf(root)
+  if (sessionId === undefined) {
+    const link = await openSource(configured, root)
+    try {
+      await pointAt(configured, link, root)
+      const serves = await languagesServed(configured, link, root)
+      return {
+        name: link.name,
+        adapter: adapterOf(configured, root, link),
+        serves,
+        close: link.close
+      }
+    } catch (error) {
+      await link.close()
+      throw error
+    }
+  }
+  return sourceFor(sessionId, configured, root, async (sourced) => openedOf(configured, root, sourced))
+}
+
+/** The staleness of one Opened that could not confirm its answer is current; empty when it could (issue 25). */
+const staleOf = (opened: Opened): ReadonlyArray<StaleSource> =>
+  opened.freshness !== undefined && opened.freshness.stale
+    ? [
+        {
+          source: opened.name,
+          stale: true,
+          ...(opened.freshness.reason !== undefined ? { reason: opened.freshness.reason } : {})
+        }
+      ]
+    : []
 
 /** What a question is asked against. */
 export interface AskOptions {
@@ -125,7 +210,7 @@ export interface AskOptions {
   readonly question: Question
   /** The symbol, or the query of a search. */
   readonly target: string
-  /** Default: the real opener. */
+  /** Default: `sourceFor` — the session's connection where there is one, else a source opened per question. */
   readonly open?: Opener | undefined
 }
 
@@ -133,8 +218,11 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 
 const short = (revision: string): string => (revision === 'none' ? 'none' : revision.slice(0, 7))
 
+/** Why nothing could be asked: no source is named in the config. The verbs match on it, so it is one constant. */
+export const NO_SOURCE_REASON = 'no source is configured'
+
 const NO_SOURCE: UnverifiedEvidence = {
-  reason: 'no source is configured',
+  reason: NO_SOURCE_REASON,
   verifiedBy:
     'add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.'
 }
@@ -180,12 +268,16 @@ type Outcome<T extends Row = Row> =
  *
  * Nothing is opened when no source is configured or when the question is
  * about another revision than the head: both are `unverified` before any
- * process is started. Every source that opens is closed before this returns.
+ * process is started. Every source that opens is closed before this returns
+ * — outside a session by the question itself, inside one by the session host
+ * when the session ends.
  *
  * For `callers` and `implementations` the language server's rows are the
  * answer when two sources disagree, and the disagreement is recorded (F3). A
  * source that failed, is out of date or found nothing does not decide. For
  * `search` every answering source's symbols are kept, each with its source.
+ * An answer through a source that could not confirm it is current marks the
+ * evidence's `staleness` (issue 25).
  */
 export const ask = async <T extends Row>(options: AskOptions): Promise<Evidence<T>> => {
   const { root, revision, wanted, configured, question, target } = options
@@ -205,7 +297,10 @@ export const ask = async <T extends Row>(options: AskOptions): Promise<Evidence<
       .map(({ language, files }) => ({
         language,
         files,
-        sources: opened.filter((o) => o.serves === undefined || o.serves.includes(language)).map((o) => o.name)
+        // Once each: a question retried on a re-opened connection opened its source twice.
+        sources: [
+          ...new Set(opened.filter((o) => o.serves === undefined || o.serves.includes(language)).map((o) => o.name))
+        ]
       }))
   const answerOf = (
     rows: ReadonlyArray<T>,
@@ -239,20 +334,10 @@ export const ask = async <T extends Row>(options: AskOptions): Promise<Evidence<
     })
   }
 
-  const open = options.open ?? openConfigured
   const opened: Array<Opened> = []
   const outcomes: Array<Outcome<T>> = []
-  for (const source of configured) {
-    try {
-      opened.push(await open(source, root))
-    } catch (error) {
-      outcomes.push({
-        kind: 'failed',
-        name: sourceNames[source.kind],
-        reason: error instanceof Error ? error.message : String(error)
-      })
-    }
-  }
+  /** Every source that answered without proving its answer is current (issue 25). */
+  const staleness: Array<StaleSource> = []
 
   /** A source's rows, marked with their source; a caller also says whether a test makes it. */
   const mark = (name: SourceName, row: T): T => {
@@ -260,27 +345,68 @@ export const ask = async <T extends Row>(options: AskOptions): Promise<Evidence<
     return (question === 'callers' ? { ...marked, test: isTestFile(row.path) } : marked) as T
   }
 
-  try {
-    for (const source of opened) {
-      // The adapter's three questions answer with three row types; the one asked here answers with T.
-      const answer = (await source.adapter[question](target).catch((error: unknown) => ({
-        ok: false as const,
-        reason: error instanceof Error ? error.message : String(error)
-      }))) as Answer<T>
-      if (!answer.ok) outcomes.push({ kind: 'failed', name: source.name, reason: answer.reason })
-      else if (answer.stale.length > 0) outcomes.push({ kind: 'stale', name: source.name, files: answer.stale })
-      else if (!answer.found) outcomes.push({ kind: 'not found', name: source.name })
-      else {
+  /** Records one source's answer as an outcome. */
+  const pushOutcome = (source: Opened, answer: Answer<T>): void => {
+    if (!answer.ok) outcomes.push({ kind: 'failed', name: source.name, reason: answer.reason })
+    else if (answer.stale.length > 0) outcomes.push({ kind: 'stale', name: source.name, files: answer.stale })
+    else if (!answer.found) outcomes.push({ kind: 'not found', name: source.name })
+    else {
+      outcomes.push({
+        kind: 'decided',
+        name: source.name,
+        rows: answer.rows.map((row) => mark(source.name, row)),
+        target: answer.target
+      })
+    }
+  }
+
+  if (options.open === undefined) {
+    // The default path, per configured source, through `sourceFor`: it opens the source — or reuses
+    // the session's connection — and retries the question once on a fresh connection when the source
+    // died under it. The Opened's close is a no-op: `sourceFor` owns the lifecycle here.
+    const sessionId = sessionIdOf(root)
+    for (const source of configured) {
+      try {
+        await sourceFor(sessionId, source, root, async (sourced) => {
+          const one = openedOf(source, root, sourced)
+          opened.push(one)
+          // A rejection comes through: `sourceFor` re-opens once and retries the question.
+          pushOutcome(one, (await one.adapter[question](target)) as Answer<T>)
+          staleness.push(...staleOf(one))
+        })
+      } catch (error) {
         outcomes.push({
-          kind: 'decided',
-          name: source.name,
-          rows: answer.rows.map((row) => mark(source.name, row)),
-          target: answer.target
+          kind: 'failed',
+          name: sourceNames[source.kind],
+          reason: error instanceof Error ? error.message : String(error)
         })
       }
     }
-  } finally {
-    for (const source of opened) await source.close()
+  } else {
+    for (const source of configured) {
+      try {
+        opened.push(await options.open(source, root))
+      } catch (error) {
+        outcomes.push({
+          kind: 'failed',
+          name: sourceNames[source.kind],
+          reason: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+    try {
+      for (const source of opened) {
+        // The adapter's three questions answer with three row types; the one asked here answers with T.
+        const answer = (await source.adapter[question](target).catch((error: unknown) => ({
+          ok: false as const,
+          reason: error instanceof Error ? error.message : String(error)
+        }))) as Answer<T>
+        pushOutcome(source, answer)
+        staleness.push(...staleOf(source))
+      }
+    } finally {
+      for (const source of opened) await source.close()
+    }
   }
 
   const failed: ReadonlyArray<FailedSource> = outcomes.flatMap((outcome): ReadonlyArray<FailedSource> => {
@@ -368,5 +494,16 @@ export const ask = async <T extends Row>(options: AskOptions): Promise<Evidence<
     }
   }
 
-  return { rows, found, target: target_, unverified, disagreements, failed, coverage: coverageOf(opened), sources }
+  return {
+    rows,
+    found,
+    target: target_,
+    unverified,
+    disagreements,
+    failed,
+    coverage: coverageOf(opened),
+    sources,
+    // Present only when a source could not confirm freshness; absent otherwise (issue 25).
+    ...(staleness.length > 0 ? { staleness } : {})
+  }
 }

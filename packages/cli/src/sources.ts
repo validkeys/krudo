@@ -6,11 +6,14 @@ import {
   Client,
   SdkError,
   SdkErrorCode,
-  StreamableHTTPClientTransport
+  SdkHttpError,
+  StreamableHTTPClientTransport,
+  UnauthorizedError
 } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { fileURLToPath } from 'node:url'
 import { type EvidenceSource, type EvidenceSourceName, type KrudoConfig } from '@krudo/core'
+import { headSha } from './gitrev.js'
 import { type Language } from './syntax.js'
 
 // ---------------------------------------------------------------------------
@@ -71,7 +74,7 @@ export const sourcesOf = (config: KrudoConfig | undefined): SourcesAllowed => {
     }
     const at = `designs.sources.${kind} in krudo.config.ts`
     if (!isRecord(value)) return { ok: false, message: `${at} is not an object: give a command or a url` }
-    const { command, args, url } = value as EvidenceSource
+    const { command, args, url, tokenEnv } = value as EvidenceSource
     if (command !== undefined && url !== undefined) {
       return {
         ok: false,
@@ -93,6 +96,26 @@ export const sourcesOf = (config: KrudoConfig | undefined): SourcesAllowed => {
     if (url !== undefined) {
       if (typeof url !== 'string' || !/^https?:\/\//.test(url)) {
         return { ok: false, message: `${at} names a url that is not http or https: "${String(url)}"` }
+      }
+    }
+    if (tokenEnv !== undefined) {
+      if (command !== undefined || url === undefined) {
+        return {
+          ok: false,
+          message: `${at} sets tokenEnv; only a url source takes one: a command gets its environment from the shell that starts krudo`
+        }
+      }
+      if (typeof tokenEnv !== 'string' || tokenEnv === '') {
+        return {
+          ok: false,
+          message: `${at} sets tokenEnv to nothing: name the environment variable that holds the bearer token`
+        }
+      }
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(tokenEnv)) {
+        return {
+          ok: false,
+          message: `${at} sets tokenEnv to "${tokenEnv}"; name a valid environment variable: letters, digits and underscore, not starting with a digit`
+        }
       }
     }
     sources.push({ kind, source: value as EvidenceSource })
@@ -167,6 +190,8 @@ export interface SourceLink {
 export interface OpenSourceOptions {
   /** How long one call may take before the source is taken to have not answered. Default: 60 s. */
   readonly timeoutMs?: number | undefined
+  /** The environment a url source's bearer token is read from, by the name its tokenEnv names. Defaults to the process's own. Tests inject their own. */
+  readonly env?: Record<string, string | undefined> | undefined
 }
 
 /** A question may take a minute: a language server indexes a large tree before it answers the first time. */
@@ -174,6 +199,15 @@ export const SOURCE_TIMEOUT_MS = 60_000
 
 /** Indexing a tree for the first time may take minutes; it is not a question. */
 export const SOURCE_INDEX_TIMEOUT_MS = 10 * 60_000
+
+/**
+ * One diagnostic line on stderr, and only when KRUDO_DEBUG is 1: how long a
+ * source took to start and how long indexing took, so the cost of a question
+ * is measurable.
+ */
+const debug = (line: string): void => {
+  if (process.env['KRUDO_DEBUG'] === '1') console.error(`[krudo] ${line}`)
+}
 
 /** Why a call did not answer, in a sentence. */
 const whyNot = (error: unknown, timeoutMs: number): string => {
@@ -183,6 +217,14 @@ const whyNot = (error: unknown, timeoutMs: number): string => {
   if (error instanceof SdkError && error.code === SdkErrorCode.ConnectionClosed) return 'closed the connection'
   return error instanceof Error && error.message !== '' ? error.message : String(error)
 }
+
+/** Whether the transport met a 401: its UnauthorizedError, or, provider-less, the SdkHttpError of the same status. */
+const isUnauthorized = (error: unknown): boolean =>
+  error instanceof UnauthorizedError || (error instanceof SdkHttpError && error.status === 401)
+
+/** The one sentence a 401 gets, naming the url and, when the source names one, the env var to check. */
+const rejected401 = (url: string, tokenEnv: string | undefined): string =>
+  `401 from ${url}: the server requires authentication${tokenEnv === undefined ? '' : `; check that ${tokenEnv} holds a valid bearer token`}`
 
 /**
  * Reads a source's stderr as it comes, so a source that talks a lot never
@@ -207,8 +249,12 @@ const saidInShort = (said: string): string => {
  * Opens one configured source (F10, decision 11). A `command` is started by
  * krudo in the krudo root and stopped by `close`, as krudo starts the memory
  * server; a `url` is a server krudo expects to be running, which `close`
- * leaves running. Rejects with `SourceFailure` when the source cannot be
- * reached: the message names the source and the command or the url.
+ * leaves running. A `url` with a `tokenEnv` reads the bearer token from the
+ * environment by that name when the server asks for one, starting at the
+ * connect; a variable that is not set, or a 401 from the server, rejects with
+ * a `SourceFailure` naming the url and the variable. Rejects with
+ * `SourceFailure` when the source cannot be reached: the message names the
+ * source and the command or the url.
  */
 export const openSource = async (
   configured: ConfiguredSource,
@@ -218,6 +264,9 @@ export const openSource = async (
   const name = sourceNames[configured.kind]
   const timeoutMs = options.timeoutMs ?? SOURCE_TIMEOUT_MS
   const { source } = configured
+  const envOf = options.env ?? process.env
+  const url = source.url
+  const tokenEnv = source.tokenEnv
   const client = new Client({ name: 'krudo', version: '0.0.0' })
   const call = async (
     tool: string,
@@ -229,6 +278,15 @@ export const openSource = async (
     try {
       result = await client.callTool({ name: tool, arguments: args }, { timeout: limit })
     } catch (error) {
+      if (isUnauthorized(error)) {
+        throw new SourceFailure(
+          name,
+          url === undefined
+            ? `krudo asked ${tool} and the source answered 401: the server requires authentication`
+            : rejected401(url, tokenEnv)
+        )
+      }
+      if (error instanceof SourceFailure) throw error // our own: the token went missing mid-session
       throw new SourceFailure(name, `krudo asked ${tool} and the source ${whyNot(error, limit)}`)
     }
     if (result.isError === true) throw new SourceFailure(name, `${tool} answered with an error: ${textOf(result)}`)
@@ -238,12 +296,30 @@ export const openSource = async (
     await client.close().catch(() => undefined)
   }
 
-  if (source.url !== undefined) {
-    const transport = new StreamableHTTPClientTransport(new URL(source.url))
+  if (url !== undefined) {
+    const authProvider =
+      tokenEnv === undefined
+        ? undefined
+        : {
+            token: async (): Promise<string | undefined> => {
+              const token = envOf[tokenEnv]
+              if (token === undefined || token === '')
+                throw new SourceFailure(name, `${tokenEnv} is not set; set it to the bearer token for ${url}`)
+              return token
+            }
+          }
+    const transport = new StreamableHTTPClientTransport(
+      new URL(url),
+      authProvider === undefined ? {} : { authProvider }
+    )
     try {
       await client.connect(transport)
     } catch (error) {
-      throw new SourceFailure(name, `nothing answered at ${source.url}: ${whyNot(error, timeoutMs)}`)
+      if (error instanceof SourceFailure) throw error // our own: the env var the token was asked from is missing
+      if (isUnauthorized(error)) {
+        throw new SourceFailure(name, rejected401(url, tokenEnv))
+      }
+      throw new SourceFailure(name, `nothing answered at ${url}: ${whyNot(error, timeoutMs)}`)
     }
     return { name, call, close }
   }
@@ -268,6 +344,288 @@ export const openSource = async (
     throw new SourceFailure(name, `could not start ${source.command!} in ${root}: ${whyNot(error, timeoutMs)}${said}`)
   }
   return { name, call, close }
+}
+
+/**
+ * Opens one source for a question, timing the start of a command source when
+ * KRUDO_DEBUG is 1: a url source is expected to be running already, so its
+ * connect is not krudo's cost to explain.
+ */
+const openTimed = async (configured: ConfiguredSource, root: string): Promise<SourceLink> => {
+  const started = Date.now()
+  const link = await openSource(configured, root)
+  if (configured.source.command !== undefined) {
+    debug(`started ${configured.source.command} in ${root} in ${Date.now() - started}ms`)
+  }
+  return link
+}
+
+// ---------------------------------------------------------------------------
+// The lifecycle `sourceFor` owns (issue 25)
+// ---------------------------------------------------------------------------
+
+/**
+ * The cache key of a configured source: a stable serialisation whose object
+ * keys are sorted at every level and whose arrays keep their order, so two
+ * configs equal but for the order the config listed their keys serialise the
+ * same, and different configs serialise differently.
+ */
+export const canonicalKey = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalKey(item)).join(',')}]`
+  if (isRecord(value)) {
+    const sorted = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return `{${sorted.map(([key, item]) => `${JSON.stringify(key)}:${canonicalKey(item)}`).join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+/**
+ * What `sourceFor` hands the callback: the live link to ask the question of,
+ * whether a session connection opened earlier was reused, whether the source
+ * was pointed at the root on this call (for the graph: indexed), and the
+ * languages it serves.
+ */
+export interface SourcedLink {
+  /** The live link to ask the question of. */
+  readonly link: SourceLink
+  /** True when a session connection opened earlier answered; false when krudo opened the source for this call. */
+  readonly reused: boolean
+  /**
+   * True when the source was pointed at the root on this call: on open, and on
+   * a reused graph whose checkout moved since the stored index. A reused
+   * connection the freshness check cleared was pointed the last time it was.
+   */
+  readonly pointed: boolean
+  /** The languages the source serves for the root, when it could say; the caller then takes every language. */
+  readonly serves: ReadonlyArray<Language> | undefined
+}
+
+/** Every non-session link while it is open, so the exit handler can stop what krudo started. */
+const _nonSession = new Set<SourceLink>()
+
+/** One exit handler for the life of the process, whatever the number of questions. */
+let _nonSessionExitRegistered = false
+
+/** One cached session connection: the live link, the questions on it now, and the languages it said it serves. */
+interface SessionConnection {
+  readonly link: SourceLink
+  inFlight: number
+  readonly serves: ReadonlyArray<Language> | undefined
+}
+
+/**
+ * One connection per session id plus config, kept for the life of the session:
+ * a daemon asks many questions of the same source and must not start it per
+ * question. Closed by `closeAllSessionSources` when the session ends.
+ */
+const _sessionConnections = new Map<string, SessionConnection>()
+
+/**
+ * The open in progress per cache key, so concurrent callers of a miss or a
+ * reconnect await ONE open, never two.
+ */
+const _pending = new Map<string, Promise<SourceLink>>()
+
+/**
+ * The commit a session's graph index was built from, per cache key: a reused
+ * connection whose checkout still sits at that commit is not indexed again.
+ * Filled only once an index succeeded, and cleared with the connection.
+ */
+const _sessionIndexState = new Map<string, { readonly revision: string }>()
+
+/** The cache key of one session's connection to one configured source. */
+const sessionKey = (sessionId: string, configured: ConfiguredSource): string =>
+  `${sessionId}:${canonicalKey(configured)}`
+
+/** The answer's view of one session connection: whether a connection opened earlier answered, and whether this call pointed it at the root. */
+const sourcedOf = (connection: SessionConnection, reused: boolean, pointed: boolean): SourcedLink => ({
+  link: connection.link,
+  reused,
+  pointed,
+  serves: connection.serves
+})
+
+/**
+ * Remembers the commit a graph's index was built from — only after the index
+ * succeeded, so until a success is stored every call indexes. Outside a git
+ * repository nothing is stored: the next call cannot confirm freshness and
+ * indexes again.
+ */
+const rememberIndexed = (key: string, configured: ConfiguredSource, root: string): void => {
+  if (configured.kind !== 'codebaseMemory') return
+  const head = headSha(root)
+  if (head !== undefined) _sessionIndexState.set(key, { revision: head })
+}
+
+/**
+ * Whether a reused session connection must be pointed at the root again on
+ * this call: only a graph is, and only when the checkout's HEAD is not the
+ * commit the stored index was built from — outside a repository, or with
+ * nothing stored, krudo cannot confirm the index is fresh, so it indexes. A
+ * language server is never re-pointed: `start_lsp` already ran on that live
+ * connection.
+ */
+const mustRepoint = (key: string, configured: ConfiguredSource, root: string): boolean => {
+  if (configured.kind !== 'codebaseMemory') return false
+  const head = headSha(root)
+  if (head === undefined) return true
+  const stored = _sessionIndexState.get(key)
+  return stored === undefined || stored.revision !== head
+}
+
+/**
+ * Opens the session connection for a cache key through the pending slot: the
+ * first caller opens, points and stores the connection — remembering the
+ * commit the index was built from, so a later reuse can skip it — and every
+ * concurrent caller awaits that one open. An open, point or serves failure
+ * closes what was opened, frees the slot, and leaves no cache entry.
+ */
+const openSessionConnection = async (
+  key: string,
+  configured: ConfiguredSource,
+  root: string
+): Promise<SessionConnection> => {
+  const pending = _pending.get(key)
+  if (pending !== undefined) {
+    await pending
+    return _sessionConnections.get(key)!
+  }
+  const opening = (async (): Promise<SourceLink> => {
+    const link = await openTimed(configured, root)
+    try {
+      await pointAt(configured, link, root)
+      rememberIndexed(key, configured, root)
+      const serves = await languagesServed(configured, link, root)
+      _sessionConnections.set(key, { link, inFlight: 0, serves })
+      return link
+    } catch (error) {
+      // Nothing is cached: the caller sees the failure and the slot is free for a retry.
+      await link.close().catch(() => undefined)
+      throw error
+    }
+  })()
+  _pending.set(key, opening)
+  try {
+    await opening
+  } finally {
+    // Freed even when the open failed, so the next attempt opens again.
+    _pending.delete(key)
+  }
+  return _sessionConnections.get(key)!
+}
+
+/**
+ * Asks one question of one configured source (issue 25). Outside a session
+ * every call opens its own source, points it at the krudo root, and closes it
+ * when the question is done — thrown or not. Inside a session (`sessionId`
+ * given) one connection per configured source is kept for the life of the
+ * session: the second call reuses it, a call the source died under re-opens
+ * once and retries the question once, and the session host closes every
+ * connection with `closeAllSessionSources` when the session ends.
+ */
+export const sourceFor = async <T>(
+  sessionId: string | undefined,
+  configured: ConfiguredSource,
+  root: string,
+  fn: (sourced: SourcedLink) => Promise<T>
+): Promise<T> => {
+  if (sessionId === undefined) {
+    if (!_nonSessionExitRegistered) {
+      _nonSessionExitRegistered = true
+      // 'exit' cannot await: best-effort, so a source krudo started never outlives krudo.
+      process.on('exit', () => {
+        for (const link of _nonSession) void link.close()
+      })
+    }
+    const link = await openTimed(configured, root)
+    _nonSession.add(link)
+    try {
+      await pointAt(configured, link, root)
+      const serves = await languagesServed(configured, link, root)
+      return await fn({ link, reused: false, pointed: true, serves })
+    } finally {
+      _nonSession.delete(link)
+      await link.close()
+    }
+  }
+  const key = sessionKey(sessionId, configured)
+  const cached = _sessionConnections.get(key)
+  const connection = cached ?? (await openSessionConnection(key, configured, root))
+  const answerWith = async (entry: SessionConnection, reused: boolean, pointed: boolean): Promise<T> => {
+    entry.inFlight++
+    try {
+      return await fn(sourcedOf(entry, reused, pointed))
+    } finally {
+      entry.inFlight--
+    }
+  }
+  try {
+    const reused = cached !== undefined
+    // A reused graph whose checkout moved is indexed again before the
+    // question, under the in-flight count, so a close waits for the index as
+    // it waits for a question.
+    let pointed = !reused
+    if (reused) {
+      connection.inFlight++
+      try {
+        if (mustRepoint(key, configured, root)) {
+          await pointAt(configured, connection.link, root)
+          rememberIndexed(key, configured, root)
+          pointed = true
+        }
+      } finally {
+        connection.inFlight--
+      }
+    }
+    return await answerWith(connection, reused, pointed)
+  } catch {
+    // The connection died under the question: drop it, open once more through the pending slot,
+    // and retry the question there; a second failure comes through.
+    if (_sessionConnections.get(key) === connection) _sessionConnections.delete(key)
+    void connection.link.close()
+    const fresh = await openSessionConnection(key, configured, root)
+    return answerWith(fresh, false, true)
+  }
+}
+
+/**
+ * Closes the session sources of one session id — every session's when none is
+ * given — as the session host does when the session ends. Waits for the
+ * questions in flight (at most five seconds, then an error naming the source),
+ * closes each connection before removing it, and clears the pending slots and
+ * index state with it.
+ */
+export const closeAllSessionSources = async (sessionId?: string | undefined): Promise<void> => {
+  const prefix = sessionId === undefined ? '' : `${sessionId}:`
+  // An open still in flight would otherwise complete after this loop and cache a connection
+  // nobody closes: wait for it first, so it is either in the map below (and closed) or failed
+  // (nothing was cached).
+  const opening: Array<Promise<unknown>> = []
+  for (const [key, pending] of _pending) {
+    if (key.startsWith(prefix)) opening.push(pending)
+  }
+  await Promise.allSettled(opening)
+  // Deleting the entry at hand during a Map's own iteration is safe: the passed ones are done.
+  for (const [key, entry] of _sessionConnections) {
+    if (!key.startsWith(prefix)) continue
+    const deadline = Date.now() + 5_000
+    while (entry.inFlight > 0) {
+      if (Date.now() > deadline) {
+        throw new Error(
+          `the ${entry.link.name} source of session ${sessionId ?? '(every session)'} is still answering a question; gave up waiting to close it`
+        )
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    try {
+      await entry.link.close()
+    } finally {
+      // Removed even when close rejects: a half-closed connection is never handed out again.
+      _sessionConnections.delete(key)
+      _sessionIndexState.delete(key)
+      _pending.delete(key)
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -366,17 +724,23 @@ const primerSourceFiles = async (root: string): Promise<ReadonlyArray<string>> =
  */
 export const pointAt = async (configured: ConfiguredSource, link: SourceLink, root: string): Promise<void> => {
   if (configured.kind === 'codebaseMemory') {
-    await link.call('index_repository', { repo_path: root }, { timeoutMs: SOURCE_INDEX_TIMEOUT_MS })
+    debug(`indexing ${root} for codebase-memory`)
+    const started = Date.now()
+    try {
+      await link.call('index_repository', { repo_path: root }, { timeoutMs: SOURCE_INDEX_TIMEOUT_MS })
+    } finally {
+      // Said even when the index failed: the wait before the failure is the cost.
+      debug(`indexed ${root} for codebase-memory in ${Date.now() - started}ms`)
+    }
     return
   }
-  if (configured.source.command !== undefined) {
-    await link.call('start_lsp', { root_dir: root })
-    // typescript-language-server indexes asynchronously after the first document
-    // is opened: workspace/symbol queries return nothing until it is ready.
-    // Open one file from each tsconfig include path to prime all projects, then
-    // poll until the server responds with at least one symbol (or give up after
-    // 10 seconds). Other language servers handle open_document and find_symbol
-    // gracefully, so this does not break them.
+  // typescript-language-server indexes asynchronously after the first document
+  // is opened: workspace/symbol queries return nothing until it is ready.
+  // Open one file from each tsconfig include path to prime all projects, then
+  // poll until the server responds with at least one symbol (or give up after
+  // 10 seconds). Other language servers handle open_document and find_symbol
+  // gracefully, so this does not break them.
+  const prime = async (): Promise<void> => {
     const primers = await primerSourceFiles(root)
     if (primers.length > 0) {
       for (const primer of primers) {
@@ -389,11 +753,34 @@ export const pointAt = async (configured: ConfiguredSource, link: SourceLink, ro
         if (Array.isArray(probe) && probe.length > 0) break
       }
     }
+  }
+  if (configured.source.command !== undefined) {
+    await link.call('start_lsp', { root_dir: root })
+    await prime()
     return
   }
-  const listed = recordOf(await link.call('list_workspace_folders', {}))
-  const folders = Array.isArray(listed?.['workspace_folders']) ? (listed['workspace_folders'] as unknown[]) : []
-  const there = folders.some((folder) => {
+  // Observed 2026-12-30 (agent-lsp 0.30.3): a fresh agent-lsp HTTP server has
+  // no LSP client, and its first list_workspace_folders answers isError
+  // "LSP client not initialized; call start_lsp first" — a real url-source
+  // run failed there with "nothing could verify it". On a server that cold
+  // there is no language server running that start_lsp would shut down, and
+  // start_lsp answers "LSP server started successfully" and registers the
+  // root itself. start_lsp alone still answers nothing until a document is
+  // opened, so the same primer open and index poll the command branch runs
+  // warm it here; the list below then answers and finds the root.
+  const folders = async (): Promise<unknown> => {
+    try {
+      return await link.call('list_workspace_folders', {})
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes('LSP client not initialized')) throw error
+      await link.call('start_lsp', { root_dir: root })
+      await prime()
+      return await link.call('list_workspace_folders', {})
+    }
+  }
+  const listed = recordOf(await folders())
+  const known = Array.isArray(listed?.['workspace_folders']) ? (listed['workspace_folders'] as unknown[]) : []
+  const there = known.some((folder) => {
     const uri = recordOf(folder)?.['uri']
     return typeof uri === 'string' && canonical(pathOfUri(uri)) === canonical(root)
   })

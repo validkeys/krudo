@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  assertNameLeaf,
   constMapOf,
+  extractDeclarations,
   extractImports,
   languageOf,
   languages,
   parseTree,
+  queryTree,
   resolveDynamicImport,
   sourceFiles,
-  SyntaxNode
+  SyntaxNode,
+  unsupportedExtensions
 } from '../src/syntax.js'
 
 const go = `package domain
@@ -29,6 +33,81 @@ import (
 	"os"
 	al "github.com/x/code"
 func F() { _ = al
+`
+
+const goDeclarations = `package domain
+
+// Greet says hello.
+func Greet(name string) string { return "hi " + name }
+
+type Speaker struct {
+	Named string
+}
+
+func (s Speaker) Speak() string { return s.Named }
+
+type Namer interface {
+	Name() string
+}
+
+type Count = int
+
+type Id uint8
+
+const (
+	MaxTries = 3
+	Prefix   = "krudo"
+)
+`
+
+const pythonDeclarations = `import os
+
+MAX_RETRIES = 3
+_default = os.environ.get("X", "y")
+API_BASE = "https://example.com"
+
+class Client:
+    def get(self, path):
+        LOCAL = 1
+        return path
+
+def fetch(url):
+    return url
+`
+
+const javaDeclarations = `package com.example.app;
+
+import java.util.List;
+
+public final class Order {
+    private static final int MAX_ITEMS = 10;
+    private String name;
+
+    public String getName() { return name; }
+}
+
+interface Named {
+    String name();
+}
+`
+
+const kotlinDeclarations = `package com.example.app
+
+import java.util.List
+
+const val MAX_DEPTH = 4
+
+class Tree : Named {
+    override fun name(): String = "tree"
+
+    fun depth(): Int = 0
+}
+
+interface Named {
+    fun name(): String
+}
+
+fun fromNodes(nodes: List<String>): Int = nodes.size
 `
 
 describe('languageOf: the file types krudo knows, by extension', () => {
@@ -580,5 +659,113 @@ import(P)
 const P = './other.ts'
 import(P)`)
     ).toEqual({ kind: 'exact', values: ['./other.ts'] })
+  })
+})
+
+describe('extractDeclarations: names, kinds and lines per language', () => {
+  it('go: a func, a method, a struct, an interface, types and a const block, each on the line of its name token', () => {
+    expect(extractDeclarations(goDeclarations, 'pkg/domain/x.go')).toEqual([
+      { name: 'Greet', kind: 'function', line: 4 },
+      { name: 'Speaker', kind: 'class', line: 6 },
+      { name: 'Speak', kind: 'method', line: 10 },
+      { name: 'Namer', kind: 'interface', line: 12 },
+      { name: 'Count', kind: 'type', line: 16 },
+      { name: 'Id', kind: 'type', line: 18 },
+      { name: 'MaxTries', kind: 'constant', line: 21 },
+      { name: 'Prefix', kind: 'constant', line: 22 }
+    ])
+  })
+
+  it('python: functions, classes and module-level ALL_CAPS constants only', () => {
+    expect(extractDeclarations(pythonDeclarations, 'pkg/client.py')).toEqual([
+      { name: 'MAX_RETRIES', kind: 'constant', line: 3 },
+      { name: 'API_BASE', kind: 'constant', line: 5 },
+      { name: 'Client', kind: 'class', line: 7 },
+      { name: 'get', kind: 'function', line: 8 },
+      { name: 'fetch', kind: 'function', line: 12 }
+    ])
+  })
+
+  it('java: a class, a static final field, methods and an interface method', () => {
+    expect(extractDeclarations(javaDeclarations, 'src/main/java/com/example/app/Order.java')).toEqual([
+      { name: 'Order', kind: 'class', line: 5 },
+      { name: 'MAX_ITEMS', kind: 'constant', line: 6 },
+      { name: 'getName', kind: 'method', line: 9 },
+      { name: 'Named', kind: 'interface', line: 12 },
+      { name: 'name', kind: 'method', line: 13 }
+    ])
+  })
+
+  it('kotlin: a const val, a class, methods in a class body, an interface and a top-level fun', () => {
+    expect(extractDeclarations(kotlinDeclarations, 'src/main/kotlin/com/example/app/Tree.kt')).toEqual([
+      { name: 'MAX_DEPTH', kind: 'constant', line: 5 },
+      { name: 'Tree', kind: 'class', line: 7 },
+      { name: 'name', kind: 'method', line: 8 },
+      { name: 'depth', kind: 'method', line: 10 },
+      { name: 'Named', kind: 'interface', line: 13 },
+      { name: 'name', kind: 'method', line: 14 },
+      { name: 'fromNodes', kind: 'function', line: 17 }
+    ])
+  })
+})
+
+describe('grammar smoke: every declaration query really captures on a trivial file', () => {
+  it('go', () => {
+    expect(extractDeclarations('func One() {}\n', 'x.go')!.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('python', () => {
+    expect(extractDeclarations('def one():\n    pass\n', 'x.py')!.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('java', () => {
+    expect(extractDeclarations('class A {}\n', 'A.java')!.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('kotlin', () => {
+    expect(extractDeclarations('fun one() = 1\n', 'a.kt')!.length).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe('extractDeclarations: the one surface the symbol table calls', () => {
+  it('the go fixture reads the same rows through the exported surface', () => {
+    expect(extractDeclarations(goDeclarations, 'pkg/domain/x.go')).toEqual([
+      { name: 'Greet', kind: 'function', line: 4 },
+      { name: 'Speaker', kind: 'class', line: 6 },
+      { name: 'Speak', kind: 'method', line: 10 },
+      { name: 'Namer', kind: 'interface', line: 12 },
+      { name: 'Count', kind: 'type', line: 16 },
+      { name: 'Id', kind: 'type', line: 18 },
+      { name: 'MaxTries', kind: 'constant', line: 21 },
+      { name: 'Prefix', kind: 'constant', line: 22 }
+    ])
+  })
+
+  it('a file krudo does not read gives no answer; a language without a declaration query gives an empty one', () => {
+    expect(extractDeclarations(goDeclarations, 'README.md')).toBeUndefined()
+    expect(extractDeclarations('export const one = 1\n', 'src/a.ts')).toEqual([])
+    expect(extractDeclarations('const a = require("./b")\n', 'src/a.js')).toEqual([])
+  })
+
+  it('the file types krudo reads no symbols of are listed with a diagnostic, and give no answer', () => {
+    expect(extractDeclarations('<template><div /></template>\n', 'src/App.vue')).toBeUndefined()
+    expect(extractDeclarations('<script>let a = 1</script>\n', 'src/App.svelte')).toBeUndefined()
+    expect(unsupportedExtensions['.vue']).toMatch(/no grammar/)
+    expect(unsupportedExtensions['.svelte']).toMatch(/no grammar/)
+    expect(unsupportedExtensions['.astro']).toMatch(/no grammar/)
+  })
+
+  it('a @name capture that is not a leaf is a query bug: assertNameLeaf names the query and the node', () => {
+    const bad = '(function_declaration) @name'
+    const parsed = parseTree(goDeclarations, 'pkg/domain/x.go')!
+    const [match] = queryTree(parsed, bad)
+    const node = match!.captures[0]!.node
+    expect(node.type).toBe('function_declaration')
+    expect(() => assertNameLeaf(node, bad)).toThrowError(/function_declaration/)
+    try {
+      assertNameLeaf(node, bad)
+    } catch (error) {
+      expect((error as Error).message).toContain(bad)
+    }
   })
 })
