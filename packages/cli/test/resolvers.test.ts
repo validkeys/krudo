@@ -208,6 +208,104 @@ describe('a bare specifier is a package, unless it is a tsconfig path alias', ()
   })
 })
 
+describe('the tsconfig a file reads: extends through arrays, packages and cycles', () => {
+  /** A tree of one tsconfig chain, with a package `extends` resolved in memory: never the disk, never tmp dirs. */
+  const chain = (
+    configs: ReadonlyArray<[path: string, text: string]>,
+    packageConfig?: (specifier: string) => { readonly path: string; readonly text: string } | undefined
+  ): ResolveContext =>
+    resolveContext(
+      [...tsFiles, ...configs.map(([path]) => path)],
+      (path) => configs.find(([at]) => at === path)?.[1],
+      packageConfig
+    )
+
+  it('extends as an array: each parent in turn contributes its aliases to the child', () => {
+    const context = chain([
+      ['packages/web/tsconfig.json', '{ "extends": ["./base.json", "./strict.json"], }'],
+      ['packages/web/base.json', '{ "compilerOptions": { "paths": { "@base/*": ["./src/*"] } } }'],
+      ['packages/web/strict.json', '{ "compilerOptions": { "paths": { "strict": ["./src/strict.ts"] } } }']
+    ])
+    expect(at('@base/widget', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'unverified',
+      reason: 'a tsconfig path alias',
+      verifiedBy: 'a tsconfig paths resolver'
+    })
+    expect(at('strict', 'packages/web/src/app/order.ts', context)).toMatchObject({ reason: 'a tsconfig path alias' })
+  })
+
+  it('a package extends is followed through the injected resolution of node_modules', () => {
+    const context = chain([['packages/web/tsconfig.json', '{ "extends": "tsconfig-p/base.json" }']], (specifier) =>
+      specifier === 'tsconfig-p/base.json'
+        ? {
+            path: '/virtual/node_modules/tsconfig-p/base.json',
+            text: '{ "compilerOptions": { "paths": { "@pkg/*": ["./src/*"] } } }'
+          }
+        : undefined
+    )
+    expect(at('@pkg/widget', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'unverified',
+      reason: 'a tsconfig path alias',
+      verifiedBy: 'a tsconfig paths resolver'
+    })
+  })
+
+  it('a package extends that cannot be resolved is absent: the child stands alone, nothing else matches', () => {
+    const context = chain(
+      [
+        [
+          'packages/web/tsconfig.json',
+          '{ "extends": "tsconfig-p/base.json", "compilerOptions": { "paths": { "@own/*": ["./src/*"] } } }'
+        ]
+      ],
+      () => undefined
+    )
+    expect(at('@pkg/widget', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'external',
+      specifier: '@pkg/widget'
+    })
+    expect(at('@own/widget', 'packages/web/src/app/order.ts', context)).toMatchObject({
+      reason: 'a tsconfig path alias'
+    })
+    expect(at('react', 'packages/web/src/app/order.ts', context)).toEqual({ kind: 'external', specifier: 'react' })
+  })
+
+  it('a cycle of extends stops: the resolution completes, and the alias each config declares is detected', () => {
+    const context = chain([
+      [
+        'packages/a/tsconfig.json',
+        '{ "extends": "./tsconfig.b.json", "compilerOptions": { "paths": { "@a/*": ["./src/*"] } } }'
+      ],
+      [
+        'packages/a/tsconfig.b.json',
+        '{ "extends": "./tsconfig.json", "compilerOptions": { "paths": { "@b/*": ["./src/*"] } } }'
+      ]
+    ])
+    expect(at('@a/x', 'packages/a/src/app/order.ts', context)).toMatchObject({ reason: 'a tsconfig path alias' })
+    expect(at('@b/x', 'packages/a/src/app/order.ts', context)).toMatchObject({ reason: 'a tsconfig path alias' })
+  })
+
+  it('a parent that cannot be read makes the whole chain unreadable: every bare specifier under the child is unverified', () => {
+    const context = chain([
+      [
+        'packages/web/tsconfig.json',
+        '{ "extends": "./base.json", "compilerOptions": { "paths": { "@own/*": ["./src/*"] } } }'
+      ],
+      ['packages/web/base.json', '{ "compilerOptions": { "paths": { "@base/*": [ } }']
+    ])
+    expect(at('@own/widget', 'packages/web/src/order.ts', context)).toEqual({
+      kind: 'unverified',
+      reason: 'tsconfig.json could not be read',
+      verifiedBy: 'a tsconfig.json that parses'
+    })
+    expect(at('react', 'packages/web/src/order.ts', context)).toEqual({
+      kind: 'unverified',
+      reason: 'tsconfig.json could not be read',
+      verifiedBy: 'a tsconfig.json that parses'
+    })
+  })
+})
+
 // ---------------------------------------------------------------------------
 // Python (decision 26)
 // ---------------------------------------------------------------------------
