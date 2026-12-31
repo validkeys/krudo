@@ -711,9 +711,8 @@ describe('krudo change ask', () => {
     change(root, { 'internal/domain/order.go': SAVES })
     saveNineTaskDesign(root)
     const { open } = made({ ask: serving() })
-    const id = (
-      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)
-    ).result.change
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
     const model = port([ANSWER])
     const { ask } = made({ modelPort: model, ask: serving() })
     const answer = await ask.run(
