@@ -252,6 +252,36 @@ describe('reportCard', () => {
     expect(card.approvals.entries.map((entry) => entry.type)).toEqual(['change agreed', 'change rejected'])
   })
 
+  it('a passed-over line on a linked design or change ledger, and a posted line on a change ledger, are each approvals: they are decisions a person made', () => {
+    const brief = makeBrief()
+    const linked = [
+      {
+        noun: 'design' as const,
+        id: 'd_0123456789ab',
+        decisions: [
+          { at: '2026-12-11T00:10:00Z', actor: 'alice', channel: 'terminal' as const, decision: 'passed over' }
+        ]
+      },
+      {
+        noun: 'change' as const,
+        id: 'c_0123456789ab',
+        decisions: [
+          { at: '2026-12-11T00:20:00Z', actor: 'alice', channel: 'terminal' as const, decision: 'passed over' },
+          { at: '2026-12-11T00:30:00Z', actor: 'alice', channel: 'agent' as const, decision: 'posted' }
+        ]
+      }
+    ]
+    const card = reportCard(brief, [], linked)
+    expect(card.approvals.total).toBe(3)
+    expect(card.approvals.entries.map((entry) => entry.type)).toEqual([
+      'design passed over',
+      'change passed over',
+      'change posted'
+    ])
+    const posted = card.approvals.entries.find((entry) => entry.type === 'change posted')
+    expect(posted!.signalled).toBe(true)
+  })
+
   it('with no linked decisions the card is as before', () => {
     const brief = makeBrief()
     expect(reportCard(brief, []).approvals.total).toBe(0)
