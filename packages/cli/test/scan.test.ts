@@ -1,10 +1,22 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { assertsSomething, scan, testingLayerFiles } from '../src/scan.js'
 
 const repo = join(import.meta.dirname, '../../..')
 const exampleKrudo = join(repo, 'examples/cart/krudo')
+
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const scratch = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-scan-')))
+  dirs.push(dir)
+  return dir
+}
 
 describe('scan: skipped-test', () => {
   it('it.skip on line 3 gives one finding on line 3', () => {
@@ -153,6 +165,32 @@ describe('testingLayerFiles', () => {
     // Should include the executors.
     expect(files.some((f) => f.includes('executors/'))).toBe(true)
     // Must NOT include any file under src.
+    expect(files.every((f) => !f.includes('/src/'))).toBe(true)
+  })
+
+  it('collects the languages that gain fouls under krudo/ as well', () => {
+    const dir = scratch()
+    mkdirSync(join(dir, 'krudo', 'executors'), { recursive: true })
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    writeFileSync(join(dir, 'krudo', 'CART-R.example.ts'), '')
+    writeFileSync(join(dir, 'krudo', 'env.ts'), '')
+    writeFileSync(join(dir, 'krudo', 'executors', 'app.ts'), '')
+    writeFileSync(join(dir, 'krudo', 'executors', 'checkout_test.go'), '')
+    writeFileSync(join(dir, 'krudo', 'executors', 'helpers.py'), '')
+    writeFileSync(join(dir, 'krudo', 'executors', 'GatewayTest.java'), '')
+    writeFileSync(join(dir, 'krudo', 'executors', 'GatewayTest.kt'), '')
+    writeFileSync(join(dir, 'src', 'checkout.go'), '')
+    const files = testingLayerFiles(dir)
+    // The TypeScript files are collected as today.
+    expect(files.some((f) => f.endsWith('krudo/CART-R.example.ts'))).toBe(true)
+    expect(files.some((f) => f.endsWith('krudo/env.ts'))).toBe(true)
+    expect(files.some((f) => f.endsWith('krudo/executors/app.ts'))).toBe(true)
+    // The languages that gain fouls are collected under krudo/ too.
+    expect(files.some((f) => f.endsWith('krudo/executors/checkout_test.go'))).toBe(true)
+    expect(files.some((f) => f.endsWith('krudo/executors/helpers.py'))).toBe(true)
+    expect(files.some((f) => f.endsWith('krudo/executors/GatewayTest.java'))).toBe(true)
+    expect(files.some((f) => f.endsWith('krudo/executors/GatewayTest.kt'))).toBe(true)
+    // The application file outside krudo/ is never collected.
     expect(files.every((f) => !f.includes('/src/'))).toBe(true)
   })
 })

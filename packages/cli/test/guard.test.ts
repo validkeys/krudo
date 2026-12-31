@@ -449,6 +449,31 @@ describe('fouls', () => {
     )
     expect(scanFindings, 'scan findings in example').toHaveLength(0)
   })
+
+  it('a time.Sleep in a Go executor file of the krudo tree gives sleep naming the Go file', () => {
+    const { dir } = makePackage()
+    mkdirSync(join(dir, 'krudo', 'executors'), { recursive: true })
+    const goFile = join(dir, 'krudo', 'executors', 'checkout_test.go')
+    const goText = 'package executors\n\nimport "time"\n\nfunc Slow() {\n\ttime.Sleep(100 * time.Millisecond)\n}\n'
+    writeFileSync(goFile, goText)
+    const envFile = join(dir, 'krudo', 'env.ts')
+    writeFileSync(envFile, 'export const config = {}\n')
+    const input: FoulsInput = {
+      claims: [],
+      sources: new Map(),
+      lock: undefined,
+      texts: new Map([
+        [goFile, { text: goText, mtimeMs: Date.now() }],
+        [envFile, { text: 'export const config = {}\n', mtimeMs: Date.now() }]
+      ]),
+      agentsText: undefined,
+      evidenceAt: undefined
+    }
+    const result = fouls(input)
+    const f = result.fouls.filter((f) => f.rule === 'sleep')
+    expect(f).toHaveLength(1)
+    expect(f[0]!.file).toContain('checkout_test.go')
+  })
 })
 
 // ---------------------------------------------------------------------------
