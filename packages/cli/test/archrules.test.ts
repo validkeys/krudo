@@ -205,6 +205,34 @@ describe('the glob matcher, ported from plainer-code', () => {
     expect(matchGlobPath('os/exec', 'os/exec')).toBe(true)
   })
 
+  it('one target covers a directory and what is under it, in both the forms the resolvers place', () => {
+    expect(matchGlobPath('internal/storage/**', 'internal/storage')).toBe(true)
+    expect(matchGlobPath('internal/storage/**', 'internal/storage/store.ts')).toBe(true)
+    expect(matchGlobPath('internal/storage/**', 'internal/storage/sub/deep.ts')).toBe(true)
+    expect(matchGlobPath('internal/storage/**', 'github.com/x/mod/internal/storage/store.go')).toBe(true)
+    expect(matchGlobPath('internal/storage/**', 'internal/cache')).toBe(false)
+    expect(matchGlobPath('internal/storage/**', 'internal')).toBe(false)
+    expect(matchGlobPath('internal/storage/**', 'cmd/server/main.go')).toBe(false)
+    expect(matchGlobPath('internal/storage/**', 'internal/storage-fake')).toBe(false)
+    // Parity with upstream: `**` spans zero or more segments within one whole
+    // value or suffix, so a bare directory inside a full import path is
+    // matched by the bare target, never by dir/** — the same in plainer-code
+    // at commit bb5123b, and the question is owned by validkeys/plainer-code#109.
+    expect(matchGlobPath('internal/storage/**', 'github.com/x/mod/internal/storage')).toBe(false)
+  })
+
+  it('the two-target rule a mixed repository wrote before this still works unchanged', () => {
+    expect(matchGlobPath('internal/storage', 'internal/storage')).toBe(true)
+    expect(matchGlobPath('internal/storage', 'github.com/x/mod/internal/storage')).toBe(true)
+    expect(matchGlobPath('internal/storage', 'internal/storage/store.ts')).toBe(false)
+    expect(matchGlobPath('internal/storage/**', 'internal/storage/store.ts')).toBe(true)
+    expect(matchGlobPath('internal/storage/**', 'internal/storage/sub/deep.ts')).toBe(true)
+    expect(matchGlobPath('internal/storage', 'internal/cache')).toBe(false)
+    expect(matchGlobPath('internal/storage', 'internal/storage-fake')).toBe(false)
+    expect(matchGlobPath('internal/storage/**', 'internal/cache')).toBe(false)
+    expect(matchGlobPath('internal/storage/**', 'internal/storage-fake')).toBe(false)
+  })
+
   it('the rule id is the layer and the target', () => {
     expect(ruleId('code-domain', 'internal/storage')).toBe('code-domain/internal/storage')
   })
