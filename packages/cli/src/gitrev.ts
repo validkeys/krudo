@@ -158,6 +158,47 @@ export const filesAt = (root: string, revision: string): ReadonlyArray<string> =
 export const readBlob = (root: string, revision: string, path: string): string | undefined =>
   git(root, ['show', `${revision}:./${path}`])
 
+/** One batch read of a revision's blobs failed: git is missing, refused, or answered out of frame. */
+export class GitError extends Error {}
+
+/**
+ * Parses one `git cat-file --batch` answer stream against the requests
+ * that were written to it, and returns one entry per request, in the
+ * requests' order: the blob's bytes, or undefined where git holds
+ * nothing for the request (`<request> missing`). cat-file --batch
+ * answers in the order of the requests (git-cat-file(1)), so answers
+ * zip with requests by position; this parser is that zip, and any
+ * framing it cannot account for is a GitError, never a silent shift.
+ */
+export const parseGitCatFileBatch = (out: Buffer, requests: ReadonlyArray<string>): Array<Buffer | undefined> => {
+  const answers: Array<Buffer | undefined> = []
+  const outOfFrame = (detail: string): GitError => new GitError(`git cat-file --batch answered out of frame: ${detail}`)
+  let at = 0
+  for (const request of requests) {
+    // Header state: the answer's head runs to the next newline; a stream that ends mid-header is git's to have broken.
+    const lineEnd = out.indexOf(0x0a, at)
+    if (lineEnd === -1) throw outOfFrame(`the stream ended before "${request}"'s header`)
+    const header = out.subarray(at, lineEnd).toString('utf8')
+    at = lineEnd + 1
+    if (header === `${request} missing`) {
+      answers.push(undefined)
+      continue
+    }
+    const found = /^[0-9a-f]{40,64} (?:blob|commit|tag|tree) (\d+)$/.exec(header)
+    if (found === null) throw outOfFrame(`unexpected header "${header}" where "${request}" was asked`)
+    const size = Number(found[1])
+    if (at + size > out.length) throw outOfFrame(`"${header}" promises ${size} bytes the stream does not hold`)
+    // Content state: the next `size` bytes are the answer — subarray, so the bytes stay git's instead of a copy.
+    answers.push(out.subarray(at, at + size))
+    at += size
+    // Exactly one \n separator follows the answer's bytes.
+    if (out[at] !== 0x0a) throw outOfFrame(`no newline after "${request}"'s content`)
+    at += 1
+  }
+  if (at !== out.length) throw outOfFrame(`${out.length - at} bytes follow the ${requests.length} answers`)
+  return answers
+}
+
 /** Directories that hold dependencies or build output under a name no source directory takes. A dot directory is never walked. */
 const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'vendor', 'venv', '__pycache__'])
 
