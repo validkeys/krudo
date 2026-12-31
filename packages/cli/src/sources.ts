@@ -235,8 +235,12 @@ const saidInShort = (said: string): string => {
  * Opens one configured source (F10, decision 11). A `command` is started by
  * krudo in the krudo root and stopped by `close`, as krudo starts the memory
  * server; a `url` is a server krudo expects to be running, which `close`
- * leaves running. Rejects with `SourceFailure` when the source cannot be
- * reached: the message names the source and the command or the url.
+ * leaves running. A `url` with a `tokenEnv` reads the bearer token from the
+ * environment by that name when the server asks for one, starting at the
+ * connect; a variable that is not set, or a 401 from the server, rejects with
+ * a `SourceFailure` naming the url and the variable. Rejects with
+ * `SourceFailure` when the source cannot be reached: the message names the
+ * source and the command or the url.
  */
 export const openSource = async (
   configured: ConfiguredSource,
