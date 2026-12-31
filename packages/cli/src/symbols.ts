@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import type { Class, MethodDefinition, TSInterfaceDeclaration, TSTypeAliasDeclaration } from '@oxc-project/types'
-import type { SymbolHit } from '@krudo/core'
+import type { SymbolHit, SymbolTable } from '@krudo/core'
+import { extractDeclarations, languageOf } from './syntax.js'
 
 // ---------------------------------------------------------------------------
 // The line a position is on (mirroring codemap's line logic)
@@ -168,4 +171,78 @@ export const tsJsSymbols = (source: string, path: string): ReadonlyArray<SymbolH
     }
   }
   return hits
+}
+
+// ---------------------------------------------------------------------------
+// The assembly: every language of the root, one table
+// ---------------------------------------------------------------------------
+
+/** At most this many symbols and files a search lists. */
+const SYMBOLS_SHOWN = 50
+
+/**
+ * Reads the declarations of a krudo root's files, once per call, into a
+ * lookup of hits.
+ *
+ * TS and JS go through the oxc parser (source 'oxc'); go, python, java and
+ * kotlin go through the declaration queries of `syntax.ts` (source
+ * 'tree-sitter'). Grammars load through syntax.ts's cached parse path — one
+ * load per grammar per process, never per file — so building a table costs
+ * no repeated grammar setup; a bounded-size grammar cache shared across
+ * processes remains a recorded follow-up in the issue, not part of this
+ * change.
+ *
+ * A file of an unknown extension (including the unsupported
+ * `.vue`/`.svelte`/`.astro`) is skipped, and so is a file that cannot be
+ * read: a table never throws on the files it does not understand. Paths are
+ * relative to `root`, with forward slashes, and are reported as given. The
+ * `read` option exists so a caller holding a working-tree reader can pass
+ * it, and so tests can inject contents without a scratch tree.
+ */
+export const buildSymbolTable = async (
+  root: string,
+  files: ReadonlyArray<string>,
+  options?: { readonly read?: (path: string) => string | undefined }
+): Promise<SymbolTable> => {
+  const read =
+    options?.read ??
+    ((path: string): string | undefined => {
+      try {
+        return readFileSync(join(root, path), 'utf8')
+      } catch {
+        return undefined
+      }
+    })
+
+  const hits: Array<SymbolHit> = []
+  for (const path of files) {
+    const language = languageOf(path)
+    if (language === undefined) continue
+    const source = read(path)
+    if (source === undefined) continue
+    if (language === 'ts' || language === 'js') {
+      hits.push(...tsJsSymbols(source, path))
+    } else {
+      for (const declaration of extractDeclarations(source, path) ?? []) {
+        hits.push({
+          name: declaration.name,
+          kind: declaration.kind,
+          path,
+          line: declaration.line,
+          source: 'tree-sitter'
+        })
+      }
+    }
+  }
+
+  return {
+    // The plain exact match stands in until the search index of m2-003.
+    lookup: (query) => {
+      const needle = query.toLowerCase()
+      return hits
+        .filter((hit) => hit.name.toLowerCase() === needle)
+        .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
+        .slice(0, SYMBOLS_SHOWN)
+    }
+  }
 }

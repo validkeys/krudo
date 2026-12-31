@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { tsJsSymbols } from '../src/symbols.js'
+import { buildSymbolTable, tsJsSymbols } from '../src/symbols.js'
 
 const tsFixture = `export function alpha(): number {
   return 1
@@ -97,5 +97,75 @@ describe('tsJsSymbols', () => {
   it('gives nothing for a source with a syntax error, without throwing', () => {
     // The pinned posture: an unparseable file yields [], never partial symbols.
     expect(tsJsSymbols(brokenFixture, 'src/broken.ts')).toEqual([])
+  })
+})
+
+const tableTs = `export function alpha(): number {
+  return 1
+}
+`
+
+const tableGo = `package domain
+
+func Greet(name string) string { return "hi " + name }
+
+type Speaker struct {
+	Named string
+}
+`
+
+const tablePy = `class Client:
+    def get(self, path):
+        return path
+
+MAX_RETRIES = 3
+`
+
+describe('buildSymbolTable', () => {
+  it('assembles the hits of a mixed root, each with the source that read it', async () => {
+    const sources: Record<string, string> = {
+      'src/app.ts': tableTs,
+      'src/domain.go': tableGo,
+      'src/client.py': tablePy
+    }
+    const table = await buildSymbolTable('.', Object.keys(sources), { read: (path) => sources[path] })
+    expect(table.lookup('alpha')).toEqual([
+      { name: 'alpha', kind: 'function', path: 'src/app.ts', line: 1, source: 'oxc' }
+    ])
+    expect(table.lookup('Greet')).toEqual([
+      { name: 'Greet', kind: 'function', path: 'src/domain.go', line: 3, source: 'tree-sitter' }
+    ])
+    expect(table.lookup('Speaker')).toEqual([
+      { name: 'Speaker', kind: 'class', path: 'src/domain.go', line: 5, source: 'tree-sitter' }
+    ])
+    expect(table.lookup('Client')).toEqual([
+      { name: 'Client', kind: 'class', path: 'src/client.py', line: 1, source: 'tree-sitter' }
+    ])
+    expect(table.lookup('MAX_RETRIES')).toEqual([
+      { name: 'MAX_RETRIES', kind: 'constant', path: 'src/client.py', line: 5, source: 'tree-sitter' }
+    ])
+  })
+
+  it('skips files of unknown extensions without throwing, leaving the other hits whole', async () => {
+    const sources: Record<string, string> = {
+      'src/app.ts': tableTs,
+      'Component.vue': '<template>hi</template>',
+      'notes.md': '# notes'
+    }
+    const table = await buildSymbolTable('.', ['src/app.ts', 'Component.vue', 'notes.md'], {
+      read: (path) => sources[path]
+    })
+    expect(table.lookup('alpha')).toEqual([
+      { name: 'alpha', kind: 'function', path: 'src/app.ts', line: 1, source: 'oxc' }
+    ])
+  })
+
+  it('skips a file that cannot be read, without throwing', async () => {
+    const sources: Record<string, string | undefined> = { 'src/app.ts': tableTs, 'src/gone.go': undefined }
+    const table = await buildSymbolTable('.', ['src/app.ts', 'src/gone.go'], { read: (path) => sources[path] })
+    expect(table.lookup('Greet')).toEqual([])
+    expect(table.lookup('alpha')).toEqual([
+      { name: 'alpha', kind: 'function', path: 'src/app.ts', line: 1, source: 'oxc' }
+    ])
   })
 })
