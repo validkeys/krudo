@@ -319,10 +319,12 @@ const usesKrudo = (dir: string): boolean =>
  * The krudo root for a command that reads code rather than claims: `--root`
  * when given; else the nearest directory upward that uses krudo; else the
  * git repository's top; else where the command ran. Unlike `resolveWorkspace`
- * this assumes no Node project: a Go repository is a krudo root too.
+ * this assumes no Node project: a Go repository is a krudo root too. The root
+ * is canonicalised — a root reached through a symlink is the same root as the
+ * real path.
  */
 export const codeRoot = (start: string, root?: string | undefined): string => {
-  if (root !== undefined && root !== '') return resolve(start, root)
+  if (root !== undefined && root !== '') return canonical(resolve(start, root))
   let dir = realpathSync(start)
   for (;;) {
     if (usesKrudo(dir)) return dir
@@ -331,7 +333,7 @@ export const codeRoot = (start: string, root?: string | undefined): string => {
     dir = parent
   }
   const top = git(start, ['rev-parse', '--show-toplevel'])?.trim()
-  return top !== undefined && top !== '' ? top : realpathSync(start)
+  return top !== undefined && top !== '' ? canonical(top) : realpathSync(start)
 }
 
 /** A folder as the system names it: macOS hands out `/var/…` where it reports `/private/var/…` for one folder. A folder that is not there is kept as given. */
