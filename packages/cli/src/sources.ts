@@ -71,7 +71,7 @@ export const sourcesOf = (config: KrudoConfig | undefined): SourcesAllowed => {
     }
     const at = `designs.sources.${kind} in krudo.config.ts`
     if (!isRecord(value)) return { ok: false, message: `${at} is not an object: give a command or a url` }
-    const { command, args, url } = value as EvidenceSource
+    const { command, args, url, tokenEnv } = value as EvidenceSource
     if (command !== undefined && url !== undefined) {
       return {
         ok: false,
@@ -93,6 +93,26 @@ export const sourcesOf = (config: KrudoConfig | undefined): SourcesAllowed => {
     if (url !== undefined) {
       if (typeof url !== 'string' || !/^https?:\/\//.test(url)) {
         return { ok: false, message: `${at} names a url that is not http or https: "${String(url)}"` }
+      }
+    }
+    if (tokenEnv !== undefined) {
+      if (command !== undefined || url === undefined) {
+        return {
+          ok: false,
+          message: `${at} sets tokenEnv; only a url source takes one: a command gets its environment from the shell that starts krudo`
+        }
+      }
+      if (typeof tokenEnv !== 'string' || tokenEnv === '') {
+        return {
+          ok: false,
+          message: `${at} sets tokenEnv to nothing: name the environment variable that holds the bearer token`
+        }
+      }
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(tokenEnv)) {
+        return {
+          ok: false,
+          message: `${at} sets tokenEnv to "${tokenEnv}"; name a valid environment variable: letters, digits and underscore, not starting with a digit`
+        }
       }
     }
     sources.push({ kind, source: value as EvidenceSource })

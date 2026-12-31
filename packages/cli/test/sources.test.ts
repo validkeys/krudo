@@ -96,6 +96,47 @@ describe('designs.sources in krudo.config.ts', () => {
     await refused({ agentLsp: 'agent-lsp' }, 'agentLsp', 'not an object')
   })
 
+  it('a tokenEnv on a command source is refused: only a url source takes one', async () => {
+    await refused(
+      { agentLsp: { command: 'agent-lsp', tokenEnv: 'AGENT_LSP_TOKEN' } },
+      'agentLsp',
+      'tokenEnv',
+      'only a url source'
+    )
+  })
+
+  it('an empty tokenEnv, one that is not a valid env var name, and one starting with a digit are each refused', async () => {
+    await refused(
+      { codebaseMemory: { url: 'https://example.com/mcp', tokenEnv: '' } },
+      'codebaseMemory',
+      'tokenEnv',
+      'nothing'
+    )
+    await refused(
+      { codebaseMemory: { url: 'https://example.com/mcp', tokenEnv: 'sk-abc123' } },
+      'codebaseMemory',
+      'tokenEnv',
+      '"sk-abc123"',
+      'valid environment variable'
+    )
+    await refused(
+      { codebaseMemory: { url: 'https://example.com/mcp', tokenEnv: '9TOKEN' } },
+      'codebaseMemory',
+      'tokenEnv',
+      '"9TOKEN"'
+    )
+  })
+
+  it('a well-formed tokenEnv on a url source reads through', () => {
+    const answer = sourcesOf(
+      config({ codebaseMemory: { url: 'https://example.com/mcp', tokenEnv: 'AGENT_LSP_TOKEN' } })
+    )
+    expect(answer).toEqual({
+      ok: true,
+      sources: [{ kind: 'codebaseMemory', source: { url: 'https://example.com/mcp', tokenEnv: 'AGENT_LSP_TOKEN' } }]
+    })
+  })
+
   it('a source krudo does not know is refused, and the two it knows are named', async () => {
     await refused({ sourcetrail: { command: 'sourcetrail' } }, '"sourcetrail"', 'agentLsp', 'codebaseMemory')
   })
