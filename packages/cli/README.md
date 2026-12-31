@@ -371,12 +371,12 @@ extractor and one resolver, and one evaluator reads them all, so a finding has
 the same shape wherever the import was seen. A resolver places an import of
 this repository under the krudo root and keeps everything else as written:
 
-| Language               | An import of this repository resolves to                                                                                                    | Kept as written                                                                                                                                       |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Go                     | the package directory, under the module path of `go.mod`                                                                                    | the standard library and other modules                                                                                                                |
-| TypeScript, JavaScript | the file a relative import names, with TypeScript's extension and index lookup (a `.js` may name a `.ts`)                                   | a bare module name: a package — unless the nearest `tsconfig.json` declares a `paths` alias it matches, which is `unverified (a tsconfig path alias)` |
-| Python                 | the module's file or the package's directory, found by the longest dotted name in the tree; a relative `from` is read against the file      | the standard library and a third-party package                                                                                                        |
-| Java, Kotlin           | the class file a type names (a nested type or a static member names its class); `a.b.*` is the package directory, the one the files declare | a library                                                                                                                                             |
+| Language               | An import of this repository resolves to                                                                                                    | Kept as written                                                                                                                                                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Go                     | the package directory, under the module path of `go.mod`                                                                                    | the standard library and other modules                                                                                                                                                                                                                  |
+| TypeScript, JavaScript | the file a relative import names, with TypeScript's extension and index lookup (a `.js` may name a `.ts`)                                   | a bare module name: a package — unless the nearest `tsconfig.json` declares a `paths` alias it matches, in which case the file a target names is placed, and a bare import whose target file is not in the tree is `unverified (a tsconfig path alias)` |
+| Python                 | the module's file or the package's directory, found by the longest dotted name in the tree; a relative `from` is read against the file      | the standard library and a third-party package                                                                                                                                                                                                          |
+| Java, Kotlin           | the class file a type names (a nested type or a static member names its class); `a.b.*` is the package directory, the one the files declare | a library                                                                                                                                                                                                                                               |
 
 **A target names what the resolver places.** A Go import resolves to a
 directory and a TypeScript import to a file, so `internal/storage` matches the
@@ -445,13 +445,14 @@ pnpm krudo evidence imports --json src/app/order.ts
 ```
 
 ```text
-src/app/order.ts (ts): 3 imports, 2 placed, 1 unverified
+src/app/order.ts (ts): 4 imports, 3 placed, 1 unverified
 
     1  react                       package
     2  ./storage.js                → src/app/storage.ts
     3  @/config                    unverified: a tsconfig path alias — verified by a tsconfig paths resolver
+    4  @/storage                   → src/app/storage.ts
 
-coverage: ts 2 imports resolved, 1 import unresolved, 1 file unverified (a tsconfig path alias)
+coverage: ts 3 imports resolved, 1 import unresolved, 1 file unverified (a tsconfig path alias)
 source: tree-sitter at 1a2b3c4
 
 next: Some imports could not be placed; krudo rule lint names every file of the krudo root that could not be evaluated.
