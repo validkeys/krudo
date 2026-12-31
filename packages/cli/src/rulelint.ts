@@ -88,6 +88,14 @@ export interface RuleLintResult {
   readonly baseline: Baseline
   /** The range `--diff` named and what it holds; absent for a lint of the working tree. */
   readonly diff?: DiffRange | undefined
+  /**
+   * Nothing in the scope was a file of a language krudo reads: the scope as the line names it.
+   * Absent when files were read. The discriminant lives on the result, not on factsOf's
+   * TreeFacts: a facts list there is empty whenever files are left out quietly — unreadable, or
+   * of a language outside allowed — and carries no verdict of its own; the verdict belongs to
+   * the result, the one shape every door sees (P1).
+   */
+  readonly emptyScope?: string
   /** The violations new since the baseline. These fail the lint. */
   readonly findings: ReadonlyArray<Finding>
   /** The violations already present at the baseline: kept on the record, never failing (A2). */
@@ -660,6 +668,10 @@ const sinceLabel = (from: string): string =>
     .split('..')
     .map((part) => (/^[0-9a-f]{40}$/.test(part) ? part.slice(0, 7) : part))
     .join('..')
+
+/** The line a lint with nothing in scope reads: the scope it named, then why (issue 20). */
+const nothingToLintLine = (scope: string): string =>
+  `Nothing to lint under ${scope}: no file of a language krudo reads`
 
 /** The `baseline:` line: the revision and how it was chosen (decision 44). */
 const baselineNote = (baseline: Baseline): string => {
