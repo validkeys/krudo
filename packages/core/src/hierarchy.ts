@@ -262,6 +262,11 @@ export interface Requirement extends Pipeable.Pipeable {
   readonly name: string
   readonly slug: string
   readonly parent: Feature
+  /**
+   * The givens of this requirement: the rest arguments of the
+   * `requirement(name, parent, ...givens)` call, in declaration order,
+   * exactly as written at the call site. Nothing reorders them.
+   */
   readonly givens: ReadonlyArray<Given.Any>
   readonly registrations: ReadonlyArray<Registration>
   readonly meta: Meta
