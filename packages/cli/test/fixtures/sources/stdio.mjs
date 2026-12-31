@@ -125,6 +125,15 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       })
       return
     }
+    // As the real agent-lsp does: one answer can carry several text parts, the JSON payload first, then hints.
+    if (canned.parts !== undefined) {
+      send({
+        jsonrpc: '2.0',
+        id: message.id,
+        result: { content: canned.parts.map((part) => ({ type: 'text', text: withRoot(part) })) }
+      })
+      return
+    }
     send({
       jsonrpc: '2.0',
       id: message.id,

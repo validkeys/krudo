@@ -31,6 +31,8 @@ export const write = (root: string, path: string, text: string): void => {
 export interface Canned {
   readonly result?: unknown
   readonly text?: string
+  /** Several text parts in one answer — the JSON payload first, hint texts after — as the real agent-lsp sends them; rendered with no `structuredContent`. */
+  readonly parts?: ReadonlyArray<string>
   readonly structured?: boolean
   readonly isError?: boolean
   readonly sleepMs?: number

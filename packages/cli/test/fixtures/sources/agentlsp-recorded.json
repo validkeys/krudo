@@ -1,0 +1,105 @@
+{
+  "recorded": "2026-12-30",
+  "agent_lsp": "0.30.3",
+  "language_server": "typescript-language-server 6.1.0",
+  "calls": [
+    {
+      "tool": "start_lsp",
+      "arguments": { "root_dir": "$ROOT" },
+      "answer": { "parts": ["LSP server started successfully"] }
+    },
+    {
+      "tool": "detect_lsp_servers",
+      "arguments": { "workspace_dir": "$ROOT" },
+      "answer": {
+        "parts": [
+          "{\"workspace_dir\":\"$ROOT\",\"workspace_languages\":[\"typescript\",\"json\"],\"installed_servers\":[{\"language\":\"typescript\",\"server\":\"typescript-language-server\",\"path\":\"/Users/kydavis/.nvm/versions/node/v26.13.0/bin/typescript-language-server\",\"config_entry\":\"typescript:typescript-language-server,--stdio\"}],\"suggested_config\":[\"typescript:typescript-language-server,--stdio\"],\"not_installed\":[\"json (vscode-json-language-server)\"]}"
+        ]
+      }
+    },
+    {
+      "tool": "open_document",
+      "arguments": { "file_path": "$ROOT/src/app/cart.ts" },
+      "answer": { "parts": ["Document opened: $ROOT/src/app/cart.ts"] }
+    },
+    {
+      "tool": "find_symbol",
+      "arguments": { "query": "total" },
+      "answer": {
+        "parts": [
+          "[{\"name\":\"total\",\"kind\":12,\"location\":{\"uri\":\"file://$ROOT/src/app/cart.ts\",\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":3,\"character\":1}}}}]",
+          "Next step: Use inspect_symbol on a symbol for type details.",
+          "indexed=true"
+        ]
+      }
+    },
+    {
+      "tool": "find_symbol",
+      "arguments": { "query": "no_such_symbol_anywhere" },
+      "answer": {
+        "parts": ["[]", "Next step: Use inspect_symbol on a symbol for type details.", "indexed=true"]
+      }
+    },
+    {
+      "tool": "go_to_symbol",
+      "arguments": { "symbol_path": "total", "workspace_root": "$ROOT" },
+      "answer": {
+        "parts": [
+          "[{\"file\":\"$ROOT/src/app/cart.ts\",\"line\":2,\"column\":1,\"end_line\":4,\"end_column\":2}]",
+          "Next step: Use inspect_symbol for type info, or find_references for all usages."
+        ]
+      }
+    },
+    {
+      "tool": "go_to_symbol",
+      "arguments": { "symbol_path": "no_such_symbol_anywhere", "workspace_root": "$ROOT" },
+      "answer": { "parts": ["no symbols found for symbol_path: no_such_symbol_anywhere"] }
+    },
+    {
+      "tool": "find_callers",
+      "arguments": { "file_path": "$ROOT/src/app/cart.ts", "line": 2, "column": 17, "direction": "incoming" },
+      "answer": {
+        "parts": [
+          "{\"items\":[{\"name\":\"total\",\"kind\":12,\"detail\":\"\",\"uri\":\"file://$ROOT/src/app/cart.ts\",\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":3,\"character\":1}},\"selectionRange\":{\"start\":{\"line\":1,\"character\":16},\"end\":{\"line\":1,\"character\":21}}}],\"incoming\":[{\"from\":{\"name\":\"checkout\",\"kind\":12,\"detail\":\"\",\"uri\":\"file://$ROOT/src/app/checkout.ts\",\"range\":{\"start\":{\"line\":2,\"character\":0},\"end\":{\"line\":4,\"character\":1}},\"selectionRange\":{\"start\":{\"line\":2,\"character\":16},\"end\":{\"line\":2,\"character\":24}}},\"fromRanges\":[{\"start\":{\"line\":3,\"character\":9},\"end\":{\"line\":3,\"character\":14}}]}]}",
+          "Next step: Use blast_radius for a full blast-radius analysis."
+        ]
+      }
+    },
+    {
+      "tool": "find_callers",
+      "arguments": { "file_path": "$ROOT/src/app/cart.ts", "line": 2, "column": 1, "direction": "incoming" },
+      "answer": { "parts": ["No call hierarchy item found at $ROOT/src/app/cart.ts:2:1"] }
+    },
+    {
+      "tool": "find_callers",
+      "arguments": { "file_path": "$ROOT/package.json", "line": 0, "column": 0, "direction": "incoming" },
+      "answer": { "parts": ["line must be >= 1, got 0"], "isError": true }
+    },
+    {
+      "tool": "find_references",
+      "arguments": { "file_path": "$ROOT/src/app/cart.ts", "line": 1, "column": 17, "include_declaration": false },
+      "answer": {
+        "parts": [
+          "[{\"file\":\"$ROOT/src/app/checkout.ts\",\"line\":1,\"column\":10,\"end_line\":1,\"end_column\":15},{\"file\":\"$ROOT/src/app/checkout.ts\",\"line\":4,\"column\":10,\"end_line\":4,\"end_column\":15}]",
+          "Next step: Use blast_radius for blast radius with test/non-test partitioning.",
+          "indexed=true"
+        ]
+      }
+    },
+    {
+      "tool": "list_workspace_folders",
+      "arguments": {},
+      "answer": { "parts": ["{\"workspace_folders\":[{\"uri\":\"file://$ROOT\",\"name\":\"$ROOT\"}]}"] }
+    },
+    {
+      "tool": "go_to_implementation",
+      "arguments": { "file_path": "$ROOT/src/app/cart.ts", "line": 1, "column": 17 },
+      "answer": {
+        "parts": [
+          "[{\"file\":\"$ROOT/src/app/cart.ts\",\"line\":2,\"column\":17,\"end_line\":2,\"end_column\":22}]",
+          "Next step: Use find_references on an implementation to see its callers."
+        ]
+      }
+    }
+  ]
+}

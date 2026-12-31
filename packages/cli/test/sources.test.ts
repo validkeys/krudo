@@ -177,6 +177,22 @@ describe('a source krudo starts (decision 11, 32)', () => {
     expect(alive(Number(readFileSync(`${file}.pid`, 'utf8')))).toBe(false)
   })
 
+  it('an answer with several text parts is read from the first part alone, as the real agent-lsp answers the payload first and its hints after', async () => {
+    const { root } = project()
+    const file = answersFile(
+      agentLspAnswers({
+        find_symbol: { parts: ['[{"file":"$ROOT/a.ts","line":2}]', 'Next step: inspect_symbol for type info.'] }
+      })
+    )
+    const link = await openSource({ kind: 'agentLsp', source: stdioCommand('agent-lsp', file) }, root)
+    try {
+      // payloadOf reads the first text part: the hint part is not part of the answer.
+      expect(await link.call('find_symbol', { query: 'a' })).toEqual([{ file: `${root}/a.ts`, line: 2 }])
+    } finally {
+      await link.close()
+    }
+  })
+
   it('asks codebase-memory for nothing special in its environment', async () => {
     const { root } = project()
     const file = answersFile(codebaseMemoryAnswers())
@@ -247,11 +263,18 @@ describe('a source krudo starts (decision 11, 32)', () => {
 describe('a source krudo expects running (decision 11, 32)', () => {
   it('connects to the url, and the server is still running when krudo closes', async () => {
     const { root } = project()
-    const file = answersFile(agentLspAnswers())
+    const file = answersFile(
+      agentLspAnswers({
+        find_symbol: { parts: ['[{"file":"a.ts","line":2}]', 'Next step: inspect_symbol for type info.'] }
+      })
+    )
     const stub = await startHttpStub('agent-lsp', file)
     try {
       const link = await openSource({ kind: 'agentLsp', source: { url: stub.url } }, root)
       expect(await link.call('start_lsp', {})).toBe('LSP server started successfully')
+      // Parts render the same over both transports: the hint part is not part of the answer.
+      // No `$ROOT` here: a url source is started by the test, so the stub's cwd is not the krudo root.
+      expect(await link.call('find_symbol', { query: 'a' })).toEqual([{ file: 'a.ts', line: 2 }])
       await link.close()
       expect(stub.child.exitCode).toBeNull()
     } finally {
