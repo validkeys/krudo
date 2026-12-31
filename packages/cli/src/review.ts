@@ -210,6 +210,9 @@ Example:
       const sourceResult = readClaimSource(claimFile, text)
       if (!('error' in sourceResult)) {
         sources.set(claimFile, sourceResult)
+        // Review judges one brief's goalpost, so one claim per file is the scope:
+        // a file's later requirements belong to other briefs and must not
+        // widen the fouls this review reports.
         const src = sourceResult.claims[0]
         if (src !== undefined) {
           claimList.push({
