@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { UsageError } from './command.js'
@@ -197,6 +197,40 @@ export const parseGitCatFileBatch = (out: Buffer, requests: ReadonlyArray<string
   }
   if (at !== out.length) throw outOfFrame(`${out.length - at} bytes follow the ${requests.length} answers`)
   return answers
+}
+
+/**
+ * The blobs of many paths at one revision, read through one
+ * `git cat-file --batch` process: a Map keyed by path, a path git
+ * holds nothing for absent — the caller decides that policy, exactly
+ * as `readBlob`'s undefined did. Content is raw bytes; callers call
+ * `.toString('utf8')` explicitly. The answers come back in the order
+ * of the requests (git-cat-file(1)), which parseGitCatFileBatch pins.
+ */
+export const batchReadBlobs = (root: string, revision: string, paths: ReadonlyArray<string>): Map<string, Buffer> => {
+  const blobs = new Map<string, Buffer>()
+  // Nothing asked, nothing spawned: an empty pass is an empty Map.
+  if (paths.length === 0) return blobs
+  const requests = paths.map((path) => `${revision}:./${path}`)
+  // spawnSync is the no-leak shape the solution asks for: the call returns only
+  // after the child has exited, so there is no handle to release and nothing to
+  // leak on interruption — one process per call, never one per file (issue 30).
+  const run = spawnSync('git', ['cat-file', '--batch'], {
+    cwd: root,
+    input: `${requests.join('\n')}\n`,
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  if (run.error !== undefined) throw new GitError(`git cat-file --batch could not run: ${run.error.message}`)
+  if (run.status !== 0)
+    throw new GitError(`git cat-file --batch failed (${run.status}): ${run.stderr.toString('utf8').trim()}`)
+  const answers = parseGitCatFileBatch(run.stdout, requests)
+  paths.forEach((path, at) => {
+    const blob = answers[at]
+    // A path git holds nothing for stays absent; the caller decides what that means.
+    if (blob !== undefined) blobs.set(path, blob)
+  })
+  return blobs
 }
 
 /** Directories that hold dependencies or build output under a name no source directory takes. A dot directory is never walked. */
