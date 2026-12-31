@@ -2356,7 +2356,7 @@ const krudo_brief_open: Tool = shaped(
       'and open questions. Before the Analyst runs, krudo decides whether it knows enough to write requirements: if only the user ' +
       'can supply what is missing, it asks for that instead of inventing requirements. Each call opens a new brief. A brief lives ' +
       'in krudo/briefs/ at the krudo root and is never committed to git. Put the questions to the user as written, and return ' +
-      'their words with krudo brief answer; the user agrees the list with krudo brief agree.',
+      'their words with krudo_answer; the user agrees the list with krudo_brief_agree.',
     inputSchema: z.strictObject({
       text: briefText('The brief text, as the user gave it.'),
       root: briefRoot
