@@ -27,6 +27,8 @@ The user typed a brief — a new feature, a bug fix or a change. Hand it to krud
 
 **A brief that already exists and is past requirements** — in gap-check, generating, proposed or frozen — is not this skill: the goalposts phase or the build is under way. Find it with `krudo brief list` and follow the krudo-goalposts skill.
 
+**Even when the work looks already built**, still open the brief: send the task to `krudo brief` as written and let krudo say what is already proven and what the goalposts are, then relay that to the user. Deciding the work needs no brief is the user's call, not yours.
+
 ### Steps
 
 1. Send the whole brief to krudo with `krudo brief "<text>"` (or `--file=<path>`).
