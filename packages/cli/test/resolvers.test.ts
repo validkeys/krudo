@@ -306,6 +306,163 @@ describe('the tsconfig a file reads: extends through arrays, packages and cycles
   })
 })
 
+describe('a bare alias resolves to the file its target names', () => {
+  it('a wildcard target places the specifier on the file it names, when that file is in the tree', () => {
+    const context = tree(
+      ['packages/web/tsconfig.json', '{ "compilerOptions": { "paths": { "@app/*": ["./src/app/*"] } } }'],
+      ['packages/web/src/app/order.ts', '']
+    )
+    expect(resolveImport('ts', '@app/order', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/order.ts'
+    })
+  })
+
+  it('an exact target, one with no star, names its one file', () => {
+    const context = tree(
+      ['packages/web/tsconfig.json', '{ "compilerOptions": { "paths": { "utils": ["./src/app/util/index.ts"] } } }'],
+      ['packages/web/src/app/util/index.ts', '']
+    )
+    expect(at('utils', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/util/index.ts'
+    })
+  })
+
+  it('the targets are tried in order: the first whose file is in the tree wins', () => {
+    const context = tree(
+      [
+        'packages/web/tsconfig.json',
+        '{ "compilerOptions": { "paths": { "@one/*": ["./src/missing/*", "./src/lib/*"] } } }'
+      ],
+      ['packages/web/src/lib/widget.ts', '']
+    )
+    expect(at('@one/widget', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/lib/widget.ts'
+    })
+  })
+
+  it('a baseUrl with no paths places a bare import under itself', () => {
+    const context = tree(
+      ['packages/web/tsconfig.json', '{ "compilerOptions": { "baseUrl": "./src" } }'],
+      ['packages/web/src/app/order.ts', ''],
+      ['packages/web/x.ts', '']
+    )
+    expect(at('app/order', 'packages/web/x.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/order.ts'
+    })
+  })
+
+  it('paths are tried before baseUrl, and baseUrl still places what no path does', () => {
+    const context = tree(
+      [
+        'packages/web/tsconfig.json',
+        '{ "compilerOptions": { "baseUrl": "./src", "paths": { "@/*": ["./src/app/*"] } } }'
+      ],
+      ['packages/web/src/app/order.ts', ''],
+      ['packages/web/src/lib/widget.ts', '']
+    )
+    expect(at('@/order', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/order.ts'
+    })
+    expect(at('lib/widget', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/lib/widget.ts'
+    })
+  })
+
+  it('a target is joined to the baseUrl it is written against, not to the directory that declared it', () => {
+    const context = tree(
+      [
+        'packages/web/tsconfig.json',
+        '{ "compilerOptions": { "baseUrl": "./src", "paths": { "@app/*": ["app/*"] } } }'
+      ],
+      ['packages/web/src/app/deep/x.ts', '']
+    )
+    expect(at('@app/deep/x', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/deep/x.ts'
+    })
+  })
+
+  it('a target that climbs out of the krudo root is unverified, naming the target', () => {
+    // Three levels up from packages/web is one past the krudo root.
+    const context = tree([
+      'packages/web/tsconfig.json',
+      '{ "compilerOptions": { "paths": { "@out/*": ["../../../outside/*"] } } }'
+    ])
+    const resolution = resolveImport('ts', '@out/x', 'packages/web/src/app/order.ts', context)
+    expect(resolution).toMatchObject({ kind: 'unverified' })
+    if (resolution.kind === 'unverified') expect(resolution.reason).toContain('outside')
+  })
+
+  it('a pattern with two stars is skipped, and a one-star sibling of the same config still resolves', () => {
+    const context = tree(
+      [
+        'packages/web/tsconfig.json',
+        '{ "compilerOptions": { "paths": { "@we*rd*": ["./src/*"], "@ok/*": ["./src/*"] } } }'
+      ],
+      ['packages/web/src/x.ts', '']
+    )
+    expect(at('@wexrdy', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'external',
+      specifier: '@wexrdy'
+    })
+    expect(at('@ok/x', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/x.ts'
+    })
+  })
+
+  it('a matched alias whose target file is absent from the tree stays unverified, as before', () => {
+    const context = tree([
+      'packages/web/tsconfig.json',
+      '{ "compilerOptions": { "paths": { "@gone/*": ["./src/nowhere/*"] } } }'
+    ])
+    expect(at('@gone/x', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'unverified',
+      reason: 'a tsconfig path alias',
+      verifiedBy: 'a tsconfig paths resolver'
+    })
+  })
+
+  it('a baseUrl places the specifier whose every path target missed', () => {
+    const context = tree(
+      [
+        'packages/web/tsconfig.json',
+        '{ "compilerOptions": { "baseUrl": "./src", "paths": { "app/*": ["./missing/*"] } } }'
+      ],
+      ['packages/web/src/app/order.ts', '']
+    )
+    expect(at('app/order', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/order.ts'
+    })
+  })
+
+  it('a query or a fragment on an aliased bare import is not part of it', () => {
+    const context = tree(
+      ['packages/web/tsconfig.json', '{ "compilerOptions": { "paths": { "@/*": ["./src/app/*"] } } }'],
+      ['packages/web/src/app/img.svg', '']
+    )
+    expect(at('@/img.svg', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/img.svg'
+    })
+    expect(at('@/img.svg?url', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/img.svg'
+    })
+    expect(at('@/img.svg#hash', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/img.svg'
+    })
+  })
+})
+
 // ---------------------------------------------------------------------------
 // Python (decision 26)
 // ---------------------------------------------------------------------------
