@@ -295,6 +295,77 @@ describe('a whole import list: a file is unverified only where the list may be s
     expect(shape("import a from './a.js'\n// import b from './b.js'\nconst s = 'import c'\n", 'a.ts')).toEqual(whole)
   })
 })
+
+describe('a computed import that names its module: the call is read, the file is verified', () => {
+  const shapeOf = (source: string, path = 'src/a.ts') => {
+    const result = extractImports(source, path)!
+    if (result.kind !== 'imports') throw new Error('unverified')
+    return result
+  }
+  const named = { reason: 'an import names no module', verifiedBy: 'a module written where the import is' }
+
+  it('a const the call names places the module it holds, and the list stays whole', () => {
+    const result = shapeOf("import a from './ok.js'\nconst P = './lazy.ts'\nimport(P)\n")
+    expect(result.listShort).toBeUndefined()
+    expect(result.imports).toEqual([
+      { specifier: './ok.js', line: 1 },
+      { specifier: './lazy.ts', line: 3 }
+    ])
+  })
+
+  it('a template with nothing to fill in places its text, and the list stays whole', () => {
+    const result = shapeOf('import(`./lazy.ts`)\n')
+    expect(result.listShort).toBeUndefined()
+    expect(result.imports).toEqual([{ specifier: './lazy.ts', line: 1 }])
+  })
+
+  it('a template with a substitution places the directory prefix it opens with, marked', () => {
+    const result = shapeOf('import(`./plugins/${name}.ts`)\n')
+    expect(result.listShort).toBeUndefined()
+    expect(result.imports).toEqual([{ specifier: './plugins/', line: 1, prefix: true }])
+  })
+
+  it('a computed require places too', () => {
+    const result = shapeOf("const P = './cjs.cjs'\nconst b = require(P)\n")
+    expect(result.listShort).toBeUndefined()
+    expect(result.imports).toEqual([{ specifier: './cjs.cjs', line: 2 }])
+  })
+
+  it('a name the file does not bind stays unverified', () => {
+    expect(shapeOf('const m = await import(name)\n').listShort).toEqual(named)
+  })
+
+  it('one placement resolving does not verify the file: the call that names nothing keeps it short, and what was read is still counted', () => {
+    const result = shapeOf("const P = './lazy.ts'\nimport(P)\nimport(name)\n")
+    expect(result.listShort).toEqual(named)
+    expect(result.imports).toContainEqual({ specifier: './lazy.ts', line: 2 })
+  })
+
+  it('a parse error keeps its precedence over a placement that would resolve', () => {
+    expect(shapeOf("const P = './lazy.ts'\nimport(P\n").listShort).toEqual({
+      reason: 'parse error',
+      verifiedBy: 'a ts grammar that parses this file'
+    })
+  })
+
+  it('a parameter stays unverified, and nothing is placed from it', () => {
+    const result = shapeOf('const load = (file: string) => import(file)\n')
+    expect(result.listShort).toEqual(named)
+    expect(result.imports).toEqual([])
+  })
+
+  it('Go is never given placements: its verdict is as it was', () => {
+    expect(shapeOf('package a\n\nimport ;\n', 'a.go').listShort).toEqual({
+      reason: 'parse error',
+      verifiedBy: 'a go grammar that parses this file'
+    })
+  })
+
+  it('a const array or object initialiser is not followed', () => {
+    expect(shapeOf("const paths = ['./a.ts']\nimport(paths[0])\n").listShort).toEqual(named)
+  })
+})
+
 describe('sourceFiles: the files of a tree that krudo can read, in a stable order', () => {
   it('keeps source files, drops the rest, and never descends into dependencies or build output', () => {
     const all = [
