@@ -114,6 +114,14 @@ const pullRequest = async (root: string, number: string, ghPort: GhPort): Promis
   const state = typeof parsed['state'] === 'string' ? parsed['state'] : ''
   const baseRef = typeof parsed['baseRefName'] === 'string' ? parsed['baseRefName'] : ''
   const headRef = typeof parsed['headRefName'] === 'string' ? parsed['headRefName'] : ''
+  // A base this repository does not hold would make the merge-base fall back to the unknown oid and the diff read as empty;
+  // real gh names the base branch's tip on GitHub, which a clone behind GitHub does not hold (issue 37, PR 149).
+  if (revParse(root, baseRefOid) === undefined) {
+    return {
+      ok: false,
+      message: `pr:${number}: the base ${baseRefOid.slice(0, 7)} is not a commit this repository holds: git fetch ${baseRefOid.slice(0, 7)} into this repository, or check it out`
+    }
+  }
   // The diff of a pull request is from where its base and head diverge; the base branch may have moved on since.
   const base = mergeBaseOf(root, baseRefOid, headRefOid) ?? baseRefOid
   const pullRequest = { number: Number(number), title, url, state, baseRef, headRef }
