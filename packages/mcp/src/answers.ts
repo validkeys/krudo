@@ -229,6 +229,8 @@ export interface ReviewAnswer {
   brief?: string
   onCourse?: boolean
   findings?: ReadonlyArray<string>
+  /** When set, the Referee was not asked and this field says why. */
+  refereeSkipped?: string
 }
 
 export interface GapsAnswer {
