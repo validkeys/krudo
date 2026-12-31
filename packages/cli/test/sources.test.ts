@@ -18,8 +18,10 @@ import {
   agentLspAnswers,
   alive,
   answersFile,
+  bearerFile,
   callsOf,
   codebaseMemoryAnswers,
+  headersOf,
   processesOf,
   rmdirs,
   scratch,
@@ -143,6 +145,47 @@ describe('designs.sources in krudo.config.ts', () => {
     await refused({ agentLsp: 'agent-lsp' }, 'agentLsp', 'not an object')
   })
 
+  it('a tokenEnv on a command source is refused: only a url source takes one', async () => {
+    await refused(
+      { agentLsp: { command: 'agent-lsp', tokenEnv: 'AGENT_LSP_TOKEN' } },
+      'agentLsp',
+      'tokenEnv',
+      'only a url source'
+    )
+  })
+
+  it('an empty tokenEnv, one that is not a valid env var name, and one starting with a digit are each refused', async () => {
+    await refused(
+      { codebaseMemory: { url: 'https://example.com/mcp', tokenEnv: '' } },
+      'codebaseMemory',
+      'tokenEnv',
+      'nothing'
+    )
+    await refused(
+      { codebaseMemory: { url: 'https://example.com/mcp', tokenEnv: 'sk-abc123' } },
+      'codebaseMemory',
+      'tokenEnv',
+      '"sk-abc123"',
+      'valid environment variable'
+    )
+    await refused(
+      { codebaseMemory: { url: 'https://example.com/mcp', tokenEnv: '9TOKEN' } },
+      'codebaseMemory',
+      'tokenEnv',
+      '"9TOKEN"'
+    )
+  })
+
+  it('a well-formed tokenEnv on a url source reads through', () => {
+    const answer = sourcesOf(
+      config({ codebaseMemory: { url: 'https://example.com/mcp', tokenEnv: 'AGENT_LSP_TOKEN' } })
+    )
+    expect(answer).toEqual({
+      ok: true,
+      sources: [{ kind: 'codebaseMemory', source: { url: 'https://example.com/mcp', tokenEnv: 'AGENT_LSP_TOKEN' } }]
+    })
+  })
+
   it('a source krudo does not know is refused, and the two it knows are named', async () => {
     await refused({ sourcetrail: { command: 'sourcetrail' } }, '"sourcetrail"', 'agentLsp', 'codebaseMemory')
   })
@@ -257,6 +300,128 @@ describe('a source krudo expects running (decision 11, 32)', () => {
       expect(await link.call('start_lsp', {})).toBe('LSP server started successfully')
       await link.close()
       expect(stub.child.exitCode).toBeNull()
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a url source with tokenEnv sends the bearer token of that env var on every request', async () => {
+    const { root } = project()
+    const file = bearerFile(agentLspAnswers(), 'test-secret')
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const link = await openSource({ kind: 'agentLsp', source: { url: stub.url, tokenEnv: 'MY_TEST_TOKEN' } }, root, {
+        env: { MY_TEST_TOKEN: 'test-secret' }
+      })
+      await link.call('start_lsp', {})
+      await link.close()
+      const headers = headersOf(file)
+      expect(headers.length).toBeGreaterThanOrEqual(2)
+      for (const header of headers) expect(header.authorization).toBe('Bearer test-secret')
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a url source whose tokenEnv names a variable the environment does not have fails at open, naming the variable and the url', async () => {
+    const { root } = project()
+    const file = answersFile(agentLspAnswers())
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const failure = await failureOf(
+        openSource({ kind: 'agentLsp', source: { url: stub.url, tokenEnv: 'MY_TEST_TOKEN' } }, root, { env: {} })
+      )
+      expect(failure.message).toContain('MY_TEST_TOKEN')
+      expect(failure.message).toContain(stub.url)
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a token is read per request: emptying the env var mid-session fails the next call, naming the variable', async () => {
+    const { root } = project()
+    const file = bearerFile(agentLspAnswers(), 'test-secret')
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const env: Record<string, string | undefined> = { MY_TEST_TOKEN: 'test-secret' }
+      const link = await openSource({ kind: 'agentLsp', source: { url: stub.url, tokenEnv: 'MY_TEST_TOKEN' } }, root, {
+        env
+      })
+      await link.call('start_lsp', {})
+      delete env.MY_TEST_TOKEN
+      await expect(link.call('start_lsp', {})).rejects.toMatchObject({
+        source: 'agent-lsp',
+        message: expect.stringContaining('MY_TEST_TOKEN')
+      })
+      await link.close()
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a server that rejects the bearer token fails the open, naming the url and the variable', async () => {
+    const { root } = project()
+    const file = bearerFile(agentLspAnswers(), 'right-token')
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const failure = await failureOf(
+        openSource({ kind: 'agentLsp', source: { url: stub.url, tokenEnv: 'MY_TEST_TOKEN' } }, root, {
+          env: { MY_TEST_TOKEN: 'wrong' }
+        })
+      )
+      expect(failure.message).toContain('401')
+      expect(failure.message).toContain(stub.url)
+      expect(failure.message).toContain('MY_TEST_TOKEN')
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a tokened source sends one Authorization header per POST the stub sees: at least one more than the tool calls', async () => {
+    const { root } = project()
+    const file = answersFile(agentLspAnswers())
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const link = await openSource({ kind: 'agentLsp', source: { url: stub.url, tokenEnv: 'MY_TEST_TOKEN' } }, root, {
+        env: { MY_TEST_TOKEN: 'test-secret' }
+      })
+      await link.call('start_lsp', {})
+      await link.call('open_document', { file_path: 'src/app/cart.ts' })
+      await link.close()
+      const calls = callsOf(file)
+      expect(calls.map((call) => call.name)).toEqual(['start_lsp', 'open_document'])
+      const headers = headersOf(file)
+      expect(headers.length).toBeGreaterThanOrEqual(calls.length + 1)
+      for (const header of headers) expect(header.authorization).toBe('Bearer test-secret')
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a url source without tokenEnv sends no Authorization header', async () => {
+    const { root } = project()
+    const file = answersFile(agentLspAnswers())
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const link = await openSource({ kind: 'agentLsp', source: { url: stub.url } }, root)
+      await link.call('start_lsp', {})
+      await link.close()
+      for (const header of headersOf(file)) expect(header.authorization).toBe('')
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a server that demands a bearer token fails the open of an untokened source, before any tool call', async () => {
+    const { root } = project()
+    const file = bearerFile(agentLspAnswers(), 'right-token')
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const failure = await failureOf(openSource({ kind: 'agentLsp', source: { url: stub.url } }, root))
+      expect(failure.message).toContain('401')
+      expect(failure.message).toContain(stub.url)
+      expect(failure.message).toContain('requires authentication')
+      expect(callsOf(file)).toEqual([])
     } finally {
       await stub.stop()
     }

@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { UsageError } from './command.js'
 
 // ---------------------------------------------------------------------------
 // Git: paths, revisions and the working tree (§4b) — read only
@@ -22,8 +23,20 @@ const git = (root: string, args: ReadonlyArray<string>): string | undefined => {
 
 const SHA = /^[0-9a-f]{40}$/
 
-/** A git revision as krudo takes one from a caller: a sha, a branch or a tag. No shell metacharacter, so it is safe as one argument. */
-export const REVISION = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+/**
+ * A git revision as krudo takes one from a caller: a sha, a branch or tag name
+ * (feature/x, v1.0.0), HEAD~N, HEAD^N, HEAD@{N} and remote-tracking refs
+ * (origin/main). This is a syntax check only — git refuses any revision that
+ * does not exist, and that error propagates unchanged; we never re-validate it.
+ */
+export const REVISION_PATTERN = /^[A-Za-z0-9][-A-Za-z0-9._/^~@{}]*$/
+
+/** Throws a UsageError (exit 2) when `value` does not match REVISION_PATTERN. The refusal message is the one every door shares. */
+export const throwIfNotRevision = (value: string): void => {
+  if (!REVISION_PATTERN.test(value)) {
+    throw new UsageError({ message: `not a revision: "${value}"` })
+  }
+}
 
 /** The commit a revision names, or undefined when the revision does not exist or this is not a git repository. */
 export const revParse = (root: string, revision: string): string | undefined => {

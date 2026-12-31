@@ -46,12 +46,19 @@ export interface Canned {
 /** The canned results of one stub: the tool name to what it answers. */
 export type Answers = Readonly<Record<string, Canned>>
 
-/** Writes canned answers to a file and gives its path. */
-export const answersFile = (answers: Answers, dir: string = scratch()): string => {
+/** Writes canned answers, plus whatever else the stub should read from its file, and gives its path. */
+export const answersFileWith = (answers: Answers, extra: Record<string, unknown>, dir: string = scratch()): string => {
   const file = join(dir, 'answers.json')
-  writeFileSync(file, JSON.stringify({ tools: answers }))
+  writeFileSync(file, JSON.stringify({ tools: answers, ...extra }))
   return file
 }
+
+/** Writes canned answers to a file and gives its path. */
+export const answersFile = (answers: Answers, dir: string = scratch()): string => answersFileWith(answers, {}, dir)
+
+/** Writes canned answers the stub answers 401 to, unless a request carries this bearer token. */
+export const bearerFile = (answers: Answers, token: string, dir: string = scratch()): string =>
+  answersFileWith(answers, { requireBearer: token }, dir)
 
 /** The command that runs the stdio stub with these answers. */
 export const stdioCommand = (
@@ -89,6 +96,16 @@ export const callsOf = (file: string): ReadonlyArray<{ name: string; arguments: 
     .split('\n')
     .filter((line) => line !== '')
     .map((line) => JSON.parse(line) as { name: string; arguments: Record<string, unknown> })
+}
+
+/** Every Authorization header the http stub saw on a POST, in order. */
+export const headersOf = (file: string): ReadonlyArray<{ authorization: string }> => {
+  const log = `${file}.headers.jsonl`
+  if (!existsSync(log)) return []
+  return readFileSync(log, 'utf8')
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as { authorization: string })
 }
 
 /** What the stdio stub saw when it started: its working directory and the output format krudo asked for. */
