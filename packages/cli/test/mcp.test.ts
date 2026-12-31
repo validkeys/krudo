@@ -355,9 +355,19 @@ describe('krudo mcp through the real binary', () => {
     try {
       const instructions = client.getInstructions() ?? ''
       expect(instructions).toContain('krudo is how this project tests')
-      const start = instructions.indexOf('krudo_brief')
+      expect(instructions).toContain('Start every piece of work with krudo_brief_open')
+      const start = instructions.indexOf('krudo_brief_open')
       expect(start).toBeGreaterThan(-1)
       expect(start).toBeLessThan(instructions.indexOf('Goalposts first'))
+      // `_` is a word character in JS regex, so this matches only a standalone
+      // krudo_brief, never krudo_brief_open or krudo_briefs.
+      expect(instructions).not.toMatch(/\bkrudo_brief\b/)
+      // Every tool the instructions name must be one the server actually serves.
+      const { tools } = await client.listTools()
+      const served = new Set(tools.map((t) => t.name))
+      const named = instructions.match(/krudo_[a-z_]+/g) ?? []
+      expect(named.length).toBeGreaterThan(0)
+      for (const token of named) expect(served.has(token), token).toBe(true)
     } finally {
       await stop()
     }
