@@ -276,6 +276,60 @@ describe('a source krudo expects running (decision 11, 32)', () => {
     }
   })
 
+  it('a url source whose tokenEnv names a variable the environment does not have fails at open, naming the variable and the url', async () => {
+    const { root } = project()
+    const file = answersFile(agentLspAnswers())
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const failure = await failureOf(
+        openSource({ kind: 'agentLsp', source: { url: stub.url, tokenEnv: 'MY_TEST_TOKEN' } }, root, { env: {} })
+      )
+      expect(failure.message).toContain('MY_TEST_TOKEN')
+      expect(failure.message).toContain(stub.url)
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a token is read per request: emptying the env var mid-session fails the next call, naming the variable', async () => {
+    const { root } = project()
+    const file = bearerFile(agentLspAnswers(), 'test-secret')
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const env: Record<string, string | undefined> = { MY_TEST_TOKEN: 'test-secret' }
+      const link = await openSource({ kind: 'agentLsp', source: { url: stub.url, tokenEnv: 'MY_TEST_TOKEN' } }, root, {
+        env
+      })
+      await link.call('start_lsp', {})
+      delete env.MY_TEST_TOKEN
+      await expect(link.call('start_lsp', {})).rejects.toMatchObject({
+        source: 'agent-lsp',
+        message: expect.stringContaining('MY_TEST_TOKEN')
+      })
+      await link.close()
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a server that rejects the bearer token fails the open, naming the url and the variable', async () => {
+    const { root } = project()
+    const file = bearerFile(agentLspAnswers(), 'right-token')
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const failure = await failureOf(
+        openSource({ kind: 'agentLsp', source: { url: stub.url, tokenEnv: 'MY_TEST_TOKEN' } }, root, {
+          env: { MY_TEST_TOKEN: 'wrong' }
+        })
+      )
+      expect(failure.message).toContain('401')
+      expect(failure.message).toContain(stub.url)
+      expect(failure.message).toContain('MY_TEST_TOKEN')
+    } finally {
+      await stub.stop()
+    }
+  })
+
   it('nothing listening at the url is a failure naming the url and the source', async () => {
     const { root } = project()
     const failure = await failureOf(

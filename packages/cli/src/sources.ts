@@ -6,7 +6,9 @@ import {
   Client,
   SdkError,
   SdkErrorCode,
-  StreamableHTTPClientTransport
+  SdkHttpError,
+  StreamableHTTPClientTransport,
+  UnauthorizedError
 } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { fileURLToPath } from 'node:url'
@@ -187,6 +189,8 @@ export interface SourceLink {
 export interface OpenSourceOptions {
   /** How long one call may take before the source is taken to have not answered. Default: 60 s. */
   readonly timeoutMs?: number | undefined
+  /** The environment a url source's bearer token is read from, by the name its tokenEnv names. Defaults to the process's own. Tests inject their own. */
+  readonly env?: Record<string, string | undefined> | undefined
 }
 
 /** A question may take a minute: a language server indexes a large tree before it answers the first time. */
@@ -203,6 +207,10 @@ const whyNot = (error: unknown, timeoutMs: number): string => {
   if (error instanceof SdkError && error.code === SdkErrorCode.ConnectionClosed) return 'closed the connection'
   return error instanceof Error && error.message !== '' ? error.message : String(error)
 }
+
+/** Whether the transport met a 401: its UnauthorizedError, or, provider-less, the SdkHttpError of the same status. */
+const isUnauthorized = (error: unknown): boolean =>
+  error instanceof UnauthorizedError || (error instanceof SdkHttpError && error.status === 401)
 
 /**
  * Reads a source's stderr as it comes, so a source that talks a lot never
@@ -238,6 +246,9 @@ export const openSource = async (
   const name = sourceNames[configured.kind]
   const timeoutMs = options.timeoutMs ?? SOURCE_TIMEOUT_MS
   const { source } = configured
+  const envOf = options.env ?? process.env
+  const url = source.url
+  const tokenEnv = source.tokenEnv
   const client = new Client({ name: 'krudo', version: '0.0.0' })
   const call = async (
     tool: string,
@@ -249,6 +260,15 @@ export const openSource = async (
     try {
       result = await client.callTool({ name: tool, arguments: args }, { timeout: limit })
     } catch (error) {
+      if (isUnauthorized(error)) {
+        throw new SourceFailure(
+          name,
+          url === undefined
+            ? `krudo asked ${tool} and the source answered 401: the server requires authentication`
+            : `401 from ${url}: the server requires authentication${tokenEnv === undefined ? '' : `; check that ${tokenEnv} holds a valid bearer token`}`
+        )
+      }
+      if (error instanceof SourceFailure) throw error // our own: the token went missing mid-session
       throw new SourceFailure(name, `krudo asked ${tool} and the source ${whyNot(error, limit)}`)
     }
     if (result.isError === true) throw new SourceFailure(name, `${tool} answered with an error: ${textOf(result)}`)
@@ -258,12 +278,33 @@ export const openSource = async (
     await client.close().catch(() => undefined)
   }
 
-  if (source.url !== undefined) {
-    const transport = new StreamableHTTPClientTransport(new URL(source.url))
+  if (url !== undefined) {
+    const authProvider =
+      tokenEnv === undefined
+        ? undefined
+        : {
+            token: async (): Promise<string | undefined> => {
+              const token = envOf[tokenEnv]
+              if (token === undefined || token === '')
+                throw new SourceFailure(name, `${tokenEnv} is not set; set it to the bearer token for ${url}`)
+              return token
+            }
+          }
+    const transport = new StreamableHTTPClientTransport(
+      new URL(url),
+      authProvider === undefined ? {} : { authProvider }
+    )
     try {
       await client.connect(transport)
     } catch (error) {
-      throw new SourceFailure(name, `nothing answered at ${source.url}: ${whyNot(error, timeoutMs)}`)
+      if (error instanceof SourceFailure) throw error // our own: the env var the token was asked from is missing
+      if (isUnauthorized(error)) {
+        throw new SourceFailure(
+          name,
+          `401 from ${url}: the server requires authentication${tokenEnv === undefined ? '' : `; check that ${tokenEnv} holds a valid bearer token`}`
+        )
+      }
+      throw new SourceFailure(name, `nothing answered at ${url}: ${whyNot(error, timeoutMs)}`)
     }
     return { name, call, close }
   }
