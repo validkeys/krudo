@@ -342,6 +342,40 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
     expect(linesOf('ATest.kt', kotlin, 'skipped-test')).toEqual([2, 3, 4, 5])
   })
 
+  it('Python: time.sleep and its forms give sleep', () => {
+    const text = [
+      'import time',
+      '',
+      'class T(unittest.TestCase):',
+      '    def test_pay(self):',
+      '        time.sleep(1)',
+      '        asyncio.sleep(0.5)',
+      '        page.wait_for_timeout(500)',
+      '        sleep(1)',
+      '        # time.sleep commented',
+      '        msg = "time.sleep in a string"',
+      ''
+    ].join('\n')
+    expect(linesOf('test_pay.py', text, 'sleep')).toEqual([5, 6, 7])
+  })
+
+  it('Python: a stub is mock vocabulary or monkeypatch', () => {
+    const text = [
+      'from unittest import mock',
+      '',
+      'class T(unittest.TestCase):',
+      '    def test_load(self, monkeypatch):',
+      '        fake = mock.Mock()',
+      '        flaky = mock.MagicMock()',
+      '        loader = mock.patch("cart.load")',
+      '        patched = monkeypatch.setattr(cart, "total", 10)',
+      '        patch("cart.load")',
+      '        setattr(cart, "total", 10)',
+      ''
+    ].join('\n')
+    expect(linesOf('test_stub.py', text, 'stub')).toEqual([5, 6, 7, 8, 9])
+  })
+
   it('a .tsx file is read as TypeScript with JSX', () => {
     expect(
       linesOf('a.test.tsx', "export const X = <T,>(a: T) => <div>{a}</div>\nit.skip('x', () => {})\n", 'skipped-test')
