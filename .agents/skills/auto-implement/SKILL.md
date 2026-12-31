@@ -135,17 +135,39 @@ Once the worktree and plan are in place, immediately run the orchestrate-with-he
 - Drive every milestone sequentially using Herdr worker panes inside the worktree.
 - Run pnpm check in the worktree after all milestones complete and confirm it passes.
 
-## Phase 3: Open a PR
+## Phase 3: UAT
 
-After a passing pnpm check:
-- Push the branch to origin: git push -u origin issue-$NEXT
-- Open a pull request referencing the issue:
-  gh pr create --title "<issue title>" --body "Closes #$NEXT" --head issue-$NEXT
+Once all milestones are complete, run the uat-krudo skill against the worktree on the existing-project path:
+- The UAT working directory is the worktree: ../krudo-worktrees/issue-$NEXT
+- Run up to 3 iterations as the skill describes. Apply any fixes the skill proposes.
+- After every fix, run pnpm check in the worktree to confirm it still passes.
+- If UAT fails all 3 iterations and the remaining failures are not auto-fixable, record the failing criteria, continue to Phase 4 anyway, and note the UAT result in the done signal.
+
+## Phase 4: Code review
+
+Run the code-review skill, using main as the fixed point and the GitHub issue as the spec source:
+- git diff --merge-base main (run from inside the worktree)
+- The spec is issue #$NEXT — fetch it with: gh issue view $NEXT --json title,body,comments
+- Remediate every Standards hard violation and every Spec finding before proceeding.
+- After remediating, re-run pnpm check to confirm it still passes.
+- If only judgement-call smells remain (no hard violations, no spec gaps), proceed.
+
+## Phase 5: Merge
+
+After a passing pnpm check, UAT, and code review:
+- Push the branch: git push -u origin issue-$NEXT
+- Open a pull request and merge it immediately:
+  gh pr create --title "<issue title>" --body "Closes #$NEXT" --head issue-$NEXT --base main
+  gh pr merge --squash --auto issue-$NEXT
+- Confirm the issue closed automatically (GitHub closes it when the PR merges via "Closes #N"):
+  gh issue view $NEXT --json state --jq .state
+- If the issue is still open, close it explicitly:
+  gh issue close $NEXT --comment "Implemented and merged via PR."
 
 ## Done signal
 
 End your turn with one line, exactly:
-IMPLEMENT-DONE $NEXT <implemented|failed> <one-line summary>
+IMPLEMENT-DONE $NEXT <implemented|failed> <one-line summary including PR number and UAT/review outcome>
 ENDOFPROMPT
 
 ledger "$NEXT" in-flight "$AGENT" "handed out $(date -u +%FT%TZ)"
@@ -185,8 +207,9 @@ gh issue view "$NEXT" --json state,assignees,labels \
   --jq '[.state, ([.labels[].name] | join(",")), ([.assignees[].login] | join(","))] | @tsv'
 ```
 
-- Issue has an open PR referencing it, or the branch `issue-$NEXT` exists on origin → ledger `implemented`
-- Worker reported `IMPLEMENT-DONE … failed` or its turn ended without a PR → retry once (5c), then ledger `failed`
+- Issue state is `closed` and a merged PR referencing it exists → ledger `implemented`
+- Branch `issue-$NEXT` exists on origin but no merged PR yet → worker may still be in progress; wait and re-check
+- Worker reported `IMPLEMENT-DONE … failed` or its turn ended without a closed issue → retry once (5c), then ledger `failed`
 - Neither → ledger `failed`
 
 A worker that reported one thing and did another is a finding: record what GitHub says in the ledger note, and quote the discrepancy in the final report.
@@ -229,13 +252,15 @@ Print one row per worklist number, from the last ledger row per ticket:
 ```
 Issue | Title                        | Outcome      | Note
 ----- | ---------------------------- | ------------ | --------------------------
-   42 | Add X to Y                   | implemented  | PR #89 opened
-   55 | Fix Z when ...               | failed       | pnpm check failed; retried once
+   42 | Add X to Y                   | implemented  | PR #89 merged; UAT pass; review clean
+   55 | Fix Z when ...               | failed       | UAT failed 3 runs; pnpm check failing
    61 | Refactor A                   | skipped      | worktree already existed
 ```
 
 - State the fleet size, the run directory, and how many tickets landed in each outcome.
-- List every opened PR with its number and URL.
+- List every merged PR with its number and URL, and the closed issue number.
+- Note UAT iteration count and any criteria that never reached Pass.
+- Note any code-review findings that were remediated.
 - Name every discrepancy between a worker's claim and GitHub's truth.
 - Leave every pane open — each holds its last session transcript; close them only when the user asks.
 
