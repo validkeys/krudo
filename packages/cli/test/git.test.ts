@@ -6,6 +6,8 @@ import { afterEach, describe } from 'vitest'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { gitTopLevel } from '../src/git.js'
+import { REVISION_PATTERN, throwIfNotRevision } from '../src/gitrev.js'
+import { UsageError } from '../src/command.js'
 
 const dirs: Array<string> = []
 afterEach(() => {
@@ -139,4 +141,59 @@ describe('gitTopLevel stderr suppression (real child process)', () => {
     expect(child.stderr).not.toContain('fatal')
     expect(child.stderr).toBe('')
   })
+})
+
+describe('REVISION_PATTERN', () => {
+  it.effect('accepts what git names a revision by', () =>
+    Effect.gen(function* () {
+      // `main..head` passes too: the class cannot tell one dot (v1.0.0) from two,
+      // and the guard is syntactic only — git refuses `..` in a refname, so a
+      // range spelled into --baseline comes back from git as unknown revision.
+      for (const revision of [
+        'HEAD',
+        'HEAD~1',
+        'HEAD^',
+        'HEAD~~',
+        'HEAD@{1}',
+        'origin/main',
+        'main',
+        'main..head',
+        'abc123',
+        'feat/x',
+        'v1.0.0'
+      ]) {
+        yield* Effect.sync(() => expect(REVISION_PATTERN.test(revision), revision).toBe(true))
+      }
+    })
+  )
+
+  it.effect('refuses what no revision is named by', () =>
+    Effect.gen(function* () {
+      for (const revision of ['main; rm -rf /', '', '~1', '-main', 'main extra']) {
+        yield* Effect.sync(() => expect(REVISION_PATTERN.test(revision), JSON.stringify(revision)).toBe(false))
+      }
+    })
+  )
+})
+
+describe('throwIfNotRevision', () => {
+  it.effect('a revision the pattern accepts returns undefined', () =>
+    Effect.gen(function* () {
+      const returned = yield* Effect.sync(() => throwIfNotRevision('HEAD~1'))
+      expect(returned).toBeUndefined()
+    })
+  )
+
+  it.effect('a revision the pattern refuses throws the one shared UsageError', () =>
+    Effect.gen(function* () {
+      const thrown = yield* Effect.flip(
+        Effect.try({
+          try: () => throwIfNotRevision('main; rm -rf /'),
+          catch: (error) => (error instanceof Error ? error : new Error(String(error)))
+        })
+      )
+      expect(thrown).toBeInstanceOf(UsageError)
+      expect(thrown.message).toBe('not a revision: "main; rm -rf /"')
+    })
+  )
 })

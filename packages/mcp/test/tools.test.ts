@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod/v4'
-import { checkRegistry, checkTool, legacyTools, tools, verbAnswer, vocabTools, type Tool } from '../src/tools.js'
+import {
+  checkRegistry,
+  checkTool,
+  legacyTools,
+  REVISION_REGEX_STRING,
+  tools,
+  verbAnswer,
+  vocabTools,
+  type Tool
+} from '../src/tools.js'
 import { contract, describeVerb, verbs } from '../src/vocab.js'
 
 const EXPECTED_NAMES = [
@@ -185,8 +194,8 @@ describe('the tools', () => {
       krudo_skill_list: [{ root: 'examples/cart' }],
       krudo_skill_show: [{ name: 'ship-it', root: 'examples/cart' }],
       krudo_skill_lint: [{ root: 'examples/cart' }],
-      krudo_roster_list: [{ root: 'examples/cart' }],
-      krudo_roster_lint: [{ root: 'examples/cart' }],
+      krudo_agents_list: [{ root: 'examples/cart' }],
+      krudo_agents_lint: [{ root: 'examples/cart' }],
       krudo_evidence_imports: [{ path: 'src/cart.ts', root: 'examples/cart' }],
       krudo_evidence_callers: [{ symbol: 'Cart.total', rev: 'head1', root: 'examples/cart' }],
       krudo_evidence_implementations: [{ interface: 'app.Store', root: 'examples/cart' }],
@@ -273,14 +282,14 @@ describe('the tools', () => {
 // ---------------------------------------------------------------------------
 
 describe('the vocabulary tools (P6–P9)', () => {
-  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; roster list and lint; evidence imports, callers, implementations and search; recall search; feature plan, list, lint, agree, review, import and assign; change open, list, lint, review, ask, agree and reject', () => {
+  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; agents list and lint; evidence imports, callers, implementations and search; recall search; feature plan, list, lint, agree, review, import and assign; change open, list, lint, review, ask, agree and reject', () => {
     expect(vocabTools.map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_list',
       'krudo_skill_show',
       'krudo_skill_lint',
-      'krudo_roster_list',
-      'krudo_roster_lint',
+      'krudo_agents_list',
+      'krudo_agents_lint',
       'krudo_evidence_imports',
       'krudo_evidence_callers',
       'krudo_evidence_implementations',
@@ -413,12 +422,12 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(reasons.join('\n')).toContain('next')
   })
 
-  it('several new tools may share a verb when their nouns differ: rule lint, skill lint, roster lint, design lint and change lint', () => {
+  it('several new tools may share a verb when their nouns differ: rule lint, skill lint, agents lint, feature lint and change lint', () => {
     expect(checkRegistry(vocabTools)).toEqual([])
     expect(vocabTools.filter((t) => t.verb === 'lint').map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_lint',
-      'krudo_roster_lint',
+      'krudo_agents_lint',
       'krudo_feature_lint',
       'krudo_change_lint'
     ])
@@ -603,6 +612,23 @@ describe('the vocabulary tools (P6–P9)', () => {
     const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
     expect(lint.inputSchema.safeParse({ baseline: 'main; rm -rf /' }).success).toBe(false)
     expect(lint.inputSchema.safeParse({ path: '' }).success).toBe(false)
+  })
+
+  it('the revision pattern is the one pattern of the CLI door, as the exact literal', () => {
+    // packages/mcp imports nothing from packages/cli, so the pattern is a copy;
+    // this test is the sync check that catches the copy drifting (issue 17).
+    expect(REVISION_REGEX_STRING).toBe('^[A-Za-z0-9][-A-Za-z0-9._/^~@{}]*$')
+  })
+
+  it('krudo_rule_lint takes a relative revision for baseline, and a range of them for diff', () => {
+    const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
+    for (const baseline of ['HEAD~1', 'HEAD^']) {
+      expect(lint.inputSchema.safeParse({ baseline }).success, baseline).toBe(true)
+    }
+    expect(lint.inputSchema.safeParse({ diff: 'HEAD~1..HEAD' }).success).toBe(true)
+    // Shell junk is still refused: the widened pattern takes no spaces or semicolons.
+    expect(lint.inputSchema.safeParse({ baseline: 'main; rm -rf /' }).success).toBe(false)
+    expect(lint.inputSchema.safeParse({ diff: 'main; rm -rf /..HEAD' }).success).toBe(false)
   })
 
   it('krudo_rule_lint says how its baseline was chosen, and refuses a baseline that does not say', () => {
@@ -926,6 +952,13 @@ describe('the source tools and the recall tool', () => {
     expect(callers.inputSchema.safeParse({ symbol: '' }).success).toBe(false)
     expect(callers.inputSchema.safeParse({ symbol: 'total', rev: 'main; rm -rf /' }).success).toBe(false)
     expect(callers.inputSchema.safeParse({ symbol: 'total', query: 'x' }).success).toBe(false)
+  })
+
+  it('krudo_evidence_callers takes a relative revision, and still refuses shell junk', () => {
+    for (const rev of ['HEAD~1', 'HEAD^']) {
+      expect(callers.inputSchema.safeParse({ symbol: 'total', rev }).success, rev).toBe(true)
+    }
+    expect(callers.inputSchema.safeParse({ symbol: 'total', rev: 'main; rm -rf /' }).success).toBe(false)
   })
 
   it('krudo_evidence_implementations takes one interface, krudo_evidence_search one query, and neither a revision', () => {
@@ -1326,11 +1359,11 @@ describe('the design tools', () => {
 // ---------------------------------------------------------------------------
 
 describe('the roster tools', () => {
-  const list = vocabTools.find((t) => t.name === 'krudo_roster_list')!
-  const lint = vocabTools.find((t) => t.name === 'krudo_roster_lint')!
+  const list = vocabTools.find((t) => t.name === 'krudo_agents_list')!
+  const lint = vocabTools.find((t) => t.name === 'krudo_agents_lint')!
 
   it('they read only, never call a model, and say what the roster is', () => {
-    expect(list.description.split('\n')[0]).toBe('Who is on the roster? Never calls a model.')
+    expect(list.description.split('\n')[0]).toBe('Who is on the agents list? Never calls a model.')
     expect(lint.description.split('\n')[0]).toBe(
       'Does every agent say what it is for? Deterministic checks, re-runnable at head. Never calls a model.'
     )
@@ -1556,6 +1589,14 @@ describe('the change tools', () => {
     ])
     expect(reject.inputSchema.safeParse({ change: 'c_0123456789ab' }).success).toBe(false)
     expect(reject.inputSchema.safeParse({ change: 'c_0123456789ab', reason: '' }).success).toBe(false)
+  })
+
+  it('krudo_change_open takes a branch name and a range of relative revisions, and refuses shell junk', () => {
+    for (const target of ['branch:main', 'HEAD~1..HEAD']) {
+      expect(open.inputSchema.safeParse({ target }).success, target).toBe(true)
+    }
+    expect(open.inputSchema.safeParse({ target: 'main; rm -rf /' }).success).toBe(false)
+    expect(open.inputSchema.safeParse({ target: 'branch:main; rm -rf /' }).success).toBe(false)
   })
 
   it('the two gated tools put the decision to the user in one question naming the change, the pass and the post', () => {

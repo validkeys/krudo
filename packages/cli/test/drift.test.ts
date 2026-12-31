@@ -3,8 +3,15 @@ import { execSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { drift, gitChanged, type DriftInput } from '../src/drift.js'
+import { drift, BASE_COMMIT, gitChanged, type DriftInput } from '../src/drift.js'
+import { REVISION_PATTERN } from '../src/gitrev.js'
 import type { Brief } from '../src/briefstore.js'
+
+describe('the standalone revision copy in drift (issue 17)', () => {
+  it('BASE_COMMIT stays in step with REVISION_PATTERN in gitrev, the one pattern the CLI shares', () => {
+    expect(BASE_COMMIT.source).toBe(REVISION_PATTERN.source)
+  })
+})
 
 const dirs: Array<string> = []
 afterEach(() => {

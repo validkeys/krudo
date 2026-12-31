@@ -942,6 +942,70 @@ describe('freeze semantics (A2)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Relative revisions reach git through the shared guard (issue 17): a revision
+// shaped like HEAD~1 is git's to judge, not the pattern's
+// ---------------------------------------------------------------------------
+
+describe('krudo rule lint --baseline takes relative revisions through the shared guard', () => {
+  /** A repo whose first commit carries the old violation and whose second adds a new one. */
+  const twoCommits = (): { root: string; first: string } => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    const first = git(root, 'rev-parse', 'HEAD')
+    write(root, 'internal/domain/newer.go', GO_STORAGE)
+    commit(root, 'second')
+    return { root, first }
+  }
+
+  it('--baseline HEAD~1 reaches git and resolves: exit 1 with the first commit, from as given', async () => {
+    const { root, first } = twoCommits()
+    const answer = await ruleLintVerb.run(['--json', '--root', root, '--baseline', 'HEAD~1'], root)
+    expect(answer.exit).toBe(1)
+    expect((answer.result as RuleLintResult).baseline).toEqual({ revision: first, from: 'HEAD~1', how: 'given' })
+    expect((answer.result as RuleLintResult).findings.map((f) => f.path)).toEqual(['internal/domain/newer.go'])
+    expect((answer.result as RuleLintResult).grandfathered.map((f) => f.path)).toEqual(['internal/domain/old.go'])
+  })
+
+  it('--baseline HEAD^ is the same answer, with from kept as given', async () => {
+    const { root, first } = twoCommits()
+    const answer = await ruleLintVerb.run(['--json', '--root', root, '--baseline', 'HEAD^'], root)
+    expect(answer.exit).toBe(1)
+    expect((answer.result as RuleLintResult).baseline).toEqual({ revision: first, from: 'HEAD^', how: 'given' })
+  })
+
+  it('--baseline HEAD~99 is a git error, not a pattern refusal: unknown revision, never not a revision', async () => {
+    const { root } = twoCommits()
+    const answer = await ruleLintVerb.run(['--json', '--root', root, '--baseline', 'HEAD~99'], root)
+    expect(answer.exit).toBe(2)
+    const diagnostics = answer.diagnostics.join('\n')
+    expect(diagnostics).toContain('unknown revision "HEAD~99"')
+    expect(diagnostics).not.toContain('not a revision')
+  })
+
+  it('--baseline "main; rm -rf /" answers the one shared refusal, exactly', async () => {
+    const { root } = twoCommits()
+    const answer = await ruleLintVerb.run(['--json', '--root', root, '--baseline', 'main; rm -rf /'], root)
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics.join('\n')).toContain('not a revision: "main; rm -rf /"')
+  })
+
+  it('--diff HEAD~1..HEAD takes relative names at both ends: exit 1, the baseline reads the range', async () => {
+    const { root } = twoCommits()
+    const answer = await ruleLintVerb.run(['--json', '--root', root, '--diff', 'HEAD~1..HEAD'], root)
+    expect(answer.exit).toBe(1)
+    expect((answer.result as RuleLintResult).baseline.how).toBe('diff')
+    expect((answer.result as RuleLintResult).baseline.from).toBe('HEAD~1..HEAD')
+    expect((answer.result as RuleLintResult).findings.map((f) => f.path)).toEqual(['internal/domain/newer.go'])
+  })
+
+  it('--diff HEAD~1..no-such refuses the end git cannot name', async () => {
+    const { root } = twoCommits()
+    const answer = await ruleLintVerb.run(['--json', '--root', root, '--diff', 'HEAD~1..no-such'], root)
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics.join('\n')).toContain('unknown revision "no-such"')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // A range: --diff <a..b>, the files that changed, read at the head (A1, decision 66)
 // ---------------------------------------------------------------------------
 
