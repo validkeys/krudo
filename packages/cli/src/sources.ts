@@ -212,6 +212,10 @@ const whyNot = (error: unknown, timeoutMs: number): string => {
 const isUnauthorized = (error: unknown): boolean =>
   error instanceof UnauthorizedError || (error instanceof SdkHttpError && error.status === 401)
 
+/** The one sentence a 401 gets, naming the url and, when the source names one, the env var to check. */
+const rejected401 = (url: string, tokenEnv: string | undefined): string =>
+  `401 from ${url}: the server requires authentication${tokenEnv === undefined ? '' : `; check that ${tokenEnv} holds a valid bearer token`}`
+
 /**
  * Reads a source's stderr as it comes, so a source that talks a lot never
  * blocks on a full pipe, and keeps every line of it for the message when the
@@ -269,7 +273,7 @@ export const openSource = async (
           name,
           url === undefined
             ? `krudo asked ${tool} and the source answered 401: the server requires authentication`
-            : `401 from ${url}: the server requires authentication${tokenEnv === undefined ? '' : `; check that ${tokenEnv} holds a valid bearer token`}`
+            : rejected401(url, tokenEnv)
         )
       }
       if (error instanceof SourceFailure) throw error // our own: the token went missing mid-session
@@ -303,10 +307,7 @@ export const openSource = async (
     } catch (error) {
       if (error instanceof SourceFailure) throw error // our own: the env var the token was asked from is missing
       if (isUnauthorized(error)) {
-        throw new SourceFailure(
-          name,
-          `401 from ${url}: the server requires authentication${tokenEnv === undefined ? '' : `; check that ${tokenEnv} holds a valid bearer token`}`
-        )
+        throw new SourceFailure(name, rejected401(url, tokenEnv))
       }
       throw new SourceFailure(name, `nothing answered at ${url}: ${whyNot(error, timeoutMs)}`)
     }
