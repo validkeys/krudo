@@ -141,6 +141,41 @@ describe('krudo change open', () => {
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
   })
 
+  it('the verbs that take what the change records refuse --design and --brief as usage: the links are made by change open alone', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open, list, lint, review, ask, agree, reject } = made()
+    const id = (await open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
+    for (const flag of ['--design', '--brief']) {
+      const answers = [
+        await list.run(['--json', '--root', root, flag, 'd_0123456789ab'], root),
+        await lint.run(['--json', '--root', root, id, flag, 'd_0123456789ab'], root),
+        await review.run(['--json', '--root', root, id, flag, 'd_0123456789ab'], root),
+        await ask.run(
+          ['--json', '--root', root, id, 'What of Save?', '--at', 'internal/domain/order.go:3', flag, 'd_0123456789ab'],
+          root
+        ),
+        await agree.run(['--json', '--root', root, id, flag, 'd_0123456789ab'], root),
+        await reject.run(['--json', '--root', root, id, '--reason', 'Not yet.', flag, 'd_0123456789ab'], root)
+      ]
+      for (const answer of answers) {
+        expect(answer.exit, JSON.stringify(answer.diagnostics)).toBe(2)
+        expect(answer.diagnostics.join('\n')).toContain(`${flag} belongs to krudo change open`)
+      }
+    }
+    // Both strays at once: the first refusal names --design alone.
+    const both = await lint.run(
+      ['--json', '--root', root, id, '--design', 'd_0123456789ab', '--brief', 'b_0123456789ab'],
+      root
+    )
+    expect(both.exit, JSON.stringify(both.diagnostics)).toBe(2)
+    expect(both.diagnostics).toHaveLength(1)
+    expect(both.diagnostics.join('\n')).toContain('--design belongs to krudo change open')
+    // The refusals decided nothing: the record holds the open alone.
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+  })
+
   it('--design and --brief link the change; an id that is not there is usage', async () => {
     const { root } = repo({ 'krudo/briefs/b_0123456789ab.json': JSON.stringify(BRIEF) })
     change(root, { 'internal/domain/order.go': SAVES })
