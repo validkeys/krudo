@@ -57,6 +57,7 @@ import { contractOf } from './changegates.js'
 import { loadRules, numberItems, openItems, runGates, type AskFn } from './designgates.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { canonical } from './gitrev.js'
+import { expandPass } from './pass.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { artifactDocuments, memoryDocuments, searchDocuments, type RecallDocument } from './recallindex.js'
 import { memoryFilePath } from './repoid.js'
@@ -286,31 +287,6 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
   } catch (e) {
     throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
   }
-}
-
-/**
- * Expands pass token(s) to a deduplicated sorted array of item numbers.
- * Accepts: repeated flags already collected as an array, comma-separated values,
- * and range syntax (e.g. "1-3" → [1, 2, 3]).
- */
-const expandPass = (tokens: ReadonlyArray<string>): number[] => {
-  const result = new Set<number>()
-  for (const token of tokens) {
-    for (const part of token.split(',')) {
-      const trimmed = part.trim()
-      if (trimmed === '') continue
-      const range = /^(\d+)-(\d+)$/.exec(trimmed)
-      if (range !== null) {
-        const lo = Number(range[1])
-        const hi = Number(range[2])
-        for (let i = lo; i <= hi; i++) result.add(i)
-      } else {
-        const n = Number(trimmed)
-        if (!Number.isNaN(n)) result.add(n)
-      }
-    }
-  }
-  return [...result].sort((a, b) => a - b)
 }
 
 const short = (revision: string): string => (revision === 'none' ? 'none' : revision.slice(0, 7))
