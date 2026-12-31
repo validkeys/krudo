@@ -8,6 +8,7 @@ import {
   type Disagreement,
   type Evidence,
   type FailedSource,
+  type StaleSource,
   type UnverifiedEvidence,
   type SourceCoverage
 } from './evidencefacts.js'
@@ -37,6 +38,8 @@ interface Basis {
   readonly unverified: ReadonlyArray<UnverifiedEvidence>
   readonly coverage: ReadonlyArray<SourceCoverage>
   readonly sources: ReadonlyArray<Source>
+  /** Every source that could not confirm its answer is current; absent when every source did (issue 25). */
+  readonly staleness?: ReadonlyArray<StaleSource>
   readonly next: string
   /** The verbs write nothing, so there is no report. */
   readonly report: ''
@@ -166,6 +169,8 @@ const basisLines = (result: Basis, options: { readonly unverifiedFirst?: boolean
   }
   // A search with nothing found of the tree says why before it lists what it read itself.
   if (!options.unverifiedFirst) lines.push(...unverifiedLines(result))
+  // A source that could not confirm its answer is current says so before the record names the sources (issue 25).
+  for (const s of result.staleness ?? []) lines.push(caution(`  ${s.source} could not confirm freshness: ${s.reason}`))
   const sources = result.sources.map((s) => `${s.source} at ${short(s.revision)} (${s.query})`)
   lines.push(quiet(`sources: ${sources.length > 0 ? sources.join(' · ') : 'none'}`))
   const coverage = result.coverage.map((c) => `${c.language} ${c.files} files (${c.sources.join(', ') || 'no source'})`)
@@ -555,6 +560,7 @@ export const evidenceCallersVerb: Verb<CallersResult> = {
       unverified: evidence.unverified,
       coverage: evidence.coverage,
       sources: evidence.sources,
+      ...(evidence.staleness !== undefined ? { staleness: evidence.staleness } : {}),
       next: nextOf(evidence, 'evidence callers', target),
       report: ''
     }
@@ -597,6 +603,7 @@ export const evidenceImplementationsVerb: Verb<ImplementationsResult> = {
       unverified: evidence.unverified,
       coverage: evidence.coverage,
       sources: evidence.sources,
+      ...(evidence.staleness !== undefined ? { staleness: evidence.staleness } : {}),
       next:
         evidence.unverified[0] === undefined && evidence.found
           ? `Change the interface with every implementation in mind, or krudo evidence search "${target}" finds where else it is named.`
@@ -685,6 +692,7 @@ export const evidenceSearchVerb: Verb<SearchResult> = {
       unverified: evidence.unverified,
       coverage: evidence.coverage,
       sources: evidence.sources,
+      ...(evidence.staleness !== undefined ? { staleness: evidence.staleness } : {}),
       next,
       report: ''
     }

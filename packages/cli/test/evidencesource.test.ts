@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commands, main, verbs } from '../src/index.js'
+import type { StaleSource } from '../src/evidencefacts.js'
 import {
   evidenceCallers,
   evidenceCallersVerb,
@@ -15,6 +16,8 @@ import {
   evidenceSearchVerb,
   type CallerRow,
   callersText,
+  implementationsText,
+  searchByText,
   type SearchResult
 } from '../src/evidencesource.js'
 import { agentLspAnswers, answersFile, codebaseMemoryAnswers, rmdirs, scratch, write } from './sourcestub.js'
@@ -626,6 +629,109 @@ describe('krudo evidence search: the answer', () => {
     ]) {
       expect(help.text, word).toContain(word)
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Staleness in the text (issue 25)
+// ---------------------------------------------------------------------------
+
+describe('a source that cannot confirm freshness in the text', () => {
+  const staleness: ReadonlyArray<StaleSource> = [
+    { source: 'agent-lsp', stale: true, reason: 'no revision protocol' },
+    { source: 'codebase-memory', stale: true, reason: 'outside a repository' }
+  ]
+
+  /** The first caution line, and that it comes before the record names the sources. */
+  const placed = (text: string): [number, number] => {
+    const lines = text.split('\n')
+    const first = lines.findIndex((line) => line.includes('could not confirm freshness'))
+    const sources = lines.findIndex((line) => line.startsWith('sources:'))
+    return [first, sources]
+  }
+
+  it('callersText prints one caution line per stale source, before the sources line', () => {
+    const text = callersText({
+      symbol: 'total',
+      callers: [],
+      found: true,
+      target: undefined,
+      disagreements: [],
+      failed: [],
+      unverified: [],
+      coverage: [],
+      sources: [],
+      staleness,
+      next: '',
+      report: ''
+    })
+    expect(text).toContain('  agent-lsp could not confirm freshness: no revision protocol')
+    expect(text).toContain('  codebase-memory could not confirm freshness: outside a repository')
+    const [first, sources] = placed(text)
+    expect(first).toBeGreaterThan(-1)
+    expect(first).toBeLessThan(sources)
+  })
+
+  it('implementationsText prints the same caution lines, before the sources line', () => {
+    const text = implementationsText({
+      interface: 'Store',
+      implementations: [],
+      found: true,
+      target: undefined,
+      disagreements: [],
+      failed: [],
+      unverified: [],
+      coverage: [],
+      sources: [],
+      staleness,
+      next: '',
+      report: ''
+    })
+    expect(text).toContain('  agent-lsp could not confirm freshness: no revision protocol')
+    expect(text).toContain('  codebase-memory could not confirm freshness: outside a repository')
+    const [first, sources] = placed(text)
+    expect(first).toBeGreaterThan(-1)
+    expect(first).toBeLessThan(sources)
+  })
+
+  it('searchByText prints the same caution lines, before the sources line', () => {
+    const text = searchByText({
+      query: 'total',
+      symbols: [],
+      files: [],
+      found: true,
+      target: undefined,
+      disagreements: [],
+      failed: [],
+      unverified: [],
+      coverage: [],
+      sources: [],
+      staleness,
+      next: '',
+      report: ''
+    })
+    expect(text).toContain('  agent-lsp could not confirm freshness: no revision protocol')
+    expect(text).toContain('  codebase-memory could not confirm freshness: outside a repository')
+    const [first, sources] = placed(text)
+    expect(first).toBeGreaterThan(-1)
+    expect(first).toBeLessThan(sources)
+  })
+
+  it('a fresh answer carries no caution line', () => {
+    const text = callersText({
+      symbol: 'total',
+      callers: [],
+      found: true,
+      target: undefined,
+      disagreements: [],
+      failed: [],
+      unverified: [],
+      coverage: [],
+      sources: [],
+      next: '',
+      report: ''
+    })
+    expect(text).not.toContain('could not confirm freshness')
   })
 })
 
