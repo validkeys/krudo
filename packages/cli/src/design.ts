@@ -57,7 +57,7 @@ import { contractOf } from './changegates.js'
 import { loadRules, numberItems, openItems, runGates, type AskFn } from './designgates.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { canonical } from './gitrev.js'
-import { expandPass } from './pass.js'
+import { pairPass, readReasonFile } from './pass.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { artifactDocuments, memoryDocuments, searchDocuments, type RecallDocument } from './recallindex.js'
 import { memoryFilePath } from './repoid.js'
@@ -256,7 +256,10 @@ interface Parsed {
   readonly for: string | undefined
   /** The raw pass values from the command line, before expansion. */
   readonly pass: ReadonlyArray<string>
-  readonly reason: string | undefined
+  /** The raw reason values from the command line, in the order given. */
+  readonly reason: ReadonlyArray<string>
+  /** The file whose lines replace the command line's reasons, when given. */
+  readonly reasonFile: string | undefined
   readonly positionals: ReadonlyArray<string>
   readonly help: boolean
 }
@@ -271,7 +274,8 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
         root: { type: 'string' },
         for: { type: 'string' },
         pass: { type: 'string', multiple: true },
-        reason: { type: 'string' },
+        reason: { type: 'string', multiple: true },
+        'reason-file': { type: 'string' },
         json: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }
       }
@@ -280,7 +284,8 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       root: values.root,
       for: values.for,
       pass: values.pass ?? [],
-      reason: values.reason,
+      reason: values.reason ?? [],
+      reasonFile: values['reason-file'],
       positionals,
       help: values.help ?? false
     }
@@ -662,8 +667,14 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         return usage(emptyAgree(), 'design agree takes a design id and a part: shape or tasks')
       if (part !== 'shape' && part !== 'tasks')
         return usage(emptyAgree(), `"${part}" is not a part of a design: shape or tasks`)
-      if (parsed.pass.length > 0 !== (parsed.reason !== undefined)) {
-        return usage(emptyAgree(), '--pass <n>[,<n>...] and --reason "<why>" go together')
+      if (parsed.pass.length > 0 && parsed.reason.length === 0 && parsed.reasonFile === undefined) {
+        return usage(emptyAgree(), '--pass <n>[,<n>...] and a --reason go together')
+      }
+      if (parsed.pass.length === 0 && (parsed.reason.length > 0 || parsed.reasonFile !== undefined)) {
+        return usage(emptyAgree(), '--reason goes with --pass')
+      }
+      if (parsed.reason.length > 0 && parsed.reasonFile !== undefined) {
+        return usage(emptyAgree(), 'give the reasons with --reason or --reason-file, not both')
       }
       const prepared = await prepareRoot(cwd, parsed.root)
       if (!prepared.ok) return usage(emptyAgree(), prepared.message)
@@ -702,22 +713,30 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       let items = run.items
       let passed: ReadonlyArray<{ n: number; reason: string }> | undefined
       let passedOver = run.passedOver
-      if (parsed.pass.length > 0 && parsed.reason !== undefined) {
-        const passNums = expandPass(parsed.pass)
-        if (passNums.length === 0) return usage(emptyAgree(), `--pass requires at least one item number`)
+      if (parsed.pass.length > 0) {
+        // The file's lines replace the command line's reasons when given.
+        let fileLines: ReadonlyArray<string> | undefined
+        if (parsed.reasonFile !== undefined) {
+          const lines = readReasonFile(parsed.reasonFile)
+          if (!lines.ok) return usage(emptyAgree(), lines.message)
+          fileLines = lines.lines
+        }
+        const pairing = pairPass(parsed.pass, parsed.reason, fileLines)
+        if (!pairing.ok) return usage(emptyAgree(), pairing.message)
+        if (pairing.items.length === 0) return usage(emptyAgree(), `--pass requires at least one item number`)
         const batchPassed: Array<{ n: number; reason: string }> = []
-        for (const n of passNums) {
+        for (const { n, reason } of pairing.items) {
           const item = items.find((i) => i.n === n)
           if (item === undefined || !Number.isInteger(n))
             return usage(emptyAgree(), `there is no item ${n} in this gate run`)
           // An item passed over earlier is already satisfied: its first reason stands.
           if (item.passed !== undefined) continue
-          const pass: PassOver = { key: item.key, reason: parsed.reason, at: now(), by: actor }
+          const pass: PassOver = { key: item.key, reason, at: now(), by: actor }
           passedOver = [...passedOver, pass]
           items = items.map((i) =>
             i.n === n ? { ...i, passed: { reason: pass.reason, at: pass.at, by: pass.by } } : i
           )
-          batchPassed.push({ n, reason: parsed.reason })
+          batchPassed.push({ n, reason })
           record(prepared.root, read.design.id, {
             at: pass.at,
             actor,
@@ -1422,8 +1441,7 @@ const agreeText = (result: DesignAgreeResult): string => {
   if (open.length > 0) lines.push(...itemLines(open), '')
   if (passedOver.length > 0) lines.push(quiet(`${passedOver.length} passed over:`), ...itemLines(passedOver), '')
   if (result.passed !== undefined && result.passed.length > 0) {
-    const ns = result.passed.map((p) => p.n).join(', ')
-    lines.push(quiet(`passed over in this call: items ${ns} — ${result.passed[0]!.reason}`), '')
+    lines.push(...result.passed.map((p) => quiet(`passed over in this call: item ${p.n} — ${p.reason}`)), '')
   }
   lines.push(`${quiet('next:')} ${result.next}`)
   return lines.join('\n')
@@ -1632,8 +1650,13 @@ Options:
   --pass <n>[,<n>...]  Pass one or more items over, as krudo feature lint
                        numbered them. Accepts repeated flags (--pass 1 --pass 2),
                        comma-separated values (--pass 1,2,3), and ranges
-                       (--pass 1-3). All items in the call share the same reason.
-  --reason "<why>"     Why they are passed over; required with --pass
+                       (--pass 1-3). Repeat the pair to give each --pass its own
+                       reason (--pass 1 --reason "a" --pass 2 --reason "b").
+  --reason "<why>"     Why they are passed over; required with --pass. One
+                       --reason for all items, or one per --pass in order, or
+                       --reason-file with one line per item.
+  --reason-file <file> One reason per line, paired with the items of --pass
+                       in order; replaces --reason
   --root <dir>         The krudo root
   --json               Print JSON instead of text
   -h, --help           Show what this command does
