@@ -200,6 +200,117 @@ const shortListOf = (
 }
 
 // ---------------------------------------------------------------------------
+// The dynamic import: what a computed import call names (issue 28)
+// ---------------------------------------------------------------------------
+
+/** The text of a node's string fragment: the quotes sit outside it; the node's own text when the fragment is missing. */
+const fragmentText = (node: SyntaxNode): string => {
+  const fragment = node.namedChildren.find((child) => child.type === 'string_fragment')
+  return fragment === undefined ? node.text : fragment.text
+}
+
+const UNWRAPS = new Set(['as_expression', 'satisfies_expression', 'non_null_expression', 'parenthesized_expression'])
+
+/**
+ * The expression a TS wrapper holds: as/satisfies/non-null/parenthesised keep
+ * it in their first named child, a type assertion in its last (its first is
+ * the type arguments). A wrapper with no such child comes back as itself
+ * rather than throwing.
+ */
+const unwrap = (node: SyntaxNode): SyntaxNode => {
+  let at = node
+  for (;;) {
+    if (UNWRAPS.has(at.type)) {
+      const inner = at.namedChildren[0]
+      if (inner === undefined) return at
+      at = inner
+    } else if (at.type === 'type_assertion') {
+      const inner = at.namedChildren[at.namedChildren.length - 1]
+      if (inner === undefined) return at
+      at = inner
+    } else return at
+  }
+}
+
+/** The one string a node is when it is a literal whole: a string, or a template with nothing to fill in; otherwise undefined. */
+const literalTextOf = (node: SyntaxNode): string | undefined => {
+  if (node.type === 'string') return fragmentText(node)
+  // A substitution means the text is not whole until the program runs, so it is not a value the map can hold.
+  if (node.type === 'template_string' && !node.namedChildren.some((child) => child.type === 'template_substitution'))
+    return fragmentText(node)
+  return undefined
+}
+
+/**
+ * Every top-level const the file binds to one statically known string: the
+ * pre-pass behind `resolveDynamicImport`. Only the program body is read — a
+ * closure's private const is not a placement. A name declared again is
+ * replaced: the file reads top to bottom, and the last binding wins. The
+ * caller builds the map once per file and passes it to every dynamic import
+ * of that file.
+ */
+export const constMapOf = (root: SyntaxNode): ReadonlyMap<string, ReadonlyArray<string>> => {
+  const map = new Map<string, ReadonlyArray<string>>()
+  for (const child of root.namedChildren) {
+    const declaration =
+      child.type === 'lexical_declaration' && child.child(0)?.text === 'const'
+        ? child
+        : child.type === 'export_statement'
+          ? child.namedChildren.find(
+              (inner) => inner.type === 'lexical_declaration' && inner.child(0)?.text === 'const'
+            )
+          : undefined
+    if (declaration === undefined) continue
+    for (const declarator of declaration.namedChildren) {
+      if (declarator.type !== 'variable_declarator') continue
+      const name = declarator.childForFieldName('name')
+      // A destructuring or default pattern binds no one name the map could key.
+      if (name === null || name.type !== 'identifier') continue
+      const init = declarator.childForFieldName('value')
+      if (init === null) continue
+      const value = literalTextOf(unwrap(init))
+      if (value === undefined) continue
+      map.set(name.text, [value])
+    }
+  }
+  return map
+}
+
+/**
+ * Says what one computed `import(...)` argument names, against the const map
+ * `constMapOf` built for the same file. The caller builds the map once per
+ * file and passes it in (O(n+m), not O(n×m)). Five tiers, in order, through
+ * the TS wrappers: a string literal or a pure template names one module
+ * exactly; a template with substitutions names the prefix the file reads
+ * under, and only when the template does not open with the substitution — a
+ * prefix must come from the file's own text, and an empty prefix carries
+ * none; a name in the const map names what that const was bound to.
+ * Everything else — a `let`, a `var`, a parameter, a call result — is
+ * undefined: the file stays unverified, which is honest. `kind: 'prefix'`
+ * means "this file imports something under this directory prefix": the
+ * caller places it at the prefix, not as one module specifier.
+ */
+export const resolveDynamicImport = (
+  source: SyntaxNode,
+  constMap: ReadonlyMap<string, ReadonlyArray<string>>
+): { readonly kind: 'exact' | 'prefix'; readonly values: ReadonlyArray<string> } | undefined => {
+  const node = unwrap(source)
+  const literal = literalTextOf(node)
+  if (literal !== undefined) return { kind: 'exact', values: [literal] }
+  if (node.type === 'template_string') {
+    // The first fragment is the prefix only when the template opens with text: one that opens with `${` names its first fragment after the substitution, and that carries no prefix at all.
+    const first = node.namedChildren[0]
+    if (first === undefined || first.type !== 'string_fragment') return undefined
+    return first.text === '' ? undefined : { kind: 'prefix', values: [first.text] }
+  }
+  if (node.type === 'identifier') {
+    const values = constMap.get(node.text)
+    return values === undefined ? undefined : { kind: 'exact', values }
+  }
+  return undefined
+}
+
+// ---------------------------------------------------------------------------
 // The extractors
 // ---------------------------------------------------------------------------
 
