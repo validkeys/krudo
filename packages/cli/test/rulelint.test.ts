@@ -1254,6 +1254,23 @@ describe('a parse error matters where it touches the imports, through the verb',
     )
   })
 
+  it('a const the file names places the dynamic import it feeds, so the file is verified and its edge counted', async () => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    write(root, 'internal/domain/loader.ts', "const P = '../storage/store.js'\nconst m = import(P)\n")
+    write(root, 'internal/storage/store.ts', 'export const x = 1\n')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as RuleLintResult
+    expect(result.unverified).toEqual([])
+    expect(result.coverage.find((c) => c.language === 'ts')).toMatchObject({
+      imports: 1,
+      resolved: 1,
+      unresolved: 0,
+      unverified: 0,
+      parseErrors: 0
+    })
+  })
+
   it('in Go too: a call left open after the imports leaves them evaluated', async () => {
     const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
     write(

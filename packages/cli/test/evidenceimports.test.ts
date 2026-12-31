@@ -213,6 +213,39 @@ describe('krudo evidence imports: the answer', () => {
     )
   })
 
+  it('a const the file names places the dynamic import it feeds, and the file is verified', async () => {
+    const root = repo()
+    write(root, 'src/a.ts', 'export const a = 1\n')
+    write(root, 'src/loader.ts', "import { a } from './a.js'\nconst P = './a.js'\nconst m = import(P)\n")
+    const answer = await run(['--json', '--root', root, 'src/loader.ts'], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as EvidenceImportsResult
+    expect(result.unverified).toEqual([])
+    expect(result.imports).toEqual([
+      { specifier: './a.js', line: 1, resolution: { kind: 'path', path: 'src/a.ts' } },
+      { specifier: './a.js', line: 3, resolution: { kind: 'path', path: 'src/a.ts' } }
+    ])
+    expect(result.coverage).toEqual([
+      { language: 'ts', files: 1, imports: 2, resolved: 2, unresolved: 0, unverified: 0, parseErrors: 0 }
+    ])
+  })
+
+  it('a template that names a prefix places the directory it names, and the file is verified', async () => {
+    const root = repo()
+    write(root, 'src/plugins/admin.ts', 'export const a = 1\n')
+    write(root, 'src/loader2.ts', 'import(`./plugins/${name}.ts`)\n')
+    const answer = await run(['--json', '--root', root, 'src/loader2.ts'], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as EvidenceImportsResult
+    expect(result.unverified).toEqual([])
+    expect(result.imports).toEqual([
+      { specifier: './plugins/', line: 1, resolution: { kind: 'path', path: 'src/plugins' } }
+    ])
+    expect(result.coverage).toEqual([
+      { language: 'ts', files: 1, imports: 1, resolved: 1, unresolved: 0, unverified: 0, parseErrors: 0 }
+    ])
+  })
+
   it('a parse error after a whole import list is counted and leaves the imports placed', async () => {
     const root = repo()
     write(root, 'src/a.ts', 'export const a = 1\n')

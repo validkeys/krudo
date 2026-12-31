@@ -427,7 +427,11 @@ export const treeAt = (root: string, revision: string): Tree => ({
 /**
  * The facts of one file: extract, then resolve (F5, F13). Undefined when the
  * file cannot be read or has no language krudo reads. The gate and `evidence
- * imports` read a file through this one function.
+ * imports` read a file through this one function. A computed import whose
+ * call names its module is placed by the extractor (a literal, a template,
+ * or a top-level const value); a template prefix arrives marked, and the
+ * resolver places the directory it names — a rule that covers the prefix
+ * checks that edge; it is never placed as one module.
  */
 export const fileFacts = (tree: Tree, path: string, context: ResolveContext): FileFacts | undefined => {
   const text = tree.read(path)
