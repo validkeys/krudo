@@ -607,7 +607,9 @@ export const lint = (options: LintOptions): LintAnswer => {
   // Nothing was in scope: every file the scope named is of a language
   // krudo does not read — a folder of documents, or a range of
   // documentation. Nothing is violated, so the exit stays 0, and the
-  // result says so instead of kept (issue 20).
+  // result says so instead of kept (issue 20). The empty set is read at
+  // the head: a file the range deleted is nothing to read there either,
+  // and one that could not be read is left out by factsOf's contract.
   if (headFacts.facts.length === 0) {
     const label = diff !== undefined ? sinceLabel(diff.from) : scope === '' ? 'the krudo root' : scope
     return {

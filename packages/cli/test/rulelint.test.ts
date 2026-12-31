@@ -533,7 +533,7 @@ describe('krudo rule lint', () => {
   it('a root with no file of a language krudo reads says nothing to lint under the krudo root', async () => {
     const root = repo({})
     rmSync(join(root, 'internal/storage/store.go'))
-    git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'no source')
+    commit(root, 'no source')
     const answer = await ruleLintVerb.run(['--json', '--root', root], root)
     expect(answer.exit).toBe(0)
     expect((answer.result as RuleLintResult).next).toBe(
@@ -1051,6 +1051,24 @@ describe('krudo rule lint --diff <a..b>: the changed files at the head, measured
     expect(text.text).toContain(`Nothing to lint under ${label}: no file of a language krudo reads`)
     expect(text.text).not.toContain('kept')
     expect(text.text).not.toContain('coverage:')
+  })
+
+  it('a range whose every file is deleted says nothing to lint under the range: the head holds no file krudo reads', async () => {
+    const { root } = branched()
+    rmSync(join(root, 'internal/storage/store.go'))
+    const before = git(root, 'rev-parse', 'HEAD')
+    commit(root, 'delete storage')
+    const answer = await ruleLintVerb.run(['--json', '--root', root, '--diff', `${before}..HEAD`], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as RuleLintResult
+    expect(result.diff).toMatchObject({ files: ['internal/storage/store.go'] })
+    expect(result.findings).toEqual([])
+    expect(result.coverage).toEqual([])
+    // The deleted Go file was a file krudo reads; the lint reads the tree at the
+    // head, where it is gone, so the line names the head state truthfully.
+    const label = `${before.slice(0, 7)}..HEAD`
+    expect(result.next).toBe(`Nothing to lint under ${label}: no file of a language krudo reads`)
+    expect(result.emptyScope).toBe(label)
   })
 
   it('usage, each exit 2: --diff beside --baseline, beside a path, a range that is not one, an unknown revision, no git', async () => {
