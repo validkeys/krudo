@@ -274,6 +274,41 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
     expect(linesOf('a_test.go', text, 'skipped-test')).toEqual([4, 5, 7])
   })
 
+  it('Go: time.Sleep and a retry-named helper give sleep and retry', () => {
+    const text = [
+      'package cart_test',
+      '',
+      'func TestCheckout(t *testing.T) {',
+      '\ttime.Sleep(100 * time.Millisecond)',
+      '\tretry.Do(func() error { return nil }, retry.Attempts(3))',
+      '\tretry(func() error { return nil })',
+      '\tt.Log("fine")',
+      '\t// time.Sleep commented',
+      '\tmsg := "retry.Do in a string"',
+      '}'
+    ].join('\n')
+    expect(linesOf('cart_test.go', text, 'sleep')).toEqual([4])
+    expect(linesOf('cart_test.go', text, 'retry')).toEqual([5, 6])
+  })
+
+  it('Go: a stub boundary is httptest, gomock or a mock-named constructor', () => {
+    const text = [
+      'package cart_test',
+      '',
+      'func TestCheckout(t *testing.T) {',
+      '\tsrv := httptest.NewServer(nil)',
+      '\trec := httptest.NewRecorder()',
+      '\tctrl := gomock.NewController(t)',
+      '\tcart := mocks.NewCartMock(ctrl)',
+      '\tt.Log("fine")',
+      '\tsrv.Close()',
+      '\t// httptest.NewRecorder commented',
+      '\tmsg := "gomock.NewController in a string"',
+      '}'
+    ].join('\n')
+    expect(linesOf('cart_test.go', text, 'stub')).toEqual([4, 5, 6, 7])
+  })
+
   it('Python, Java and Kotlin: the decorator or annotation that stops a test', () => {
     const python = [
       'class T(unittest.TestCase):',
