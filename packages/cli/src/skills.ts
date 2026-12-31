@@ -76,7 +76,7 @@ The user typed a brief — a new feature, a bug fix or a change. Hand it to krud
 
 **A brief that already exists and is past requirements** — in gap-check, generating, proposed or frozen — is not this skill: the goalposts phase or the build is under way. Find it with \`krudo brief list\` and follow the krudo-goalposts skill.
 
-**Claims that look like they already cover the task** are krudo's answer to give, not yours to guess from reading files. Send the task to krudo first anyway (step 1): the brief is how krudo says whether the goalposts exist, and whether they hold. When they already hold proven, krudo says so — relay that, and write nothing.
+**Send the task to krudo before you judge the state of the code.** Whether the goalposts exist, and whether they hold, is krudo's answer to give — not yours to guess from claim files or lock files. Step 1 is unconditional, even when the folder looks like it already covers the task: open the brief, and krudo tells you whether the work is already claimed and proven. Only when krudo itself names a brief for this task that is past requirements do you follow the krudo-goalposts skill instead.
 
 ### Steps
 
