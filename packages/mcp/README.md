@@ -47,7 +47,7 @@ knows to begin with a brief:
 
 ```text
 krudo is how this project tests: the user agrees the requirements, krudo writes the claims, and krudo_done says when they hold.
-Start every piece of work with krudo_brief before writing any code, and wait for the user to agree the requirements and the tests.
+Start every piece of work with krudo_brief before writing any code, even when the work looks already done — the brief's Verifier flags requirements existing claims already cover. Wait for the user to agree the requirements and the tests. The goalposts come from krudo, not from your own reading: krudo_claim_next says what is left, krudo_claim_brief what one claim demands, and krudo_done what is proven.
 ```
 
 Then two lines on the questions krudo answers, about code and about what

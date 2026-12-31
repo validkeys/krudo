@@ -24,8 +24,9 @@ import {
   mergeBase,
   readBlob,
   readWorktree,
-  REVISION,
+  REVISION_PATTERN,
   revParse,
+  throwIfNotRevision,
   underRoot,
   worktreeFiles
 } from './gitrev.js'
@@ -711,7 +712,15 @@ export const textOf = (result: RuleLintResult): string => {
   if (result.emptyScope !== undefined) {
     lines.push(nothingToLintLine(result.emptyScope), '')
   } else if (result.findings.length > 0) {
-    lines.push(head(`${count(result.findings.length, 'violation')} new since ${sinceLabel(result.baseline.from)}:`), '')
+    lines.push(
+      head(
+        result.baseline.how === 'none'
+          ? // No baseline to be new since: the head says so, in the words of the baseline line below it.
+            `${count(result.findings.length, 'violation')}; there is no baseline, so every violation is new:`
+          : `${count(result.findings.length, 'violation')} new since ${sinceLabel(result.baseline.from)}:`
+      ),
+      ''
+    )
     lines.push(...result.findings.flatMap(findingLines))
   } else if (result.unverified.length === 0) {
     lines.push(good(`The architecture rules are kept (${result.rules}).`), '')
@@ -773,7 +782,7 @@ const rangeOf = (given: string): { readonly base: string; readonly head: string 
   const parts = given.split('..')
   if (parts.length !== 2) return undefined
   const [base, head] = parts as [string, string]
-  return REVISION.test(base) && REVISION.test(head) ? { base, head } : undefined
+  return REVISION_PATTERN.test(base) && REVISION_PATTERN.test(head) ? { base, head } : undefined
 }
 
 /** What the arguments of `krudo rule lint` say. */
@@ -920,13 +929,14 @@ export const ruleLintVerb: Verb<RuleLintResult> = {
     let parsed: Parsed
     try {
       parsed = parse(args)
+      // The one revision guard (issue 17): refused before git is asked, with the
+      // shared message. A revision the pattern accepts goes to git, whose own
+      // error for an unknown one propagates unchanged.
+      if (parsed.baseline !== undefined) throwIfNotRevision(parsed.baseline)
     } catch (e) {
       return usage(e instanceof Error ? e.message : String(e))
     }
     if (parsed.help) return { exit: 0, result: empty, text: help, diagnostics: [] }
-    if (parsed.baseline !== undefined && !REVISION.test(parsed.baseline)) {
-      return usage(`not a revision: "${parsed.baseline}"`)
-    }
     // A range is one way of saying what to lint and what to measure it from: it goes with neither a baseline nor a path.
     const range = parsed.diff === undefined ? undefined : rangeOf(parsed.diff)
     if (parsed.diff !== undefined) {

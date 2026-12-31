@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod/v4'
-import { checkRegistry, checkTool, legacyTools, tools, verbAnswer, vocabTools, type Tool } from '../src/tools.js'
+import {
+  checkRegistry,
+  checkTool,
+  legacyTools,
+  REVISION_REGEX_STRING,
+  tools,
+  verbAnswer,
+  vocabTools,
+  type Tool
+} from '../src/tools.js'
 import { contract, describeVerb, verbs } from '../src/vocab.js'
 
 const EXPECTED_NAMES = [
@@ -413,7 +422,7 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(reasons.join('\n')).toContain('next')
   })
 
-  it('several new tools may share a verb when their nouns differ: rule lint, skill lint, agents lint, design lint and change lint', () => {
+  it('several new tools may share a verb when their nouns differ: rule lint, skill lint, agents lint, feature lint and change lint', () => {
     expect(checkRegistry(vocabTools)).toEqual([])
     expect(vocabTools.filter((t) => t.verb === 'lint').map((t) => t.name)).toEqual([
       'krudo_rule_lint',
@@ -603,6 +612,23 @@ describe('the vocabulary tools (P6–P9)', () => {
     const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
     expect(lint.inputSchema.safeParse({ baseline: 'main; rm -rf /' }).success).toBe(false)
     expect(lint.inputSchema.safeParse({ path: '' }).success).toBe(false)
+  })
+
+  it('the revision pattern is the one pattern of the CLI door, as the exact literal', () => {
+    // packages/mcp imports nothing from packages/cli, so the pattern is a copy;
+    // this test is the sync check that catches the copy drifting (issue 17).
+    expect(REVISION_REGEX_STRING).toBe('^[A-Za-z0-9][-A-Za-z0-9._/^~@{}]*$')
+  })
+
+  it('krudo_rule_lint takes a relative revision for baseline, and a range of them for diff', () => {
+    const lint = vocabTools.find((t) => t.name === 'krudo_rule_lint')!
+    for (const baseline of ['HEAD~1', 'HEAD^']) {
+      expect(lint.inputSchema.safeParse({ baseline }).success, baseline).toBe(true)
+    }
+    expect(lint.inputSchema.safeParse({ diff: 'HEAD~1..HEAD' }).success).toBe(true)
+    // Shell junk is still refused: the widened pattern takes no spaces or semicolons.
+    expect(lint.inputSchema.safeParse({ baseline: 'main; rm -rf /' }).success).toBe(false)
+    expect(lint.inputSchema.safeParse({ diff: 'main; rm -rf /..HEAD' }).success).toBe(false)
   })
 
   it('krudo_rule_lint says how its baseline was chosen, and refuses a baseline that does not say', () => {
@@ -926,6 +952,13 @@ describe('the source tools and the recall tool', () => {
     expect(callers.inputSchema.safeParse({ symbol: '' }).success).toBe(false)
     expect(callers.inputSchema.safeParse({ symbol: 'total', rev: 'main; rm -rf /' }).success).toBe(false)
     expect(callers.inputSchema.safeParse({ symbol: 'total', query: 'x' }).success).toBe(false)
+  })
+
+  it('krudo_evidence_callers takes a relative revision, and still refuses shell junk', () => {
+    for (const rev of ['HEAD~1', 'HEAD^']) {
+      expect(callers.inputSchema.safeParse({ symbol: 'total', rev }).success, rev).toBe(true)
+    }
+    expect(callers.inputSchema.safeParse({ symbol: 'total', rev: 'main; rm -rf /' }).success).toBe(false)
   })
 
   it('krudo_evidence_implementations takes one interface, krudo_evidence_search one query, and neither a revision', () => {
@@ -1556,6 +1589,14 @@ describe('the change tools', () => {
     ])
     expect(reject.inputSchema.safeParse({ change: 'c_0123456789ab' }).success).toBe(false)
     expect(reject.inputSchema.safeParse({ change: 'c_0123456789ab', reason: '' }).success).toBe(false)
+  })
+
+  it('krudo_change_open takes a branch name and a range of relative revisions, and refuses shell junk', () => {
+    for (const target of ['branch:main', 'HEAD~1..HEAD']) {
+      expect(open.inputSchema.safeParse({ target }).success, target).toBe(true)
+    }
+    expect(open.inputSchema.safeParse({ target: 'main; rm -rf /' }).success).toBe(false)
+    expect(open.inputSchema.safeParse({ target: 'branch:main; rm -rf /' }).success).toBe(false)
   })
 
   it('the two gated tools put the decision to the user in one question naming the change, the pass and the post', () => {
