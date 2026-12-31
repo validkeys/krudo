@@ -397,10 +397,11 @@ wrong results and no error — a version mismatch fails silently — so upgrade
 both tools together.
 
 **A target that names a folder alone** — `internal/storage`, not
-`internal/storage/**` — can never match the files under it, except a Go file
-directly under it. In a lint of the whole tree, each such target comes back
-as a `hint` naming the form to add, when files of another language sit under
-it that no other target of its rule matches: a note, never a finding.
+`internal/storage/**` — can never match the files under it. In a lint of the
+whole tree, each such target comes back as a `hint` naming the form to add,
+when an import resolves under it that no other target of its rule matches: a
+folder no import points into, and a bare `__init__.py` no ordinary import
+resolves to, get none — a note, never a finding.
 
 **A short import list** leaves a file `unverified` as a whole, and the reason
 says which: an error that holds or breaks an import is `unverified (parse
