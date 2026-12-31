@@ -34,12 +34,15 @@ import {
 
 /**
  * Determine how the agreement was made: terminal, agent, or elicitation.
- * The agent test is the same table of host markers `setup init` writes for
- * (hosts.ts), so every host krudo knows gates its own agrees (F9).
+ * The caller's own declaration wins: a context that names its channel is
+ * taken at its word, ahead of the shell the process runs in. The agent test
+ * is the same table of host markers `setup init` writes for (hosts.ts), so
+ * every host krudo knows gates its own agrees (F9).
  */
 export const howSent = (context?: VerbContext): AgreeRecord['through'] => {
   if (context?.agreedBy === 'elicitation') return 'elicitation'
   if (context?.channel === 'agent') return 'agent'
+  if (context?.channel === 'terminal') return 'terminal'
   if (runningHost() !== undefined) return 'agent'
   return 'terminal'
 }

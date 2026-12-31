@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agree as agreeCmd, agreeVerb, agentDoorContext, howSent } from '../src/agree.js'
+import { agree as agreeCmd, agreeVerb, agentDoorContext, forTheUser, howSent } from '../src/agree.js'
 import { lockFile, readLock } from '../src/lock.js'
 
 const dirs: Array<string> = []
@@ -1594,6 +1594,13 @@ describe('howSent (m10-008)', () => {
     const result = howSent(undefined)
     if (saved !== undefined) process.env['CLAUDECODE'] = saved
     expect(result).toBe('terminal')
+  })
+
+  it('an explicitly declared terminal channel wins over a host marker', () => {
+    vi.stubEnv('CLAUDECODE', '1')
+    expect(howSent({ channel: 'terminal' })).toBe('terminal')
+    expect(forTheUser({ channel: 'terminal' })).toBe(true)
+    vi.unstubAllEnvs()
   })
 })
 
