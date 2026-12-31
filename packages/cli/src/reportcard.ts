@@ -1,5 +1,7 @@
 import type { Brief } from './briefstore.js'
 import type { Foul } from './guard.js'
+import type { ChangeDecisionKind } from './changestore.js'
+import type { DecisionKind } from './designstore.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -48,7 +50,11 @@ export interface QuestionsReport {
 
 /** The approvals section of the report card. */
 export interface ApprovalsReport {
-  /** Total approvals (requirements, tests, proposals, changes, and the decisions of the linked designs and changes). */
+  /**
+   * Total approvals (requirements, tests, proposals, changes, and the decisions
+   * of the linked designs and changes — person-made decisions only, not agent
+   * bookkeeping entries).
+   */
   readonly total: number
   /** One entry per approval, with where it came from. */
   readonly entries: ReadonlyArray<ApprovalEntry>
@@ -93,6 +99,25 @@ export interface HostRow {
 
 /** Two seconds in milliseconds: a threshold for a suspiciously fast answer. */
 const FAST_ANSWER_MS = 2000
+
+// Only decisions a person made about the work count as approvals; agent
+// bookkeeping entries (opened, imported, assigned for designs; opened,
+// reviewed for changes) are excluded by omission from the allowlists.
+// Typing each set against its ledger's union validates every member at
+// declaration time.
+const DESIGN_APPROVAL_DECISIONS: ReadonlySet<DecisionKind> = new Set([
+  'agree refused',
+  'passed over',
+  'shape agreed',
+  'tasks agreed'
+])
+const CHANGE_APPROVAL_DECISIONS: ReadonlySet<ChangeDecisionKind> = new Set([
+  'agree refused',
+  'passed over',
+  'agreed',
+  'rejected',
+  'posted'
+])
 
 /**
  * Computes the report card from what is on the brief, plus the decisions of
@@ -153,12 +178,13 @@ export const reportCard = (
     })
   }
 
-  // The ledgers of the linked designs and changes (L2): every decision on the
-  // record is an approval, typed <noun> <decision>, signalled through an agent.
-  // An assignment is not one: it says who builds what, and would count once more on every assign.
+  // The ledgers of the linked designs and changes (L2): the allowlists above
+  // decide what counts. Each counted decision is an approval, typed
+  // <noun> <decision>, signalled through an agent.
   for (const group of linked) {
     for (const d of group.decisions) {
-      if (d.decision === 'assigned') continue
+      const allowed = group.noun === 'design' ? DESIGN_APPROVAL_DECISIONS : CHANGE_APPROVAL_DECISIONS
+      if (!allowed.has(d.decision as DecisionKind & ChangeDecisionKind)) continue
       const through = (['terminal', 'agent', 'elicitation'] as const).includes(d.channel as ApprovalThrough)
         ? (d.channel as ApprovalThrough)
         : 'terminal'

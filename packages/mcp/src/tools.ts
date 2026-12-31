@@ -321,7 +321,7 @@ const krudo_answer: Tool = {
   name: 'krudo_answer',
   title: "Answer the Analyst's questions",
   description:
-    "Send the user's words back and re-run the Analyst: you get updated requirements and open questions, or the next question about what it cannot determine from the brief alone. The words go as written; never answer for the user.",
+    "Send the user's words back and re-run the Analyst: you get updated requirements and open questions, or the next question about what it cannot determine from the brief alone. The words go as written; never answer for the user. When no user is reachable — a non-interactive or autonomous run — relay the questions and stop; leave the brief pending for the user.",
   inputSchema: z.object({
     brief: commandText(z.string()).describe('The brief id.'),
     text: briefText("The user's answer text.")

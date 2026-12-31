@@ -82,7 +82,7 @@ The user typed a brief — a new feature, a bug fix or a change. Hand it to krud
 
 1. Send the whole brief to krudo with \`krudo brief "<text>"\` (or \`--file=<path>\`).
 2. Read the requirements and open questions krudo prints.
-3. Put every question to the user **as written**, with its options. A question's options come with krudo's recommendation marked; say which one krudo recommends. The user answers with an option or in their own words.
+3. Put every question to the user **as written**, with its options. A question's options come with krudo's recommendation marked; say which one krudo recommends. The user answers with an option or in their own words. When the question cannot reach a user — a non-interactive or autonomous run — stop there: relay the question in your final message and leave the brief pending. Never answer in the user's place, not even with krudo's recommended option.
 4. Return the user's words **as written** with \`krudo brief answer <brief> "<their words>"\`.
 5. Repeat steps 2-4 until there are no more open questions.
 6. Tell the user the requirements list and ask them to agree it. Only the user runs:
