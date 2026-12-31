@@ -486,6 +486,44 @@ describe('a bare alias resolves to the file its target names', () => {
       path: 'packages/web/src/app/img.svg'
     })
   })
+
+  it("a child redeclaring a parent pattern replaces it, and its baseUrl overrides the parent's", () => {
+    // Targets are written against the baseUrl in effect: the child's ./src, so ./app/* is src/app/*.
+    // The parent's target is written so that, were the child's entry not to replace it, the import
+    // would land on the parent's file — which is in the tree.
+    const context = tree(
+      [
+        'packages/web/tsconfig.json',
+        '{ "extends": "./tsconfig.base.json", "compilerOptions": { "baseUrl": "./src", "paths": { "@app/*": ["./app/*"] } } }'
+      ],
+      [
+        'packages/web/tsconfig.base.json',
+        '{ "compilerOptions": { "baseUrl": "./src/parent", "paths": { "@app/*": ["./parent/*"] } } }'
+      ],
+      ['packages/web/src/app/order.ts', ''],
+      ['packages/web/src/parent/order.ts', ''],
+      ['packages/web/src/deep/x.ts', '']
+    )
+    expect(at('@app/order', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/order.ts'
+    })
+    expect(at('deep/x', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/deep/x.ts'
+    })
+  })
+
+  it("a target with two stars is skipped, its pattern's sibling target still places", () => {
+    const context = tree(
+      ['packages/web/tsconfig.json', '{ "compilerOptions": { "paths": { "@two/*": ["./src/*/*", "./src/lib/*"] } } }'],
+      ['packages/web/src/lib/widget.ts', '']
+    )
+    expect(at('@two/widget', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/lib/widget.ts'
+    })
+  })
 })
 
 // ---------------------------------------------------------------------------
