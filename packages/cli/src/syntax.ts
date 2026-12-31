@@ -286,10 +286,10 @@ export const resolveDynamicImport = (
   const literal = literalTextOf(node)
   if (literal !== undefined) return { kind: 'exact', values: [literal] }
   if (node.type === 'template_string') {
-    // The first fragment is the prefix only when the template opens with text: one that opens with `${` names its first fragment after the substitution, and that carries no prefix at all.
+    // The type check is the whole empty-prefix rule: a template that opens with a substitution names no text before it — the empty prefix — so nothing is placed; one that opens with a string_fragment carries that fragment as the prefix.
     const first = node.namedChildren[0]
     if (first === undefined || first.type !== 'string_fragment') return undefined
-    return first.text === '' ? undefined : { kind: 'prefix', values: [first.text] }
+    return { kind: 'prefix', values: [first.text] }
   }
   if (node.type === 'identifier') {
     const values = constMap.get(node.text)

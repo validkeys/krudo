@@ -6,7 +6,8 @@ import {
   languages,
   parseTree,
   resolveDynamicImport,
-  sourceFiles
+  sourceFiles,
+  SyntaxNode
 } from '../src/syntax.js'
 
 const go = `package domain
@@ -444,6 +445,7 @@ describe('resolveDynamicImport: what a computed import call names', () => {
   })
 
   it('a template that opens with the substitution gives no prefix: undefined', () => {
+    // The solution table's empty-prefix case: a template that opens with `${` names no text before it, so nothing is placed and the file stays unverified.
     expect(resolve('import(`${base}/foo.ts`)')).toBeUndefined()
     expect(resolve('import(`${base}`)')).toBeUndefined()
   })
@@ -460,6 +462,36 @@ import(ENV_REL_PATH)`)
       resolve(`const WEB_REL_PATH = './web.ts'
 import(WEB_REL_PATH)`)
     ).toEqual({ kind: 'exact', values: ['./web.ts'] })
+  })
+
+  it('the three consts a generated runner binds are each read exact from the one map', () => {
+    // The shape discover.ts writes: three const defs with the type annotation, then one import call each.
+    const source = `const ENV_REL_PATH: string = './env.ts'
+const WEB_REL_PATH: string = './web.ts'
+const CLAIM_REL_PATH: string = './claims/x.ts'
+import(ENV_REL_PATH)
+import(WEB_REL_PATH)
+import(CLAIM_REL_PATH)`
+    const parsed = parseTree(source, 'a.ts')!
+    const constMap = constMapOf(parsed.root)
+    // walk: the argument of every dynamic import call, in file order — `resolve` above takes the first only
+    const args: SyntaxNode[] = []
+    const stack = [parsed.root]
+    while (stack.length > 0) {
+      const node = stack.pop()!
+      if (node.type === 'call_expression' && node.childForFieldName('function')?.type === 'import') {
+        args.push(node.childForFieldName('arguments')!.namedChildren[0]!)
+      }
+      for (let i = node.childCount - 1; i >= 0; i--) {
+        const child = node.child(i)
+        if (child !== null) stack.push(child)
+      }
+    }
+    expect(args.map((arg) => resolveDynamicImport(arg, constMap))).toEqual([
+      { kind: 'exact', values: ['./env.ts'] },
+      { kind: 'exact', values: ['./web.ts'] },
+      { kind: 'exact', values: ['./claims/x.ts'] }
+    ])
   })
 
   it('a let or a var binds nothing the map trusts: undefined', () => {
