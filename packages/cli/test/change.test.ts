@@ -682,6 +682,52 @@ describe('krudo change ask', () => {
     expect(model.prompts[0]).toContain('+func Save')
   })
 
+  it('with --delivers the Explainer is held to the delivered tasks alone: the prompt lists the delivered interface, and no other', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (
+      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'], root)
+    ).result.change
+    const model = port([ANSWER])
+    const { ask } = made({ modelPort: model, ask: serving() })
+    const answer = await ask.run(
+      ['--json', '--root', root, id, 'Does Save reject an empty key?', '--at', 'internal/domain/order.go:3-5'],
+      root
+    )
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(model.prompts).toHaveLength(1)
+    const explainer = model.prompts[0]!
+    // The design the Explainer is held to holds the delivered task's interface, and nothing else.
+    expect(explainer).toContain('### Interface Save (internal/domain/order.go')
+    for (const absent of ['Next2', 'Next9', '### Interface Next']) {
+      expect(explainer, absent).not.toContain(absent)
+    }
+  })
+
+  it('without --delivers the Explainer answers from every interface of the design, as it always did', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    const model = port([ANSWER])
+    const { ask } = made({ modelPort: model, ask: serving() })
+    const answer = await ask.run(
+      ['--json', '--root', root, id, 'Does Save reject an empty key?', '--at', 'internal/domain/order.go:3-5'],
+      root
+    )
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(model.prompts).toHaveLength(1)
+    const explainer = model.prompts[0]!
+    // Without delivers, every interface of the design is the contract, as it always was.
+    expect(explainer).toContain('### Interface Save')
+    expect(explainer).toContain('### Interface Next2')
+    expect(explainer).toContain('### Interface Next9')
+  })
+
   it('usage, each exit 2: no --at, an --at that is not path:lines, a file outside the diff, a line past the end, a change that links no design and no brief', async () => {
     const { root, id } = await opened()
     const { ask } = made({ modelPort: port([ANSWER]) })

@@ -1040,6 +1040,15 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         )
       }
       const quote = lines.slice(from - 1, to).join('\n')
+      // D1: what the change delivers is the contract the Explainer answers within. An
+      // interface belongs to a delivered task when its file is among that task's paths,
+      // as the gates read it. A task id in delivers absent from the design phases is
+      // silently excluded — the same silence the Reviewer accepts.
+      const wanted = change.delivers
+      const delivered =
+        design === undefined || wanted === undefined
+          ? undefined
+          : design.phases.flatMap((phase) => phase.tasks.filter((task) => wanted.includes(task.id)))
       const input: ExplainerInput = {
         target: target.given,
         question,
@@ -1052,7 +1061,12 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
                 design: {
                   goal: design.goal,
                   summary: design.summary,
-                  interfaces: design.interfaces.map((iface) => ({
+                  interfaces: (delivered === undefined
+                    ? design.interfaces
+                    : design.interfaces.filter((iface) =>
+                        delivered.some((task) => task.paths.some((p) => p.path === iface.path))
+                      )
+                  ).map((iface) => ({
                     name: iface.name,
                     signature: iface.signature,
                     path: iface.path
