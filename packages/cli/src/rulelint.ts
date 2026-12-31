@@ -89,6 +89,14 @@ export interface RuleLintResult {
   readonly baseline: Baseline
   /** The range `--diff` named and what it holds; absent for a lint of the working tree. */
   readonly diff?: DiffRange | undefined
+  /**
+   * Nothing in the scope was a file of a language krudo reads: the scope as the line names it.
+   * Absent when files were read. The discriminant lives on the result, not on factsOf's
+   * TreeFacts: a facts list there is empty whenever files are left out quietly — unreadable, or
+   * of a language outside allowed — and carries no verdict of its own; the verdict belongs to
+   * the result, the one shape every door sees (P1).
+   */
+  readonly emptyScope?: string
   /** The violations new since the baseline. These fail the lint. */
   readonly findings: ReadonlyArray<Finding>
   /** The violations already present at the baseline: kept on the record, never failing (A2). */
@@ -593,6 +601,31 @@ export const lint = (options: LintOptions): LintAnswer => {
 
   const headRevision = headTree.revision
   const headFacts = factsOf(headTree, scope, allowed, only)
+  const sources: Array<Source> = [
+    { source: 'tree-sitter', query: 'imports', revision: headRevision, digest: headFacts.digest }
+  ]
+
+  // Nothing was in scope: every file the scope named is of a language
+  // krudo does not read — a folder of documents, or a range of
+  // documentation. Nothing is violated, so the exit stays 0, and the
+  // result says so instead of kept (issue 20). The empty set is read at
+  // the head: a file the range deleted is nothing to read there either,
+  // and one that could not be read is left out by factsOf's contract.
+  if (headFacts.facts.length === 0) {
+    const label = diff !== undefined ? sinceLabel(diff.from) : scope === '' ? 'the krudo root' : scope
+    return {
+      ok: true,
+      result: {
+        ...empty,
+        baseline,
+        ...(diff === undefined ? {} : { diff }),
+        sources,
+        emptyScope: label,
+        next: nothingToLintLine(label)
+      }
+    }
+  }
+
   const headEval = evaluate(parsed.rules, headFacts.facts, {
     go: headFacts.context.go,
     revision: headRevision,
@@ -600,9 +633,6 @@ export const lint = (options: LintOptions): LintAnswer => {
   })
 
   let baselineFindings: ReadonlyArray<Finding> = []
-  const sources: Array<Source> = [
-    { source: 'tree-sitter', query: 'imports', revision: headRevision, digest: headFacts.digest }
-  ]
   if (baseline.revision !== 'none') {
     const baseFacts = factsOf(treeAt(root, baseline.revision), scope, allowed, only)
     baselineFindings = evaluate(parsed.rules, baseFacts.facts, {
@@ -662,6 +692,9 @@ const sinceLabel = (from: string): string =>
     .map((part) => (/^[0-9a-f]{40}$/.test(part) ? part.slice(0, 7) : part))
     .join('..')
 
+/** The line a lint with nothing in scope reads: the scope it named, then why (issue 20). */
+const nothingToLintLine = (scope: string): string => `Nothing to lint under ${scope}: no file of a language krudo reads`
+
 /** The `baseline:` line: the revision and how it was chosen (decision 44). */
 const baselineNote = (baseline: Baseline): string => {
   if (baseline.how === 'none') return 'none — every violation is new'
@@ -676,7 +709,9 @@ const baselineNote = (baseline: Baseline): string => {
 /** The text the command prints without `--json`: findings, grandfathered, hints, the coverage line, then next. */
 export const textOf = (result: RuleLintResult): string => {
   const lines: Array<string> = []
-  if (result.findings.length > 0) {
+  if (result.emptyScope !== undefined) {
+    lines.push(nothingToLintLine(result.emptyScope), '')
+  } else if (result.findings.length > 0) {
     lines.push(
       head(
         result.baseline.how === 'none'
@@ -730,7 +765,9 @@ export const textOf = (result: RuleLintResult): string => {
     lines.push('')
   }
   for (const hint of result.hints) lines.push(caution(`${hint.rule}: ${hint.text}`), '')
-  lines.push(`${quiet('coverage:')} ${coverageLine(result.coverage, result.unverified)}`)
+  // An empty scope read nothing, so it names no coverage: the line would claim an empty measure.
+  if (result.emptyScope === undefined)
+    lines.push(`${quiet('coverage:')} ${coverageLine(result.coverage, result.unverified)}`)
   lines.push(quiet(`baseline: ${baselineNote(result.baseline)}`))
   lines.push('', `${quiet('next:')} ${result.next}`)
   return lines.join('\n')

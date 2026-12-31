@@ -45,9 +45,11 @@ describe('the verb vocabulary (P7)', () => {
     expect(contract('assign')).toMatchObject({ readOnly: false, callsModel: 'always', userGate: false })
   })
 
-  it('open calls a model only when the artifact is a proposal', () => {
+  it('open and plan call a model only when the artifact is a proposal', () => {
     expect(contract('open').callsModel).toBe('proposal-only')
     expect(contract('open').readOnly).toBe(false)
+    expect(contract('plan').callsModel).toBe('proposal-only')
+    expect(contract('plan').readOnly).toBe(false)
   })
 
   it('import never calls a model and writes the artifact', () => {

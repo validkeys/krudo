@@ -1355,14 +1355,14 @@ describe('the design tools', () => {
 })
 
 // ---------------------------------------------------------------------------
-// The roster tools (R1–R5, P2, P3)
+// The agents tools (R1–R5, P2, P3)
 // ---------------------------------------------------------------------------
 
-describe('the roster tools', () => {
+describe('the agents tools', () => {
   const list = vocabTools.find((t) => t.name === 'krudo_agents_list')!
   const lint = vocabTools.find((t) => t.name === 'krudo_agents_lint')!
 
-  it('they read only, never call a model, and say what the roster is', () => {
+  it('they read only, never call a model, and say what the agents list is', () => {
     expect(list.description.split('\n')[0]).toBe('Who is on the agents list? Never calls a model.')
     expect(lint.description.split('\n')[0]).toBe(
       'Does every agent say what it is for? Deterministic checks, re-runnable at head. Never calls a model.'
