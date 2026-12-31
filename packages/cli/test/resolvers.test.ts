@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { languages } from '../src/syntax.js'
+import { type ImportSpec, languages } from '../src/syntax.js'
 import {
+  type Edge,
   goDirs,
   goModule,
   resolveContext,
@@ -205,6 +206,54 @@ describe('a bare specifier is a package, unless it is a tsconfig path alias', ()
       kind: 'path',
       path: 'packages/web/src/order.tsx'
     })
+  })
+})
+
+describe('resolveImports: a template prefix places the directory it names', () => {
+  const placed = (spec: ImportSpec, file: string): ReadonlyArray<Edge> => resolveImports('ts', spec, file, tree())
+
+  it('the tree has files under the prefix: one edge at the directory it names', () => {
+    expect(placed({ specifier: './app/', line: 3, prefix: true }, 'src/order.ts')).toEqual([
+      { specifier: './app/', line: 3, resolution: { kind: 'path', path: 'src/app' } }
+    ])
+  })
+
+  it('nothing under the prefix: unverified, and a file under it is what would verify it', () => {
+    expect(placed({ specifier: './nowhere/', line: 3, prefix: true }, 'src/app/order.ts')).toEqual([
+      {
+        specifier: './nowhere/',
+        line: 3,
+        resolution: {
+          kind: 'unverified',
+          reason: 'file not found',
+          verifiedBy: 'a file under src/app/nowhere under the krudo root'
+        }
+      }
+    ])
+  })
+
+  it('a prefix edge is always exactly one edge: no second edges, no names walk', () => {
+    expect(placed({ specifier: './app/', line: 3, prefix: true }, 'src/order.ts')).toHaveLength(1)
+    expect(placed({ specifier: './nowhere/', line: 3, prefix: true }, 'src/app/order.ts')).toHaveLength(1)
+  })
+
+  it('an import without the prefix flag goes through the file resolver unchanged', () => {
+    // No file of the tree is named `src/app/app` or sits at its index, so the plain specifier is unverified as before.
+    expect(placed({ specifier: './app/', line: 3 }, 'src/app/order.ts')).toEqual([
+      {
+        specifier: './app/',
+        line: 3,
+        resolution: {
+          kind: 'unverified',
+          reason: 'file not found',
+          verifiedBy: 'a file at src/app/app under the krudo root'
+        }
+      }
+    ])
+    // A plain specifier naming a directory still resolves to its index file, as before.
+    expect(placed({ specifier: './util/', line: 3 }, 'src/app/order.ts')).toEqual([
+      { specifier: './util/', line: 3, resolution: { kind: 'path', path: 'src/app/util/index.ts' } }
+    ])
   })
 })
 
