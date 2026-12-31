@@ -575,7 +575,7 @@ export const doneAnswer = (answer: VerbAnswer): DoneAnswer | ToolError => {
       : `Call krudo_claim_next to find what to implement next. Also tell the user to run \`krudo claim agree\` to clear ${preExistingFouls.length} pre-existing foul(s).`
   } else {
     next = done
-      ? 'Run "krudo brief review" to judge whether the work is on course (needs an open brief).'
+      ? 'Call krudo_brief_review to judge whether the work is on course (needs an open brief).'
       : 'Call krudo_claim_next to find what to implement next.'
   }
 

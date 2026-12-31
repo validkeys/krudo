@@ -64,7 +64,7 @@ describe('doneAnswer', () => {
     expect(answer.done).toBe(true)
     expect(answer.notDone).toEqual([])
     expect(typeof answer.report).toBe('string')
-    expect(answer.next).toContain('krudo brief review')
+    expect(answer.next).toContain('krudo_brief_review')
     expect(answer.next).toContain('on course')
     expect(answer.next).toContain('open brief')
   })
