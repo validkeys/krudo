@@ -158,7 +158,7 @@ export const filesAt = (root: string, revision: string): ReadonlyArray<string> =
 export const readBlob = (root: string, revision: string, path: string): string | undefined =>
   git(root, ['show', `${revision}:./${path}`])
 
-/** One batch read of a revision's blobs failed: git is missing, refused, or answered out of frame. */
+/** One batch read of a revision's blobs failed: git is missing, refused, said something on stderr, or answered out of frame. */
 export class GitError extends Error {}
 
 /**
@@ -191,7 +191,10 @@ export const parseGitCatFileBatch = (out: Buffer, requests: ReadonlyArray<string
     // Content state: the next `size` bytes are the answer — subarray, so the bytes stay git's instead of a copy.
     answers.push(out.subarray(at, at + size))
     at += size
-    // Exactly one \n separator follows the answer's bytes.
+    // Git frames every answer with exactly one trailing newline, so a byte
+    // here that is not one means the stream already desynced: tolerating it
+    // would land every later answer on the wrong request, which is worse
+    // than stopping.
     if (out[at] !== 0x0a) throw outOfFrame(`no newline after "${request}"'s content`)
     at += 1
   }
@@ -206,11 +209,23 @@ export const parseGitCatFileBatch = (out: Buffer, requests: ReadonlyArray<string
  * as `readBlob`'s undefined did. Content is raw bytes; callers call
  * `.toString('utf8')` explicitly. The answers come back in the order
  * of the requests (git-cat-file(1)), which parseGitCatFileBatch pins.
+ *
+ * Two bounds worth knowing: a pass whose answers exceed `maxBuffer`
+ * fails as a GitError (the same ceiling the per-file reads applied to
+ * each file); and a path holding a newline cannot be framed at all —
+ * the protocol delimits requests with newlines and escapes nothing —
+ * so such a path is refused as a GitError and `readBlob` stays its
+ * reader.
  */
 export const batchReadBlobs = (root: string, revision: string, paths: ReadonlyArray<string>): Map<string, Buffer> => {
   const blobs = new Map<string, Buffer>()
   // Nothing asked, nothing spawned: an empty pass is an empty Map.
   if (paths.length === 0) return blobs
+  // Refused here, loudly, rather than let an unframeable request corrupt the
+  // framing of every answer after it.
+  const unframeable = paths.find((path) => path.includes('\n'))
+  if (unframeable !== undefined)
+    throw new GitError(`a path holding a newline cannot be asked of git cat-file --batch: "${unframeable}"`)
   const requests = paths.map((path) => `${revision}:./${path}`)
   // spawnSync is the no-leak shape the solution asks for: the call returns only
   // after the child has exited, so there is no handle to release and nothing to
@@ -224,7 +239,14 @@ export const batchReadBlobs = (root: string, revision: string, paths: ReadonlyAr
   if (run.error !== undefined) throw new GitError(`git cat-file --batch could not run: ${run.error.message}`)
   if (run.status !== 0)
     throw new GitError(`git cat-file --batch failed (${run.status}): ${run.stderr.toString('utf8').trim()}`)
+  // Git has nothing to say on a clean batch run, so stderr output on exit 0 is
+  // a failure signal in its own right — mapped here, not merely quoted.
+  if (run.stderr.length > 0) throw new GitError(`git cat-file --batch failed: ${run.stderr.toString('utf8').trim()}`)
   const answers = parseGitCatFileBatch(run.stdout, requests)
+  // The count assertion the ordering guarantee rests on: one parsed answer per
+  // request, so the fold below never shifts a blob onto a neighbouring path.
+  if (answers.length !== requests.length)
+    throw new GitError(`git cat-file --batch answered ${answers.length} times for ${requests.length} requests`)
   paths.forEach((path, at) => {
     const blob = answers[at]
     // A path git holds nothing for stays absent; the caller decides what that means.

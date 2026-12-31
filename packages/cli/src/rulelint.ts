@@ -443,33 +443,30 @@ export const treeAt = (root: string, revision: string): Tree => ({
   revision
 })
 
-/** A tree that may pre-read many paths in one call; the timing wraps whatever the tree offers. */
-type BatchTree = Tree & { readAll?: (paths: ReadonlyArray<string>) => Map<string, string> }
-
 /** A copy of a tree whose every read is timed into `stats` and remembered by path: the cost of reading the tree, and of what. */
-const timedTree = (tree: BatchTree, stats: { ms: number; files: Set<string> }): BatchTree => {
+const timedTree = (tree: Tree, stats: { ms: number; files: Set<string> }): Tree => {
   const { readAll } = tree
-  const timed: BatchTree = {
+  const read = (path: string): string | undefined => {
+    const at = performance.now()
+    const text = tree.read(path)
+    stats.ms += performance.now() - at
+    stats.files.add(path)
+    return text
+  }
+  if (readAll === undefined) return { files: tree.files, revision: tree.revision, read }
+  return {
     files: tree.files,
     revision: tree.revision,
-    read: (path) => {
-      const at = performance.now()
-      const text = tree.read(path)
-      stats.ms += performance.now() - at
-      stats.files.add(path)
-      return text
-    }
-  }
-  // A pre-read is timed as one call, and every path asked of it is remembered with the reads it stands for.
-  if (readAll !== undefined)
-    timed.readAll = (paths) => {
+    read,
+    // A pre-read is timed as one call, and every path asked of it is remembered with the reads it stands for.
+    readAll: (paths) => {
       const at = performance.now()
       const text = readAll(paths)
       stats.ms += performance.now() - at
       for (const path of paths) stats.files.add(path)
       return text
     }
-  return timed
+  }
 }
 
 /**
@@ -612,6 +609,9 @@ export const lint = (options: LintOptions): LintAnswer => {
   // The run is measured for its opt-in timing line: the numbers leave only behind DEBUG=krudo:lint, and never touch the result.
   const started = performance.now()
   const baselineReads = { ms: 0, files: new Set<string>() }
+  // One line per run, whatever exit it takes: the format lives here, once.
+  const timingLine = () =>
+    `baseline ${baseline.revision.slice(0, 7)}: ${baselineReads.files.size} files, ${Math.round(baselineReads.ms)} ms reading the baseline, ${Math.round(performance.now() - started)} ms total`
   const { root, languages: allowed } = options
   const rulesRel = defaultRulesPath
   const rulesAbs = join(root, rulesRel)
@@ -670,9 +670,7 @@ export const lint = (options: LintOptions): LintAnswer => {
   // and one that could not be read is left out by factsOf's contract.
   if (headFacts.facts.length === 0) {
     const label = diff !== undefined ? sinceLabel(diff.from) : scope === '' ? 'the krudo root' : scope
-    debugLint(
-      `baseline ${baseline.revision.slice(0, 7)}: ${baselineReads.files.size} files, ${Math.round(baselineReads.ms)} ms reading the baseline, ${Math.round(performance.now() - started)} ms total`
-    )
+    debugLint(timingLine())
     return {
       ok: true,
       result: {
@@ -718,9 +716,7 @@ export const lint = (options: LintOptions): LintAnswer => {
           ? `A target names a folder alone: add to ${rulesRel} the form that matches the files under it, then run krudo rule lint again.`
           : 'The architecture rules are kept. Run krudo rule lint again after moving code.'
 
-  debugLint(
-    `baseline ${baseline.revision.slice(0, 7)}: ${baselineReads.files.size} files, ${Math.round(baselineReads.ms)} ms reading the baseline, ${Math.round(performance.now() - started)} ms total`
-  )
+  debugLint(timingLine())
   return {
     ok: true,
     result: {

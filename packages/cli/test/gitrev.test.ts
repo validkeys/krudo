@@ -183,4 +183,35 @@ describe('batchReadBlobs', () => {
   it('a root that is not a git repository throws GitError', () => {
     expect(() => batchReadBlobs(scratch(), 'HEAD', ['a.txt'])).toThrow(GitError)
   })
+
+  it('stderr output on a clean exit is a GitError, not a quoted curiosity', () => {
+    const root = scratch()
+    git(root, 'init', '-q', '-b', 'main')
+    write(root, 'a.txt', 'a\n')
+    const revision = commit(root, 'init')
+    // GIT_TRACE makes git narrate to stderr while the batch run itself succeeds,
+    // which is exactly the failure signal the typed error must carry.
+    process.env['GIT_TRACE'] = '1'
+    try {
+      expect(() => batchReadBlobs(root, revision, ['a.txt'])).toThrow(GitError)
+    } finally {
+      delete process.env['GIT_TRACE']
+    }
+    // The same pass is clean again once git has nothing to say.
+    expect(batchReadBlobs(root, revision, ['a.txt']).get('a.txt')?.toString('utf8')).toBe('a\n')
+  })
+
+  it('a path holding a newline is refused as GitError: the protocol cannot frame it', () => {
+    const root = scratch()
+    git(root, 'init', '-q', '-b', 'main')
+    write(root, 'a.txt', 'a\n')
+    const revision = commit(root, 'init')
+    try {
+      batchReadBlobs(root, revision, ['a.txt', 'tricky\nname.txt'])
+      expect.unreachable('a newline path must be refused before any request is written')
+    } catch (error) {
+      expect(error).toBeInstanceOf(GitError)
+      expect((error as Error).message).toContain('tricky\nname.txt')
+    }
+  })
 })
