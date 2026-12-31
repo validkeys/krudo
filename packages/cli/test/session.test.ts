@@ -1,13 +1,28 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { encode, decode, type Response } from '../src/daemon-protocol.js'
-import { runSession } from '../src/session.js'
+import { canonical } from '../src/gitrev.js'
+import { closeAllSessionSources } from '../src/sources.js'
+import { closeAllSessionMemories } from '../src/roleport.js'
+import { runSession, signature } from '../src/session.js'
 import { lockFile } from '../src/lock.js'
 import { main, verbs } from '../src/index.js'
+
+// The sources module is mocked with its actual exports kept, so the session's
+// close calls can be asserted without stub servers; the roleport mock does the
+// same for the sibling close of the session memories.
+vi.mock('../src/sources.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/sources.js')>()
+  return { ...actual, closeAllSessionSources: vi.fn(actual.closeAllSessionSources) }
+})
+vi.mock('../src/roleport.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/roleport.js')>()
+  return { ...actual, closeAllSessionMemories: vi.fn(actual.closeAllSessionMemories) }
+})
 
 const here = import.meta.dirname
 const workspace = join(here, 'fixtures/workspace')
@@ -60,6 +75,37 @@ const scratchWithClaim = (): string => {
 let nextId = 1
 const req = (verb: string, args: string[] = [], cwd = workspace): string => {
   return encode({ id: nextId++, verb, args, cwd })
+}
+
+/** Runs git in a folder, quietly: a scratch root is not a repository until the test makes it one. */
+const git = (root: string, args: ReadonlyArray<string>): void => {
+  execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+}
+
+/** A scratch workspace with one claim that is a git repository with one commit, so headSha names a revision. */
+const gitScratchWithClaim = (): string => {
+  const dir = scratchWithClaim()
+  git(dir, ['init', '-q'])
+  git(dir, ['config', 'user.email', 'tests@krudo.dev'])
+  git(dir, ['config', 'user.name', 'krudo tests'])
+  git(dir, ['add', '.'])
+  git(dir, ['commit', '-q', '-m', 'one'])
+  return dir
+}
+
+/** One more commit on a git scratch root: HEAD moves and nothing else does. */
+const commitAgain = (root: string, message: string): void => {
+  git(root, ['commit', '--allow-empty', '-q', '-m', message])
+}
+
+/** Records a `response:<id>` event for every Response at the moment the session writes it. */
+const recordWrites = (output: PassThrough, events: string[]): void => {
+  const original = output.write.bind(output) as (chunk: string | Uint8Array) => boolean
+  vi.spyOn(output, 'write').mockImplementation((chunk: unknown) => {
+    const decoded = decode(String(chunk).trim())
+    if (decoded !== undefined && 'exit' in decoded) events.push(`response:${decoded.id}`)
+    return original(chunk as string)
+  })
 }
 
 /** Collects Response lines written to a PassThrough. */
@@ -257,6 +303,115 @@ describe('runSession', () => {
 
     expect(responses).toHaveLength(3)
     expect(maxInFlight).toBeLessThanOrEqual(2)
+  })
+
+  it('runSession sets KRUDO_SESSION_ID to the canonical session root while a request runs', async () => {
+    // mkdtempSync hands out /var/… where the system names the same folder
+    // /private/var/…: the id must be the canonical form, as the repo names folders.
+    const raw = mkdtempSync(join(tmpdir(), 'krudo-session-'))
+    const dir = realpathSync(raw)
+    dirs.push(raw)
+
+    const seen: Array<string | undefined> = []
+    const originalRun = verbs['claims']!.run.bind(verbs['claims'])
+    vi.spyOn(verbs['claims']!, 'run').mockImplementation(async (args, cwd, ctx) => {
+      seen.push(process.env['KRUDO_SESSION_ID'])
+      return originalRun(args, cwd, ctx)
+    })
+
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const done = runSession({ root: raw, input, output })
+
+    input.write(req('claims', ['--json', '--root', dir], dir))
+    input.end()
+
+    const responses = await collectResponses(output)
+    await done
+
+    expect(responses).toHaveLength(1)
+    expect(seen).toEqual([dir])
+  })
+
+  it('signature() includes HEAD: stable across two calls and changed by a commit', async () => {
+    const dir = gitScratchWithClaim()
+
+    const before = await signature(dir)
+    expect(await signature(dir)).toBe(before)
+
+    // An empty commit moves HEAD and nothing else, so only the head part can move.
+    commitAgain(dir, 'two')
+    expect(await signature(dir)).not.toBe(before)
+  })
+
+  it('a signature change between two requests closes the session sources with the session id after the answer', async () => {
+    const dir = gitScratchWithClaim()
+    const events: string[] = []
+
+    const input = new PassThrough()
+    const output = new PassThrough()
+    recordWrites(output, events)
+
+    const done = runSession({ root: dir, input, output })
+
+    const firstId = nextId
+    input.write(req('claims', ['--json', '--root', dir], dir))
+
+    // Wait for the first answer, then move HEAD: the change is detected by the
+    // next request, and the close must come after the answer was written.
+    while (!events.includes(`response:${firstId}`)) await new Promise((resolve) => setImmediate(resolve))
+    commitAgain(dir, 'two')
+
+    vi.mocked(closeAllSessionSources).mockImplementation(async (id) => {
+      events.push(`close:${id ?? '(none)'}`)
+    })
+
+    input.write(req('claims', ['--json', '--root', dir], dir))
+    input.end()
+
+    const responses = await collectResponses(output)
+    await done
+
+    expect(responses).toHaveLength(2)
+    // The wind-down close is the session's first: right after the changed
+    // request's answer, naming the session id.
+    expect(events.slice(0, 3)).toEqual([`response:${firstId}`, `response:${firstId + 1}`, `close:${dir}`])
+    expect(vi.mocked(closeAllSessionSources)).toHaveBeenNthCalledWith(1, dir)
+  })
+
+  it('on input end the sources close before output.end(), which resolves before the memories close does', async () => {
+    const events: string[] = []
+    let releaseMemories: (() => void) | undefined
+
+    vi.mocked(closeAllSessionSources).mockImplementation(async (id) => {
+      events.push(`sources:${id ?? '(none)'}`)
+    })
+    vi.mocked(closeAllSessionMemories).mockImplementation(async () => {
+      events.push('memories')
+      // Held open until the test releases it, so the resolution order is visible.
+      await new Promise<void>((resolve) => {
+        releaseMemories = resolve
+      })
+      events.push('memories-done')
+    })
+
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const originalEnd = output.end.bind(output) as (...args: unknown[]) => PassThrough
+    vi.spyOn(output, 'end').mockImplementation(((...args: unknown[]) => {
+      events.push('end')
+      return originalEnd(...args)
+    }) as unknown as typeof output.end)
+
+    const done = runSession({ root: workspace, input, output })
+    input.end()
+
+    // The memories close is held until released, so the recorded order is the true order.
+    while (releaseMemories === undefined) await new Promise((resolve) => setImmediate(resolve))
+    releaseMemories!()
+    await done
+
+    expect(events).toEqual([`sources:${canonical(workspace)}`, 'end', 'memories', 'memories-done'])
   })
 })
 
