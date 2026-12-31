@@ -8,7 +8,9 @@ import {
   agentLspAnswers,
   alive,
   answersFile,
+  bearerFile,
   codebaseMemoryAnswers,
+  headersOf,
   rmdirs,
   scratch,
   startHttpStub,
@@ -251,6 +253,24 @@ describe('a source krudo expects running (decision 11, 32)', () => {
       expect(await link.call('start_lsp', {})).toBe('LSP server started successfully')
       await link.close()
       expect(stub.child.exitCode).toBeNull()
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a url source with tokenEnv sends the bearer token of that env var on every request', async () => {
+    const { root } = project()
+    const file = bearerFile(agentLspAnswers(), 'test-secret')
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const link = await openSource({ kind: 'agentLsp', source: { url: stub.url, tokenEnv: 'MY_TEST_TOKEN' } }, root, {
+        env: { MY_TEST_TOKEN: 'test-secret' }
+      })
+      await link.call('start_lsp', {})
+      await link.close()
+      const headers = headersOf(file)
+      expect(headers.length).toBeGreaterThanOrEqual(2)
+      for (const header of headers) expect(header.authorization).toBe('Bearer test-secret')
     } finally {
       await stub.stop()
     }
