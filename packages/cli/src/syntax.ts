@@ -57,6 +57,15 @@ interface Read {
   readonly node: SyntaxNode
 }
 
+/** One declaration as the reader gives it: the name token, its kind, and the line. */
+export interface Declaration {
+  /** The declaration's name, as written: `Greet`, `Speaker`, `MAX_ITEMS`. */
+  readonly name: string
+  readonly kind: 'function' | 'class' | 'interface' | 'method' | 'type' | 'constant'
+  /** The 1-based line of the name token, not of the whole statement. */
+  readonly line: number
+}
+
 /** How to extract imports from one set of file extensions: a grammar, two queries, and a reader of their matches. */
 interface Extractor {
   readonly language: Language
@@ -68,6 +77,15 @@ interface Extractor {
   readonly all: string
   /** Reads the imports off the query's matches, each with its statement. */
   readonly read: (matches: ReadonlyArray<QueryMatch>) => ReadonlyArray<Read>
+  /**
+   * The declarations with their name token captured as `@name`, and the reader
+   * that turns the matches into rows. A language whose symbols come from
+   * another reader (ts and js, read by oxc) has none.
+   */
+  readonly declarations?: {
+    readonly query: string
+    readonly read: (matches: ReadonlyArray<QueryMatch>) => ReadonlyArray<Declaration>
+  }
 }
 
 // tree-sitter ships a CommonJS module whose named exports Node's ESM loader
@@ -254,6 +272,14 @@ const js: Extractor = {
   query: jsQuery
 }
 
+/** The go kinds that read straight off the name token's parent node. */
+const GO_KINDS: Record<string, Declaration['kind']> = {
+  function_declaration: 'function',
+  method_declaration: 'method',
+  const_spec: 'constant',
+  type_alias: 'type'
+}
+
 /** Go: `import_spec` nodes; the path is a string literal, interpreted or raw. */
 const go: Extractor = {
   language: 'go',
@@ -268,7 +294,34 @@ const go: Extractor = {
         spec: { specifier: capture(match, 'path').text.replace(/^["`]|["`]$/g, ''), line: lineOf(stmt) },
         node: stmt
       }
-    })
+    }),
+  /**
+   * The kinds off the name token's parent, so one query serves every shape:
+   * a struct `type_spec` reads as a class, an `interface_type` as an
+   * interface, any other `type_spec` or `type_alias` as a type.
+   */
+  declarations: {
+    query: `
+(function_declaration name: (identifier) @name)
+(method_declaration name: (field_identifier) @name)
+(type_spec name: (type_identifier) @name)
+(type_alias name: (type_identifier) @name)
+(const_declaration (const_spec name: (identifier) @name))
+`,
+    read: (matches) =>
+      matches.flatMap((match) => {
+        const name = capture(match, 'name')
+        const parent = name.parent
+        if (parent === null) return []
+        if (parent.type === 'type_spec') {
+          const type = parent.childForFieldName('type')
+          const kind = type?.type === 'struct_type' ? 'class' : type?.type === 'interface_type' ? 'interface' : 'type'
+          return [{ name: name.text, kind, line: lineOf(name) }]
+        }
+        const kind = GO_KINDS[parent.type]
+        return kind === undefined ? [] : [{ name: name.text, kind, line: lineOf(name) }]
+      })
+  }
 }
 
 const pythonStatements = '(import_statement) @stmt (import_from_statement) @stmt (future_import_statement) @stmt'
@@ -276,6 +329,24 @@ const pythonStatements = '(import_statement) @stmt (import_from_statement) @stmt
 /** The module a Python child names: a dotted name, or the name an alias renames. */
 const pythonModuleOf = (node: SyntaxNode): string =>
   node.type === 'aliased_import' ? node.childForFieldName('name')!.text : node.text
+
+/** Python constants are ALL_CAPS by convention (PEP 8); anything else is not read as one. */
+const PYTHON_CONSTANT = /^[A-Z][A-Z0-9_]*$/
+
+/**
+ * Whether an assignment stands at the top of its module. The assignment's
+ * parent is an `expression_statement` even at the top level, so "module
+ * level" means no function or class sits between it and the module node.
+ */
+const pythonAtModuleLevel = (node: SyntaxNode): boolean => {
+  let up: SyntaxNode | null = node.parent
+  while (up !== null) {
+    if (up.type === 'module') return true
+    if (up.type === 'function_definition' || up.type === 'class_definition') return false
+    up = up.parent
+  }
+  return false
+}
 
 /**
  * Python: `import a.b`, an alias, several on one line; `from m import …`
@@ -305,7 +376,32 @@ const python: Extractor = {
       const module = stmt.childForFieldName('module_name')!
       const names = bound.filter((child) => child.type !== 'wildcard_import' && child !== module).map(pythonModuleOf)
       return [read({ specifier: module.text, line, names })]
-    })
+    }),
+  /**
+   * Constants are module-level `ALL_CAPS` assignments by convention (PEP 8):
+   * lowercase, nested or underscore-led assignments are skipped. There is no
+   * method kind: a def inside a class reads as a function.
+   */
+  declarations: {
+    query: `
+(function_definition name: (identifier) @name)
+(class_definition name: (identifier) @name)
+(assignment left: (identifier) @name)
+`,
+    read: (matches) =>
+      matches.flatMap((match): ReadonlyArray<Declaration> => {
+        const name = capture(match, 'name')
+        const parent = name.parent
+        if (parent === null) return []
+        if (parent.type === 'assignment') {
+          return pythonAtModuleLevel(parent) && PYTHON_CONSTANT.test(name.text)
+            ? [{ name: name.text, kind: 'constant', line: lineOf(name) }]
+            : []
+        }
+        const kind = parent.type === 'class_definition' ? 'class' : 'function'
+        return [{ name: name.text, kind, line: lineOf(name) }]
+      })
+  }
 }
 
 /** Java and Kotlin write an import as `import [static] a.b.C[.*][ as d];`: the text is the specifier. */
@@ -377,4 +473,19 @@ export const extractImports = (source: string, path: string): Extraction | undef
     parseError: parsed.parseError,
     listShort: shortListOf(parsed, read, spec.all, spec.language)
   }
+}
+
+/**
+ * Extracts the declarations of one file: functions, types, constants — the
+ * names a symbol search will find. Undefined when krudo does not read that
+ * kind of file; empty when the language has no declaration query. The rows
+ * come in the order of the file, sorted by line.
+ */
+export const extractDeclarations = (source: string, path: string): ReadonlyArray<Declaration> | undefined => {
+  const parsed = parseTree(source, path)
+  if (parsed === undefined) return undefined
+  const spec = specOf(path)!
+  if (spec.declarations === undefined) return []
+  const read = spec.declarations.read(queryTree(parsed, spec.declarations.query))
+  return [...read].sort((a, b) => a.line - b.line)
 }

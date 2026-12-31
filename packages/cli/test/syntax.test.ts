@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractImports, languageOf, languages, sourceFiles } from '../src/syntax.js'
+import { extractDeclarations, extractImports, languageOf, languages, sourceFiles } from '../src/syntax.js'
 
 const go = `package domain
 
@@ -20,6 +20,46 @@ import (
 	"os"
 	al "github.com/x/code"
 func F() { _ = al
+`
+
+const goDeclarations = `package domain
+
+// Greet says hello.
+func Greet(name string) string { return "hi " + name }
+
+type Speaker struct {
+	Named string
+}
+
+func (s Speaker) Speak() string { return s.Named }
+
+type Namer interface {
+	Name() string
+}
+
+type Count = int
+
+type Id uint8
+
+const (
+	MaxTries = 3
+	Prefix   = "krudo"
+)
+`
+
+const pythonDeclarations = `import os
+
+MAX_RETRIES = 3
+_default = os.environ.get("X", "y")
+API_BASE = "https://example.com"
+
+class Client:
+    def get(self, path):
+        LOCAL = 1
+        return path
+
+def fetch(url):
+    return url
 `
 
 describe('languageOf: the file types krudo knows, by extension', () => {
@@ -323,5 +363,30 @@ describe('sourceFiles: the files of a tree that krudo can read, in a stable orde
 
   it('sorts and de-duplicates', () => {
     expect(sourceFiles(['b.go', 'a.go', 'b.go'])).toEqual(['a.go', 'b.go'])
+  })
+})
+
+describe('extractDeclarations: names, kinds and lines per language', () => {
+  it('go: a func, a method, a struct, an interface, types and a const block, each on the line of its name token', () => {
+    expect(extractDeclarations(goDeclarations, 'pkg/domain/x.go')).toEqual([
+      { name: 'Greet', kind: 'function', line: 4 },
+      { name: 'Speaker', kind: 'class', line: 6 },
+      { name: 'Speak', kind: 'method', line: 10 },
+      { name: 'Namer', kind: 'interface', line: 12 },
+      { name: 'Count', kind: 'type', line: 16 },
+      { name: 'Id', kind: 'type', line: 18 },
+      { name: 'MaxTries', kind: 'constant', line: 21 },
+      { name: 'Prefix', kind: 'constant', line: 22 }
+    ])
+  })
+
+  it('python: functions, classes and module-level ALL_CAPS constants only', () => {
+    expect(extractDeclarations(pythonDeclarations, 'pkg/client.py')).toEqual([
+      { name: 'MAX_RETRIES', kind: 'constant', line: 3 },
+      { name: 'API_BASE', kind: 'constant', line: 5 },
+      { name: 'Client', kind: 'class', line: 7 },
+      { name: 'get', kind: 'function', line: 8 },
+      { name: 'fetch', kind: 'function', line: 12 }
+    ])
   })
 })
