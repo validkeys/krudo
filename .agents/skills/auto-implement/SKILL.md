@@ -79,7 +79,7 @@ Worker names are `impl-1`, `impl-2`, … — they must be unique among live agen
 ```bash
 PANE="$(herdr pane split --current --direction right --cwd "$KRUDO_ROOT" --no-focus | jq -r '.result.pane.pane_id')"
 AGENT="impl-1"
-herdr agent start "$AGENT" --kind opencode --pane "$PANE" --timeout 60000 -- --auto
+herdr agent start "$AGENT" --kind opencode --pane "$PANE" --timeout 60000 -- --auto --model "zai/glm-5.3-flash"
 ```
 
 `agent start` returns only when the agent is detected and ready for input. Record `PANE` and `AGENT` per worker. A worker sits idle until you hand it a ticket (Step 4).
@@ -133,6 +133,7 @@ Once the worktree and plan are in place, immediately run the orchestrate-with-he
 - Change into the worktree: cd ../krudo-worktrees/issue-$NEXT
 - Read the milestones.yaml and all milestone task files from .tmp-docs/.
 - Drive every milestone sequentially using Herdr worker panes inside the worktree.
+- Every pane you open must start opencode with: --auto --model "zai/glm-5.3-flash"
 - Run pnpm check in the worktree after all milestones complete and confirm it passes.
 
 ## Phase 3: UAT
@@ -236,7 +237,7 @@ herdr pane read "$PANE" --source recent-unwrapped --lines 3
 That regex can match a line of the agent's own output — confirm the last line really is a shell prompt before moving on. If opencode is still in the foreground (the agent name still resolves), send `ctrl+c` once more. The name frees when the agent exits, so start the fresh session under the same name:
 
 ```bash
-herdr agent start "$AGENT" --kind opencode --pane "$PANE" --timeout 60000 -- --auto
+herdr agent start "$AGENT" --kind opencode --pane "$PANE" --timeout 60000 -- --auto --model "zai/glm-5.3-flash"
 ```
 
 ### 5e. Deal the next ticket
