@@ -379,16 +379,24 @@ this repository under the krudo root and keeps everything else as written:
 | Java, Kotlin           | the class file a type names (a nested type or a static member names its class); `a.b.*` is the package directory, the one the files declare | a library                                                                                                                                                                                                                                               |
 
 **A target names what the resolver places.** A Go import resolves to a
-directory and a TypeScript import to a file, so `internal/storage` matches the
-Go package and not `internal/storage/store.ts`. Name both forms
-(`internal/storage` and `internal/storage/**`), or a parent (`internal/**`),
-to cover every language with one rule.
+directory and a TypeScript import to a file. One target names both:
+`internal/storage/**` matches the directory (`internal/storage`, a Go or
+Python package, a Java or Kotlin star import) and every file under it
+(`internal/storage/store.ts`, `internal/storage/sub/deep.ts`), because `**`
+spans zero or more segments. A sibling (`internal/cache`), the parent
+(`internal`) and an unrelated path (`cmd/server/main.go`) do not match.
 
-**A target that names a folder alone** can never match the files under it,
-except a Go file directly under it. In a lint of the whole tree, each such
-target comes back as a `hint` naming the form to add, when files of another
-language sit under it that no other target of its rule matches: a note, never
-a finding.
+**A rules file using `dir/**` pairs with plainer-code at commit
+bb5123b75c9931487560b53d87086fd0e8e227ab (2026-12-15), the commit krudo ports
+the matcher from.** A matcher older than that commit can read `dir/**` with
+wrong results and no error — a version mismatch fails silently — so upgrade
+both tools together.
+
+**A target that names a folder alone** — `internal/storage`, not
+`internal/storage/**` — can never match the files under it, except a Go file
+directly under it. In a lint of the whole tree, each such target comes back
+as a `hint` naming the form to add, when files of another language sit under
+it that no other target of its rule matches: a note, never a finding.
 
 **A short import list** leaves a file `unverified` as a whole, and the reason
 says which: an error that holds or breaks an import is `unverified (parse
