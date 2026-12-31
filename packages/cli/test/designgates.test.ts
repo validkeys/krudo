@@ -309,7 +309,9 @@ describe('D5: an interface whose file exists names a symbol the table knows', ()
   })
 
   it("a hit in another file is not a hit in the interface's file", async () => {
-    const root = goTree({ 'internal/app/save.go': 'package app\n\ntype Save interface {\n\tSave(key string) error\n}\n' })
+    const root = goTree({
+      'internal/app/save.go': 'package app\n\ntype Save interface {\n\tSave(key string) error\n}\n'
+    })
     const run = await runGates(facts(root, design({ interfaces: [iface()] }), await withTable(root)))
     // Save is declared, but in internal/app/save.go, not where the interface names.
     expect(run.ok && texts(run.items.filter((item) => item.gate === 'interfaces'))).toEqual([
