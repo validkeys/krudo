@@ -16,7 +16,7 @@
     "@krudo/core": "workspace:*",
     "@krudo/playwright": "workspace:*",
     "@krudo/vitest": "workspace:*",
-    "effect": "4.2.1",
+    "effect": "4.2.3",
     "pg": "^8"
   },
   "devDependencies": {
