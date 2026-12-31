@@ -216,6 +216,13 @@ Respond with valid JSON matching the AuthorOutput schema:
     // write. A file numbered outside the list writes someone else's
     // requirement, which a batched run must never do.
     for (const file of output.files) {
+      // A requirement file must name its requirement: without the number the
+      // batch check below cannot bind the file to this batch, and an
+      // over-producing model slips other batches' claims into this one.
+      if (file.what === 'requirement' && file.requirementNumber === undefined) {
+        reasons.push(`Requirement file "${file.path}" does not name its requirementNumber.`)
+        continue
+      }
       if (
         file.what === 'requirement' &&
         file.requirementNumber !== undefined &&

@@ -843,6 +843,9 @@ describe('freeze semantics (A2)', () => {
     const text = await ruleLintVerb.run(['--root', root, '--baseline', first], root)
     expect((text.result as RuleLintResult).baseline.from).toBe(first)
     expect(text.text).toContain(`1 violation new since ${first.slice(0, 7)}:`)
+    // Guards the with-baseline path while the head is refactored.
+    expect(text.text).toContain('new since')
+    expect(text.text).not.toContain('there is no baseline')
     expect(text.text).toContain(`1 violation already at ${first.slice(0, 7)}, kept on the record:`)
     expect(text.text).toContain(
       'internal/domain/old.go:3  imports internal/storage  domain/internal/storage  [forbidden]'
@@ -893,6 +896,24 @@ describe('freeze semantics (A2)', () => {
     expect(result.baseline).toEqual({ revision: 'none', from: 'none', how: 'none' })
     expect(result.findings.map((f) => f.path)).toEqual(['internal/domain/old.go'])
     expect(result.grandfathered).toEqual([])
+    const { text } = await ruleLintVerb.run(['--root', root], root)
+    // The head, not only the baseline line below it, must say there is no baseline.
+    expect(text).toContain('1 violation; there is no baseline, so every violation is new:')
+  })
+
+  it('the plural head with no baseline says every violation is new', async () => {
+    const root = repo({
+      'internal/domain/old.go': GO_STORAGE,
+      'internal/domain/newer.go': GO_STORAGE,
+      'internal/app/app.go': GO_APP
+    })
+    git(root, 'branch', '-q', '-m', 'trunk')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    const result = answer.result as RuleLintResult
+    expect(result.baseline).toEqual({ revision: 'none', from: 'none', how: 'none' })
+    expect(result.findings.map((f) => f.path)).toEqual(['internal/domain/newer.go', 'internal/domain/old.go'])
+    const { text } = await ruleLintVerb.run(['--root', root], root)
+    expect(text).toContain('2 violations; there is no baseline, so every violation is new:')
   })
 
   it('a tree with no git at all lints the working tree against no baseline', async () => {

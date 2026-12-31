@@ -2,7 +2,7 @@
 name: auto-implement
 description: 'Sweeps the solutioned, unassigned GitHub issues in validkeys/krudo with a fleet of Herdr panes. You are the orchestrator: list every open issue carrying solutioned but no assignee, open opencode --auto workers in Herdr panes, and drive each worker through the ticket-implement skill followed by the orchestrate-with-herdr skill on one issue at a time — resetting the worker''s opencode session after every issue so each implementation starts fresh, and handing the freed worker the next unclaimed issue until the list is exhausted. Three workers run concurrently when you pass no number; a number sets the fleet size. Use when asked to auto-implement, implement everything, clear the implementation backlog, or run fleet implementation.'
 author: Kyle Davis
-version: 1.0.0
+version: 1.1.0
 ---
 
 # auto-implement
@@ -76,10 +76,19 @@ Open one worker per ticket, up to `min(JOBS, worklist length)`. Never more panes
 
 Worker names are `impl-1`, `impl-2`, … — they must be unique among live agents (`herdr agent list`); if one is taken, append `-a`, `-b`, … Follow the Herdr geometry rule: split a wide pane right, a narrow or tall pane down; avoid repeated same-direction splits that create unusable columns. Keep the user's focus in the calling pane:
 
+Before the first start, pin the model. The opencode TUI takes no `--model` flag — only `opencode run` does, and passing `--model` to the TUI fails with "Unrecognized flag". The model comes from configuration: project `opencode.json` overrides the user's global default. If `$KRUDO_ROOT/opencode.json` does not already name a model, write one:
+
+```json
+{ "$schema": "https://opencode.ai/config.json", "model": "zai/glm-5.3-flash" }
+```
+
+The config service can lag a freshly written file; a worker started too early boots on the stale global default. After every start, read the pane and confirm the TUI footer names the intended model; if it shows anything else, exit the agent and start it again before handing out tickets.
+
 ```bash
 PANE="$(herdr pane split --current --direction right --cwd "$KRUDO_ROOT" --no-focus | jq -r '.result.pane.pane_id')"
 AGENT="impl-1"
-herdr agent start "$AGENT" --kind opencode --pane "$PANE" --timeout 60000 -- --auto --model "zai/glm-5.3-flash"
+herdr agent start "$AGENT" --kind opencode --pane "$PANE" --timeout 60000 -- --auto
+herdr pane read "$PANE" --source recent-unwrapped --lines 25  # footer must name the pinned model
 ```
 
 `agent start` returns only when the agent is detected and ready for input. Record `PANE` and `AGENT` per worker. A worker sits idle until you hand it a ticket (Step 4).
@@ -123,6 +132,7 @@ Run the ticket-implement skill on issue $NEXT. Follow every step exactly:
 - Self-assign the issue.
 - Read the solution comment and verify the solution is still valid.
 - Create the worktree at the standard location (../krudo-worktrees/issue-$NEXT).
+- Copy the repository-root opencode.json into the worktree root (the worktree sits outside the repo, so config discovery will not find it; the copy pins the model for every opencode session started inside).
 - Build the full implementation plan in the worktree's .tmp-docs/ directory.
 - Review the plan with the implementation-plan-review skill and fix any high-priority issues.
 - Do NOT emit the continuation prompt step — proceed directly to Phase 2 instead.
@@ -133,7 +143,8 @@ Once the worktree and plan are in place, immediately run the orchestrate-with-he
 - Change into the worktree: cd ../krudo-worktrees/issue-$NEXT
 - Read the milestones.yaml and all milestone task files from .tmp-docs/.
 - Drive every milestone sequentially using Herdr worker panes inside the worktree.
-- Every pane you open must start opencode with: --auto --model "zai/glm-5.3-flash"
+- Every pane you open must start opencode with: --auto
+  (the model comes from the opencode.json copied into the worktree; never pass --model to the opencode TUI — it is not a supported flag)
 - Run pnpm check in the worktree after all milestones complete and confirm it passes.
 
 ## Phase 3: UAT
@@ -237,7 +248,7 @@ herdr pane read "$PANE" --source recent-unwrapped --lines 3
 That regex can match a line of the agent's own output — confirm the last line really is a shell prompt before moving on. If opencode is still in the foreground (the agent name still resolves), send `ctrl+c` once more. The name frees when the agent exits, so start the fresh session under the same name:
 
 ```bash
-herdr agent start "$AGENT" --kind opencode --pane "$PANE" --timeout 60000 -- --auto --model "zai/glm-5.3-flash"
+herdr agent start "$AGENT" --kind opencode --pane "$PANE" --timeout 60000 -- --auto
 ```
 
 ### 5e. Deal the next ticket
@@ -280,5 +291,6 @@ Issue | Title                        | Outcome      | Note
 - **GitHub is the source of truth**, not the worker's report; record what the labels and branches say.
 - **Retry once, then skip.** No issue gets more than two attempts in a single run.
 - **`--no-focus` on every split.** The user keeps their pane and their focus.
+- **The opencode TUI takes no `--model` flag.** Pin the model through `opencode.json` (repo root, copied into each worktree), and verify the TUI footer after every start.
 - **Redact credentials** before any worker output is quoted, stored, or reported.
 - **Report honestly.** A `failed` row is a valuable signal; record it as-is.

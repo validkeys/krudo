@@ -676,7 +676,15 @@ const baselineNote = (baseline: Baseline): string => {
 export const textOf = (result: RuleLintResult): string => {
   const lines: Array<string> = []
   if (result.findings.length > 0) {
-    lines.push(head(`${count(result.findings.length, 'violation')} new since ${sinceLabel(result.baseline.from)}:`), '')
+    lines.push(
+      head(
+        result.baseline.how === 'none'
+          ? // No baseline to be new since: the head says so, in the words of the baseline line below it.
+            `${count(result.findings.length, 'violation')}; there is no baseline, so every violation is new:`
+          : `${count(result.findings.length, 'violation')} new since ${sinceLabel(result.baseline.from)}:`
+      ),
+      ''
+    )
     lines.push(...result.findings.flatMap(findingLines))
   } else if (result.unverified.length === 0) {
     lines.push(good(`The architecture rules are kept (${result.rules}).`), '')
