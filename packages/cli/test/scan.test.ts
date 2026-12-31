@@ -323,6 +323,7 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
       '\tt.Log("fine")',
       '\t// time.Sleep commented',
       '\tmsg := "retry.Do in a string"',
+      '\tre := regexp.MustCompile("time.Sleep")',
       '}'
     ].join('\n')
     expect(linesOf('cart_test.go', text, 'sleep')).toEqual([4])
@@ -392,13 +393,14 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
       '    cart.charge(10);',
       '    // Thread.sleep commented',
       '    String s = "Thread.sleep in a string";',
+      '    Pattern p = Pattern.compile("Thread.sleep");',
       '  }',
       '',
       '  @Mock Gateway gateway;',
       '}'
     ].join('\n')
     expect(linesOf('CartTest.java', text, 'sleep')).toEqual([3, 4])
-    expect(linesOf('CartTest.java', text, 'stub')).toEqual([5, 6, 7, 13])
+    expect(linesOf('CartTest.java', text, 'stub')).toEqual([5, 6, 7, 14])
   })
 
   it('Kotlin: Thread.sleep and mockk/Mockito give sleep and stub', () => {
@@ -412,6 +414,7 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
       '    cart.charge(10)',
       '    // Thread.sleep commented',
       '    val s = "Thread.sleep in a string"',
+      '    val re = "Thread.sleep".toRegex()',
       '  }',
       '}'
     ].join('\n')
@@ -431,9 +434,10 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
       '        sleep(1)',
       '        # time.sleep commented',
       '        msg = "time.sleep in a string"',
+      '        pattern = re.compile(r"time\\.sleep")',
       ''
     ].join('\n')
-    expect(linesOf('test_pay.py', text, 'sleep')).toEqual([5, 6, 7])
+    expect(linesOf('test_pay.py', text, 'sleep')).toEqual([5, 6, 7, 8])
   })
 
   it('Python: a stub is mock vocabulary or monkeypatch', () => {

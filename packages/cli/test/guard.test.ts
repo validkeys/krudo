@@ -457,14 +457,15 @@ describe('fouls', () => {
     const goText = 'package executors\n\nimport "time"\n\nfunc Slow() {\n\ttime.Sleep(100 * time.Millisecond)\n}\n'
     writeFileSync(goFile, goText)
     const envFile = join(dir, 'krudo', 'env.ts')
-    writeFileSync(envFile, 'export const config = {}\n')
+    const envText = 'export const config = {}\n'
+    writeFileSync(envFile, envText)
     const input: FoulsInput = {
       claims: [],
       sources: new Map(),
       lock: undefined,
       texts: new Map([
         [goFile, { text: goText, mtimeMs: Date.now() }],
-        [envFile, { text: 'export const config = {}\n', mtimeMs: Date.now() }]
+        [envFile, { text: envText, mtimeMs: Date.now() }]
       ]),
       agentsText: undefined,
       evidenceAt: undefined

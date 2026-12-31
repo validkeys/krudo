@@ -255,6 +255,7 @@ const PY_SLEEP = `
 (call
   function: (attribute attribute: (identifier) @fn)
   (#match? @fn "^(sleep|wait_for_timeout)$")) @foul
+(call function: (identifier) @fn (#eq? @fn "sleep")) @foul
 `
 
 /** A stub boundary in a Python test: mock vocabulary on any receiver, a bare patch or MagicMock, and anything the monkeypatch fixture receives. */
@@ -565,7 +566,7 @@ export const testingLayerFiles = (pkgPath: string): ReadonlyArray<string> => {
 
   // Files under krudo/executors/.
   const executorsDir = join(krudoDir, 'executors')
-  files.push(...collectSource(executorsDir).filter((f) => !f.endsWith('.d.ts')))
+  files.push(...collectSource(executorsDir))
 
   // Deduplicate, sort.
   return [...new Set(files)].sort()
