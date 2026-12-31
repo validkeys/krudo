@@ -90,7 +90,7 @@ Running `krudo scaffold` again is safe — existing files are skipped.
 | `evidence imports`         | Gives the imports of one file and where each resolves, read in process; an import krudo could not place is unverified with what would place it                                                      |
 | `evidence callers`         | Who calls a symbol, per the sources `designs.sources` names; unverified, never clean, without one                                                                                                   |
 | `evidence implementations` | What implements an interface, per the sources; unverified without one                                                                                                                               |
-| `evidence search`          | Symbols by name from the sources, and the files of the krudo root by path, keyword and fuzzy                                                                                                        |
+| `evidence search`          | Symbols by name from the sources and read in process (oxc, tree-sitter), so a search finds symbols without a source; a call site still needs one; files by path, keyword and fuzzy                  |
 | `recall search`            | What was decided before, and why: decisions, findings, report cards and lessons; no model                                                                                                           |
 | `feature plan`             | The Planner proposes the shape of the work: interfaces, phases and tasks; four code gates check it                                                                                                  |
 | `feature list`             | Every design, with its state, its next step, and how many tasks are done                                                                                                                            |
@@ -535,6 +535,23 @@ coverage: ts 6 files (agent-lsp)
 next: The callers are the blast radius of total: change what it promises with them in mind.
 ```
 
+```text
+$ pnpm krudo evidence search "order"
+search "order": 2 symbols per agent-lsp · 1 file in process
+
+  symbols:
+    Order       class       src/app/order.ts:5   (agent-lsp)
+    orderTotal  constant    src/app/order.ts:12  (oxc)
+
+  files:
+    src/app/order.ts
+
+sources: agent-lsp at 1a2b3c4 (search order)
+coverage: ts 6 files (agent-lsp)
+
+next: krudo evidence callers Order gives who calls a symbol.
+```
+
 The shape of a `callers` row depends on the source that answers. A language
 server gives one row per call site: its `path`, `line` and `column`, the
 `name` of the function that makes it, whether a test makes it (`test`), and
@@ -543,9 +560,12 @@ its `source`. The graph gives one row per caller symbol: its `path`, the
 A server with no call hierarchy for the item answers from references instead,
 and those rows say `kind: 'reference'`. A symbol is a
 name, or a dotted path as agent-lsp takes it (`Order.total`). `search` asks
-the sources for symbols and reads the krudo root in process for the files
-whose path matches, by keyword and fuzzily: a symbol needs a source, a file
-does not. No model is called; the verbs write nothing.
+the sources for symbols and reads the krudo root in process for them too —
+the declarations oxc and the tree-sitter grammars find — so a search finds
+symbols without a source. Every symbol row names where it came from: the
+source that answered, or `oxc`/`tree-sitter` for a symbol read in process.
+A call site still needs a source. The files whose path matches are read in
+process, by keyword and fuzzily. No model is called; the verbs write nothing.
 
 **Exit codes:** 0 a source answered · 1 unverified or stale, or no source
 knows the symbol · 2 usage: no symbol, an unknown `--rev`, a
