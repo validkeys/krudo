@@ -3,7 +3,8 @@
 // CI never sets the gate, so every test below skips in a normal run.
 //
 // What must be present for them to run:
-//   1. AGENT_LSP_AVAILABLE=1 in the environment — the gate of every test,
+//   1. AGENT_LSP_AVAILABLE=1 in the environment — enforced below by
+//      it.skipIf, so a run without the gate skips before any test body starts,
 //   2. the `agent-lsp` binary on PATH (pinned at exactly 0.30.3 in
 //      packages/cli devDependencies),
 //   3. `typescript-language-server` on PATH,
@@ -20,7 +21,8 @@
 //
 // Every expectation is a recorded observation (agent-lsp 0.30.3 with
 // typescript-language-server 6.1.0: packages/cli/test/fixtures/sources/
-// agentlsp-recorded.json and .tmp-docs/probe*-findings.json): go_to_symbol
+// agentlsp-recorded.json, committed here; the raw probe transcripts behind it
+// were session artifacts): go_to_symbol
 // answers 1-based lines, find_callers' fromRanges are LSP 0-based and krudo
 // adds 1, the go_to_symbol -> ontoName -> find_callers chain answers at the
 // name's column, a zero-caller answer is items without incoming (structural,
@@ -86,6 +88,13 @@ afterEach(async () => {
   for (const stop of stoppers.splice(0).reverse()) await stop()
   rmdirs()
 }, 30_000)
+
+/**
+ * The gate of every live test: they run only when AGENT_LSP_AVAILABLE=1, which
+ * CI never sets — these tests spawn the real agent-lsp binary and a real
+ * language server, so a plain `pnpm test` skips them all (issue #23).
+ */
+const itLive = it.skipIf(process.env.AGENT_LSP_AVAILABLE !== '1')
 
 /**
  * Skips the test when the gate is set but KRUDO_TSSERVER_PATH is missing: it
@@ -191,76 +200,86 @@ const prime = async (link: SourceLink, root: string): Promise<void> => {
 // ---------------------------------------------------------------------------
 
 describe('live agent-lsp over stdio', () => {
-  it('search, callers: the recorded positions against the real server', async (ctx) => {
-    needTsserver(ctx)
-    const root = fixtureTree()
-    const configured: ConfiguredSource = {
-      kind: 'agentLsp',
-      source: { command: 'agent-lsp', args: ['--config', 'agent-lsp.json'] }
-    }
-    const link = await openSource(configured, root)
-    stoppers.push(() => link.close())
-    // Starts the language server, opens a primer document and waits for the index.
-    await pointAt(configured, link, root)
-    const answered = await askThree(agentLspAdapter(link, root))
-    stdioAnswers = answered
+  itLive(
+    'search, callers: the recorded positions against the real server',
+    async (ctx) => {
+      needTsserver(ctx)
+      const root = fixtureTree()
+      const configured: ConfiguredSource = {
+        kind: 'agentLsp',
+        source: { command: 'agent-lsp', args: ['--config', 'agent-lsp.json'] }
+      }
+      const link = await openSource(configured, root)
+      stoppers.push(() => link.close())
+      // Starts the language server, opens a primer document and waits for the index.
+      await pointAt(configured, link, root)
+      const answered = await askThree(agentLspAdapter(link, root))
+      stdioAnswers = answered
 
-    // a. search: one row, the declaration on 1-based line 2 (find_symbol's LSP
-    //    range starts at 0-based line 1 and krudo adds 1), kind function (SymbolKind 12).
-    const search = unwrap(answered.searchTotal)
-    expect(search.found).toBe(true)
-    expect(search.rows).toEqual([{ name: 'total', kind: 'function', path: 'src/app/cart.ts', line: 2, column: 1 }])
+      // a. search: one row, the declaration on 1-based line 2 (find_symbol's LSP
+      //    range starts at 0-based line 1 and krudo adds 1), kind function (SymbolKind 12).
+      const search = unwrap(answered.searchTotal)
+      expect(search.found).toBe(true)
+      expect(search.rows).toEqual([{ name: 'total', kind: 'function', path: 'src/app/cart.ts', line: 2, column: 1 }])
 
-    // b. callers of total: certifies the go_to_symbol -> ontoName -> find_callers
-    //    chain end to end. locate answered the declaration start (1-based line 2)
-    //    and ontoName moved the column onto the name (16th 0-based character + 1).
-    //    Every row is a call — the find_references fallback did not fire — with the
-    //    caller named and the call site at 1-based line 4 column 10 (fromRanges
-    //    start 0-based line 3 character 9, each +1).
-    const callers = unwrap(answered.callersTotal)
-    expect(callers.found).toBe(true)
-    expect(callers.target).toEqual({ path: 'src/app/cart.ts', line: 2, column: 17 })
-    expect(callers.rows).toEqual([{ path: 'src/app/checkout.ts', line: 4, column: 10, name: 'checkout', kind: 'call' }])
-    expect(callers.rows.every((row) => row.kind === 'call')).toBe(true)
+      // b. callers of total: certifies the go_to_symbol -> ontoName -> find_callers
+      //    chain end to end. locate answered the declaration start (1-based line 2)
+      //    and ontoName moved the column onto the name (16th 0-based character + 1).
+      //    Every row is a call — the find_references fallback did not fire — with the
+      //    caller named and the call site at 1-based line 4 column 10 (fromRanges
+      //    start 0-based line 3 character 9, each +1).
+      const callers = unwrap(answered.callersTotal)
+      expect(callers.found).toBe(true)
+      expect(callers.target).toEqual({ path: 'src/app/cart.ts', line: 2, column: 17 })
+      expect(callers.rows).toEqual([
+        { path: 'src/app/checkout.ts', line: 4, column: 10, name: 'checkout', kind: 'call' }
+      ])
+      expect(callers.rows.every((row) => row.kind === 'call')).toBe(true)
 
-    // c. callers of checkout: found, zero rows. The observed answer carries items
-    //    but no incoming — structural emptiness, no string sentinel.
-    const none = unwrap(answered.callersCheckout)
-    expect(none.found).toBe(true)
-    expect(none.rows).toEqual([])
-  }, 60_000)
+      // c. callers of checkout: found, zero rows. The observed answer carries items
+      //    but no incoming — structural emptiness, no string sentinel.
+      const none = unwrap(answered.callersCheckout)
+      expect(none.found).toBe(true)
+      expect(none.rows).toEqual([])
+    },
+    60_000
+  )
 
-  it('callers of a missing symbol, implementations, and a search with no matches', async (ctx) => {
-    needTsserver(ctx)
-    const root = fixtureTree()
-    const configured: ConfiguredSource = {
-      kind: 'agentLsp',
-      source: { command: 'agent-lsp', args: ['--config', 'agent-lsp.json'] }
-    }
-    const link = await openSource(configured, root)
-    stoppers.push(() => link.close())
-    await pointAt(configured, link, root)
-    const adapter = agentLspAdapter(link, root)
+  itLive(
+    'callers of a missing symbol, implementations, and a search with no matches',
+    async (ctx) => {
+      needTsserver(ctx)
+      const root = fixtureTree()
+      const configured: ConfiguredSource = {
+        kind: 'agentLsp',
+        source: { command: 'agent-lsp', args: ['--config', 'agent-lsp.json'] }
+      }
+      const link = await openSource(configured, root)
+      stoppers.push(() => link.close())
+      await pointAt(configured, link, root)
+      const adapter = agentLspAdapter(link, root)
 
-    // d. callers of a symbol that does not exist: go_to_symbol answers the
-    //    "no symbols found" miss string before find_callers is ever called.
-    const missed = unwrap(await adapter.callers('no_such_symbol_anywhere'))
-    expect(missed.found).toBe(false)
-    expect(missed.rows).toEqual([])
-    expect(missed.target).toBeUndefined()
+      // d. callers of a symbol that does not exist: go_to_symbol answers the
+      //    "no symbols found" miss string before find_callers is ever called.
+      const missed = unwrap(await adapter.callers('no_such_symbol_anywhere'))
+      expect(missed.found).toBe(false)
+      expect(missed.rows).toEqual([])
+      expect(missed.target).toBeUndefined()
 
-    // e. implementations of total: the answer resolves the declaration itself
-    //    (the observed go_to_implementation answers it); file and line asserted.
-    const impls = unwrap(await adapter.implementations('total'))
-    expect(impls.found).toBe(true)
-    expect(impls.target?.path).toBe('src/app/cart.ts')
-    expect(impls.target?.line).toBe(2)
+      // e. implementations of total: the answer resolves the declaration itself
+      //    (the observed go_to_implementation answers it); file and line asserted.
+      const impls = unwrap(await adapter.implementations('total'))
+      expect(impls.found).toBe(true)
+      expect(impls.target?.path).toBe('src/app/cart.ts')
+      expect(impls.target?.line).toBe(2)
 
-    // f. search with no matches: the observed '[]' — found false, rows empty.
-    const empty = unwrap(await adapter.search('no_such_symbol_anywhere'))
-    expect(empty.found).toBe(false)
-    expect(empty.rows).toEqual([])
-  }, 60_000)
+      // f. search with no matches: the observed '[]' — found false, rows empty.
+      const empty = unwrap(await adapter.search('no_such_symbol_anywhere'))
+      expect(empty.found).toBe(false)
+      expect(empty.rows).toEqual([])
+    },
+    60_000
+  )
 })
 
 // ---------------------------------------------------------------------------
@@ -268,71 +287,75 @@ describe('live agent-lsp over stdio', () => {
 // ---------------------------------------------------------------------------
 
 describe('live agent-lsp over HTTP', () => {
-  it('answers the same three questions with the same rows as stdio', async (ctx) => {
-    needTsserver(ctx)
-    expect(stdioAnswers, 'the stdio answers are the baseline the HTTP answers are compared to').toBeDefined()
+  itLive(
+    'answers the same three questions with the same rows as stdio',
+    async (ctx) => {
+      needTsserver(ctx)
+      expect(stdioAnswers, 'the stdio answers are the baseline the HTTP answers are compared to').toBeDefined()
 
-    const root = fixtureTree()
-    const port = await freePort()
-    // Observed 2026-12-30: HTTP mode refuses to start without a token ("HTTP
-    // mode requires an auth token; set AGENT_LSP_TOKEN environment variable"),
-    // so the spawn passes --no-auth as the server itself suggests.
-    const child = spawn(
-      'agent-lsp',
-      ['--http', '--port', String(port), '--no-auth', '--config', join(root, 'agent-lsp.json')],
-      { env: { ...process.env, AGENT_LSP_OUTPUT_FORMAT: 'json' }, stdio: ['ignore', 'pipe', 'pipe'] }
-    )
-    child.on('error', () => undefined)
-    let banner = ''
-    child.stdout?.on('data', (chunk: Buffer) => {
-      banner += String(chunk)
-    })
-    child.stderr?.on('data', (chunk: Buffer) => {
-      banner += String(chunk)
-    })
-    stoppers.push(async () => {
-      child.kill()
-      await once(child, 'exit').catch(() => undefined)
-    })
-    await waitListening(port, () => banner)
+      const root = fixtureTree()
+      const port = await freePort()
+      // Observed 2026-12-30: HTTP mode refuses to start without a token ("HTTP
+      // mode requires an auth token; set AGENT_LSP_TOKEN environment variable"),
+      // so the spawn passes --no-auth as the server itself suggests.
+      const child = spawn(
+        'agent-lsp',
+        ['--http', '--port', String(port), '--no-auth', '--config', join(root, 'agent-lsp.json')],
+        { env: { ...process.env, AGENT_LSP_OUTPUT_FORMAT: 'json' }, stdio: ['ignore', 'pipe', 'pipe'] }
+      )
+      child.on('error', () => undefined)
+      let banner = ''
+      child.stdout?.on('data', (chunk: Buffer) => {
+        banner += String(chunk)
+      })
+      child.stderr?.on('data', (chunk: Buffer) => {
+        banner += String(chunk)
+      })
+      stoppers.push(async () => {
+        child.kill()
+        await once(child, 'exit').catch(() => undefined)
+      })
+      await waitListening(port, () => banner)
 
-    // The endpoint path comes from the banner, not from assumption. Observed:
-    // the banner names only the listen address ("[info] agent-lsp HTTP server
-    // listening on 127.0.0.1:PORT"); the endpoint answers at /mcp. A path a
-    // banner ever names explicitly wins.
-    const named = /listening on (\S+)/.exec(banner)?.[1]
-    let path = '/mcp'
-    if (named !== undefined && named.startsWith('http')) {
-      const namedPath = new URL(named).pathname
-      if (namedPath !== '/') path = namedPath
-    }
-    const url = `http://127.0.0.1:${port}${path}`
+      // The endpoint path comes from the banner, not from assumption. Observed:
+      // the banner names only the listen address ("[info] agent-lsp HTTP server
+      // listening on 127.0.0.1:PORT"); the endpoint answers at /mcp. A path a
+      // banner ever names explicitly wins.
+      const named = /listening on (\S+)/.exec(banner)?.[1]
+      let path = '/mcp'
+      if (named !== undefined && named.startsWith('http')) {
+        const namedPath = new URL(named).pathname
+        if (namedPath !== '/') path = namedPath
+      }
+      const url = `http://127.0.0.1:${port}${path}`
 
-    const configured: ConfiguredSource = { kind: 'agentLsp', source: { url } }
-    const link = await openSource(configured, root)
-    stoppers.push(() => link.close())
+      const configured: ConfiguredSource = { kind: 'agentLsp', source: { url } }
+      const link = await openSource(configured, root)
+      stoppers.push(() => link.close())
 
-    // Observed: a fresh agent-lsp over HTTP has no LSP client, and until one
-    // starts, list_workspace_folders answers isError "LSP client not
-    // initialized; call start_lsp first" — pointAt would throw on its first
-    // call. The server's own remedy is start_lsp, which answers "LSP server
-    // started successfully" and registers the root among the workspace
-    // folders; the url branch of pointAt then lists the root and skips the add.
-    // The workspace-folder list is shared across clients, so a folder added by
-    // the stdio describe could make add_workspace_folder a no-op either way —
-    // the assertions below do not depend on which branch of pointAt ran.
-    await link.call('start_lsp', { root_dir: root })
-    await prime(link, root)
-    await pointAt(configured, link, root)
-    const answered = await askThree(agentLspAdapter(link, root, false))
+      // Observed: a fresh agent-lsp over HTTP has no LSP client, and until one
+      // starts, list_workspace_folders answers isError "LSP client not
+      // initialized; call start_lsp first" — pointAt would throw on its first
+      // call. The server's own remedy is start_lsp, which answers "LSP server
+      // started successfully" and registers the root among the workspace
+      // folders; the url branch of pointAt then lists the root and skips the add.
+      // The workspace-folder list is shared across clients, so a folder added by
+      // the stdio describe could make add_workspace_folder a no-op either way —
+      // the assertions below do not depend on which branch of pointAt ran.
+      await link.call('start_lsp', { root_dir: root })
+      await prime(link, root)
+      await pointAt(configured, link, root)
+      const answered = await askThree(agentLspAdapter(link, root, false))
 
-    // The same three questions the stdio describe asked, with rows compared —
-    // the expectations are reused, not restated.
-    expect(answered.searchTotal.found).toBe(true)
-    expect(answered.searchTotal.rows).toEqual(stdioAnswers!.searchTotal.rows)
-    expect(answered.callersTotal.found).toBe(true)
-    expect(answered.callersTotal.rows).toEqual(stdioAnswers!.callersTotal.rows)
-    expect(answered.callersCheckout.found).toBe(true)
-    expect(answered.callersCheckout.rows).toEqual(stdioAnswers!.callersCheckout.rows)
-  }, 60_000)
+      // The same three questions the stdio describe asked, with rows compared —
+      // the expectations are reused, not restated.
+      expect(answered.searchTotal.found).toBe(true)
+      expect(answered.searchTotal.rows).toEqual(stdioAnswers!.searchTotal.rows)
+      expect(answered.callersTotal.found).toBe(true)
+      expect(answered.callersTotal.rows).toEqual(stdioAnswers!.callersTotal.rows)
+      expect(answered.callersCheckout.found).toBe(true)
+      expect(answered.callersCheckout.rows).toEqual(stdioAnswers!.callersCheckout.rows)
+    },
+    60_000
+  )
 })
