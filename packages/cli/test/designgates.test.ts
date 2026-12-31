@@ -2,9 +2,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { SymbolHit } from '@krudo/core'
 import type { PlannerInterface, PlannerPhase } from '@krudo/agents'
 import type { Evidence, Row } from '../src/evidencefacts.js'
 import { gateNames, nextOf, type Design, type GateItem, type PassOver, type RawItem } from '../src/designstore.js'
+import { workingTree } from '../src/rulelint.js'
+import { buildSymbolTable } from '../src/symbols.js'
 import {
   loadRules,
   numberItems,
@@ -127,7 +130,25 @@ const answered = (
   sources: [{ source: 'agent-lsp', query: 'callers Save', revision: 'none', digest: 'f'.repeat(64) }]
 })
 
-const noSource: GateDeps = { configured: [], ask: scriptedAsk().ask, languages: undefined }
+/** A table that answers every query with a hit at the fixture interface's file: the stub that keeps the old expectations. */
+const stubSymbols = {
+  lookup: (query: string): ReadonlyArray<SymbolHit> => [
+    { name: query, kind: 'interface', path: 'internal/domain/order.go', line: 3, source: 'tree-sitter' }
+  ]
+}
+
+const noSource: GateDeps = {
+  configured: [],
+  ask: scriptedAsk().ask,
+  languages: undefined,
+  symbols: stubSymbols
+}
+
+/** The real table over the fixture tree, as design.ts builds one: the realistic deps of a gate run. */
+const withTable = async (root: string): Promise<GateDeps> => ({
+  ...noSource,
+  symbols: await buildSymbolTable(root, workingTree(root).files)
+})
 const facts = (root: string, design: Design, deps: GateDeps = noSource): GateFacts => ({ root, design, ...deps })
 
 const texts = (items: ReadonlyArray<RawItem | GateItem>): ReadonlyArray<string> =>
@@ -264,6 +285,68 @@ describe('D5: every interface names a file and only rules of the rules file', ()
     ).toEqual([
       'finding interfaces: "payments/src/http" of interface "Gate" names no rule of krudo/architecture/rules.yaml, and a task of this design edits that file: an interface is held only to the rules the file holds'
     ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// D5, the symbol check: an interface whose file exists names a symbol
+// ---------------------------------------------------------------------------
+
+describe('D5: an interface whose file exists names a symbol the table knows', () => {
+  it('an interface whose name the table does not know in its file is a finding', async () => {
+    // order.go declares no Save: `var _ = app.X` names nothing the table reads.
+    const root = goTree()
+    const run = await runGates(facts(root, design({ interfaces: [iface()] }), await withTable(root)))
+    expect(run.ok && texts(run.items.filter((item) => item.gate === 'interfaces'))).toEqual([
+      'finding interfaces: interface "Save" names no symbol of internal/domain/order.go in process'
+    ])
+    expect(run.ok && run.items.find((item) => item.gate === 'interfaces')).toMatchObject({
+      key: 'interfaces:Save:internal/domain/order.go:no-symbol',
+      path: 'internal/domain/order.go',
+      severity: 'error'
+    })
+    expect(run.ok && run.gates.find((g) => g.gate === 'interfaces')?.status).toBe('finding')
+  })
+
+  it("a hit in another file is not a hit in the interface's file", async () => {
+    const root = goTree({ 'internal/app/save.go': 'package app\n\ntype Save interface {\n\tSave(key string) error\n}\n' })
+    const run = await runGates(facts(root, design({ interfaces: [iface()] }), await withTable(root)))
+    // Save is declared, but in internal/app/save.go, not where the interface names.
+    expect(run.ok && texts(run.items.filter((item) => item.gate === 'interfaces'))).toEqual([
+      'finding interfaces: interface "Save" names no symbol of internal/domain/order.go in process'
+    ])
+  })
+
+  it('a file no language reads (a .md file in the tree) is skipped, not a finding', async () => {
+    const root = goTree({ 'internal/domain/NOTES.md': '# Notes\n\nThe port saves.\n' })
+    const run = await runGates(
+      facts(root, design({ interfaces: [iface({ path: 'internal/domain/NOTES.md' })] }), await withTable(root))
+    )
+    expect(run.ok && run.items.filter((item) => item.gate === 'interfaces')).toEqual([])
+  })
+
+  it('an interface whose name the table knows in its file passes', async () => {
+    const root = goTree({
+      'internal/domain/order.go': 'package domain\n\ntype Save interface {\n\tSave(key string) error\n}\n'
+    })
+    const run = await runGates(facts(root, design({ interfaces: [iface()] }), await withTable(root)))
+    expect(run.ok && run.items.filter((item) => item.gate === 'interfaces')).toEqual([])
+    expect(run.ok && run.gates.find((g) => g.gate === 'interfaces')?.status).toBe('clean')
+  })
+
+  it('an interface on a new file names no symbol yet, and is not asked for one', async () => {
+    const root = goTree()
+    const run = await runGates(
+      facts(
+        root,
+        design({
+          phases: phases({ path: 'internal/domain/new.go', new: true }),
+          interfaces: [iface({ name: 'Load', path: 'internal/domain/new.go', new: true })]
+        }),
+        await withTable(root)
+      )
+    )
+    expect(run.ok && run.items.filter((item) => item.gate === 'interfaces')).toEqual([])
   })
 })
 

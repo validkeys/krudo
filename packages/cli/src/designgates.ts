@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isRootPath } from '@krudo/agents'
+import type { SymbolTable } from '@krudo/core'
 import { defaultRulesPath, parseRules, type Rules } from './archrules.js'
 import type { Coverage, Source } from './codefacts.js'
 import type { Design, GateItem, GateName, GateStatus, InterfaceCallers, PassOver, RawItem } from './designstore.js'
@@ -8,7 +9,7 @@ import { gateNames } from './designstore.js'
 import type { AskOptions, Evidence, Row } from './evidencefacts.js'
 import { evaluate, factsOf, isKrudoOwn, isTestFile, workingTree, type FileFacts } from './rulelint.js'
 import type { ConfiguredSource } from './sources.js'
-import { type Language } from './syntax.js'
+import { languageOf, type Language } from './syntax.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -27,6 +28,8 @@ export interface GateDeps {
   readonly ask: AskFn
   /** `designs.languages`; undefined: every language krudo reads. */
   readonly languages: ReadonlyArray<Language> | undefined
+  /** The in-process symbols of the tree, built by the caller; the gate never builds one itself. */
+  readonly symbols: SymbolTable
 }
 
 /** A design, its krudo root, and what the gates may ask. */
@@ -256,6 +259,21 @@ export const runGates = async (facts: GateFacts): Promise<GateRunResult> => {
         severity: 'error',
         text: `interface "${iface.name}" marks ${iface.path} new, and it is already in the tree at HEAD`
       })
+    } else if (inTree.has(iface.path)) {
+      // The file exists: its interface must name a symbol the table read in process.
+      // A file no language reads cannot be asked for a symbol, so it is skipped.
+      if (languageOf(iface.path) !== undefined) {
+        const hits = facts.symbols.lookup(iface.name).filter((hit) => hit.path === iface.path)
+        if (hits.length === 0) {
+          finding({
+            gate: 'interfaces',
+            key: `interfaces:${iface.name}:${iface.path}:no-symbol`,
+            path: iface.path,
+            severity: 'error',
+            text: `interface "${iface.name}" names no symbol of ${iface.path} in process`
+          })
+        }
+      }
     }
     for (const rule of iface.rules) {
       if (!isRuleAnnotation(rule)) {
