@@ -24,7 +24,7 @@ export type Verb =
   | 'implementations'
   | 'imports'
 
-/** The fourteen verbs, in the order of the spec. */
+/** The fifteen verbs, in the order of the spec. */
 export const verbs: ReadonlyArray<Verb> = [
   'open',
   'plan',

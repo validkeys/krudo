@@ -40,7 +40,7 @@ The example's own unit tests, `krudo/*.test.ts`, are not claims, and `krudo run`
 - Pages: `/` is the shop, `/products/<slug>` has an `#add` button labelled "Add to cart" and a `#status` element with `role="status"`, `/cart` lists items as `<li>productId × quantity</li>` inside a `ul`. The header carries `#cart-count`.
 - API: `POST /cart/items` with `{productId, quantity}` answers 201 and the cart; `GET /cart` answers the cart as JSON, or 401 `UNAUTHENTICATED` when signed out.
 - All error responses use `{ reason: string }` — never `{ error: string }`. Auth errors, validation errors, and business rejections all use the same field.
-- Removal seam (declared, not built): `Carts.removeItem(userId, productId)` in `src/domain.ts`, `DomainClient.removeItem`, and `ApiClient.removeItem` (`DELETE /cart/items/<productId>`) all exist but the domain method dies, the API route does not exist (404) and no page has a remove control. Claims written against this seam run and fail — that is the goalpost.
+- Removal seam (built and agreed): `Carts.removeItem(userId, productId)` in `src/domain.ts`, `DomainClient.removeItem`, and `ApiClient.removeItem` (`DELETE /cart/items/<productId>`) all work, and each cart row has a remove control. The removal claims are agreed in `krudo/lock.json` and pass in `krudo run` — the goalpost is met, not open.
 
 ## Environment
 

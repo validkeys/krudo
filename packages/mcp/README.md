@@ -47,7 +47,7 @@ knows to begin with a brief:
 
 ```text
 krudo is how this project tests: the user agrees the requirements, krudo writes the claims, and krudo_done says when they hold.
-Start every piece of work with krudo_brief before writing any code, and wait for the user to agree the requirements and the tests.
+Start every piece of work with krudo_brief before writing any code, even when the work looks already done — the brief's Verifier flags requirements existing claims already cover. Wait for the user to agree the requirements and the tests. The goalposts come from krudo, not from your own reading: krudo_claim_next says what is left, krudo_claim_brief what one claim demands, and krudo_done what is proven.
 ```
 
 Then two lines on the questions krudo answers, about code and about what
@@ -87,8 +87,8 @@ a listing what a tool answers and what a call costs:
 | `krudo_skill_list`               | Which skills can I use? Every copy, and the one that resolves                                                                | ✓          |
 | `krudo_skill_show`               | Read one skill: its body, with the frontmatter stripped                                                                      | ✓          |
 | `krudo_skill_lint`               | Are the skills and their bindings sound?                                                                                     | ✓          |
-| `krudo_roster_list`              | Who is on the roster? Every agent file under `krudo/agents/`, and every one it cannot read                                   | ✓          |
-| `krudo_roster_lint`              | Does every agent say what it is for? Description, edit glob, skill                                                           | ✓          |
+| `krudo_agents_list`              | Who is on the agents list? Every agent file under `krudo/agents/`, and every one it cannot read                              | ✓          |
+| `krudo_agents_lint`              | Does every agent say what it is for? Description, edit glob, skill                                                           | ✓          |
 | `krudo_evidence_imports`         | What does this file import? Each import with where it resolves, read in process                                              | ✓          |
 | `krudo_evidence_callers`         | Who calls this symbol? Each call site, per the sources of `designs.sources`                                                  | ✓          |
 | `krudo_evidence_implementations` | What implements this interface? Each type, per the sources                                                                   | ✓          |

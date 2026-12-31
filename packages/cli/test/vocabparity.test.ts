@@ -88,6 +88,14 @@ layers:
   return root
 }
 
+/** The fixture with the violation committed as a second commit: HEAD~1 is the clean tree. */
+const fixtureCommitted = (): string => {
+  const root = fixture()
+  git(root, 'add', '-A')
+  git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'violation')
+  return root
+}
+
 /** Runs the CLI with stdout and stderr captured and returns what it printed on stdout. */
 const throughCli = async (args: ReadonlyArray<string>, cwd: string): Promise<{ exit: number; stdout: string }> => {
   let stdout = ''
@@ -253,6 +261,64 @@ describe('one verb, three doors (P1): krudo rule lint', () => {
       expect(answer.isError).toBeFalsy()
       expect(answer.structuredContent).toEqual(verb.result)
     } finally {
+      await client.close().catch(() => {})
+    }
+  }, 60_000)
+
+  it('a relative revision --baseline is read by git on every door: HEAD~1 and HEAD^ answer the same', async () => {
+    const root = fixtureCommitted()
+
+    // One daemon and one MCP client serve every door below.
+    const socket = join(scratch(), 'daemon.sock')
+    const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [krudoBin, 'daemon', 'mcp'],
+      env: { ...(process.env as Record<string, string>), KRUDO_DAEMON: 'off' },
+      cwd: root,
+      stderr: 'pipe'
+    })
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(transport)
+    await client.listTools()
+    try {
+      for (const [i, rev] of ['HEAD~1', 'HEAD^'].entries()) {
+        // The verb itself.
+        const verb = await ruleLintVerb.run(['--json', '--root', root, '--baseline', rev], root)
+        expect(verb.exit, rev).toBe(1)
+        const result = verb.result as RuleLintResult
+        expect(result.baseline.from, rev).toBe(rev)
+        expect(result.baseline.how, rev).toBe('given')
+        expect(JSON.stringify(verb.result), rev).not.toContain('not a revision')
+
+        // The CLI.
+        vi.stubEnv('KRUDO_DAEMON', 'off')
+        vi.stubEnv('KRUDO_SOCKET', join(scratch(), 'none.sock'))
+        const cli = await throughCli(['rule', 'lint', '--json', '--root', root, '--baseline', rev], root)
+        expect(cli.exit, rev).toBe(1)
+        expect(cli.stdout, rev).not.toContain('not a revision')
+        expect(JSON.parse(cli.stdout), rev).toEqual(verb.result)
+
+        // The daemon.
+        const response = await call(
+          { id: i + 1, verb: 'rule_lint', args: ['--json', '--root', root, '--baseline', rev], cwd: root },
+          { socket }
+        )
+        expect(response.exit, rev).toBe(1)
+        expect(JSON.stringify(response), rev).not.toContain('not a revision')
+        expect(response.result, rev).toEqual(verb.result)
+
+        // MCP.
+        const answer = await client.callTool({ name: 'krudo_rule_lint', arguments: { root, baseline: rev } })
+        expect(answer.isError, rev).toBeFalsy()
+        expect(JSON.stringify(answer), rev).not.toContain('not a revision')
+        expect(answer.structuredContent, rev).toEqual(verb.result)
+        const mcpResult = answer.structuredContent as RuleLintResult
+        expect(mcpResult.baseline.from, rev).toBe(rev)
+        expect(mcpResult.baseline.how, rev).toBe('given')
+      }
+    } finally {
+      await daemon.close()
       await client.close().catch(() => {})
     }
   }, 60_000)

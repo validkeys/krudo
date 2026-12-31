@@ -709,19 +709,27 @@ const findingSchema = z.object({
   digest: z.string().describe('A digest of the file the finding rests on.')
 })
 
-/** A revision: a hex sha, or a branch or tag name. No shell characters. */
+/**
+ * The revision pattern, duplicated from REVISION_PATTERN in
+ * packages/cli/src/gitrev.ts: packages/mcp imports nothing from packages/cli.
+ * A test in test/tools.test.ts asserts this string equals the CLI's literal,
+ * so drift is caught at test time (issue 17).
+ */
+export const REVISION_REGEX_STRING = String.raw`^[A-Za-z0-9][-A-Za-z0-9._/^~@{}]*$`
+
+/** A revision: a hex sha, a branch or tag name, or a relative name such as HEAD~1. No shell characters. */
 const revision = z
   .string()
   .min(1)
   .max(200)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)
-  .describe('A git revision: a sha, a branch or a tag.')
+  .regex(new RegExp(REVISION_REGEX_STRING))
+  .describe('A git revision: a sha, a branch or a tag, or a relative name such as HEAD~1.')
 
 /** A range `<a>..<b>`: exactly two revisions, with two dots and no more between them. */
 const revisionRange = revision
   .refine((value) => {
     const parts = value.split('..')
-    return parts.length === 2 && parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(part ?? ''))
+    return parts.length === 2 && parts.every((part) => new RegExp(REVISION_REGEX_STRING).test(part ?? ''))
   })
   .describe('A git range, <a>..<b>: two revisions (a sha, a branch or a tag) with two dots between.')
 
@@ -1923,9 +1931,9 @@ const changeFinding = z.object({
 /** What a change's target may be: pr:<n>, branch:<name>, or <a>..<b> with two revisions and nothing more between them. */
 const isChangeTarget = (given: string): boolean => {
   if (/^pr:\d+$/.test(given)) return true
-  if (given.startsWith('branch:')) return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(given.slice(7))
+  if (given.startsWith('branch:')) return new RegExp(REVISION_REGEX_STRING).test(given.slice(7))
   const parts = given.split('..')
-  return parts.length === 2 && parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(part ?? ''))
+  return parts.length === 2 && parts.every((part) => new RegExp(REVISION_REGEX_STRING).test(part ?? ''))
 }
 
 /** The head of a change answer, before the basis. */
