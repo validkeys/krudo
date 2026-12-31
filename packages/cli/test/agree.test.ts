@@ -1856,7 +1856,7 @@ describe('R9 through the daemon (F1)', () => {
     }
   })
 
-  it('an agree with the agent channel through a real daemon is blocked, and an explicit terminal declaration runs', async () => {
+  it('an agree through a real daemon is blocked for the agent channel and for no context, and runs for a declared terminal', async () => {
     const { serve } = await import('../src/daemon.js')
     const { call } = await import('../src/daemon.js')
     const dir = scratch2()
@@ -1876,8 +1876,19 @@ describe('R9 through the daemon (F1)', () => {
       expect(agent.result).toMatchObject({ blocked: true })
       expect(existsSync(lockFile(dir))).toBe(false)
 
+      // The daemon cannot tell the CLI from another process, so an undeclared
+      // request is an agent's and the verb's gate refuses it.
+      const undeclared = await call(
+        { id: 2, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir },
+        { socket: socketPath, connectTimeoutMs: 5000, timeoutMs: 30_000 }
+      )
+      expect(undeclared.exit).toBe(1)
+      expect(undeclared.result).toMatchObject({ blocked: true })
+      expect(existsSync(lockFile(dir))).toBe(false)
+
+      // The user's own declared word still freezes through the daemon.
       const human = await call(
-        { id: 2, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir, context: { channel: 'terminal' } },
+        { id: 3, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir, context: { channel: 'terminal' } },
         { socket: socketPath, connectTimeoutMs: 5000, timeoutMs: 30_000 }
       )
       expect(human.exit).toBe(0)
