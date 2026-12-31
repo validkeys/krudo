@@ -169,9 +169,9 @@ describe('a source krudo starts (decision 11, 32)', () => {
     const link = await openSource({ kind: 'agentLsp', source: stdioCommand('agent-lsp', file) }, root)
     expect(link.name).toBe('agent-lsp')
     expect(stubSaw(file)).toEqual({ cwd: root, format: 'json' })
-    // `$ROOT` in the canned answer is the root krudo started the source in.
+    // `$ROOT` in the canned answer is the root krudo started the source in; the recorded answer is the declaration start.
     expect(await link.call('go_to_symbol', { symbol_path: 'total' })).toEqual([
-      { file: `${root}/src/app/cart.ts`, line: 3, column: 14, end_line: 3, end_column: 19 }
+      { file: `${root}/src/app/cart.ts`, line: 3, column: 1, end_line: 3, end_column: 75 }
     ])
     await link.close()
     expect(alive(Number(readFileSync(`${file}.pid`, 'utf8')))).toBe(false)
