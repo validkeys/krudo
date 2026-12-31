@@ -56,6 +56,8 @@ export interface ReviewResult {
   readonly fouls: ReadonlyArray<Foul>
   /** Guard rails from the Referee. */
   readonly rails: ReadonlyArray<ReviewRail>
+  /** When set, the Referee was not asked and this field says why. */
+  readonly refereeSkipped?: string | undefined
   /** Drift facts. */
   readonly facts: ReadonlyArray<DriftFact>
   /** The report card for this brief. */
@@ -300,6 +302,7 @@ Example:
 
     // Ask the Referee when something changed or there are facts.
     let rails: Array<ReviewRail> = []
+    let refereeSkipped: string | undefined
     const needsReferee = changedFiles.length > 0 || driftFacts.length > 0
     let onCourse = foulsResult.fouls.length === 0
 
@@ -328,6 +331,8 @@ Example:
         err(
           `krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`
         )
+        refereeSkipped =
+          'no model configured for the Referee — run `krudo setup config ai:register <provider>` to enable guard rails'
       } else {
         const refereeInput: RefereeInput = {
           driftFacts: driftFacts.map((f) => ({ id: f.id, kind: f.kind, sentence: f.sentence })),
@@ -373,6 +378,7 @@ Example:
           err(
             `krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`
           )
+          refereeSkipped = 'the Referee ran but produced no valid output'
         }
       }
     } else {
@@ -427,6 +433,10 @@ Example:
       for (const r of rails) textLines.push(`  [${r.fact}] ${r.advice} — ${r.reason}`)
       textLines.push('')
     }
+    if (refereeSkipped !== undefined) {
+      textLines.push(`Guard rails: not checked — ${refereeSkipped}`)
+      textLines.push('')
+    }
     textLines.push(formatReportCard({ ...card, agentHost: 'unknown' }))
     if (hostTable.length > 0) {
       textLines.push('')
@@ -440,6 +450,7 @@ Example:
         onCourse: isOnCourse,
         fouls: foulsResult.fouls,
         rails,
+        refereeSkipped,
         facts: driftFacts,
         reportCard: card,
         byHost: hostTable,

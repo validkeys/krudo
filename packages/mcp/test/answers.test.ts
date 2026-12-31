@@ -449,6 +449,32 @@ describe('every answer has exactly the shape its tool declares', () => {
     expectDeclaredShapeOnly('review', answer)
   })
 
+  it('krudo_review says when the guard rails were not asked and routes to setup', () => {
+    const answer = reviewAnswer(
+      ok({
+        brief: 'b_a1b2c3d4e5f6',
+        onCourse: true,
+        fouls: [],
+        rails: [],
+        report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+        refereeSkipped:
+          'no model configured for the Referee — run `krudo setup config ai:register <provider>` to enable guard rails'
+      })
+    )
+    expect(answer).toEqual({
+      next: 'krudo setup config',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      onCourse: true,
+      findings: [
+        'Guard rails not checked: no model configured for the Referee — run `krudo setup config ai:register <provider>` to enable guard rails'
+      ],
+      refereeSkipped:
+        'no model configured for the Referee — run `krudo setup config ai:register <provider>` to enable guard rails',
+      brief: 'b_a1b2c3d4e5f6'
+    })
+    expectDeclaredShapeOnly('review', answer)
+  })
+
   it('krudo_agree, krudo_generate and krudo_heal keep next, report, brief and state', () => {
     const result = ok({
       brief: 'b_a1b2c3d4e5f6',
