@@ -1,9 +1,19 @@
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { KrudoConfig } from '@krudo/core'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { designConfig, languagesOf } from '../src/rulelint.js'
-import { openSource, payloadOf, SourceFailure, sourcesOf } from '../src/sources.js'
+import {
+  canonicalKey,
+  closeAllSessionSources,
+  openSource,
+  payloadOf,
+  type ConfiguredSource,
+  sourceFor,
+  SourceFailure,
+  sourcesOf
+} from '../src/sources.js'
 import {
   agentLspAnswers,
   alive,
@@ -12,11 +22,13 @@ import {
   callsOf,
   codebaseMemoryAnswers,
   headersOf,
+  processesOf,
   rmdirs,
   scratch,
   startHttpStub,
   stdioCommand,
   stubSaw,
+  until,
   write
 } from './sourcestub.js'
 
@@ -33,8 +45,42 @@ const project = (): { root: string; file: string } => {
   return { root, file: answersFile(agentLspAnswers()) }
 }
 
+/** Runs git in a folder, quietly: a scratch root is not a repository until the test makes it one. */
+const git = (root: string, args: ReadonlyArray<string>): void => {
+  execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+}
+
+/** A scratch root that is a git repository with one commit, so headSha names a revision. */
+const gitRoot = (): string => {
+  const root = scratch()
+  write(root, 'src/app/cart.ts', 'export const total = (items: number[]) => items.reduce((a, b) => a + b, 0)\n')
+  git(root, ['init', '-q'])
+  git(root, ['config', 'user.email', 'tests@krudo.dev'])
+  git(root, ['config', 'user.name', 'krudo tests'])
+  git(root, ['add', '.'])
+  git(root, ['commit', '-q', '-m', 'one'])
+  return root
+}
+
+/** One more commit on a git scratch root: HEAD moves, so a stored index no longer matches it. */
+const commitAgain = (root: string, message: string): void => {
+  git(root, ['commit', '--allow-empty', '-q', '-m', message])
+}
+
 /** A config whose `designs.sources` is whatever the test wrote, well-formed or not. */
 const config = (sources: unknown): KrudoConfig => ({ runners: [], designs: { sources } }) as KrudoConfig
+
+/** The configured source of most tests: one stdio stub answering agent-lsp's tools from `file`. */
+const lspSource = (file: string): ConfiguredSource => ({ kind: 'agentLsp', source: stdioCommand('agent-lsp', file) })
+
+/** The configured source of the graph tests: one stdio stub answering codebase-memory's tools from `file`. */
+const graphSource = (file: string): ConfiguredSource => ({
+  kind: 'codebaseMemory',
+  source: stdioCommand('codebase-memory', file)
+})
+
+/** The process id the stub started with, read while its link is the only one running. */
+const stubPid = (file: string): number => Number(readFileSync(`${file}.pid`, 'utf8'))
 
 /** The failure a source gave; the test fails when it did not fail. */
 const failureOf = async (opening: Promise<unknown>): Promise<SourceFailure> => {
@@ -408,5 +454,307 @@ describe("how a source's answer is read (decision 40)", () => {
       })
     ).toBe('later')
     expect(payloadOf({ content: [] })).toBeUndefined()
+  })
+})
+
+describe('sourceFor outside a session (issue 25)', () => {
+  it('two calls with the same config each start their own source and leave nothing running', async () => {
+    const { root, file } = project()
+    const configured = lspSource(file)
+    const pids: Array<number> = []
+    const seen: Array<{ reused: boolean; pointed: boolean; serves: unknown }> = []
+    for (let round = 0; round < 2; round++) {
+      await sourceFor(undefined, configured, root, async (sourced) => {
+        // The pid is read while this call's stub is the only one that wrote it.
+        pids.push(stubPid(file))
+        seen.push({ reused: sourced.reused, pointed: sourced.pointed, serves: sourced.serves })
+        return sourced.link.call('go_to_symbol', { symbol_path: 'total' })
+      })
+    }
+    expect(pids[0]).not.toBe(pids[1])
+    await until(() => !alive(pids[0]!))
+    await until(() => !alive(pids[1]!))
+    expect(seen).toEqual([
+      { reused: false, pointed: true, serves: ['ts'] },
+      { reused: false, pointed: true, serves: ['ts'] }
+    ])
+  })
+
+  it('a question that fails still closes the source, and the failure comes through', async () => {
+    const { root, file } = project()
+    let pid: number | undefined
+    const boom = sourceFor(undefined, lspSource(file), root, async () => {
+      pid = stubPid(file)
+      throw new Error('the question failed')
+    })
+    await expect(boom).rejects.toThrow('the question failed')
+    expect(pid).toBeTypeOf('number')
+    await until(() => !alive(pid!))
+  })
+
+  it('canonicalKey sorts keys at every level, so the order the config listed them in does not matter', () => {
+    const one = {
+      codebaseMemory: { url: 'http://127.0.0.1:1/mcp', extra: { b: 2, a: 1 } },
+      agentLsp: { command: 'agent-lsp', args: ['go:gopls'] }
+    }
+    const two = {
+      agentLsp: { args: ['go:gopls'], command: 'agent-lsp' },
+      codebaseMemory: { extra: { a: 1, b: 2 }, url: 'http://127.0.0.1:1/mcp' }
+    }
+    expect(canonicalKey(one)).toBe(canonicalKey(two))
+    expect(canonicalKey(one)).not.toBe(canonicalKey({ ...one, agentLsp: { command: 'agent-lsp' } }))
+    // Arrays keep their order: the precedence of arguments is part of the config.
+    expect(canonicalKey(one)).not.toBe(canonicalKey({ ...one, agentLsp: { command: 'agent-lsp', args: [] } }))
+  })
+})
+
+describe('sourceFor in a session (issue 25)', () => {
+  // The daemon runs inside KRUDO_SESSION=1 with a session id; the sources of the session
+  // must be closed before the scratch folders go, or the stubs would outlive the test.
+  afterEach(async () => {
+    await closeAllSessionSources()
+    delete process.env['KRUDO_SESSION']
+    delete process.env['KRUDO_SESSION_ID']
+  })
+
+  it('two calls with the same config answer from the one source, and the second reuses it', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-reuse'
+    const { root, file } = project()
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const pids: Array<number> = []
+    const reused: Array<boolean> = []
+    for (let round = 0; round < 2; round++) {
+      await sourceFor(sessionId, lspSource(file), root, async (sourced) => {
+        pids.push(stubPid(file))
+        reused.push(sourced.reused)
+        return sourced.link.call('go_to_symbol', { symbol_path: 'total' })
+      })
+    }
+    expect(pids[0]).toBe(pids[1])
+    expect(alive(pids[0]!)).toBe(true)
+    expect(reused).toEqual([false, true])
+    expect(processesOf(file)).toBe(1)
+  })
+
+  it('another session, or another config, does not share the connection', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    const { root, file } = project()
+    const pids: Array<number> = []
+    await sourceFor('session-one', lspSource(file), root, async () => {
+      pids.push(stubPid(file))
+    })
+    await sourceFor('session-two', lspSource(file), root, async () => {
+      pids.push(stubPid(file))
+    })
+    expect(pids[0]).not.toBe(pids[1])
+    expect(alive(pids[0]!)).toBe(true)
+    expect(alive(pids[1]!)).toBe(true)
+    // The same session with a second configured source opens its own connection.
+    const elsewhere = answersFile(agentLspAnswers())
+    let other: number | undefined
+    await sourceFor('session-one', lspSource(elsewhere), root, async () => {
+      other = stubPid(elsewhere)
+    })
+    expect(other).not.toBe(pids[0])
+    expect(alive(other!)).toBe(true)
+    expect(alive(pids[1]!)).toBe(true)
+  })
+
+  it('a call that kills the source re-opens once, and the next call answers from the fresh process', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-reconnect'
+    const { root } = project()
+    const dying = answersFile(agentLspAnswers({ find_callers: { exit: true } }))
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const pids: Array<number> = []
+    let questions = 0
+    await sourceFor(sessionId, lspSource(dying), root, async (sourced) => {
+      pids.push(stubPid(dying))
+      // The first question kills the stub; the retry asks something that answers.
+      return questions++ === 0
+        ? sourced.link.call('find_callers', {})
+        : sourced.link.call('go_to_symbol', { symbol_path: 'total' })
+    })
+    expect(questions).toBe(2)
+    await until(() => !alive(pids[0]!))
+    expect(pids[1]).not.toBe(pids[0])
+    let reused = false
+    await sourceFor(sessionId, lspSource(dying), root, async (sourced) => {
+      reused = sourced.reused
+      pids.push(stubPid(dying))
+      return sourced.link.call('go_to_symbol', { symbol_path: 'total' })
+    })
+    expect(reused).toBe(true)
+    expect(pids[2]).toBe(pids[1])
+    expect(alive(pids[2]!)).toBe(true)
+  })
+
+  it('two concurrent calls on a miss open the source once', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-concurrent'
+    const { root, file } = project()
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const pids = await Promise.all([
+      sourceFor(sessionId, lspSource(file), root, async () => stubPid(file)),
+      sourceFor(sessionId, lspSource(file), root, async () => stubPid(file))
+    ])
+    expect(pids[0]).toBe(pids[1])
+    expect(processesOf(file)).toBe(1)
+  })
+
+  it('closeAllSessionSources waits for a call in flight, closes that session, and leaves another alone', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-close-a'
+    const { root, file } = project()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let pidA: number | undefined
+    const inFlight = sourceFor(process.env['KRUDO_SESSION_ID'], lspSource(file), root, async () => {
+      pidA = stubPid(file)
+      await gate
+      return 'answered'
+    })
+    await until(() => pidA !== undefined)
+    // Another session's connection, same config, opened while the first call is in flight.
+    let pidB: number | undefined
+    await sourceFor('session-close-b', lspSource(file), root, async () => {
+      pidB = stubPid(file)
+      return 'answered'
+    })
+    let settled = false
+    const closing = closeAllSessionSources(process.env['KRUDO_SESSION_ID']).then(
+      () => {
+        settled = true
+      },
+      () => {
+        settled = true
+      }
+    )
+    // The close waits for the question in flight: the gate is still shut.
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(settled).toBe(false)
+    release()
+    await closing
+    expect(await inFlight).toBe('answered')
+    await until(() => !alive(pidA!))
+    expect(alive(pidB!)).toBe(true)
+    // The closed session's cache entry is gone: the next call opens again.
+    let reused = true
+    await sourceFor(process.env['KRUDO_SESSION_ID'], lspSource(file), root, async (sourced) => {
+      reused = sourced.reused
+      return 'answered'
+    })
+    expect(reused).toBe(false)
+  })
+
+  it('two questions on an unchanged checkout index once, and the second reuses the connection', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-index-unchanged'
+    const root = gitRoot()
+    const file = answersFile(codebaseMemoryAnswers())
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const seen: Array<{ reused: boolean; pointed: boolean }> = []
+    for (let round = 0; round < 2; round++) {
+      await sourceFor(sessionId, graphSource(file), root, async (sourced) => {
+        seen.push({ reused: sourced.reused, pointed: sourced.pointed })
+        return sourced.link.call('search_graph', { query: 'total' })
+      })
+    }
+    expect(seen).toEqual([
+      { reused: false, pointed: true },
+      { reused: true, pointed: false }
+    ])
+    const indexed = callsOf(file).filter((call) => call.name === 'index_repository')
+    expect(indexed).toHaveLength(1)
+  })
+
+  it('a commit moves HEAD: the next question indexes the reused connection again, and then holds', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-index-commit'
+    const root = gitRoot()
+    const file = answersFile(codebaseMemoryAnswers())
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const seen: Array<{ reused: boolean; pointed: boolean }> = []
+    const ask = (): Promise<unknown> =>
+      sourceFor(sessionId, graphSource(file), root, async (sourced) => {
+        seen.push({ reused: sourced.reused, pointed: sourced.pointed })
+        return sourced.link.call('search_graph', { query: 'total' })
+      })
+    await ask()
+    commitAgain(root, 'two')
+    await ask()
+    // No commit now: the revision the re-index stored holds, so nothing is indexed again.
+    await ask()
+    // The second question was answered from a reused connection, but HEAD had
+    // moved, so it indexed again; the third then held at the new revision.
+    expect(seen).toEqual([
+      { reused: false, pointed: true },
+      { reused: true, pointed: true },
+      { reused: true, pointed: false }
+    ])
+    const indexed = callsOf(file).filter((call) => call.name === 'index_repository')
+    expect(indexed).toHaveLength(2)
+  })
+
+  it('a moved HEAD never re-points agent-lsp: start_lsp ran once on the live connection', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-lsp-still'
+    const root = gitRoot()
+    const file = answersFile(agentLspAnswers())
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    await sourceFor(sessionId, lspSource(file), root, async () => 'answered')
+    commitAgain(root, 'two')
+    await sourceFor(sessionId, lspSource(file), root, async () => 'answered')
+    const names = callsOf(file).map((call) => call.name)
+    expect(names.filter((name) => name === 'start_lsp')).toHaveLength(1)
+    expect(names.filter((name) => name === 'detect_lsp_servers')).toHaveLength(1)
+  })
+
+  it('KRUDO_DEBUG=1 times the index on stderr, and without it nothing is logged', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-index-debug'
+    const root = gitRoot()
+    const file = answersFile(codebaseMemoryAnswers())
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      process.env['KRUDO_DEBUG'] = '1'
+      await sourceFor(sessionId, graphSource(file), root, async () => 'answered')
+      const lines = errorSpy.mock.calls.map((call) => call.map(String).join(' '))
+      expect(lines.some((line) => line.includes('indexing') && line.includes(root))).toBe(true)
+      expect(lines.some((line) => line.includes('indexed') && /\d+ms/.test(line))).toBe(true)
+      // Without the flag even a fresh index says nothing.
+      errorSpy.mockClear()
+      delete process.env['KRUDO_DEBUG']
+      commitAgain(root, 'two')
+      await sourceFor(sessionId, graphSource(file), root, async () => 'answered')
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      delete process.env['KRUDO_DEBUG']
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('closeAllSessionSources clears the stored revision with the connection: the first call indexes again', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-index-clear'
+    const root = gitRoot()
+    const file = answersFile(codebaseMemoryAnswers())
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const pointed: Array<boolean> = []
+    const ask = (): Promise<unknown> =>
+      sourceFor(sessionId, graphSource(file), root, async (sourced) => {
+        pointed.push(sourced.pointed)
+        return sourced.link.call('search_graph', { query: 'total' })
+      })
+    await ask()
+    await closeAllSessionSources(sessionId)
+    await ask()
+    expect(pointed).toEqual([true, true])
+    const indexed = callsOf(file).filter((call) => call.name === 'index_repository')
+    expect(indexed).toHaveLength(2)
   })
 })

@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { vocabTools } from '@krudo/mcp'
 import { call, serve } from '../src/daemon.js'
 import { main, runVerbByName, verbNameOf, verbs } from '../src/index.js'
+import type { StaleSource } from '../src/evidencefacts.js'
 import { evidenceImportsVerb } from '../src/evidenceimports.js'
 import { evidenceCallersVerb, evidenceImplementationsVerb, evidenceSearchVerb } from '../src/evidencesource.js'
 import { recallSearchVerb } from '../src/recall.js'
@@ -857,11 +858,29 @@ const sourceCalls = [
   }
 ]
 
+/** What an answer through the session's reused agent-lsp connection cannot prove, and why (issue 25). */
+const SESSION_STALENESS: ReadonlyArray<StaleSource> = [
+  {
+    source: 'agent-lsp',
+    stale: true,
+    reason:
+      'the answer came through a connection an earlier question opened, and agent-lsp has no revision protocol to confirm it is current'
+  }
+]
+
+/** That staleness as the text doors print it: one caution line, before the sources line. */
+const SESSION_STALENESS_LINE = `  agent-lsp could not confirm freshness: ${SESSION_STALENESS[0]!.reason}`
+
 describe('one verb, three doors (P1): krudo evidence callers, implementations, search and krudo recall search', () => {
   it('the CLI --json, the verb, the daemon, the real binary through it, and MCP answer the same result', async () => {
     const { root } = sourcedProject()
     const socket = join(scratch(), 'daemon.sock')
     const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
+    // The daemon serves one session for the root. Its first evidence question opens the sources,
+    // and every later one answers through the connection that question opened — an answer
+    // agent-lsp cannot prove is current (issue 25). The doors outside the session open their own
+    // source per question, so only the session doors carry that mark.
+    let sessionAsked = false
     try {
       for (const { verb, command, args, run } of sourceCalls) {
         const own = ['--root', root, ...args]
@@ -876,16 +895,31 @@ describe('one verb, three doors (P1): krudo evidence callers, implementations, s
         expect(cli.exit, verb).toBe(reference.exit)
         expect(JSON.parse(cli.stdout), verb).toEqual(reference.result)
 
+        // What a session door expects: the reference answer, plus the staleness mark once the
+        // session's sources are open — in the JSON, and as the caution line before the sources line.
+        const asksSources = verb.startsWith('evidence_')
+        const expected = (): unknown =>
+          asksSources && sessionAsked ? { ...reference.result, staleness: SESSION_STALENESS } : reference.result
+        const expectedText = (): string => {
+          if (!asksSources || !sessionAsked) return `\n${reference.text}\n`
+          const lines = reference.text.split('\n')
+          const sources = lines.findIndex((line) => line.startsWith('sources:'))
+          lines.splice(sources, 0, SESSION_STALENESS_LINE)
+          return `\n${lines.join('\n')}\n`
+        }
+
         // The daemon, and the real binary routed through it: --json is honoured, and the text is byte for byte.
         const called = await call({ id: 1, verb, args: [...own, '--json'], cwd: root }, { socket })
         expect(called.exit, verb).toBe(reference.exit)
-        expect(called.result, verb).toEqual(reference.result)
+        expect(called.result, verb).toEqual(expected())
+        // This was the session's first question for the verb: its sources are open from here on.
+        if (asksSources) sessionAsked = true
         const json = await throughDaemon(socket, [...command, '--json', ...own], root)
         expect(json.status, `${verb}: ${json.stderr}`).toBe(reference.exit)
-        expect(JSON.parse(json.stdout), verb).toEqual(reference.result)
+        expect(JSON.parse(json.stdout), verb).toEqual(expected())
         const text = await throughDaemon(socket, [...command, ...own], root)
         expect(text.status, verb).toBe(reference.exit)
-        expect(text.stdout, verb).toBe(`\n${reference.text}\n`)
+        expect(text.stdout, verb).toBe(expectedText())
       }
       expect(daemon.sessions().map((s) => s.root)).toEqual([realpathSync(root)])
     } finally {
