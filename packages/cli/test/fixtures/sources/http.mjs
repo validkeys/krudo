@@ -85,6 +85,19 @@ const server = createServer((req, res) => {
   const chunks = []
   req.on('data', (chunk) => chunks.push(chunk))
   req.on('end', () => {
+    // One line per POST: the Authorization header the client sent, for the tests to assert on. DELETE carries no secrets in these tests.
+    if (req.method === 'POST') {
+      appendFileSync(
+        `${answersFile}.headers.jsonl`,
+        `${JSON.stringify({ authorization: req.headers.authorization ?? '' })}\n`
+      )
+      // A stub that demands a bearer token answers 401 to a POST without exactly it, and sends no
+      // WWW-Authenticate: the transport then fails the request without trying OAuth discovery.
+      if (answers.requireBearer !== undefined && req.headers.authorization !== `Bearer ${answers.requireBearer}`) {
+        res.writeHead(401).end()
+        return
+      }
+    }
     if (req.method === 'DELETE') {
       res.writeHead(200).end()
       return

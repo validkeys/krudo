@@ -6,7 +6,9 @@ import {
   Client,
   SdkError,
   SdkErrorCode,
-  StreamableHTTPClientTransport
+  SdkHttpError,
+  StreamableHTTPClientTransport,
+  UnauthorizedError
 } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { fileURLToPath } from 'node:url'
@@ -71,7 +73,7 @@ export const sourcesOf = (config: KrudoConfig | undefined): SourcesAllowed => {
     }
     const at = `designs.sources.${kind} in krudo.config.ts`
     if (!isRecord(value)) return { ok: false, message: `${at} is not an object: give a command or a url` }
-    const { command, args, url } = value as EvidenceSource
+    const { command, args, url, tokenEnv } = value as EvidenceSource
     if (command !== undefined && url !== undefined) {
       return {
         ok: false,
@@ -93,6 +95,26 @@ export const sourcesOf = (config: KrudoConfig | undefined): SourcesAllowed => {
     if (url !== undefined) {
       if (typeof url !== 'string' || !/^https?:\/\//.test(url)) {
         return { ok: false, message: `${at} names a url that is not http or https: "${String(url)}"` }
+      }
+    }
+    if (tokenEnv !== undefined) {
+      if (command !== undefined || url === undefined) {
+        return {
+          ok: false,
+          message: `${at} sets tokenEnv; only a url source takes one: a command gets its environment from the shell that starts krudo`
+        }
+      }
+      if (typeof tokenEnv !== 'string' || tokenEnv === '') {
+        return {
+          ok: false,
+          message: `${at} sets tokenEnv to nothing: name the environment variable that holds the bearer token`
+        }
+      }
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(tokenEnv)) {
+        return {
+          ok: false,
+          message: `${at} sets tokenEnv to "${tokenEnv}"; name a valid environment variable: letters, digits and underscore, not starting with a digit`
+        }
       }
     }
     sources.push({ kind, source: value as EvidenceSource })
@@ -167,6 +189,8 @@ export interface SourceLink {
 export interface OpenSourceOptions {
   /** How long one call may take before the source is taken to have not answered. Default: 60 s. */
   readonly timeoutMs?: number | undefined
+  /** The environment a url source's bearer token is read from, by the name its tokenEnv names. Defaults to the process's own. Tests inject their own. */
+  readonly env?: Record<string, string | undefined> | undefined
 }
 
 /** A question may take a minute: a language server indexes a large tree before it answers the first time. */
@@ -183,6 +207,14 @@ const whyNot = (error: unknown, timeoutMs: number): string => {
   if (error instanceof SdkError && error.code === SdkErrorCode.ConnectionClosed) return 'closed the connection'
   return error instanceof Error && error.message !== '' ? error.message : String(error)
 }
+
+/** Whether the transport met a 401: its UnauthorizedError, or, provider-less, the SdkHttpError of the same status. */
+const isUnauthorized = (error: unknown): boolean =>
+  error instanceof UnauthorizedError || (error instanceof SdkHttpError && error.status === 401)
+
+/** The one sentence a 401 gets, naming the url and, when the source names one, the env var to check. */
+const rejected401 = (url: string, tokenEnv: string | undefined): string =>
+  `401 from ${url}: the server requires authentication${tokenEnv === undefined ? '' : `; check that ${tokenEnv} holds a valid bearer token`}`
 
 /**
  * Reads a source's stderr as it comes, so a source that talks a lot never
@@ -207,8 +239,12 @@ const saidInShort = (said: string): string => {
  * Opens one configured source (F10, decision 11). A `command` is started by
  * krudo in the krudo root and stopped by `close`, as krudo starts the memory
  * server; a `url` is a server krudo expects to be running, which `close`
- * leaves running. Rejects with `SourceFailure` when the source cannot be
- * reached: the message names the source and the command or the url.
+ * leaves running. A `url` with a `tokenEnv` reads the bearer token from the
+ * environment by that name when the server asks for one, starting at the
+ * connect; a variable that is not set, or a 401 from the server, rejects with
+ * a `SourceFailure` naming the url and the variable. Rejects with
+ * `SourceFailure` when the source cannot be reached: the message names the
+ * source and the command or the url.
  */
 export const openSource = async (
   configured: ConfiguredSource,
@@ -218,6 +254,9 @@ export const openSource = async (
   const name = sourceNames[configured.kind]
   const timeoutMs = options.timeoutMs ?? SOURCE_TIMEOUT_MS
   const { source } = configured
+  const envOf = options.env ?? process.env
+  const url = source.url
+  const tokenEnv = source.tokenEnv
   const client = new Client({ name: 'krudo', version: '0.0.0' })
   const call = async (
     tool: string,
@@ -229,6 +268,15 @@ export const openSource = async (
     try {
       result = await client.callTool({ name: tool, arguments: args }, { timeout: limit })
     } catch (error) {
+      if (isUnauthorized(error)) {
+        throw new SourceFailure(
+          name,
+          url === undefined
+            ? `krudo asked ${tool} and the source answered 401: the server requires authentication`
+            : rejected401(url, tokenEnv)
+        )
+      }
+      if (error instanceof SourceFailure) throw error // our own: the token went missing mid-session
       throw new SourceFailure(name, `krudo asked ${tool} and the source ${whyNot(error, limit)}`)
     }
     if (result.isError === true) throw new SourceFailure(name, `${tool} answered with an error: ${textOf(result)}`)
@@ -238,12 +286,30 @@ export const openSource = async (
     await client.close().catch(() => undefined)
   }
 
-  if (source.url !== undefined) {
-    const transport = new StreamableHTTPClientTransport(new URL(source.url))
+  if (url !== undefined) {
+    const authProvider =
+      tokenEnv === undefined
+        ? undefined
+        : {
+            token: async (): Promise<string | undefined> => {
+              const token = envOf[tokenEnv]
+              if (token === undefined || token === '')
+                throw new SourceFailure(name, `${tokenEnv} is not set; set it to the bearer token for ${url}`)
+              return token
+            }
+          }
+    const transport = new StreamableHTTPClientTransport(
+      new URL(url),
+      authProvider === undefined ? {} : { authProvider }
+    )
     try {
       await client.connect(transport)
     } catch (error) {
-      throw new SourceFailure(name, `nothing answered at ${source.url}: ${whyNot(error, timeoutMs)}`)
+      if (error instanceof SourceFailure) throw error // our own: the env var the token was asked from is missing
+      if (isUnauthorized(error)) {
+        throw new SourceFailure(name, rejected401(url, tokenEnv))
+      }
+      throw new SourceFailure(name, `nothing answered at ${url}: ${whyNot(error, timeoutMs)}`)
     }
     return { name, call, close }
   }
