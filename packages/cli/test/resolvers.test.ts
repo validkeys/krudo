@@ -191,6 +191,33 @@ describe('a bare specifier is a package, unless it is a tsconfig path alias', ()
     expect(at('react', 'packages/web/src/order.ts', context)).toEqual({ kind: 'external', specifier: 'react' })
   })
 
+  it('a backslash in a path value and a // that is a value are kept, not read as escapes or comments', () => {
+    // The JSON text ./src/a\\\\b/* unescapes to a target of ./src/a\\b/*: the backslashes survive the
+    // reader, so the alias places @win/x on the file of the tree at that exact path.
+    const context = tree(
+      [
+        'packages/web/tsconfig.json',
+        '{ "compilerOptions": { "paths": { "@win/*": ["./src/a\\\\\\\\b/*"], "//not-a-comment": ["./src/lib/*"] } } }'
+      ],
+      ['packages/web/src/a\\\\b/x.ts', '']
+    )
+    expect(at('@win/x', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/a\\\\b/x.ts'
+    })
+    // A pattern key starting with // is a key, not a comment: a bare import it matches stays
+    // unverified as an alias, not external, so the key survived the comment stripper.
+    const onlySlash = tree([
+      'packages/web/tsconfig.json',
+      '{ "compilerOptions": { "paths": { "//not-a-comment": ["./src/lib/*"] } } }'
+    ])
+    expect(at('//not-a-comment', 'packages/web/src/app/order.ts', onlySlash)).toEqual({
+      kind: 'unverified',
+      reason: 'a tsconfig path alias',
+      verifiedBy: 'a tsconfig paths resolver'
+    })
+  })
+
   it('a tsconfig.json that cannot be read leaves every bare specifier under it unverified; a relative import still resolves', () => {
     const context = tree(
       ['packages/web/tsconfig.json', '{ "compilerOptions": { "paths": { "@/*": [} } }'],
