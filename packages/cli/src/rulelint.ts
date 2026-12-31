@@ -608,7 +608,9 @@ const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: 
         const folder = statSync(join(root, target), { throwIfNoEntry: false })
         if (folder === undefined || !folder.isDirectory()) continue
         const languages = [
-          ...new Set(uncovered.map((path) => resolvedLanguageOf(path, facts)).filter((l): l is Language => l !== undefined))
+          ...new Set(
+            uncovered.map((path) => resolvedLanguageOf(path, facts)).filter((l): l is Language => l !== undefined)
+          )
         ].sort()
         if (languages.length === 0) continue
         const rule = ruleId(layer.name, target)
@@ -939,9 +941,9 @@ and a Java or Kotlin type import the class file, a star import the package
 directory. Name a directory and what is under it with dir/**; the bare form
 still matches only the directory itself. A full import path that names the
 bare directory is matched by the bare form, not dir/**. In a lint of the
-whole tree, a target that names a folder alone, over files that neither it
-nor another target of its rule matches, comes back as a hint with the form
-to add: a note, never a finding.
+whole tree, a target that names a folder alone, over imports that resolve
+under the folder and match no other target of its rule, comes back as a
+hint with the form to add: a note, never a finding.
 
 designs.languages in krudo.config.ts narrows the lint to the languages a
 repository counts; a file of another language is out of scope. Test files

@@ -818,7 +818,7 @@ const krudo_rule_lint: Tool = vocabTool({
       )
       .optional()
       .describe(
-        'Targets that name a folder alone, over files no other target of their rule matches: a note, never a finding.'
+        'Targets that name a folder alone, over imports that resolve under them and match no other target of their rule: a note, never a finding.'
       ),
     baseline: z
       .object({
