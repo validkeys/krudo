@@ -724,10 +724,27 @@ export const resolveGo = (specifier: string, context: GoContext): Resolution => 
 }
 
 /**
+ * A template prefix (`prefix: true` on the spec) is placed at the DIRECTORY it
+ * names, relative to the importing file, when the tree holds files under it:
+ * the file imports something under that prefix, so a rule that covers the
+ * prefix checks this edge; it is not placed as one module. With nothing under
+ * it, the import is unverified, saying what would verify it.
+ */
+const resolvePrefix = (specifier: string, file: string, context: ResolveContext): Resolution => {
+  const base = joinPosix(dirOf(file), specifier.replace(/[?#].*$/, ''))
+  const under = [...context.paths].some((path) => path.startsWith(`${base}/`))
+  return under
+    ? { kind: 'path', path: base }
+    : { kind: 'unverified', reason: 'file not found', verifiedBy: `a file under ${base} under the krudo root` }
+}
+
+/**
  * The dependency edges one extracted import stands for. Most are one. Python's
  * `from M import a, b` also loads `M.a` and `M.b` when those are modules, and
  * a name that is not a module adds nothing: it is a name of `M`, already
- * counted. The names of a module krudo did not place are not read.
+ * counted. The names of a module krudo did not place are not read. A spec
+ * marked `prefix: true` names a directory prefix, not one module: it is
+ * placed by `resolvePrefix`, never at one module, and is one edge.
  */
 export const resolveImports = (
   language: Language,
@@ -735,7 +752,10 @@ export const resolveImports = (
   file: string,
   context: ResolveContext
 ): ReadonlyArray<Edge> => {
-  const resolution = resolveImport(language, imported.specifier, file, context)
+  const resolution =
+    imported.prefix === true
+      ? resolvePrefix(imported.specifier, file, context)
+      : resolveImport(language, imported.specifier, file, context)
   const edges: Array<Edge> = [{ specifier: imported.specifier, line: imported.line, resolution }]
   if (language !== 'python' || imported.names === undefined || resolution.kind !== 'path') return edges
   const [dots, rest] = splitRelative(imported.specifier)

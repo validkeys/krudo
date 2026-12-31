@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   assertNameLeaf,
+  constMapOf,
   extractDeclarations,
   extractImports,
   languageOf,
   languages,
   parseTree,
   queryTree,
+  resolveDynamicImport,
   sourceFiles,
+  SyntaxNode,
   unsupportedExtensions
 } from '../src/syntax.js'
 
@@ -372,6 +375,77 @@ describe('a whole import list: a file is unverified only where the list may be s
     expect(shape("import a from './a.js'\n// import b from './b.js'\nconst s = 'import c'\n", 'a.ts')).toEqual(whole)
   })
 })
+
+describe('a computed import that names its module: the call is read, the file is verified', () => {
+  const shapeOf = (source: string, path = 'src/a.ts') => {
+    const result = extractImports(source, path)!
+    if (result.kind !== 'imports') throw new Error('unverified')
+    return result
+  }
+  const named = { reason: 'an import names no module', verifiedBy: 'a module written where the import is' }
+
+  it('a const the call names places the module it holds, and the list stays whole', () => {
+    const result = shapeOf("import a from './ok.js'\nconst P = './lazy.ts'\nimport(P)\n")
+    expect(result.listShort).toBeUndefined()
+    expect(result.imports).toEqual([
+      { specifier: './ok.js', line: 1 },
+      { specifier: './lazy.ts', line: 3 }
+    ])
+  })
+
+  it('a template with nothing to fill in places its text, and the list stays whole', () => {
+    const result = shapeOf('import(`./lazy.ts`)\n')
+    expect(result.listShort).toBeUndefined()
+    expect(result.imports).toEqual([{ specifier: './lazy.ts', line: 1 }])
+  })
+
+  it('a template with a substitution places the directory prefix it opens with, marked', () => {
+    const result = shapeOf('import(`./plugins/${name}.ts`)\n')
+    expect(result.listShort).toBeUndefined()
+    expect(result.imports).toEqual([{ specifier: './plugins/', line: 1, prefix: true }])
+  })
+
+  it('a computed require places too', () => {
+    const result = shapeOf("const P = './cjs.cjs'\nconst b = require(P)\n")
+    expect(result.listShort).toBeUndefined()
+    expect(result.imports).toEqual([{ specifier: './cjs.cjs', line: 2 }])
+  })
+
+  it('a name the file does not bind stays unverified', () => {
+    expect(shapeOf('const m = await import(name)\n').listShort).toEqual(named)
+  })
+
+  it('one placement resolving does not verify the file: the call that names nothing keeps it short, and what was read is still counted', () => {
+    const result = shapeOf("const P = './lazy.ts'\nimport(P)\nimport(name)\n")
+    expect(result.listShort).toEqual(named)
+    expect(result.imports).toContainEqual({ specifier: './lazy.ts', line: 2 })
+  })
+
+  it('a parse error keeps its precedence over a placement that would resolve', () => {
+    expect(shapeOf("const P = './lazy.ts'\nimport(P\n").listShort).toEqual({
+      reason: 'parse error',
+      verifiedBy: 'a ts grammar that parses this file'
+    })
+  })
+
+  it('a parameter stays unverified, and nothing is placed from it', () => {
+    const result = shapeOf('const load = (file: string) => import(file)\n')
+    expect(result.listShort).toEqual(named)
+    expect(result.imports).toEqual([])
+  })
+
+  it('Go is never given placements: its verdict is as it was', () => {
+    expect(shapeOf('package a\n\nimport ;\n', 'a.go').listShort).toEqual({
+      reason: 'parse error',
+      verifiedBy: 'a go grammar that parses this file'
+    })
+  })
+
+  it('a const array or object initialiser is not followed', () => {
+    expect(shapeOf("const paths = ['./a.ts']\nimport(paths[0])\n").listShort).toEqual(named)
+  })
+})
+
 describe('sourceFiles: the files of a tree that krudo can read, in a stable order', () => {
   it('keeps source files, drops the rest, and never descends into dependencies or build output', () => {
     const all = [
@@ -408,6 +482,183 @@ describe('sourceFiles: the files of a tree that krudo can read, in a stable orde
 
   it('sorts and de-duplicates', () => {
     expect(sourceFiles(['b.go', 'a.go', 'b.go'])).toEqual(['a.go', 'b.go'])
+  })
+})
+
+describe('resolveDynamicImport: what a computed import call names', () => {
+  /** The argument node of the first `import(...)` call in the source, parsed as TypeScript. */
+  const argOf = (source: string) => {
+    const parsed = parseTree(source, 'a.ts')!
+    // walk: find the first call_expression whose function child is the anonymous `import` node
+    const stack = [parsed.root]
+    while (stack.length > 0) {
+      const node = stack.pop()!
+      if (node.type === 'call_expression' && node.childForFieldName('function')?.type === 'import') {
+        const args = node.childForFieldName('arguments')!
+        return args.namedChildren[0]!
+      }
+      for (let i = node.childCount - 1; i >= 0; i--) {
+        const child = node.child(i)
+        if (child !== null) stack.push(child)
+      }
+    }
+    throw new Error('no dynamic import call in the source')
+  }
+
+  /** What the resolver says for the first dynamic import of the source, against the const map of the same source. */
+  const resolve = (source: string) => {
+    const parsed = parseTree(source, 'a.ts')!
+    return resolveDynamicImport(argOf(source), constMapOf(parsed.root))
+  }
+
+  it('a string literal names one module exactly', () => {
+    expect(resolve(`import('./foo.ts')`)).toEqual({ kind: 'exact', values: ['./foo.ts'] })
+  })
+
+  it('a template literal with nothing to fill in names one module exactly', () => {
+    expect(resolve('import(`./foo.ts`)')).toEqual({ kind: 'exact', values: ['./foo.ts'] })
+  })
+
+  it('a template that starts with text and then substitutes names the prefix the file reads under', () => {
+    expect(resolve('import(`./plugins/${name}.ts`)')).toEqual({ kind: 'prefix', values: ['./plugins/'] })
+  })
+
+  it('a template that opens with the substitution gives no prefix: undefined', () => {
+    // The solution table's empty-prefix case: a template that opens with `${` names no text before it, so nothing is placed and the file stays unverified.
+    expect(resolve('import(`${base}/foo.ts`)')).toBeUndefined()
+    expect(resolve('import(`${base}`)')).toBeUndefined()
+  })
+
+  it('an exported const of a string literal is read through the export wrapper', () => {
+    expect(
+      resolve(`export const ENV_REL_PATH = './env.ts'
+import(ENV_REL_PATH)`)
+    ).toEqual({ kind: 'exact', values: ['./env.ts'] })
+  })
+
+  it('a plain top-level const of a string literal is read from the map', () => {
+    expect(
+      resolve(`const WEB_REL_PATH = './web.ts'
+import(WEB_REL_PATH)`)
+    ).toEqual({ kind: 'exact', values: ['./web.ts'] })
+  })
+
+  it('the three consts a generated runner binds are each read exact from the one map', () => {
+    // The shape discover.ts writes: three const defs with the type annotation, then one import call each.
+    const source = `const ENV_REL_PATH: string = './env.ts'
+const WEB_REL_PATH: string = './web.ts'
+const CLAIM_REL_PATH: string = './claims/x.ts'
+import(ENV_REL_PATH)
+import(WEB_REL_PATH)
+import(CLAIM_REL_PATH)`
+    const parsed = parseTree(source, 'a.ts')!
+    const constMap = constMapOf(parsed.root)
+    // walk: the argument of every dynamic import call, in file order — `resolve` above takes the first only
+    const args: SyntaxNode[] = []
+    const stack = [parsed.root]
+    while (stack.length > 0) {
+      const node = stack.pop()!
+      if (node.type === 'call_expression' && node.childForFieldName('function')?.type === 'import') {
+        args.push(node.childForFieldName('arguments')!.namedChildren[0]!)
+      }
+      for (let i = node.childCount - 1; i >= 0; i--) {
+        const child = node.child(i)
+        if (child !== null) stack.push(child)
+      }
+    }
+    expect(args.map((arg) => resolveDynamicImport(arg, constMap))).toEqual([
+      { kind: 'exact', values: ['./env.ts'] },
+      { kind: 'exact', values: ['./web.ts'] },
+      { kind: 'exact', values: ['./claims/x.ts'] }
+    ])
+  })
+
+  it('a let or a var binds nothing the map trusts: undefined', () => {
+    expect(
+      resolve(`let p = './p.ts'
+import(p)`)
+    ).toBeUndefined()
+    expect(
+      resolve(`var p = './p.ts'
+import(p)`)
+    ).toBeUndefined()
+  })
+
+  it('a const whose initialiser is a call is not a literal: undefined', () => {
+    expect(
+      resolve(`const url = pathToFileURL(x).href
+import(url)`)
+    ).toBeUndefined()
+  })
+
+  it('a parameter is not in the file const map: undefined', () => {
+    expect(resolve(`const load = (f: string) => import(f)`)).toBeUndefined()
+  })
+
+  it('a call argument no tier reaches: undefined', () => {
+    expect(resolve(`import(pathToFileURL(file).href)`)).toBeUndefined()
+  })
+
+  it('an as or a satisfies cast on the initialiser is seen through', () => {
+    expect(
+      resolve(`export const P = './p.ts' as string
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+    expect(
+      resolve(`const Q = './q.ts' satisfies string
+import(Q)`)
+    ).toEqual({ kind: 'exact', values: ['./q.ts'] })
+  })
+
+  it('a type assertion on the argument is seen through', () => {
+    expect(
+      resolve(`const P = './p.ts'
+import(<string>P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+  })
+
+  it('a parenthesised, non-null and cast initialiser is seen through', () => {
+    expect(
+      resolve(`const P = (('./p.ts'!) as string)
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+  })
+
+  it('a double cast is seen through', () => {
+    expect(
+      resolve(`const P = ('./p.ts' as unknown) as string
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+  })
+
+  it('a pure template initialiser is a literal', () => {
+    expect(
+      resolve(`const P = \`./p.ts\`
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+  })
+
+  it('a type annotation on the declarator leaves the literal in place, the shape the generated runners use', () => {
+    expect(
+      resolve(`const P: string = './p.ts'
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./p.ts'] })
+  })
+
+  it('a destructuring declarator binds no name the map could key: undefined', () => {
+    expect(
+      resolve(`const { a } = paths
+import(a)`)
+    ).toBeUndefined()
+  })
+
+  it('the last binding of a name wins: the map reads the file top to bottom, and a redeclaration replaces', () => {
+    expect(
+      resolve(`const P = './p.ts'
+import(P)
+const P = './other.ts'
+import(P)`)
+    ).toEqual({ kind: 'exact', values: ['./other.ts'] })
   })
 })
 

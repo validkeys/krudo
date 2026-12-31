@@ -30,15 +30,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/vitest
       effect:
-        specifier: 4.2.1
-        version: 4.2.1
+        specifier: 4.2.3
+        version: 4.2.3
       pg:
         specifier: ^8
         version: 8.23.1
     devDependencies:
       '@effect/vitest':
         specifier: ^4.2.1
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
+        version: 4.2.1(effect@4.2.3)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
       '@playwright/test':
         specifier: 1.65.2
         version: 1.65.2
@@ -66,13 +66,13 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: ^4.2.1
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
+        version: 4.2.1(effect@4.2.3)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.11
       effect:
-        specifier: 4.2.1
-        version: 4.2.1
+        specifier: 4.2.3
+        version: 4.2.3
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -87,32 +87,32 @@ importers:
         version: 3.1195.0
       '@effect/ai-amazon-bedrock':
         specifier: 4.2.1
-        version: 4.2.1(effect@4.2.1)
+        version: 4.2.1(effect@4.2.3)
       '@effect/ai-anthropic':
         specifier: 4.2.1
-        version: 4.2.1(effect@4.2.1)
+        version: 4.2.1(effect@4.2.3)
       '@effect/ai-openai':
         specifier: 4.2.1
-        version: 4.2.1(effect@4.2.1)
+        version: 4.2.1(effect@4.2.3)
       '@effect/ai-openai-compat':
         specifier: 4.2.1
-        version: 4.2.1(effect@4.2.1)
+        version: 4.2.1(effect@4.2.3)
       '@effect/ai-openrouter':
         specifier: 4.2.1
-        version: 4.2.1(effect@4.2.1)
+        version: 4.2.1(effect@4.2.3)
       '@napi-rs/keyring':
         specifier: ^2.1.2
         version: 2.1.2
     devDependencies:
       '@effect/vitest':
         specifier: ^4.2.1
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
+        version: 4.2.1(effect@4.2.3)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.11
       effect:
-        specifier: 4.2.1
-        version: 4.2.1
+        specifier: 4.2.3
+        version: 4.2.3
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -191,7 +191,7 @@ importers:
         version: 0.30.3
       '@effect/vitest':
         specifier: ^4.2.1
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
+        version: 4.2.1(effect@4.2.3)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.11
@@ -199,8 +199,8 @@ importers:
         specifier: ^19.3.4
         version: 19.3.4
       effect:
-        specifier: 4.2.1
-        version: 4.2.1
+        specifier: 4.2.3
+        version: 4.2.3
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -212,13 +212,13 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: ^4.2.1
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
+        version: 4.2.1(effect@4.2.3)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.11
       effect:
-        specifier: 4.2.1
-        version: 4.2.1
+        specifier: 4.2.3
+        version: 4.2.3
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -237,7 +237,7 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: ^4.2.1
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
+        version: 4.2.1(effect@4.2.3)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
       '@modelcontextprotocol/client':
         specifier: 2.5.0
         version: 2.5.0
@@ -245,8 +245,8 @@ importers:
         specifier: ^26.0.0
         version: 26.6.11
       effect:
-        specifier: 4.2.1
-        version: 4.2.1
+        specifier: 4.2.3
+        version: 4.2.3
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -270,8 +270,8 @@ importers:
         specifier: ^26.0.0
         version: 26.6.11
       effect:
-        specifier: 4.2.1
-        version: 4.2.1
+        specifier: 4.2.3
+        version: 4.2.3
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -284,13 +284,13 @@ importers:
     devDependencies:
       '@effect/vitest':
         specifier: ^4.2.1
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
+        version: 4.2.1(effect@4.2.3)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.11
       effect:
-        specifier: 4.2.1
-        version: 4.2.1
+        specifier: 4.2.3
+        version: 4.2.3
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -1317,8 +1317,8 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
-  effect@4.2.1:
-    resolution: {integrity: sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw==}
+  effect@4.2.3:
+    resolution: {integrity: sha512-2PnV/2Esh4NoB315HaDO9XCQDoSOkIXjfcUXbdLfM+or8GG0qfKZD34Kk15t10nbotUvYfj1dbz2RgvWFs/XiA==}
 
   environment@1.1.0:
     resolution: {integrity: sha512-xUtoPkMggbz0MPyPiIWr1Kp4aeWJjDZ6SMvURhimjdZgsRuDplF5/s9hcgGhyXMhs+6vpnuoiZ2kFiu3FMnS8Q==}
@@ -2102,29 +2102,29 @@ snapshots:
       '@blackwell-systems/agent-lsp-win32-arm64': 0.30.3
       '@blackwell-systems/agent-lsp-win32-x64': 0.30.3
 
-  '@effect/ai-amazon-bedrock@4.2.1(effect@4.2.1)':
+  '@effect/ai-amazon-bedrock@4.2.1(effect@4.2.3)':
     dependencies:
-      effect: 4.2.1
+      effect: 4.2.3
 
-  '@effect/ai-anthropic@4.2.1(effect@4.2.1)':
+  '@effect/ai-anthropic@4.2.1(effect@4.2.3)':
     dependencies:
-      effect: 4.2.1
+      effect: 4.2.3
 
-  '@effect/ai-openai-compat@4.2.1(effect@4.2.1)':
+  '@effect/ai-openai-compat@4.2.1(effect@4.2.3)':
     dependencies:
-      effect: 4.2.1
+      effect: 4.2.3
 
-  '@effect/ai-openai@4.2.1(effect@4.2.1)':
+  '@effect/ai-openai@4.2.1(effect@4.2.3)':
     dependencies:
-      effect: 4.2.1
+      effect: 4.2.3
 
-  '@effect/ai-openrouter@4.2.1(effect@4.2.1)':
+  '@effect/ai-openrouter@4.2.1(effect@4.2.3)':
     dependencies:
-      effect: 4.2.1
+      effect: 4.2.3
 
-  '@effect/vitest@4.2.1(effect@4.2.1)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))':
+  '@effect/vitest@4.2.1(effect@4.2.3)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1)))':
     dependencies:
-      effect: 4.2.1
+      effect: 4.2.3
       vitest: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -2675,7 +2675,7 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  effect@4.2.1: {}
+  effect@4.2.3: {}
 
   environment@1.1.0: {}
 

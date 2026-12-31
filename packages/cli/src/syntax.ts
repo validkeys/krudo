@@ -22,6 +22,12 @@ export interface ImportSpec {
    * of the one named; whether it is one is the resolver's to say (F5).
    */
   readonly names?: ReadonlyArray<string> | undefined
+  /**
+   * TypeScript and JavaScript only: the specifier is a directory prefix a
+   * template literal named (`./plugins/`), not one module. The caller places
+   * the file under the prefix, not at one module.
+   */
+  readonly prefix?: true | undefined
 }
 
 /** Why an import list may be short, and what would make it whole. */
@@ -77,6 +83,15 @@ interface Extractor {
   readonly all: string
   /** Reads the imports off the query's matches, each with its statement. */
   readonly read: (matches: ReadonlyArray<QueryMatch>) => ReadonlyArray<Read>
+  /**
+   * Reads a computed import call the query did not reach into the imports it
+   * names. Undefined leaves the statement unplaced. Only TypeScript and
+   * JavaScript have it: the dynamic `import()` and `require()` calls.
+   */
+  readonly dynamic?: (
+    stmt: SyntaxNode,
+    constMap: ReadonlyMap<string, ReadonlyArray<string>>
+  ) => ReadonlyArray<ImportSpec> | undefined
   /**
    * The declarations with their name token captured as `@name`, and the reader
    * that turns the matches into rows. A language whose symbols come from
@@ -202,37 +217,175 @@ const errorTexts = (root: SyntaxNode): ReadonlyArray<string> => {
 /** What makes an error read as an import: every import of the six languages holds one of these. */
 const READS_AS_IMPORT = /\bimport\b|\brequire\s*\(/
 
-/**
- * Why an import list may be short, or undefined when it is whole. An error
- * that reads as an import comes first: it may hold one. Then an import
- * statement that named no module, as `import(name)` does. A file that parsed
- * cleanly and has no import is whole.
- */
 /** Whether a node or anything in it is an error: an ERROR node, or a token the parser had to invent. */
 const holdsError = (node: SyntaxNode): boolean =>
   node.type === 'ERROR' ||
   node.isMissing ||
   Array.from({ length: node.childCount }, (_, i) => node.child(i)).some((child) => child !== null && holdsError(child))
 
-const shortListOf = (
+// ---------------------------------------------------------------------------
+// The dynamic import: what a computed import call names (issue 28)
+// ---------------------------------------------------------------------------
+
+/** The text of a node's string fragment: the quotes sit outside it; the node's own text when the fragment is missing. */
+const fragmentText = (node: SyntaxNode): string => {
+  const fragment = node.namedChildren.find((child) => child.type === 'string_fragment')
+  return fragment === undefined ? node.text : fragment.text
+}
+
+const UNWRAPS = new Set(['as_expression', 'satisfies_expression', 'non_null_expression', 'parenthesized_expression'])
+
+/**
+ * The expression a TS wrapper holds: as/satisfies/non-null/parenthesised keep
+ * it in their first named child, a type assertion in its last (its first is
+ * the type arguments). A wrapper with no such child comes back as itself
+ * rather than throwing.
+ */
+const unwrap = (node: SyntaxNode): SyntaxNode => {
+  let at = node
+  for (;;) {
+    if (UNWRAPS.has(at.type)) {
+      const inner = at.namedChildren[0]
+      if (inner === undefined) return at
+      at = inner
+    } else if (at.type === 'type_assertion') {
+      const inner = at.namedChildren[at.namedChildren.length - 1]
+      if (inner === undefined) return at
+      at = inner
+    } else return at
+  }
+}
+
+/** The one string a node is when it is a literal whole: a string, or a template with nothing to fill in; otherwise undefined. */
+const literalTextOf = (node: SyntaxNode): string | undefined => {
+  if (node.type === 'string') return fragmentText(node)
+  // A substitution means the text is not whole until the program runs, so it is not a value the map can hold.
+  if (node.type === 'template_string' && !node.namedChildren.some((child) => child.type === 'template_substitution'))
+    return fragmentText(node)
+  return undefined
+}
+
+/**
+ * Every top-level const the file binds to one statically known string: the
+ * pre-pass behind `resolveDynamicImport`. Only the program body is read — a
+ * closure's private const is not a placement. A name declared again is
+ * replaced: the file reads top to bottom, and the last binding wins. The
+ * caller builds the map once per file and passes it to every dynamic import
+ * of that file.
+ */
+export const constMapOf = (root: SyntaxNode): ReadonlyMap<string, ReadonlyArray<string>> => {
+  const map = new Map<string, ReadonlyArray<string>>()
+  for (const child of root.namedChildren) {
+    const declaration =
+      child.type === 'lexical_declaration' && child.child(0)?.text === 'const'
+        ? child
+        : child.type === 'export_statement'
+          ? child.namedChildren.find(
+              (inner) => inner.type === 'lexical_declaration' && inner.child(0)?.text === 'const'
+            )
+          : undefined
+    if (declaration === undefined) continue
+    for (const declarator of declaration.namedChildren) {
+      if (declarator.type !== 'variable_declarator') continue
+      const name = declarator.childForFieldName('name')
+      // A destructuring or default pattern binds no one name the map could key.
+      if (name === null || name.type !== 'identifier') continue
+      const init = declarator.childForFieldName('value')
+      if (init === null) continue
+      const value = literalTextOf(unwrap(init))
+      if (value === undefined) continue
+      map.set(name.text, [value])
+    }
+  }
+  return map
+}
+
+/**
+ * Says what one computed `import(...)` argument names, against the const map
+ * `constMapOf` built for the same file. The caller builds the map once per
+ * file and passes it in (O(n+m), not O(n×m)). Five tiers, in order, through
+ * the TS wrappers: a string literal or a pure template names one module
+ * exactly; a template with substitutions names the prefix the file reads
+ * under, and only when the template does not open with the substitution — a
+ * prefix must come from the file's own text, and an empty prefix carries
+ * none; a name in the const map names what that const was bound to.
+ * Everything else — a `let`, a `var`, a parameter, a call result — is
+ * undefined: the file stays unverified, which is honest. `kind: 'prefix'`
+ * means "this file imports something under this directory prefix": the
+ * caller places it at the prefix, not as one module specifier.
+ */
+export const resolveDynamicImport = (
+  source: SyntaxNode,
+  constMap: ReadonlyMap<string, ReadonlyArray<string>>
+): { readonly kind: 'exact' | 'prefix'; readonly values: ReadonlyArray<string> } | undefined => {
+  const node = unwrap(source)
+  const literal = literalTextOf(node)
+  if (literal !== undefined) return { kind: 'exact', values: [literal] }
+  if (node.type === 'template_string') {
+    // The type check is the whole empty-prefix rule: a template that opens with a substitution names no text before it — the empty prefix — so nothing is placed; one that opens with a string_fragment carries that fragment as the prefix.
+    const first = node.namedChildren[0]
+    if (first === undefined || first.type !== 'string_fragment') return undefined
+    return { kind: 'prefix', values: [first.text] }
+  }
+  if (node.type === 'identifier') {
+    const values = constMap.get(node.text)
+    return values === undefined ? undefined : { kind: 'exact', values }
+  }
+  return undefined
+}
+
+/** The import statements the all-query caught and the reader did not read: each names no module the query placed. */
+const notReachedOf = (parsed: ParsedTree, read: ReadonlyArray<Read>, all: string): ReadonlyArray<QueryMatch> => {
+  const reached = new Set(read.map((r) => r.node.id))
+  return queryTree(parsed, all).filter((match) => !reached.has(match.captures[0]!.node.id))
+}
+
+/**
+ * Why an import list may be short, or undefined when it is whole — and what
+ * the not-reached statements placed anyway. An error that reads as an import
+ * comes first: it may hold one, and nothing is placed from a broken
+ * statement. Then an import statement that named no module, as `import(name)`
+ * does: a call whose module the file's const map names is placed, and what
+ * was placed comes back even when another call still names nothing. A file
+ * that parsed cleanly and has no import is whole.
+ */
+const verdictOf = (
   parsed: ParsedTree,
   read: ReadonlyArray<Read>,
   all: string,
-  language: Language
-): ShortList | undefined => {
-  const reached = new Set(read.map((r) => r.node.id))
-  const notReached = queryTree(parsed, all).filter((match) => !reached.has(match.captures[0]!.node.id))
+  language: Language,
+  dynamic: Extractor['dynamic']
+): { readonly listShort: ShortList | undefined; readonly placements: ReadonlyArray<Read> } => {
+  const notReached = notReachedOf(parsed, read, all)
   // An error may hold an import whole, or break one where it stands; then it is the grammar that would verify the file.
   if (
     parsed.parseError &&
     (errorTexts(parsed.root).some((text) => READS_AS_IMPORT.test(text)) ||
       notReached.some((match) => holdsError(match.captures[0]!.node)))
   ) {
-    return { reason: 'parse error', verifiedBy: `a ${language} grammar that parses this file` }
+    return {
+      listShort: { reason: 'parse error', verifiedBy: `a ${language} grammar that parses this file` },
+      placements: []
+    }
   }
-  return notReached.length === 0
-    ? undefined
-    : { reason: 'an import names no module', verifiedBy: 'a module written where the import is' }
+  if (notReached.length === 0) return { listShort: undefined, placements: [] }
+  // The const map is built once per file and shared by every not-reached call of it.
+  const constMap = constMapOf(parsed.root)
+  const placements: Array<Read> = []
+  const unresolved = notReached.filter((match) => {
+    const stmt = match.captures[0]!.node
+    const named = dynamic?.(stmt, constMap)
+    if (named === undefined) return true
+    placements.push(...named.map((spec) => ({ spec, node: stmt })))
+    return false
+  })
+  return {
+    listShort:
+      unresolved.length === 0
+        ? undefined
+        : { reason: 'an import names no module', verifiedBy: 'a module written where the import is' },
+    placements
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -265,7 +418,22 @@ const tsJs: Extractor = {
     matches.map((match) => {
       const stmt = capture(match, 'stmt')
       return { spec: { specifier: capture(match, 'spec').text, line: lineOf(stmt) }, node: stmt }
-    })
+    }),
+  dynamic: (stmt, constMap) => {
+    // Only the two computed calls name a module at run time; everything else the query reached already.
+    if (stmt.type !== 'call_expression') return undefined
+    const fn = stmt.childForFieldName('function')
+    if (fn === null || !(fn.type === 'import' || (fn.type === 'identifier' && fn.text === 'require'))) return undefined
+    const arg = stmt.childForFieldName('arguments')?.namedChildren[0]
+    if (arg === undefined) return undefined
+    const named = resolveDynamicImport(arg, constMap)
+    if (named === undefined) return undefined
+    const line = lineOf(stmt)
+    // A prefix names the directory the file reads under, not one module: one spec, marked.
+    return named.values.map((specifier) =>
+      named.kind === 'prefix' ? { specifier, line, prefix: true } : { specifier, line }
+    )
+  }
 }
 
 const tsx: Extractor = {
@@ -571,18 +739,21 @@ export const sourceFiles = (files: ReadonlyArray<string>): ReadonlyArray<string>
  * Extracts the imports of one file. Undefined when krudo does not read that
  * kind of file. A file that did not parse cleanly still gives the imports
  * that were read, with `parseError` set; `listShort` says whether the list
- * can be trusted, and if not, why.
+ * can be trusted, and if not, why. A computed import whose module the file
+ * names — a const, or a template the resolver reads — is placed among the
+ * imports it joins.
  */
 export const extractImports = (source: string, path: string): Extraction | undefined => {
   const parsed = parseTree(source, path)
   if (parsed === undefined) return undefined
   const spec = specOf(path)!
   const read = spec.read(queryTree(parsed, spec.query))
+  const { listShort, placements } = verdictOf(parsed, read, spec.all, spec.language, spec.dynamic)
   return {
     kind: 'imports',
-    imports: specsOf(read),
+    imports: specsOf([...read, ...placements]),
     parseError: parsed.parseError,
-    listShort: shortListOf(parsed, read, spec.all, spec.language)
+    listShort
   }
 }
 
