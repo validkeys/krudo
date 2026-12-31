@@ -143,7 +143,7 @@ const exportNameOf = (name: ModuleExportName): string => (name.type === 'Identif
  * The names a binding pattern binds, which are the names it exports: the
  * bindings, not the properties read. `export const { a, b: c } = o` exports `a` and `c`.
  */
-const bindingNames = (pattern: BindingPattern): ReadonlyArray<string> => {
+export const bindingNames = (pattern: BindingPattern): ReadonlyArray<string> => {
   switch (pattern.type) {
     case 'Identifier':
       return [pattern.name]
@@ -255,7 +255,7 @@ const nestsTooDeep = (source: string): boolean => {
 }
 
 /** Where each line of a source starts, so a position can be turned into a line. */
-const lineStartsOf = (source: string): ReadonlyArray<number> => {
+export const lineStartsOf = (source: string): ReadonlyArray<number> => {
   const starts: Array<number> = [0]
   for (let newline = source.indexOf('\n'); newline !== -1; newline = source.indexOf('\n', newline + 1)) {
     starts.push(newline + 1)
@@ -264,7 +264,7 @@ const lineStartsOf = (source: string): ReadonlyArray<number> => {
 }
 
 /** The line a position is on. */
-const lineOf = (lineStarts: ReadonlyArray<number>, position: number): number => {
+export const lineOf = (lineStarts: ReadonlyArray<number>, position: number): number => {
   let low = 0
   let high = lineStarts.length - 1
   while (low < high) {

@@ -9,14 +9,15 @@ import {
   type Evidence,
   type FailedSource,
   type UnverifiedEvidence,
-  type SourceCoverage
+  type SourceCoverage,
+  NO_SOURCE_REASON
 } from './evidencefacts.js'
 import { codeRoot, revParse, throwIfNotRevision } from './gitrev.js'
 import { designConfig, krudoConfigFile, languagesOf, workingTree } from './rulelint.js'
 import type { Caller, Implementation, Located, SymbolHit } from './sourceadapters.js'
 import { type ConfiguredSource, sourcesOf, type SourceName } from './sources.js'
-import { type Language, languageOf, sourceFiles, unsupportedExtensions } from './syntax.js'
-import { buildSymbolTable } from './symbols.js'
+import { type Language, languageOf, sourceFiles, unsupportedNoteOf } from './syntax.js'
+import { buildSymbolTable, SYMBOLS_SHOWN } from './symbols.js'
 import { caution, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 
@@ -65,7 +66,6 @@ export interface FileHit {
 /** One symbol row of a search: a source's hit, or one the table read in process. */
 export type SearchRow = SymbolHit & { readonly source: string }
 
-/** The result of `krudo evidence search "<query>"`, identical on every door (P1). */
 /** The result of `krudo evidence search "<query>"`, identical on every door (P1). A search keeps every source's symbols, so it never disagrees. */
 export interface SearchResult extends Basis {
   readonly query: string
@@ -184,7 +184,7 @@ const nextOf = (result: Pick<Basis, 'unverified' | 'found'>, verb: string, name:
       ? `The callers are the blast radius of ${name}: change what it promises with them in mind.`
       : `No source knows a symbol named ${name}. krudo evidence search "${name.split('.').pop() ?? name}" finds the symbols the sources do know.`
   }
-  if (unverified.reason === 'no source is configured') return SOURCE_HINT
+  if (unverified.reason === NO_SOURCE_REASON) return SOURCE_HINT
   if (unverified.reason.startsWith('stale: the sources answer')) return `Ask at the head: krudo ${verb} ${name}`
   return `Start the source, or set designs.sources in krudo.config.ts, then run krudo ${verb} ${name} again.`
 }
@@ -630,8 +630,7 @@ export const evidenceImplementationsVerb: Verb<ImplementationsResult> = {
   }
 }
 
-/** At most this many symbols and files a search lists. */
-const SYMBOLS_SHOWN = 50
+/** At most this many files a search lists; symbols share the cap in symbols.ts. */
 const FILES_SHOWN = 20
 
 /**
@@ -651,11 +650,9 @@ export const fileHits = (files: ReadonlyArray<string>, query: string): ReadonlyA
 const unsupportedOf = (files: ReadonlyArray<string>): ReadonlyArray<string> => {
   const why = new Set<string>()
   for (const file of files) {
-    // The same ends-with test syntax.ts's language table uses, so the two agree on what is unsupported.
-    const lower = file.toLowerCase()
-    for (const extension of Object.keys(unsupportedExtensions)) {
-      if (lower.endsWith(extension)) why.add(unsupportedExtensions[extension]!)
-    }
+    // syntax.ts holds the one ends-with test, so the table and this note cannot disagree.
+    const note = unsupportedNoteOf(file)
+    if (note !== undefined) why.add(note)
   }
   return [...why]
 }
@@ -711,7 +708,7 @@ export const evidenceSearchVerb: Verb<SearchResult> = {
     const answeredInProcess =
       evidence.unverified.length > 0 &&
       symbols.length > 0 &&
-      evidence.unverified.every((u) => u.reason === 'no source is configured' || u.reason === nothingToAsk)
+      evidence.unverified.every((u) => u.reason === NO_SOURCE_REASON || u.reason === nothingToAsk)
     const next = answeredInProcess
       ? `Symbols read in process: krudo read them itself. A call site still needs a source — ${SOURCE_CONFIG}.`
       : nothingToAsk !== undefined

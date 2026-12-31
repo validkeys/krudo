@@ -537,6 +537,17 @@ export const unsupportedExtensions: Readonly<Record<string, string>> = {
   '.astro': 'no grammar: astro components are not read for symbols'
 }
 
+/**
+ * Why krudo reads a path for no symbols, or undefined when its kind is read.
+ * The one ends-with test, so every caller agrees with the table above on
+ * what is unsupported.
+ */
+export const unsupportedNoteOf = (path: string): string | undefined => {
+  const lower = path.toLowerCase()
+  const extension = Object.keys(unsupportedExtensions).find((extension) => lower.endsWith(extension))
+  return extension === undefined ? undefined : unsupportedExtensions[extension]
+}
+
 /** The language of a file, by its extension; undefined when krudo does not read that kind of file. */
 export const languageOf = (path: string): Language | undefined => specOf(path)?.language
 

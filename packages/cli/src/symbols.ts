@@ -4,70 +4,18 @@ import { parseSync } from 'oxc-parser'
 import MiniSearch from 'minisearch'
 import type { Class, MethodDefinition, TSInterfaceDeclaration, TSTypeAliasDeclaration } from '@oxc-project/types'
 import type { SymbolHit, SymbolTable } from '@krudo/core'
+import { bindingNames, lineOf, lineStartsOf } from './codemap.js'
 import { extractDeclarations, languageOf } from './syntax.js'
 
-// ---------------------------------------------------------------------------
-// The line a position is on (mirroring codemap's line logic)
-// ---------------------------------------------------------------------------
-
-/** Where each line of a source starts, so a position can be turned into a line. */
-const lineStartsOf = (source: string): ReadonlyArray<number> => {
-  const starts: Array<number> = [0]
-  for (let newline = source.indexOf('\n'); newline !== -1; newline = source.indexOf('\n', newline + 1)) {
-    starts.push(newline + 1)
-  }
-  return starts
-}
-
-/** The 1-based line a position is on. */
-const lineAt = (lineStarts: ReadonlyArray<number>, position: number): number => {
-  let low = 0
-  let high = lineStarts.length - 1
-  while (low < high) {
-    const middle = (low + high + 1) >> 1
-    if ((lineStarts[middle] ?? 0) <= position) low = middle
-    else high = middle - 1
-  }
-  return low + 1
-}
+/**
+ * The 1-based line a position is on. codemap's `lineOf` is the 0-based index
+ * into the starts — its callers index with it — so the table adds one.
+ */
+const lineAt = (lineStarts: ReadonlyArray<number>, position: number): number => lineOf(lineStarts, position) + 1
 
 // ---------------------------------------------------------------------------
 // The TS/JS half: symbols from the oxc parser, the parser codemap already uses
 // ---------------------------------------------------------------------------
-
-/** The names a binding pattern binds: the bindings, not the properties read. */
-const bindingPatternNames = (pattern: unknown): ReadonlyArray<string> => {
-  const node = pattern as {
-    type: string
-    name?: string
-    left?: unknown
-    elements?: unknown[]
-    properties?: unknown[]
-    argument?: unknown
-    value?: unknown
-  }
-  switch (node.type) {
-    case 'Identifier':
-      return [node.name!]
-    case 'AssignmentPattern':
-      return bindingPatternNames(node.left)
-    case 'ArrayPattern':
-      return node.elements!.flatMap((element) =>
-        element === null
-          ? []
-          : (element as { type: string }).type === 'RestElement'
-            ? bindingPatternNames((element as { argument: unknown }).argument)
-            : bindingPatternNames(element)
-      )
-    case 'ObjectPattern':
-      return node.properties!.flatMap((property) => {
-        const p = property as { type: string; argument?: unknown; value?: unknown }
-        return bindingPatternNames(p.type === 'RestElement' ? p.argument : p.value)
-      })
-    default:
-      return []
-  }
-}
 
 /** The names a class body's methods bind, one level deep; nested classes are not walked. */
 const methodHits = (klass: Class, path: string, lineStarts: ReadonlyArray<number>): ReadonlyArray<SymbolHit> =>
@@ -88,8 +36,10 @@ const methodHits = (klass: Class, path: string, lineStarts: ReadonlyArray<number
 
 /**
  * Reads the declarations of one TypeScript or JavaScript source with the oxc
- * parser — the parser codemap already uses, so one parse serves both the map
- * and the table, and no tree-sitter grammar is loaded for TS/JS.
+ * parser — the parser codemap already uses, and its line and binding helpers,
+ * so the two read a TS/JS file alike; no tree-sitter grammar is loaded for
+ * TS/JS. The parse itself is this file's own: codemap reads whole roots for
+ * the map, and the table reads the files a caller scopes it to.
  *
  * Only the top level is walked, plus a class body one level deep: the table
  * is a table of declarations, not of every binding. `export const` is the
@@ -161,7 +111,7 @@ export const tsJsSymbols = (source: string, path: string): ReadonlyArray<SymbolH
       case 'VariableDeclaration':
         if (exported && node.kind === 'const') {
           for (const declarator of node.declarations) {
-            for (const name of bindingPatternNames(declarator.id)) {
+            for (const name of bindingNames(declarator.id)) {
               hits.push({ name, kind: 'constant', path, line: lineAt(lineStarts, declarator.id.start), source: 'oxc' })
             }
           }
@@ -178,8 +128,8 @@ export const tsJsSymbols = (source: string, path: string): ReadonlyArray<SymbolH
 // The assembly: every language of the root, one table
 // ---------------------------------------------------------------------------
 
-/** At most this many symbols and files a search lists. */
-const SYMBOLS_SHOWN = 50
+/** At most this many symbols a search lists, in process or per source. */
+export const SYMBOLS_SHOWN = 50
 
 /** How far a fuzzy match may miss, the same tolerance `fileHits` uses. */
 const FUZZY_TOLERANCE = 0.2
