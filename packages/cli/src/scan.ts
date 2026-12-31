@@ -246,6 +246,26 @@ const PY_SKIP = `
   (#match? @name "^(skip|skipIf|skipUnless|xfail)$")) @foul
 `
 
+/** A wait in a Python test: a sleep or a page wait, named by the attribute it is called through. */
+const PY_SLEEP = `
+(call
+  function: (attribute attribute: (identifier) @fn)
+  (#match? @fn "^(sleep|wait_for_timeout)$")) @foul
+`
+
+/** A stub boundary in a Python test: mock vocabulary on any receiver, a bare patch or MagicMock, and anything the monkeypatch fixture receives. */
+const PY_STUB = `
+(call
+  function: (attribute attribute: (identifier) @fn)
+  (#match? @fn "^(Mock|MagicMock|AsyncMock|patch)$")) @foul
+(call
+  function: (identifier) @fn
+  (#match? @fn "^(patch|MagicMock)$")) @foul
+(call
+  function: (attribute object: (identifier) @recv)
+  (#eq? @recv "monkeypatch")) @foul
+`
+
 const NOT_RUN = '^(Ignore|Disabled)$'
 
 /** `@Ignore` (JUnit 4) and `@Disabled` (JUnit 5), written short or in full. */
@@ -289,7 +309,11 @@ const TREE_RULES: Partial<Record<Language, ReadonlyArray<TreeRule>>> = {
     { query: GO_RETRY, rule: 'retry' },
     { query: GO_STUB, rule: 'stub' }
   ],
-  python: skippedOnly(PY_SKIP),
+  python: [
+    { query: PY_SKIP, rule: 'skipped-test' },
+    { query: PY_SLEEP, rule: 'sleep' },
+    { query: PY_STUB, rule: 'stub' }
+  ],
   java: skippedOnly(JAVA_SKIP),
   kotlin: skippedOnly(KOTLIN_SKIP)
 }
@@ -340,8 +364,8 @@ const followedByMatcher = (node: SyntaxNode): boolean => {
  * Every foul is read from the syntax tree, so each holds however it is
  * written and wherever a comment, a string or a regular expression holds the
  * same words (F6). `skipped-test` is read in every language krudo reads; the
- * other five in TypeScript and JavaScript, and Go reads sleep, retry and
- * stub too. A stub, a sleep or an
+ * other five in TypeScript and JavaScript, Go reads sleep, retry and
+ * stub too, and Python reads sleep and stub. A stub, a sleep or an
  * implementation check has its reason on a comment: krudo-stub, krudo-wait
  * or krudo-impl. The line patterns are the floor under the tree: a file that
  * does not parse is read by both (decision 81).
