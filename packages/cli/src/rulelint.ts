@@ -850,7 +850,8 @@ the same, or that changes nothing, is a usage error.
 A target names what the resolver places: a Go import is a package directory,
 a TypeScript or JavaScript import a file, a Python import one or the other,
 and a Java or Kotlin type import the class file, a star import the package
-directory. Name both forms, or a parent. In a lint of the whole tree, a
+directory. Name a directory and what is under it with dir/**; the bare form
+still matches only the directory itself. In a lint of the whole tree, a
 target that names a folder alone, over files that neither it nor another
 target of its rule matches, comes back as a hint with the form to add: a
 note, never a finding.
