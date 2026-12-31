@@ -600,13 +600,14 @@ describe('krudo evidence search: the answer', () => {
     expect(none.symbols.map((symbol) => symbol.name)).toEqual(['total', 'Order'])
   })
 
-  it('without a source the files are still searched, the symbols are unverified, and the exit is 1', async () => {
+  it('a query no symbol answers: without a source the files are still searched, the symbols are unverified, and the exit is 1', async () => {
     const { root, configure } = project()
     configure({ lsp: false, graph: false })
     const answer = await evidenceSearchVerb.run(['--root', root, 'ord'], root)
     expect(answer.exit).toBe(1)
     const result = answer.result as SearchResult
     expect(result.files).toEqual([{ path: 'src/app/order.ts', score: expect.any(Number) }])
+    expect(result.symbols).toEqual([])
     expect(result.unverified).toEqual([
       {
         reason: 'no source is configured',
@@ -615,6 +616,88 @@ describe('krudo evidence search: the answer', () => {
       }
     ])
     expect(answer.text).toContain('unverified: no source is configured')
+  })
+
+  it('without a source the symbols are read in process: found, exit 0, and next says a call site still needs a source', async () => {
+    const { root, configure } = project()
+    configure({ lsp: false, graph: false })
+    const answer = await evidenceSearchVerb.run(['--json', '--root', root, 'total'], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as SearchResult
+    expect(result.symbols).toEqual([
+      { name: 'total', kind: 'constant', path: 'src/app/cart.ts', line: 3, source: 'oxc' }
+    ])
+    expect(result.found).toBe(true)
+    // Nothing was left unverified: the table answered for the symbols itself.
+    expect(result.unverified).toEqual([])
+    expect(result.files).toEqual([])
+    expect(answer.text.split('\n')[0]).toBe('search "total": 1 symbol · 0 files in process')
+    const next = result.next
+    expect(next).toBe(
+      'Symbols read in process: krudo read them itself. A call site still needs a source — Configure a source in krudo.config.ts: ' +
+        "designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
+        "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph."
+    )
+    expect(next.split('\n').length).toBe(1)
+  })
+
+  it('a go file in the tree is read by the tree-sitter grammar, and the row says so', async () => {
+    const { root, configure } = project()
+    write(root, 'cmd/main.go', 'package main\n\nfunc main() {}\n')
+    configure({ lsp: false, graph: false })
+    const answer = await evidenceSearchVerb.run(['--json', '--root', root, 'main'], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as SearchResult
+    expect(result.symbols).toEqual([
+      { name: 'main', kind: 'function', path: 'cmd/main.go', line: 3, source: 'tree-sitter' }
+    ])
+    expect(result.found).toBe(true)
+    expect(result.unverified).toEqual([])
+  })
+
+  it('with a source, its rows come first and the table adds only what they do not already name', async () => {
+    const { root, configure } = project()
+    configure({ graph: false })
+    // The stub answers every query with total and Order; the table's own total hit is the same
+    // (name, path, line) as the source's, so it is not repeated.
+    const total = await evidenceSearchVerb.run(['--json', '--root', root, 'total'], root)
+    expect(total.exit).toBe(0)
+    expect((total.result as SearchResult).symbols).toEqual([
+      { name: 'total', kind: 'function', path: 'src/app/cart.ts', line: 3, column: 14, source: 'agent-lsp' },
+      { name: 'Order', kind: 'class', path: 'src/app/order.ts', line: 4, column: 1, source: 'agent-lsp' }
+    ])
+    const checkout = await evidenceSearchVerb.run(['--json', '--root', root, 'checkout'], root)
+    expect(checkout.exit).toBe(0)
+    expect((checkout.result as SearchResult).symbols).toEqual([
+      { name: 'total', kind: 'function', path: 'src/app/cart.ts', line: 3, column: 14, source: 'agent-lsp' },
+      { name: 'Order', kind: 'class', path: 'src/app/order.ts', line: 4, column: 1, source: 'agent-lsp' },
+      { name: 'checkout', kind: 'function', path: 'src/app/checkout.ts', line: 3, source: 'oxc' }
+    ])
+  })
+
+  it('the text shows where each symbol came from, and says what was not read', async () => {
+    const { root, configure } = project()
+    write(root, 'src/App.vue', '<template>\n  <p>hi</p>\n</template>\n')
+    configure({ lsp: false, graph: false })
+    const answer = await evidenceSearchVerb.run(['--root', root, 'order'], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.text.split('\n')).toEqual([
+      'search "order": 1 symbol · 1 file in process',
+      '',
+      '  symbols:',
+      '    Order  interface   src/app/order.ts:1  (oxc)',
+      '    no grammar: vue single-file components are not read for symbols',
+      '',
+      '  files:',
+      '    src/app/order.ts',
+      '',
+      'sources: none',
+      'coverage: ts 7 files (no source)',
+      '',
+      'next: Symbols read in process: krudo read them itself. A call site still needs a source — Configure a source in krudo.config.ts: ' +
+        "designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
+        "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph."
+    ])
   })
 
   it('takes one query; --help says what it reads and that the root is relative to the current directory', async () => {

@@ -76,7 +76,7 @@ pnpm krudo rule lint                  # imports against krudo/architecture/rules
 pnpm krudo skill list                 # every skill: the copy that resolves, and the copies it shadows
 pnpm krudo evidence imports <path>    # the imports of one file, and where each resolves
 pnpm krudo evidence callers <symbol>  # who calls a symbol, per the sources in designs.sources
-pnpm krudo evidence search "<query>"   # symbols by name from the sources, files by path in process
+pnpm krudo evidence search "<query>"   # symbols by name from the sources and read in process, files by path; a call site still needs one
 pnpm krudo recall search "<query>"     # what was decided before, and why; no model
 pnpm krudo feature plan "<goal>"     # the Planner proposes the shape of the work; the code gates check it
 pnpm krudo feature list                # every design, with its state and its next step

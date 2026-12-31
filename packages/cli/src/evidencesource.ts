@@ -10,13 +10,15 @@ import {
   type FailedSource,
   type StaleSource,
   type UnverifiedEvidence,
-  type SourceCoverage
+  type SourceCoverage,
+  NO_SOURCE_REASON
 } from './evidencefacts.js'
 import { codeRoot, revParse, throwIfNotRevision } from './gitrev.js'
 import { designConfig, krudoConfigFile, languagesOf, workingTree } from './rulelint.js'
 import type { Caller, Implementation, Located, SymbolHit } from './sourceadapters.js'
 import { type ConfiguredSource, sourcesOf, type SourceName } from './sources.js'
-import { type Language, languageOf, sourceFiles } from './syntax.js'
+import { type Language, languageOf, sourceFiles, unsupportedNoteOf } from './syntax.js'
+import { buildSymbolTable, SYMBOLS_SHOWN } from './symbols.js'
 import { caution, head, quiet } from './style.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 
@@ -64,18 +66,21 @@ export interface FileHit {
   readonly score: number
 }
 
-/** The result of `krudo evidence search "<query>"`, identical on every door (P1). */
+/** One symbol row of a search: a source's hit, or one the table read in process. */
+export type SearchRow = SymbolHit & { readonly source: string }
+
 /** The result of `krudo evidence search "<query>"`, identical on every door (P1). A search keeps every source's symbols, so it never disagrees. */
 export interface SearchResult extends Basis {
   readonly query: string
-  readonly symbols: ReadonlyArray<WithSource<SymbolHit>>
+  readonly symbols: ReadonlyArray<SearchRow>
   readonly files: ReadonlyArray<FileHit>
 }
 
 // Both kinds of source, as the help states them (F10): a hint that showed only agent-lsp read as if the graph were not krudo's.
-const SOURCE_HINT =
+const SOURCE_CONFIG =
   "Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
-  "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph; with both, the language server wins a disagreement."
+  "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph"
+const SOURCE_HINT = `${SOURCE_CONFIG}; with both, the language server wins a disagreement.`
 
 const basis = (): Basis => ({
   found: false,
@@ -184,7 +189,7 @@ const nextOf = (result: Pick<Basis, 'unverified' | 'found'>, verb: string, name:
       ? `The callers are the blast radius of ${name}: change what it promises with them in mind.`
       : `No source knows a symbol named ${name}. krudo evidence search "${name.split('.').pop() ?? name}" finds the symbols the sources do know.`
   }
-  if (unverified.reason === 'no source is configured') return SOURCE_HINT
+  if (unverified.reason === NO_SOURCE_REASON) return SOURCE_HINT
   if (unverified.reason.startsWith('stale: the sources answer')) return `Ask at the head: krudo ${verb} ${name}`
   return `Start the source, or set designs.sources in krudo.config.ts, then run krudo ${verb} ${name} again.`
 }
@@ -259,8 +264,12 @@ export const implementationsText = (result: ImplementationsResult): string => {
   return lines.join('\n')
 }
 
-/** The text of `krudo evidence search`: the symbols, then the files, then the basis. */
-export const searchByText = (result: SearchResult): string => {
+/**
+ * The text of `krudo evidence search`: the symbols, then the files, then the basis. The file types
+ * the tree holds that no grammar reads are the verb's finding about the tree, not part of the
+ * result the doors share — the MCP schema pins the result's properties — so they ride the text.
+ */
+export const searchByText = (result: SearchResult, unsupported: ReadonlyArray<string> = []): string => {
   const lines: Array<string> = []
   const nothing = result.symbols.length === 0 && result.files.length === 0
   const symbols = `${result.symbols.length} symbol${result.symbols.length === 1 ? '' : 's'}${
@@ -278,9 +287,14 @@ export const searchByText = (result: SearchResult): string => {
   const unverifiedFirst = result.symbols.length === 0 && result.unverified.length > 0
   if (unverifiedFirst) lines.push(...unverifiedLines(result), '')
   if (result.symbols.length > 0) {
+    // The hits of the table itself, told apart from a source's by their source: oxc and the tree-sitter grammars.
+    const inProcess = result.symbols.some((s) => s.source === 'oxc' || s.source === 'tree-sitter')
     lines.push('  symbols:')
     const width = Math.max(...result.symbols.map((s) => s.name.length))
-    for (const s of result.symbols) lines.push(`    ${s.name.padEnd(width)}  ${s.kind.padEnd(12)}${at(s)}`)
+    for (const s of result.symbols)
+      lines.push(`    ${s.name.padEnd(width)}  ${s.kind.padEnd(12)}${at(s)}  ${quiet(`(${s.source})`)}`)
+    // What the tree holds that no grammar reads, said once, under what was read.
+    if (inProcess && unsupported.length > 0) lines.push(quiet(`    ${unsupported.join('; ')}`))
     lines.push('')
   }
   if (result.files.length > 0) {
@@ -303,7 +317,8 @@ command krudo starts and stops, or a url krudo expects running:
   designs: { sources: { agentLsp: { command: 'agent-lsp', args: ['go:gopls'] },
                         codebaseMemory: { command: 'codebase-memory-mcp' } } }
 With both, the language server wins a disagreement and the disagreement is
-recorded. Without a source the answer is unverified, never clean.`
+recorded. Without a source, callers and implementations are unverified,
+never clean; a search still reads the tree's symbols itself.`
 
 const ROOT = `The krudo root is --root, else the nearest directory upward that uses krudo,
 else the git repository's top.`
@@ -314,6 +329,12 @@ const OPTIONS = `  --json         Print JSON instead of text
 const EXITS = `Exit codes:
   0  A source answered
   1  Unverified or stale, or no source knows the symbol
+  2  Usage error`
+
+// A search answers for the symbols itself when no source does, so its exits are not the other verbs'.
+const SEARCH_EXITS = `Exit codes:
+  0  A source answered, or the symbols were read in process
+  1  Unverified: no source answered for the symbols
   2  Usage error`
 
 const callersHelp = `krudo evidence callers: who calls a symbol, per the sources
@@ -387,10 +408,12 @@ ${EXITS}`
 const searchHelp = `krudo evidence search: symbols and files by name
 
 Asks the configured sources for the symbols whose name matches a query, and
-reads the krudo root in process for the files whose path matches it, by
-keyword and fuzzily. A symbol needs a source; a file is found without one.
-The answer carries coverage per language and the source, revision and digest
-of what answered (F1, F12). No model is called.
+reads the krudo root in process for them too — the declarations oxc and the
+tree-sitter grammars find — so a search finds symbols without a source. The
+files whose path matches the query are read in process, by keyword and
+fuzzily. A call site still needs a source. The answer carries coverage per
+language and the source, revision and digest of what answered (F1, F12).
+No model is called.
 
 ${SOURCES}
 
@@ -409,7 +432,7 @@ Options:
                   Default: found upward from the current directory
 ${OPTIONS}
 
-${EXITS}`
+${SEARCH_EXITS}`
 
 // ---------------------------------------------------------------------------
 // Asking
@@ -614,8 +637,7 @@ export const evidenceImplementationsVerb: Verb<ImplementationsResult> = {
   }
 }
 
-/** At most this many symbols and files a search lists. */
-const SYMBOLS_SHOWN = 50
+/** At most this many files a search lists; symbols share the cap in symbols.ts. */
 const FILES_SHOWN = 20
 
 /**
@@ -631,6 +653,17 @@ export const fileHits = (files: ReadonlyArray<string>, query: string): ReadonlyA
     .map((hit) => ({ path: hit.id, score: hit.score }))
 }
 
+/** Why files of the tree are read for no symbols, once per file type the tree holds. */
+const unsupportedOf = (files: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const why = new Set<string>()
+  for (const file of files) {
+    // syntax.ts holds the one ends-with test, so the table and this note cannot disagree.
+    const note = unsupportedNoteOf(file)
+    if (note !== undefined) why.add(note)
+  }
+  return [...why]
+}
+
 /** `krudo evidence search "<query>"` (F1, F10, F12, F13). It prints nothing (P4) and writes nothing. */
 export const evidenceSearchVerb: Verb<SearchResult> = {
   name: 'evidence_search',
@@ -643,6 +676,10 @@ export const evidenceSearchVerb: Verb<SearchResult> = {
     if ('help' in prepared) return { exit: 0, result: emptySearch, text: searchHelp, diagnostics: [] }
     if (!prepared.ok) return usage(emptySearch, prepared.message)
     const { target, root, tree, wanted, configured, languages, nothingToAsk } = prepared.ready
+    // The table is built once per invocation, whatever the sources answer: the tree is on disk,
+    // and its declarations are readable even when no source is configured to ask about them.
+    const table = await buildSymbolTable(root, tree.files)
+    const inProcess = table.lookup(target)
     // No file of the tree is in a language designs.languages names: a source could not be asked about any of
     // it, so none is started and the symbols are unverified. The files are still read.
     const evidence: Evidence<WithSource<SymbolHit>> = nothingToAsk
@@ -667,10 +704,21 @@ export const evidenceSearchVerb: Verb<SearchResult> = {
           target
         })
     const files = fileHits(tree.files, target)
-    const symbols = evidence.rows.slice(0, SYMBOLS_SHOWN)
+    // The sources' rows come first; the table adds only the (name, path, line) they do not already name.
+    const covered = new Set(evidence.rows.map((row) => `${row.name} ${row.path} ${row.line}`))
+    const extra = inProcess.filter((hit) => !covered.has(`${hit.name} ${hit.path} ${hit.line}`))
+    const symbols = [...evidence.rows, ...extra].slice(0, SYMBOLS_SHOWN)
+    // The sources gave nothing — no source is configured, or none could be asked — and the table did:
+    // the search is answered in process, so the unverified marker is dropped for the symbols and next
+    // says a call site still needs a source.
     const unverified = evidence.unverified[0]
-    const next =
-      nothingToAsk !== undefined
+    const answeredInProcess =
+      evidence.unverified.length > 0 &&
+      symbols.length > 0 &&
+      evidence.unverified.every((u) => u.reason === NO_SOURCE_REASON || u.reason === nothingToAsk)
+    const next = answeredInProcess
+      ? `Symbols read in process: krudo read them itself. A call site still needs a source — ${SOURCE_CONFIG}.`
+      : nothingToAsk !== undefined
         ? `Set designs.languages in ${krudoConfigFile} to a language of this repository, then run krudo evidence search ${target} again.`
         : unverified !== undefined
           ? nextOf({ ...evidence, unverified: [unverified] }, 'evidence search', target)
@@ -681,22 +729,22 @@ export const evidenceSearchVerb: Verb<SearchResult> = {
               : `Try a shorter word, or a part of a name: krudo evidence search "<query>".`
     const result: SearchResult = {
       query: target,
-      found: evidence.found || files.length > 0,
+      found: evidence.found || symbols.length > 0 || files.length > 0,
       target: undefined,
       symbols,
       files,
       // A search keeps every source's symbols: there is nothing to disagree about.
       disagreements: [],
       failed: evidence.failed,
-      unverified: evidence.unverified,
+      unverified: answeredInProcess ? [] : evidence.unverified,
       coverage: evidence.coverage,
       sources: evidence.sources,
       ...(evidence.staleness !== undefined ? { staleness: evidence.staleness } : {}),
       next,
       report: ''
     }
-    const exit = evidence.unverified.length > 0 ? 1 : 0
-    return { exit, result, text: searchByText(result), diagnostics: [] }
+    const exit = result.unverified.length > 0 ? 1 : 0
+    return { exit, result, text: searchByText(result, unsupportedOf(tree.files)), diagnostics: [] }
   }
 }
 

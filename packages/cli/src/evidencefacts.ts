@@ -218,8 +218,11 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 
 const short = (revision: string): string => (revision === 'none' ? 'none' : revision.slice(0, 7))
 
+/** Why nothing could be asked: no source is named in the config. The verbs match on it, so it is one constant. */
+export const NO_SOURCE_REASON = 'no source is configured'
+
 const NO_SOURCE: UnverifiedEvidence = {
-  reason: 'no source is configured',
+  reason: NO_SOURCE_REASON,
   verifiedBy:
     'add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.'
 }
