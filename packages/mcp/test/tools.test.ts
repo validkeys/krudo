@@ -185,8 +185,8 @@ describe('the tools', () => {
       krudo_skill_list: [{ root: 'examples/cart' }],
       krudo_skill_show: [{ name: 'ship-it', root: 'examples/cart' }],
       krudo_skill_lint: [{ root: 'examples/cart' }],
-      krudo_roster_list: [{ root: 'examples/cart' }],
-      krudo_roster_lint: [{ root: 'examples/cart' }],
+      krudo_agents_list: [{ root: 'examples/cart' }],
+      krudo_agents_lint: [{ root: 'examples/cart' }],
       krudo_evidence_imports: [{ path: 'src/cart.ts', root: 'examples/cart' }],
       krudo_evidence_callers: [{ symbol: 'Cart.total', rev: 'head1', root: 'examples/cart' }],
       krudo_evidence_implementations: [{ interface: 'app.Store', root: 'examples/cart' }],
@@ -273,14 +273,14 @@ describe('the tools', () => {
 // ---------------------------------------------------------------------------
 
 describe('the vocabulary tools (P6–P9)', () => {
-  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; roster list and lint; evidence imports, callers, implementations and search; recall search; feature plan, list, lint, agree, review, import and assign; change open, list, lint, review, ask, agree and reject', () => {
+  it('the new tools so far, one per verb of a noun: rule lint; skill list, show and lint; agents list and lint; evidence imports, callers, implementations and search; recall search; feature plan, list, lint, agree, review, import and assign; change open, list, lint, review, ask, agree and reject', () => {
     expect(vocabTools.map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_list',
       'krudo_skill_show',
       'krudo_skill_lint',
-      'krudo_roster_list',
-      'krudo_roster_lint',
+      'krudo_agents_list',
+      'krudo_agents_lint',
       'krudo_evidence_imports',
       'krudo_evidence_callers',
       'krudo_evidence_implementations',
@@ -413,12 +413,12 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(reasons.join('\n')).toContain('next')
   })
 
-  it('several new tools may share a verb when their nouns differ: rule lint, skill lint, roster lint, design lint and change lint', () => {
+  it('several new tools may share a verb when their nouns differ: rule lint, skill lint, agents lint, design lint and change lint', () => {
     expect(checkRegistry(vocabTools)).toEqual([])
     expect(vocabTools.filter((t) => t.verb === 'lint').map((t) => t.name)).toEqual([
       'krudo_rule_lint',
       'krudo_skill_lint',
-      'krudo_roster_lint',
+      'krudo_agents_lint',
       'krudo_feature_lint',
       'krudo_change_lint'
     ])
@@ -1322,15 +1322,15 @@ describe('the design tools', () => {
 })
 
 // ---------------------------------------------------------------------------
-// The roster tools (R1–R5, P2, P3)
+// The agents tools (R1–R5, P2, P3)
 // ---------------------------------------------------------------------------
 
-describe('the roster tools', () => {
-  const list = vocabTools.find((t) => t.name === 'krudo_roster_list')!
-  const lint = vocabTools.find((t) => t.name === 'krudo_roster_lint')!
+describe('the agents tools', () => {
+  const list = vocabTools.find((t) => t.name === 'krudo_agents_list')!
+  const lint = vocabTools.find((t) => t.name === 'krudo_agents_lint')!
 
-  it('they read only, never call a model, and say what the roster is', () => {
-    expect(list.description.split('\n')[0]).toBe('Who is on the roster? Never calls a model.')
+  it('they read only, never call a model, and say what the agents list is', () => {
+    expect(list.description.split('\n')[0]).toBe('Who is on the agents list? Never calls a model.')
     expect(lint.description.split('\n')[0]).toBe(
       'Does every agent say what it is for? Deterministic checks, re-runnable at head. Never calls a model.'
     )
