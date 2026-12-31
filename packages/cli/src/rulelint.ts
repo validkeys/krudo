@@ -15,6 +15,7 @@ import {
 import { count, coverageLine, type Coverage, type Source, type UnverifiedFile } from './codefacts.js'
 import { type Command, err, UsageError } from './command.js'
 import {
+  batchReadBlobs,
   canonical,
   codeRoot,
   defaultBranch,
@@ -412,6 +413,8 @@ export type LintAnswer =
 export interface Tree {
   readonly files: ReadonlyArray<string>
   readonly read: (path: string) => string | undefined
+  /** Reads many paths in one pass — one `git cat-file --batch` process for a revision's blobs (issue 30). Absent means the path is not in the tree at that revision, the same answer per-path `read` gives. The working tree needs no batch (readFileSync, no fork) and leaves this off. */
+  readonly readAll?: (paths: ReadonlyArray<string>) => Map<string, string>
   readonly revision: string
 }
 
@@ -426,11 +429,22 @@ export const workingTree = (root: string): Tree => ({
 export const treeAt = (root: string, revision: string): Tree => ({
   files: filesAt(root, revision),
   read: (path) => readBlob(root, revision, path),
+  // One batch for the many source files, one pass (issue 30); the per-path read
+  // stays for the handful of config reads the resolvers make (go.mod,
+  // tsconfig.json, package.json) and for change.ts's one-file reads. A missing
+  // baseline file answers undefined here, so factsOf leaves it out of the
+  // baseline facts and nothing is grandfathered from a file the baseline does
+  // not have — the same policy the per-file readBlob had.
+  readAll: (paths) => {
+    const text = new Map<string, string>()
+    for (const [path, blob] of batchReadBlobs(root, revision, paths)) text.set(path, blob.toString('utf8'))
+    return text
+  },
   revision
 })
 
-/** A tree that may pre-read many paths in one call. No tree carries readAll yet (m1 wires it); the timing already covers it. */
-type BatchTree = Tree & { readAll?: (paths: ReadonlyArray<string>) => ReadonlyMap<string, Buffer> }
+/** A tree that may pre-read many paths in one call; the timing wraps whatever the tree offers. */
+type BatchTree = Tree & { readAll?: (paths: ReadonlyArray<string>) => Map<string, string> }
 
 /** A copy of a tree whose every read is timed into `stats` and remembered by path: the cost of reading the tree, and of what. */
 const timedTree = (tree: BatchTree, stats: { ms: number; files: Set<string> }): BatchTree => {
@@ -446,14 +460,14 @@ const timedTree = (tree: BatchTree, stats: { ms: number; files: Set<string> }): 
       return text
     }
   }
-  // A pre-read is timed as one call, and every path asked of it is remembered with the reads it stands for (m1 wires readAll).
+  // A pre-read is timed as one call, and every path asked of it is remembered with the reads it stands for.
   if (readAll !== undefined)
     timed.readAll = (paths) => {
       const at = performance.now()
-      const blobs = readAll(paths)
+      const text = readAll(paths)
       stats.ms += performance.now() - at
       for (const path of paths) stats.files.add(path)
-      return blobs
+      return text
     }
   return timed
 }
@@ -510,10 +524,16 @@ export const factsOf = (
       (wanted === undefined || wanted.has(path)) &&
       (scope === '' || path === scope || path.startsWith(`${scope}/`))
   )
+  // One pass for the tree's scoped files when it offers one (issue 30): the
+  // loop reads from the pre-read, and the per-path reads stay for the trees
+  // that offer none — the working tree, and designgates' trees.
+  const pre = tree.readAll?.(scoped)
+  const reading: Tree =
+    pre === undefined ? tree : { files: tree.files, revision: tree.revision, read: (path) => pre.get(path) }
   const facts: Array<FileFacts> = []
   const digests: Array<string> = []
   for (const path of scoped) {
-    const fact = fileFacts(tree, path, context)
+    const fact = fileFacts(reading, path, context)
     if (fact === undefined) continue
     digests.push(`${path}:${fact.digest}`)
     facts.push(fact)

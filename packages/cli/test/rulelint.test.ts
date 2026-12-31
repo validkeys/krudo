@@ -21,10 +21,14 @@ import { coverageLine } from '../src/codefacts.js'
 import {
   configUnloadable,
   evaluate,
+  factsOf,
   ruleLint,
   type RuleLintResult,
   ruleLintVerb,
-  type FileFacts
+  type FileFacts,
+  treeAt,
+  type Tree,
+  workingTree
 } from '../src/rulelint.js'
 
 // ---------------------------------------------------------------------------
@@ -1549,5 +1553,81 @@ describe('rule lint timing behind DEBUG=krudo:lint (issue 30)', () => {
     const error = vi.spyOn(console, 'error')
     await ruleLintVerb.run(['--json', '--root', measured()], process.cwd())
     expect(error).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// One process per pass (issue 30, step 2): a revision tree's facts arrive
+// through Tree.readAll — one `git cat-file --batch` — under the same read
+// contract; the working tree keeps reading per path
+// ---------------------------------------------------------------------------
+
+describe('the batch pre-read behind rule lint (issue 30)', () => {
+  it('treeAt.readAll maps present paths to their committed text and omits a missing path', () => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
+    const revision = git(root, 'rev-parse', 'HEAD')
+    const all = treeAt(root, revision).readAll!([
+      'internal/domain/old.go',
+      'internal/app/app.go',
+      'internal/domain/gone.go'
+    ])
+    expect(all.get('internal/domain/old.go')).toBe(GO_STORAGE)
+    expect(all.get('internal/app/app.go')).toBe(GO_APP)
+    expect(all.has('internal/domain/gone.go')).toBe(false)
+  })
+
+  it('treeAt keeps its single read: one file at a revision, absent as undefined', () => {
+    const root = repo({ 'internal/domain/old.go': GO_STORAGE })
+    const revision = git(root, 'rev-parse', 'HEAD')
+    expect(treeAt(root, revision).read('internal/domain/old.go')).toBe(GO_STORAGE)
+    expect(treeAt(root, revision).read('internal/domain/gone.go')).toBeUndefined()
+  })
+
+  it('workingTree offers no readAll: the working tree reads per path', () => {
+    const root = repo({})
+    expect(workingTree(root).readAll).toBeUndefined()
+  })
+
+  it('factsOf asks readAll once, with exactly the scoped sources, and read only for the config', () => {
+    const reads: Array<string> = []
+    const batched: Array<ReadonlyArray<string>> = []
+    const tree: Tree = {
+      files: ['go.mod', 'internal/app/app.go', 'internal/domain/old.go', 'internal/storage/store.go'],
+      read: (path) => {
+        reads.push(path)
+        return path === 'go.mod' ? 'module github.com/x/mod\n\ngo 1.25\n' : undefined
+      },
+      readAll: (paths) => {
+        batched.push(paths)
+        return new Map([
+          ['internal/app/app.go', GO_APP],
+          ['internal/domain/old.go', GO_STORAGE],
+          ['internal/storage/store.go', 'package storage\n\nvar X = 1\n']
+        ])
+      },
+      revision: 'abc123'
+    }
+    const { facts } = factsOf(tree, '', undefined)
+    // One call, exactly the scoped source paths in the order factsOf reads them.
+    expect(batched).toEqual([['internal/app/app.go', 'internal/domain/old.go', 'internal/storage/store.go']])
+    // The per-path read stayed with the config reads: go.mod, and no source path.
+    expect(reads).toEqual(['go.mod'])
+    expect(facts.map((fact) => fact.path)).toEqual([
+      'internal/app/app.go',
+      'internal/domain/old.go',
+      'internal/storage/store.go'
+    ])
+  })
+
+  it('a file present at the head and violating, absent at the baseline, is a new finding, never grandfathered', async () => {
+    const root = repo({ 'internal/app/app.go': GO_APP })
+    git(root, 'checkout', '-q', '-b', 'feat')
+    write(root, 'internal/domain/new.go', GO_STORAGE)
+    commit(root, 'new violation')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(1)
+    const result = answer.result as RuleLintResult
+    expect(result.findings.map((f) => f.path)).toEqual(['internal/domain/new.go'])
+    expect(result.grandfathered).toEqual([])
   })
 })
