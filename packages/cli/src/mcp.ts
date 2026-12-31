@@ -85,7 +85,7 @@ Example:
     // alone.
     const instructions = [
       'krudo is how this project tests: the user agrees the requirements, krudo writes the claims, and krudo_done says when they hold.',
-      'Start every piece of work with krudo_brief before writing any code, and wait for the user to agree the requirements and the tests.',
+      'Start every piece of work with krudo_brief before writing any code, and wait for the user to agree the requirements and the tests. When the work looks already done — claims committed, code present — the goalposts still come from krudo, not from your own reading: krudo_claim_next and krudo_claim_brief say what is claimed and what its agreed tests are, and krudo_done says what is proven.',
       'For a question about code, ask krudo first: krudo_evidence_callers says who calls a symbol, krudo_evidence_implementations what implements an interface, krudo_evidence_search where the symbols are, and krudo_evidence_imports what a file imports and where each import resolves.',
       'The callers and the implementations krudo names are the evidence the gates of a design and of a change hold the work to. For what was decided before, and why, ask krudo_recall_search.',
       renderRules(builderRules)
