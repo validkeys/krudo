@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseSync } from 'oxc-parser'
+import MiniSearch from 'minisearch'
 import type { Class, MethodDefinition, TSInterfaceDeclaration, TSTypeAliasDeclaration } from '@oxc-project/types'
 import type { SymbolHit, SymbolTable } from '@krudo/core'
 import { extractDeclarations, languageOf } from './syntax.js'
@@ -180,6 +181,18 @@ export const tsJsSymbols = (source: string, path: string): ReadonlyArray<SymbolH
 /** At most this many symbols and files a search lists. */
 const SYMBOLS_SHOWN = 50
 
+/** How far a fuzzy match may miss, the same tolerance `fileHits` uses. */
+const FUZZY_TOLERANCE = 0.2
+
+/**
+ * One hit as the index holds it: the hit whole, plus the stable id the index
+ * keys it by.
+ */
+type IndexedHit = SymbolHit & { readonly id: string }
+
+/** The stable id of a hit: unique per declaration, and the same across builds. */
+const hitId = (hit: SymbolHit): string => `${hit.path}:${hit.line}:${hit.name}`
+
 /**
  * Reads the declarations of a krudo root's files, once per call, into a
  * lookup of hits.
@@ -198,6 +211,11 @@ const SYMBOLS_SHOWN = 50
  * relative to `root`, with forward slashes, and are reported as given. The
  * `read` option exists so a caller holding a working-tree reader can pass
  * it, and so tests can inject contents without a scratch tree.
+ *
+ * The table's `lookup` answers an exact match on the name, case-insensitively
+ * by documented choice; `{ prefix: true }` and `{ fuzzy: true }` widen it.
+ * Results come back whole, sorted by (path, line) so two calls agree, capped
+ * at 50 (the SYMBOLS_SHOWN convention).
  */
 export const buildSymbolTable = async (
   root: string,
@@ -235,12 +253,41 @@ export const buildSymbolTable = async (
     }
   }
 
+  // The search index over this table's hits. Matching is case-insensitive by
+  // explicit choice: `processTerm` runs on the indexed terms and on the query
+  // terms alike, so `MyClass` and `myclass` match the same. MiniSearch's
+  // default behaviour is not relied on; the choice is pinned by a test. The
+  // whole hit is stored with the entry, so lookup answers with `SymbolHit`
+  // values and never a bare id.
+  const index = new MiniSearch<IndexedHit>({
+    fields: ['name', 'kind'],
+    idField: 'id',
+    storeFields: ['name', 'kind', 'path', 'line', 'source'],
+    processTerm: (term) => term.toLowerCase()
+  })
+  index.addAll(hits.map((hit) => ({ ...hit, id: hitId(hit) })))
+
   return {
-    // The plain exact match stands in until the search index of m2-003.
-    lookup: (query) => {
-      const needle = query.toLowerCase()
-      return hits
-        .filter((hit) => hit.name.toLowerCase() === needle)
+    lookup: (query, options) => {
+      // Without prefix or fuzzy, MiniSearch's own default is the exact
+      // whole-term match: the processed query must equal the indexed term, so
+      // 'MyClass' finds the class and 'my' finds nothing. The options only
+      // widen it; one term is searched, so there is nothing to combine.
+      const results =
+        options?.prefix === true || options?.fuzzy === true
+          ? index.search(query, {
+              ...(options.prefix === true ? { prefix: true } : {}),
+              ...(options.fuzzy === true ? { fuzzy: FUZZY_TOLERANCE } : {})
+            })
+          : index.search(query)
+      return results
+        .map((result) => ({
+          name: result.name,
+          kind: result.kind,
+          path: result.path,
+          line: result.line,
+          source: result.source
+        }))
         .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line)
         .slice(0, SYMBOLS_SHOWN)
     }

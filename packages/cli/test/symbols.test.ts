@@ -169,3 +169,56 @@ describe('buildSymbolTable', () => {
     ])
   })
 })
+
+const lookupSources: Record<string, string> = {
+  'src/widget.ts': `export class MyClass {
+  run() {}
+}
+
+export function myFunction() {}
+`
+}
+
+describe('SymbolTable.lookup', () => {
+  it('finds a symbol by its exact name', async () => {
+    const table = await buildSymbolTable('.', Object.keys(lookupSources), { read: (path) => lookupSources[path] })
+    expect(table.lookup('MyClass')).toEqual([
+      { name: 'MyClass', kind: 'class', path: 'src/widget.ts', line: 1, source: 'oxc' }
+    ])
+  })
+
+  it('matches case-insensitively, by documented choice', async () => {
+    const table = await buildSymbolTable('.', Object.keys(lookupSources), { read: (path) => lookupSources[path] })
+    expect(table.lookup('myclass')).toEqual([
+      { name: 'MyClass', kind: 'class', path: 'src/widget.ts', line: 1, source: 'oxc' }
+    ])
+  })
+
+  it('gives nothing for a bare fragment, and the fragment with prefix', async () => {
+    const table = await buildSymbolTable('.', Object.keys(lookupSources), { read: (path) => lookupSources[path] })
+    expect(table.lookup('my')).toEqual([])
+    expect(table.lookup('my', { prefix: true })).toEqual([
+      { name: 'MyClass', kind: 'class', path: 'src/widget.ts', line: 1, source: 'oxc' },
+      { name: 'myFunction', kind: 'function', path: 'src/widget.ts', line: 5, source: 'oxc' }
+    ])
+  })
+
+  it('forgives a typo with fuzzy', async () => {
+    const table = await buildSymbolTable('.', Object.keys(lookupSources), { read: (path) => lookupSources[path] })
+    expect(table.lookup('MyClas', { fuzzy: true })).toEqual([
+      { name: 'MyClass', kind: 'class', path: 'src/widget.ts', line: 1, source: 'oxc' }
+    ])
+  })
+
+  it('gives the same order across calls', async () => {
+    const table = await buildSymbolTable('.', Object.keys(lookupSources), { read: (path) => lookupSources[path] })
+    const first = table.lookup('my', { prefix: true })
+    const second = table.lookup('my', { prefix: true })
+    expect(second).toEqual(first)
+    // The order is by (path, line), not by score.
+    expect(first.map((hit) => [hit.path, hit.line])).toEqual([
+      ['src/widget.ts', 1],
+      ['src/widget.ts', 5]
+    ])
+  })
+})
