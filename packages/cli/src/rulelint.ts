@@ -609,9 +609,15 @@ const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: 
         if (folder === undefined || !folder.isDirectory()) continue
         const languages = [
           ...new Set(
-            uncovered.map((path) => resolvedLanguageOf(path, facts)).filter((l): l is Language => l !== undefined)
+            uncovered
+              .map((path) => resolvedLanguageOf(path, facts))
+              .filter((lang): lang is Language => lang !== undefined)
           )
         ].sort()
+        // A resolved path of a language krudo cannot name (a JVM star import
+        // resolving to a directory with no __init__.py and no Go file) leaves
+        // the list empty, and the hint's sentence names the languages — a hint
+        // that names none has no sense, so it is skipped.
         if (languages.length === 0) continue
         const rule = ruleId(layer.name, target)
         if (seen.has(rule)) continue
