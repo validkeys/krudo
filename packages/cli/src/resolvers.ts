@@ -50,13 +50,17 @@ export interface TsAliases {
 }
 
 /**
- * What a package `extends` names: its config file and its text. The
- * default follows node resolution from the working directory, where the
- * CLI runs, through createRequire; a tree of a revision still reads
- * node_modules as it is on disk, since node_modules is never part of a
- * tree.
+ * What a package `extends` names: its config file and its text. `fromDir` is
+ * the directory of the tsconfig that extends, so resolution starts where
+ * TypeScript's would: at the config, walking node_modules upward. The default
+ * reads node_modules as it is on disk, through createRequire; a tree of a
+ * revision still reads node_modules from the disk, since node_modules is
+ * never part of a tree.
  */
-export type PackageConfig = (specifier: string) => { readonly path: string; readonly text: string } | undefined
+export type PackageConfig = (
+  specifier: string,
+  fromDir: string
+) => { readonly path: string; readonly text: string } | undefined
 
 /** What the resolvers need about the tree. Built once per tree by `resolveContext`; a language's resolver reads what it needs. */
 export interface ResolveContext {
@@ -358,7 +362,7 @@ const placedByAlias = (
   let outside: string | undefined
   for (const target of alias.targets) {
     const star = target.indexOf('*')
-    if (star !== -1 && target.indexOf('*', star + 1) !== -1) continue
+    if (twoStars(target)) continue
     const captured =
       star === -1 ? '' : specifier.slice(alias.prefix.length, specifier.length - (alias.suffix?.length ?? 0))
     const rewritten = star === -1 ? target : `${target.slice(0, star)}${captured}${target.slice(star + 1)}`
@@ -421,23 +425,35 @@ const readJsonc = (text: string): unknown => {
   }
 }
 
-/** Node resolution from the working directory, where the CLI runs: the anchor `createRequire` resolves packages from. */
-const requireHere = createRequire(join(process.cwd(), 'index.js'))
-
-/** The default `PackageConfig`: what node_modules holds as it is on disk, by the name the `extends` writes. */
-const defaultPackageConfig: PackageConfig = (specifier) => {
+/**
+ * The default `PackageConfig`: what node_modules holds as it is on disk, by
+ * the name the `extends` writes, resolved upward from the config's own
+ * directory as TypeScript resolves it. The anchor is built per call so the
+ * working directory is read when a config is followed, not when this module
+ * is imported. A package extends that names no file is not reported here:
+ * the caller treats it as absent, which is this resolver's only way to say
+ * so.
+ */
+const defaultPackageConfig: PackageConfig = (specifier, fromDir) => {
+  const anchor = join(process.cwd(), fromDir, 'index.js')
   const candidates = specifier.endsWith('.json')
     ? [specifier]
     : [specifier, `${specifier}.json`, `${specifier}/tsconfig.json`]
   for (const candidate of candidates) {
     try {
-      const path = requireHere.resolve(candidate)
+      const path = createRequire(anchor).resolve(candidate)
       return { path, text: readFileSync(path, 'utf8') }
     } catch {
       continue
     }
   }
   return undefined
+}
+
+/** Whether a pattern or a target carries more than one `*`: such a shape is skipped, never guessed at. */
+const twoStars = (shape: string): boolean => {
+  const star = shape.indexOf('*')
+  return star !== -1 && shape.indexOf('*', star + 1) !== -1
 }
 
 /** The `paths` entries one tsconfig declares, keyed by pattern: a pattern with one `*` or none is an entry, more are skipped. */
@@ -448,7 +464,7 @@ const entriesInPaths = (json: Record<string, unknown>, dir: string): Record<stri
   const entries: Record<string, PathAlias> = {}
   for (const pattern of Object.keys(paths)) {
     const star = pattern.indexOf('*')
-    if (star !== -1 && pattern.indexOf('*', star + 1) !== -1) continue
+    if (twoStars(pattern)) continue
     const written = paths[pattern]
     const targets = Array.isArray(written)
       ? written.filter((target): target is string => typeof target === 'string')
@@ -468,7 +484,8 @@ const entriesInPaths = (json: Record<string, unknown>, dir: string): Record<stri
  * The tsconfig one `extends` value names: a relative path is read from the
  * tree, with `.json` added when the value omits it; anything else is a
  * package, put to `packageConfig` the same way. Undefined when nothing names
- * a file, and the parent is then treated as absent.
+ * a file, and the parent is then treated as absent — a resolver has no
+ * channel to complain in, so the degradation itself is what the user sees.
  */
 const followExtends = (
   read: (path: string) => string | undefined,
@@ -486,8 +503,10 @@ const followExtends = (
     return undefined
   }
   const found =
-    packageConfig(value) ??
-    (value.endsWith('.json') ? undefined : (packageConfig(`${value}.json`) ?? packageConfig(`${value}/tsconfig.json`)))
+    packageConfig(value, dir) ??
+    (value.endsWith('.json')
+      ? undefined
+      : (packageConfig(`${value}.json`, dir) ?? packageConfig(`${value}/tsconfig.json`, dir)))
   if (found === undefined) return undefined
   // The parent's text came from node resolution, not the tree: readConfig sees exactly it, at the path it was found at.
   return readConfig((path) => (path === found.path ? found.text : undefined), packageConfig, found.path, visited)
@@ -526,7 +545,8 @@ const readConfig = (
     // An unreadable parent short-circuits the chain: nothing of it places anything.
     if (parent.unreadable) return parent
     for (const entry of parent.entries) merged[entry.pattern] = entry
-    inherited = parent.baseUrl ?? inherited
+    // Later parents win, as TypeScript merges an extends array: entries by replacement above, baseUrl by overwrite here.
+    if (parent.baseUrl !== undefined) inherited = parent.baseUrl
   }
   const entries = { ...merged, ...entriesInPaths(json, dir) }
   return { unreadable: false, baseUrl: baseUrl ?? inherited, entries: Object.values(entries) }
@@ -542,8 +562,9 @@ const readConfig = (
  */
 export const resolveJs = (specifier: string, file: string, context: ResolveContext): Resolution => {
   const dir = dirOf(file)
+  const bare = specifier.replace(/[?#].*$/, '')
   if (specifier.startsWith('./') || specifier.startsWith('../')) {
-    const base = joinPosix(dir, specifier.replace(/[?#].*$/, ''))
+    const base = joinPosix(dir, bare)
     const found = jsFileOf(base, context.paths)
     return found === undefined
       ? { kind: 'unverified', reason: 'file not found', verifiedBy: `a file at ${base} under the krudo root` }
@@ -552,11 +573,10 @@ export const resolveJs = (specifier: string, file: string, context: ResolveConte
   const placed = context.aliasesOf(dir)
   if (placed === undefined) return { kind: 'external', specifier }
   if (placed.unreadable) return { kind: 'unverified', ...UNREADABLE }
-  const bare = specifier.replace(/[?#].*$/, '')
   const alias = placed.entries.find((candidate) => namesAlias(candidate, bare))
   let outside: string | undefined
   if (alias !== undefined) {
-    // The baseUrl in effect overrides the directory that declared the entry: its targets are written against it.
+    // TypeScript merges first, resolves second: the baseUrl in effect — the child's, else the parents' — applies to every entry, wherever it was declared.
     const placement = placedByAlias(alias, bare, placed.baseUrl ?? alias.declaredIn, context.paths)
     if (placement.found !== undefined) return { kind: 'path', path: placement.found }
     outside = placement.outside

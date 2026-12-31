@@ -6,6 +6,7 @@ import {
   resolveContext,
   resolveGo,
   resolveImport,
+  type PackageConfig,
   type ResolveContext,
   resolveImports,
   resolvePython
@@ -237,10 +238,7 @@ describe('a bare specifier is a package, unless it is a tsconfig path alias', ()
 
 describe('the tsconfig a file reads: extends through arrays, packages and cycles', () => {
   /** A tree of one tsconfig chain, with a package `extends` resolved in memory: never the disk, never tmp dirs. */
-  const chain = (
-    configs: ReadonlyArray<[path: string, text: string]>,
-    packageConfig?: (specifier: string) => { readonly path: string; readonly text: string } | undefined
-  ): ResolveContext =>
+  const chain = (configs: ReadonlyArray<[path: string, text: string]>, packageConfig?: PackageConfig): ResolveContext =>
     resolveContext(
       [...tsFiles, ...configs.map(([path]) => path)],
       (path) => configs.find(([at]) => at === path)?.[1],
@@ -259,6 +257,23 @@ describe('the tsconfig a file reads: extends through arrays, packages and cycles
       verifiedBy: 'a tsconfig paths resolver'
     })
     expect(at('strict', 'packages/web/src/app/order.ts', context)).toMatchObject({ reason: 'a tsconfig path alias' })
+  })
+
+  it('two parents each declaring a baseUrl: the later parent wins, as TypeScript merges an extends array', () => {
+    const context = chain([
+      [
+        'packages/web/tsconfig.json',
+        '{ "extends": ["./first.json", "./second.json"], "compilerOptions": { "paths": { "@app/*": ["./app/*"] } } }'
+      ],
+      ['packages/web/first.json', '{ "compilerOptions": { "baseUrl": "./first" } }'],
+      ['packages/web/second.json', '{ "compilerOptions": { "baseUrl": "./src" } }'],
+      ['packages/web/src/app/order.ts', '']
+    ])
+    // The child's target resolves under the later parent's baseUrl: src/app/order.ts, not first/app/order.ts.
+    expect(at('@app/order', 'packages/web/src/app/order.ts', context)).toEqual({
+      kind: 'path',
+      path: 'packages/web/src/app/order.ts'
+    })
   })
 
   it('a package extends is followed through the injected resolution of node_modules', () => {
