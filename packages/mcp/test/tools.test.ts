@@ -513,6 +513,14 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(schema.safeParse({ brief: 'b_0123456789ab', what: 'requirements' }).success).toBe(true)
   })
 
+  it("krudo_brief_open's description names the tools a host calls, krudo_answer and krudo_brief_agree, not the CLI commands", () => {
+    const tool = vocabTools.find((t) => t.name === 'krudo_brief_open')!
+    expect(tool.description).toContain('krudo_answer')
+    expect(tool.description).toContain('krudo_brief_agree')
+    expect(tool.description).not.toContain('krudo brief answer')
+    expect(tool.description).not.toContain('krudo brief agree')
+  })
+
   it('a pass-over goes only with the forms that pass one over, for the older krudo_agree too; no proposal is numbered 0; a brief text of - would read the server', () => {
     for (const name of ['krudo_brief_agree', 'krudo_agree']) {
       const schema = tools.find((candidate) => candidate.name === name)!.inputSchema
