@@ -276,11 +276,62 @@ const JAVA_SKIP = `
 (modifiers (annotation name: (scoped_identifier name: (identifier) @ann)) (#match? @ann "${NOT_RUN}")) @foul
 `
 
+/** A wait in a Java test: an invocation named sleep, on anything — `Thread.sleep`, a static-import `sleep`, `receiver.sleep`. */
+const JAVA_SLEEP = `
+(method_invocation name: (identifier) @fn (#eq? @fn "sleep")) @foul
+`
+
+/** A stub boundary in a Java test: the Mockito vocabulary — any call on Mockito, a bare mock, mockStatic, when, verify or spy — and the `@Mock` annotation, short or in full. */
+const JAVA_STUB = `
+(method_invocation object: (identifier) @obj (#eq? @obj "Mockito")) @foul
+(method_invocation name: (identifier) @fn (#match? @fn "^(mock|mockStatic|when|verify|spy)$")) @foul
+(modifiers (marker_annotation name: (identifier) @ann) (#eq? @ann "Mock")) @foul
+(modifiers (annotation name: (identifier) @ann) (#eq? @ann "Mock")) @foul
+(modifiers (marker_annotation name: (scoped_identifier name: (identifier) @ann)) (#eq? @ann "Mock")) @foul
+(modifiers (annotation name: (scoped_identifier name: (identifier) @ann)) (#eq? @ann "Mock")) @foul
+`
+
 const KOTLIN_SKIP = `
 (annotation (user_type (identifier) @ann) (#match? @ann "${NOT_RUN}")) @foul
 (annotation (constructor_invocation (user_type (identifier) @ann)) (#match? @ann "${NOT_RUN}")) @foul
 (annotation (user_type (user_type) (identifier) @ann) (#match? @ann "${NOT_RUN}")) @foul
 (annotation (constructor_invocation (user_type (user_type) (identifier) @ann)) (#match? @ann "${NOT_RUN}")) @foul
+`
+
+/** A wait in a Kotlin test: a call whose last member is sleep, bare or through any receiver. */
+const KOTLIN_SLEEP = `
+(call_expression
+  (navigation_expression
+    (identifier) @recv
+    (identifier) @fn)
+  (#eq? @fn "sleep")) @foul
+(call_expression
+  (navigation_expression
+    (navigation_expression)
+    (identifier) @fn)
+  (#eq? @fn "sleep")) @foul
+(call_expression (identifier) @fn (#eq? @fn "sleep")) @foul
+`
+
+/** A stub boundary in a Kotlin test: the Mockito names as a call's last member or bare, the mockk and every vocabulary bare, and the `@Mock` annotation, short or in full. */
+const KOTLIN_STUB = `
+(call_expression
+  (navigation_expression
+    (identifier) @recv
+    (identifier) @fn)
+  (#match? @fn "^(mock|when|verify|spy)$")) @foul
+(call_expression
+  (navigation_expression
+    (navigation_expression)
+    (identifier) @fn)
+  (#match? @fn "^(mock|when|verify|spy)$")) @foul
+(call_expression
+  (identifier) @fn
+  (#match? @fn "^(mock|when|verify|spy|mockk|coMockk|every|coEvery)$")) @foul
+(annotation (user_type (identifier) @ann) (#eq? @ann "Mock")) @foul
+(annotation (constructor_invocation (user_type (identifier) @ann)) (#eq? @ann "Mock")) @foul
+(annotation (user_type (user_type) (identifier) @ann) (#eq? @ann "Mock")) @foul
+(annotation (constructor_invocation (user_type (user_type) (identifier) @ann)) (#eq? @ann "Mock")) @foul
 `
 
 interface TreeRule {
@@ -297,8 +348,6 @@ const SCRIPT_RULES: ReadonlyArray<TreeRule> = [
   { query: TS_TAUTOLOGY, rule: 'tautology' }
 ]
 
-const skippedOnly = (query: string): ReadonlyArray<TreeRule> => [{ query, rule: 'skipped-test' }]
-
 /** What the tree reads in each language. */
 const TREE_RULES: Partial<Record<Language, ReadonlyArray<TreeRule>>> = {
   ts: SCRIPT_RULES,
@@ -314,8 +363,16 @@ const TREE_RULES: Partial<Record<Language, ReadonlyArray<TreeRule>>> = {
     { query: PY_SLEEP, rule: 'sleep' },
     { query: PY_STUB, rule: 'stub' }
   ],
-  java: skippedOnly(JAVA_SKIP),
-  kotlin: skippedOnly(KOTLIN_SKIP)
+  java: [
+    { query: JAVA_SKIP, rule: 'skipped-test' },
+    { query: JAVA_SLEEP, rule: 'sleep' },
+    { query: JAVA_STUB, rule: 'stub' }
+  ],
+  kotlin: [
+    { query: KOTLIN_SKIP, rule: 'skipped-test' },
+    { query: KOTLIN_SLEEP, rule: 'sleep' },
+    { query: KOTLIN_STUB, rule: 'stub' }
+  ]
 }
 
 const MESSAGE: Readonly<Record<ScanRule, string>> = {
@@ -365,10 +422,11 @@ const followedByMatcher = (node: SyntaxNode): boolean => {
  * written and wherever a comment, a string or a regular expression holds the
  * same words (F6). `skipped-test` is read in every language krudo reads; the
  * other five in TypeScript and JavaScript, Go reads sleep, retry and
- * stub too, and Python reads sleep and stub. A stub, a sleep or an
- * implementation check has its reason on a comment: krudo-stub, krudo-wait
- * or krudo-impl. The line patterns are the floor under the tree: a file that
- * does not parse is read by both (decision 81).
+ * stub too, Python reads sleep and stub, and Java and Kotlin read sleep and
+ * stub. A stub, a sleep or an implementation check has its reason on a
+ * comment: krudo-stub, krudo-wait or krudo-impl. The line patterns are the
+ * floor under the tree: a file that does not parse is read by both
+ * (decision 81).
  */
 export const scan = (file: string, text: string): ReadonlyArray<Finding> => {
   const language = languageOf(file)
