@@ -382,8 +382,8 @@ export const canonicalKey = (value: unknown): string => {
 /**
  * What `sourceFor` hands the callback: the live link to ask the question of,
  * whether a session connection opened earlier was reused, whether the source
- * was pointed at the root on this call (for the graph: indexed), the
- * languages it serves, and what it could confirm about freshness.
+ * was pointed at the root on this call (for the graph: indexed), and the
+ * languages it serves.
  */
 export interface SourcedLink {
   /** The live link to ask the question of. */
@@ -398,8 +398,6 @@ export interface SourcedLink {
   readonly pointed: boolean
   /** The languages the source serves for the root, when it could say; the caller then takes every language. */
   readonly serves: ReadonlyArray<Language> | undefined
-  /** What the source could confirm about the freshness of what it read. */
-  readonly freshness: { readonly stale: boolean; readonly reason?: string }
 }
 
 /** Every non-session link while it is open, so the exit handler can stop what krudo started. */
@@ -444,8 +442,7 @@ const sourcedOf = (connection: SessionConnection, reused: boolean, pointed: bool
   link: connection.link,
   reused,
   pointed,
-  serves: connection.serves,
-  freshness: { stale: false }
+  serves: connection.serves
 })
 
 /**
@@ -545,7 +542,7 @@ export const sourceFor = async <T>(
     try {
       await pointAt(configured, link, root)
       const serves = await languagesServed(configured, link, root)
-      return await fn({ link, reused: false, pointed: true, serves, freshness: { stale: false } })
+      return await fn({ link, reused: false, pointed: true, serves })
     } finally {
       _nonSession.delete(link)
       await link.close()
@@ -600,6 +597,14 @@ export const sourceFor = async <T>(
  */
 export const closeAllSessionSources = async (sessionId?: string | undefined): Promise<void> => {
   const prefix = sessionId === undefined ? '' : `${sessionId}:`
+  // An open still in flight would otherwise complete after this loop and cache a connection
+  // nobody closes: wait for it first, so it is either in the map below (and closed) or failed
+  // (nothing was cached).
+  const opening: Array<Promise<unknown>> = []
+  for (const [key, pending] of _pending) {
+    if (key.startsWith(prefix)) opening.push(pending)
+  }
+  await Promise.allSettled(opening)
   // Deleting the entry at hand during a Map's own iteration is safe: the passed ones are done.
   for (const [key, entry] of _sessionConnections) {
     if (!key.startsWith(prefix)) continue

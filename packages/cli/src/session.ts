@@ -288,8 +288,14 @@ export const runSession = (options: SessionOptions): Promise<void> => {
           log?.(`session: waiting for ${inFlight.length} in-flight generate work to finish`)
           await Promise.allSettled(inFlight)
         }
-        // Sources close first so no in-flight source call outlives the output stream.
-        await closeAllSessionSources(sessionId)
+        // Sources close first so no in-flight source call outlives the output stream. A close that
+        // gives up waiting is logged, not raised: the responses are written, and the client must
+        // always see the output end.
+        try {
+          await closeAllSessionSources(sessionId)
+        } catch (error) {
+          log?.(`session: ${error instanceof Error ? error.message : String(error)}`)
+        }
         output.end()
         // Close all session memories before the session resolves.
         closeAllSessionMemories().then(() => resolve(), resolve)

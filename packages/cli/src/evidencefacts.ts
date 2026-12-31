@@ -9,6 +9,7 @@ import {
   type SourceAdapter,
   type StaleFile
 } from './sourceadapters.js'
+import { canonical } from './gitrev.js'
 import {
   type ConfiguredSource,
   languagesServed,
@@ -111,9 +112,9 @@ export interface Opened {
 /** Opens a configured source for a question. Rejects when the source cannot be reached. */
 export type Opener = (configured: ConfiguredSource, root: string) => Promise<Opened>
 
-/** The session id when krudo serves a session's verbs, else undefined: what `sourceFor` keys a connection on. */
-const sessionIdOf = (): string | undefined =>
-  process.env['KRUDO_SESSION'] === '1' ? (process.env['KRUDO_SESSION_ID'] ?? '') : undefined
+/** The session id when krudo serves a session's verbs, else undefined: what `sourceFor` keys a connection on. Unset falls back to the canonical root, so two sessions in one process never share a cache. */
+const sessionIdOf = (root: string): string | undefined =>
+  process.env['KRUDO_SESSION'] === '1' ? (process.env['KRUDO_SESSION_ID'] || canonical(root)) : undefined
 
 /** The adapter of one link, as the configured kind reads its answers. */
 const adapterOf = (configured: ConfiguredSource, root: string, link: SourceLink): SourceAdapter =>
@@ -122,7 +123,7 @@ const adapterOf = (configured: ConfiguredSource, root: string, link: SourceLink)
     : codebaseMemoryAdapter(link, root)
 
 /**
- * What the SourcedLink could confirm about freshness (issue 25): undefined when it confirmed it.
+ * What the source could confirm about freshness (issue 25): undefined when it confirmed it.
  * agent-lsp has no revision or index protocol, so an answer through a connection an earlier
  * question opened cannot prove it is current; a fresh open was pointed at the root just now, and
  * the graph indexes again when its checkout moved.
@@ -130,16 +131,14 @@ const adapterOf = (configured: ConfiguredSource, root: string, link: SourceLink)
 const freshnessOf = (
   configured: ConfiguredSource,
   sourced: SourcedLink
-): { readonly stale: boolean; readonly reason?: string } | undefined => {
-  if (sourced.freshness.stale) return sourced.freshness
-  if (sourced.reused && configured.kind === 'agentLsp')
-    return {
-      stale: true,
-      reason:
-        'the answer came through a connection an earlier question opened, and agent-lsp has no revision protocol to confirm it is current'
-    }
-  return undefined
-}
+): { readonly stale: boolean; readonly reason?: string } | undefined =>
+  sourced.reused && configured.kind === 'agentLsp'
+    ? {
+        stale: true,
+        reason:
+          'the answer came through a connection an earlier question opened, and agent-lsp has no revision protocol to confirm it is current'
+      }
+    : undefined
 
 /** The Opened one SourcedLink stands for: the seam `sourceFor` slots into. */
 const openedOf = (configured: ConfiguredSource, root: string, sourced: SourcedLink): Opened => {
@@ -163,7 +162,7 @@ const openedOf = (configured: ConfiguredSource, root: string, sourced: SourcedLi
  * languages it serves; what it started is stopped by `close`.
  */
 export const openConfigured: Opener = async (configured, root) => {
-  const sessionId = sessionIdOf()
+  const sessionId = sessionIdOf(root)
   if (sessionId === undefined) {
     const link = await openSource(configured, root)
     try {
@@ -362,7 +361,7 @@ export const ask = async <T extends Row>(options: AskOptions): Promise<Evidence<
     // The default path, per configured source, through `sourceFor`: it opens the source — or reuses
     // the session's connection — and retries the question once on a fresh connection when the source
     // died under it. The Opened's close is a no-op: `sourceFor` owns the lifecycle here.
-    const sessionId = sessionIdOf()
+    const sessionId = sessionIdOf(root)
     for (const source of configured) {
       try {
         await sourceFor(sessionId, source, root, async (sourced) => {
