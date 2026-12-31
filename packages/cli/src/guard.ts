@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { BriefAgreement } from './briefstore.js'
 import type { LockFile } from './lock.js'
 import { diffFingerprint, fingerprint, readLock } from './lock.js'
-import type { ClaimSource } from './source.js'
+import type { ClaimFileSource, ClaimSource } from './source.js'
 import { readClaimSource } from './source.js'
 import { assertsSomething, scan, testingLayerFiles, type ScanRule } from './scan.js'
 import type { ChangeKind } from './lock.js'
@@ -51,8 +51,11 @@ export interface FoulsInput {
     readonly executors: ReadonlyArray<string>
     readonly file: string
   }>
-  /** Source facts for each claim file, keyed by absolute path. */
-  readonly sources: Map<string, ClaimSource | undefined>
+  /**
+   * The whole readClaimSource result per claim file, keyed by absolute path —
+   * one file can hold several exported requirements.
+   */
+  readonly sources: Map<string, ClaimFileSource>
   /** The lock file, or undefined when absent. */
   readonly lock: LockFile | undefined
   /** Text and modification time of each file being scanned, keyed by absolute path. */
@@ -185,9 +188,11 @@ export const fouls = (input: FoulsInput): FoulsResult => {
 
       // Find the source for this claim.
       let claimSource: ClaimSource | undefined
-      for (const [, src] of sources) {
-        if (src && (src.export === claim.id || src.name === claim.name)) {
-          claimSource = src
+      for (const fileSrc of sources.values()) {
+        if (!('claims' in fileSrc)) continue
+        const hit = fileSrc.claims.find((src) => src.export === claim.id || src.name === claim.name)
+        if (hit !== undefined) {
+          claimSource = hit
           break
         }
       }
@@ -278,20 +283,22 @@ export const fouls = (input: FoulsInput): FoulsResult => {
   // observe-asserts-nothing: check each claim's observes from source
   // ---------------------------------------------------------------------------
 
-  for (const [, src] of sources) {
-    if (!src) continue
-    const key = src.export
-    for (const executor of src.executors) {
-      // A todo or skip boundary has no real observe — skip the asserts-nothing check.
-      if (executor.todo !== undefined) continue
-      if (executor.skip !== undefined) continue
-      if (!assertsSomething(executor.observe)) {
-        found.push({
-          rule: 'observe-asserts-nothing',
-          id: key,
-          file: `(claim ${key})`,
-          message: `${key} at ${executor.tag}: observe checks nothing — it must call assert, expect, or a to-match form`
-        })
+  for (const fileSrc of sources.values()) {
+    if (!('claims' in fileSrc)) continue
+    for (const src of fileSrc.claims) {
+      const key = src.export
+      for (const executor of src.executors) {
+        // A todo or skip boundary has no real observe — skip the asserts-nothing check.
+        if (executor.todo !== undefined) continue
+        if (executor.skip !== undefined) continue
+        if (!assertsSomething(executor.observe)) {
+          found.push({
+            rule: 'observe-asserts-nothing',
+            id: key,
+            file: `(claim ${key})`,
+            message: `${key} at ${executor.tag}: observe checks nothing — it must call assert, expect, or a to-match form`
+          })
+        }
       }
     }
   }
@@ -483,7 +490,7 @@ const runGuardOnWorkspace = async (
 
   for (const pkg of packages) {
     const pkgFiles = await runEffect(claimFiles(pkg.path))
-    const sources: Map<string, ClaimSource | undefined> = new Map()
+    const sources: Map<string, ClaimFileSource> = new Map()
     const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
 
     // Read claim sources.
@@ -512,8 +519,8 @@ const runGuardOnWorkspace = async (
         diagnostics.push(`krudo: ${relativeTo(workspaceRoot, claimFile)}: ${sourceResult.error}`)
         continue
       }
+      sources.set(claimFile, sourceResult)
       for (const src of sourceResult.claims) {
-        sources.set(claimFile, src)
         claimList.push({
           id: src.export,
           code: undefined,

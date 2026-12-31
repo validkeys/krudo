@@ -13,7 +13,7 @@ import { fouls as computeFouls, type FoulsInput, type Foul } from './guard.js'
 import { drift, type DriftInput, type DriftFact } from './drift.js'
 import { reportCard, byHost, formatReportCard, formatByHost, type ReportCard, type HostRow } from './reportcard.js'
 import { linkedDecisions } from './inbox.js'
-import { readClaimSource } from './source.js'
+import { readClaimSource, type ClaimFileSource } from './source.js'
 import { readLock } from './lock.js'
 import { claimFiles, relativeTo } from './workspace.js'
 import { roleContext } from './rolecontext.js'
@@ -188,7 +188,7 @@ Example:
     const pkgFiles = await Effect.runPromise(claimFiles(pkgPath).pipe(Effect.mapError((e) => new Error(e.message))))
 
     // Build fouls input from the claim files.
-    const sources: Map<string, import('./source.js').ClaimSource | undefined> = new Map()
+    const sources: Map<string, ClaimFileSource> = new Map()
     const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
     const claimList: Array<FoulsInput['claims'][0]> = []
 
@@ -208,17 +208,19 @@ Example:
       })()
       texts.set(claimFile, { text, mtimeMs: stat?.mtimeMs ?? Date.now() })
       const sourceResult = readClaimSource(claimFile, text)
-      if (!('error' in sourceResult) && sourceResult.claims.length > 0) {
-        const src = sourceResult.claims[0]!
-        sources.set(claimFile, src)
-        claimList.push({
-          id: src.export,
-          code: undefined,
-          name: src.name,
-          givens: src.givens,
-          executors: src.executors.map((e) => e.tag),
-          file: relativeTo(workspace.root, claimFile)
-        })
+      if (!('error' in sourceResult)) {
+        sources.set(claimFile, sourceResult)
+        const src = sourceResult.claims[0]
+        if (src !== undefined) {
+          claimList.push({
+            id: src.export,
+            code: undefined,
+            name: src.name,
+            givens: src.givens,
+            executors: src.executors.map((e) => e.tag),
+            file: relativeTo(workspace.root, claimFile)
+          })
+        }
       }
     }
 

@@ -10,7 +10,7 @@ import { emit, type Verb } from './verb.js'
 import { good, bad, quiet, head } from './style.js'
 import { fouls as computeFouls, type Foul, type FoulsInput } from './guard.js'
 import { readLock } from './lock.js'
-import { readClaimSource } from './source.js'
+import { readClaimSource, type ClaimFileSource } from './source.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { list as listBriefs, save as saveBrief, briefsDir } from './briefstore.js'
 import { reportCard, formatReportCard } from './reportcard.js'
@@ -253,7 +253,7 @@ export const verdictOf = async (workspace: Workspace): Promise<Judged> => {
     const pkg = workspace.packages[0]
     if (pkg !== undefined) {
       const pkgFiles = await runEffect(claimFiles(pkg.path))
-      const sources: Map<string, import('./source.js').ClaimSource | undefined> = new Map()
+      const sources: Map<string, ClaimFileSource> = new Map()
       const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
       const claimList: Array<FoulsInput['claims'][0]> = []
       for (const claimFile of pkgFiles) {
@@ -273,8 +273,8 @@ export const verdictOf = async (workspace: Workspace): Promise<Judged> => {
         texts.set(claimFile, { text, mtimeMs: stat?.mtimeMs ?? Date.now() })
         const sourceResult = readClaimSource(claimFile, text)
         if (!('error' in sourceResult)) {
+          sources.set(claimFile, sourceResult)
           for (const src of sourceResult.claims) {
-            sources.set(claimFile, src)
             claimList.push({
               id: src.export,
               code: undefined,
