@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -823,7 +823,7 @@ describe('krudo change agree and krudo change reject', () => {
       { channel: 'agent', agreedBy: 'elicitation' }
     )
     expect(passed.exit).toBe(0)
-    expect(passed.result.passed).toEqual({ n: 1, reason: 'No source on this machine' })
+    expect(passed.result.passed).toEqual([{ n: 1, reason: 'No source on this machine' }])
     expect(passed.result.state).toBe('agreed')
     expect(decisionsOf(root, id).map((d) => [d.decision, d.channel, d.reason, d.targets])).toEqual([
       ['opened', 'terminal', undefined, ['branch:feat']],
@@ -840,6 +840,173 @@ describe('krudo change agree and krudo change reject', () => {
     const later = await lint.run(['--json', '--root', root, id], root)
     expect(later.exit).toBe(0)
     expect(later.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
+  })
+
+  it('two --pass/--reason pairs in one call: one reason per item, two ledger lines, one gate run', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    // No source is configured here, so the contract check cannot run; the review has not run either.
+    const source = scriptedAsk()
+    const { open } = made({ ask: source.ask })
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    const { agree } = made({ ask: source.ask })
+
+    const beforeRefused = source.asked.length
+    const refused = await agree.run(['--json', '--root', root, id], root)
+    expect(refused.exit).toBe(1)
+    // The contract finding numbers first; the review check is appended last.
+    expect(refused.result.items.map((item) => [item.n, item.gate, item.kind])).toEqual([
+      [1, 'contract', 'unverified'],
+      [2, 'review', 'unverified']
+    ])
+    // The refused call also runs the gates once: its ask count calibrates one run.
+    const oneRun = source.asked.length - beforeRefused
+    expect(oneRun).toBeGreaterThan(0)
+
+    const before = source.asked.length
+    const passed = await agree.run(
+      [
+        '--json',
+        '--root',
+        root,
+        id,
+        '--pass',
+        '1',
+        '--reason',
+        'No source on this machine',
+        '--pass',
+        '2',
+        '--reason',
+        'Review is stale'
+      ],
+      root
+    )
+    expect(passed.exit, JSON.stringify(passed.diagnostics)).toBe(0)
+    expect(passed.result.agreed).toBe(true)
+    expect(passed.result.passed).toEqual([
+      { n: 1, reason: 'No source on this machine' },
+      { n: 2, reason: 'Review is stale' }
+    ])
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.reason])).toEqual([
+      ['opened', undefined],
+      ['agree refused', expect.stringContaining('no source is configured')],
+      ['passed over', 'No source on this machine'],
+      ['passed over', 'Review is stale'],
+      ['agreed', undefined]
+    ])
+    // Two items in one call, but the sources are asked for one gate run only.
+    expect(source.asked.length - before).toBe(oneRun)
+    expect(passed.text).toContain('No source on this machine')
+    expect(passed.text).toContain('Review is stale')
+  })
+
+  it('--reason-file maps one line to each named item, in order', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const source = scriptedAsk()
+    const { open } = made({ ask: source.ask })
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+
+    const reasonsPath = join(root, 'reasons.txt')
+    writeFileSync(reasonsPath, 'One\nTwo\n')
+
+    const { agree } = made({ ask: source.ask })
+    const passed = await agree.run(['--json', '--root', root, id, '--pass', '1,2', '--reason-file', reasonsPath], root)
+    expect(passed.exit, JSON.stringify(passed.diagnostics)).toBe(0)
+    expect(passed.result.passed).toEqual([
+      { n: 1, reason: 'One' },
+      { n: 2, reason: 'Two' }
+    ])
+    expect(
+      decisionsOf(root, id)
+        .filter((d) => d.decision === 'passed over')
+        .map((d) => d.reason)
+    ).toEqual(['One', 'Two'])
+  })
+
+  it('an item already passed over keeps its first reason, and agreeing again stays refused', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const source = scriptedAsk()
+    const { open } = made({ ask: source.ask })
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    const { agree } = made({ ask: source.ask })
+
+    // Item 1 passes, but item 2 (the review check) is still open: not agreed.
+    const first = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'First reason'], root)
+    expect(first.exit).toBe(1)
+    expect(first.result.passed).toEqual([{ n: 1, reason: 'First reason' }])
+    // Naming item 1 again leaves its first reason standing and writes no second line.
+    const second = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'Second try'], root)
+    expect(second.exit).toBe(1)
+    expect(second.result.items[0]!.passed?.reason).toBe('First reason')
+    expect(
+      decisionsOf(root, id)
+        .filter((d) => d.decision === 'passed over')
+        .map((d) => d.reason)
+    ).toEqual(['First reason'])
+    // Once every item is passed the change agrees; any further agree stays refused as before.
+    const final = await agree.run(
+      [
+        '--json',
+        '--root',
+        root,
+        id,
+        '--pass',
+        '1',
+        '--reason',
+        'First reason',
+        '--pass',
+        '2',
+        '--reason',
+        'Review is stale'
+      ],
+      root
+    )
+    expect(final.exit, JSON.stringify(final.diagnostics)).toBe(0)
+    const again = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'Once more'], root)
+    expect(again.exit).toBe(2)
+    expect(again.diagnostics.join('\n')).toContain('already agreed')
+    expect(
+      decisionsOf(root, id)
+        .filter((d) => d.decision === 'passed over')
+        .map((d) => d.reason)
+    ).toEqual(['First reason', 'Review is stale'])
+  })
+
+  it('usage, each exit 2: a pass with no reason, a reason with no pass, both reason forms, a missing reason file', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open } = made({ ask: scriptedAsk().ask })
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    const { agree } = made()
+
+    const noReason = await agree.run(['--json', '--root', root, id, '--pass', '1'], root)
+    expect(noReason.exit).toBe(2)
+    expect(noReason.diagnostics.join('\n')).toContain('and a --reason go together')
+    const noPass = await agree.run(['--json', '--root', root, id, '--reason', 'x'], root)
+    expect(noPass.exit).toBe(2)
+    expect(noPass.diagnostics.join('\n')).toContain('--reason goes with --pass')
+    const both = await agree.run(
+      ['--json', '--root', root, id, '--pass', '1', '--reason', 'a', '--reason-file', join(root, 'reasons.txt')],
+      root
+    )
+    expect(both.exit).toBe(2)
+    expect(both.diagnostics.join('\n')).toContain('give the reasons with --reason or --reason-file, not both')
+    const missing = await agree.run(
+      ['--json', '--root', root, id, '--pass', '1', '--reason-file', join(root, 'no-such-reasons.txt')],
+      root
+    )
+    expect(missing.exit).toBe(2)
+    expect(missing.diagnostics.join('\n')).toContain('no-such-reasons.txt')
   })
 
   it('agree ticks the task it delivered, and nothing else; a refused agreement ticks nothing', async () => {

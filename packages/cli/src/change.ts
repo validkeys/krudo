@@ -58,6 +58,7 @@ import { readDesign, tickTasks, type Design, type PassOver } from './designstore
 import { ask as askEvidence } from './evidencefacts.js'
 import { gh, type GhPort } from './github.js'
 import { canonical, changedLines, codeRoot, diffByFile, revParse } from './gitrev.js'
+import { pairPass, readReasonFile } from './pass.js'
 import { modelPort as realPort } from './roleport.js'
 import { treeAt } from './rulelint.js'
 import { boundSkill, withSkill } from './skillfiles.js'
@@ -152,8 +153,8 @@ export interface ChangeAgreeResult {
   readonly state: ChangeState
   readonly items: ReadonlyArray<ChangeItem>
   readonly gates: ReadonlyArray<GateStanding>
-  /** The item passed over in this call, when one was. */
-  readonly passed: { readonly n: number; readonly reason: string } | undefined
+  /** The items passed over in this call, when any were. */
+  readonly passed: ReadonlyArray<{ readonly n: number; readonly reason: string }> | undefined
   /** The review the agreement rests on. */
   readonly review: { readonly at: string; readonly revision: string; readonly findings: number } | undefined
   /** With `--post`: whether the decision reached the pull request. */
@@ -221,8 +222,12 @@ interface Parsed {
   readonly design: string | undefined
   readonly brief: string | undefined
   readonly delivers: string | undefined
-  readonly pass: string | undefined
-  readonly reason: string | undefined
+  /** The raw pass values from the command line, before pairing. */
+  readonly pass: ReadonlyArray<string>
+  /** The raw reason values from the command line, in the order given. */
+  readonly reason: ReadonlyArray<string>
+  /** The file whose lines replace the command line's reasons, when given. */
+  readonly reasonFile: string | undefined
   readonly at: string | undefined
   readonly post: boolean
   readonly positionals: ReadonlyArray<string>
@@ -240,8 +245,9 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
         design: { type: 'string' },
         brief: { type: 'string' },
         delivers: { type: 'string' },
-        pass: { type: 'string' },
-        reason: { type: 'string' },
+        pass: { type: 'string', multiple: true },
+        reason: { type: 'string', multiple: true },
+        'reason-file': { type: 'string' },
         at: { type: 'string' },
         post: { type: 'boolean' },
         json: { type: 'boolean' },
@@ -253,8 +259,9 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       design: values.design,
       brief: values.brief,
       delivers: values.delivers,
-      pass: values.pass,
-      reason: values.reason,
+      pass: values.pass ?? [],
+      reason: values.reason ?? [],
+      reasonFile: values['reason-file'],
       at: values.at,
       post: values.post ?? false,
       positionals,
@@ -535,7 +542,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
     const open = openItems(run.items)
     if (open.length === 0) return reviewed ? `krudo change agree ${id}` : `krudo change review ${id}`
     if (open.every((item) => item.gate === 'review')) return `krudo change review ${id}`
-    return `Fix what the gates named, or pass an item over with krudo change agree ${id} --pass <n> --reason "<why>"; then krudo change review ${id}.`
+    return `Fix what the gates named, or pass items over with krudo change agree ${id} --pass <n>[,<n>...] --reason "<why>"; then krudo change review ${id}.`
   }
 
   const gatesResult = (change: ChangeRecord, run: Run, next: string, report: string): ChangeGatesResult => ({
@@ -1120,8 +1127,14 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       const agreeStrays = strayDelivers(parsed)
       if (agreeStrays !== undefined) return usage(emptyAgree(), agreeStrays)
       if (parsed.positionals.length !== 1) return usage(emptyAgree(), 'change agree takes one change id')
-      if ((parsed.pass === undefined) !== (parsed.reason === undefined)) {
-        return usage(emptyAgree(), '--pass <n> and --reason "<why>" go together')
+      if (parsed.pass.length > 0 && parsed.reason.length === 0 && parsed.reasonFile === undefined) {
+        return usage(emptyAgree(), '--pass <n>[,<n>...] and a --reason go together')
+      }
+      if (parsed.pass.length === 0 && (parsed.reason.length > 0 || parsed.reasonFile !== undefined)) {
+        return usage(emptyAgree(), '--reason goes with --pass')
+      }
+      if (parsed.reason.length > 0 && parsed.reasonFile !== undefined) {
+        return usage(emptyAgree(), 'give the reasons with --reason or --reason-file, not both')
       }
       const loaded = await load(cwd, parsed, parsed.positionals[0]!)
       if (!loaded.ok) return usage(emptyAgree(), loaded.message)
@@ -1156,27 +1169,42 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       const actor = actorOf(root)
       const channel = howSent(context)
       let items = gateRun.items
-      let passed: { n: number; reason: string } | undefined
+      let passed: ReadonlyArray<{ n: number; reason: string }> | undefined
       let passedOver = gateRun.passedOver
-      if (parsed.pass !== undefined && parsed.reason !== undefined) {
-        const n = Number(parsed.pass)
-        const item = items.find((i) => i.n === n)
-        if (item === undefined || !Number.isInteger(n))
-          return usage(emptyAgree(), `there is no item ${parsed.pass} in this gate run`)
-        if (item.passed !== undefined)
-          return usage(emptyAgree(), `item ${n} is already passed over: ${item.passed.reason}`)
-        const pass: PassOver = { key: item.key, reason: parsed.reason, at: now(), by: actor }
-        passedOver = [...passedOver, pass]
-        items = items.map((i) => (i.n === n ? { ...i, passed: { reason: pass.reason, at: pass.at, by: pass.by } } : i))
-        passed = { n, reason: parsed.reason }
-        record(root, change.id, {
-          at: pass.at,
-          actor,
-          channel,
-          decision: 'passed over',
-          reason: pass.reason,
-          targets: [item.key]
-        })
+      if (parsed.pass.length > 0) {
+        // The file's lines replace the command line's reasons when given.
+        let fileLines: ReadonlyArray<string> | undefined
+        if (parsed.reasonFile !== undefined) {
+          const lines = readReasonFile(parsed.reasonFile)
+          if (!lines.ok) return usage(emptyAgree(), lines.message)
+          fileLines = lines.lines
+        }
+        const pairing = pairPass(parsed.pass, parsed.reason, fileLines)
+        if (!pairing.ok) return usage(emptyAgree(), pairing.message)
+        if (pairing.items.length === 0) return usage(emptyAgree(), `--pass requires at least one item number`)
+        const batchPassed: Array<{ n: number; reason: string }> = []
+        for (const { n, reason } of pairing.items) {
+          const item = items.find((i) => i.n === n)
+          if (item === undefined || !Number.isInteger(n))
+            return usage(emptyAgree(), `there is no item ${n} in this gate run`)
+          // An item passed over earlier is already satisfied: its first reason stands.
+          if (item.passed !== undefined) continue
+          const pass: PassOver = { key: item.key, reason, at: now(), by: actor }
+          passedOver = [...passedOver, pass]
+          items = items.map((i) =>
+            i.n === n ? { ...i, passed: { reason: pass.reason, at: pass.at, by: pass.by } } : i
+          )
+          batchPassed.push({ n, reason })
+          record(root, change.id, {
+            at: pass.at,
+            actor,
+            channel,
+            decision: 'passed over',
+            reason: pass.reason,
+            targets: [item.key]
+          })
+        }
+        passed = batchPassed
       }
       writeRun(root, change.id, now(), gateRun, items, passedOver, gateRun.review)
       const reviewOf = (): ChangeAgreeResult['review'] =>
@@ -1205,7 +1233,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
           postError: undefined,
           coverage: gateRun.coverage,
           sources: gateRun.sources,
-          next: `Fix what the gates named, or pass an item over with krudo change agree ${change.id} --pass <n> --reason "<why>", then agree again.`,
+          next: `Fix what the gates named, or pass items over with krudo change agree ${change.id} --pass <n>[,<n>...] --reason "<why>", then agree again.`,
           report: changeFile(change.id, 'decisions.jsonl')
         }
         return { exit: 1, result, text: agreeText(result), diagnostics: [] }
@@ -1291,9 +1319,13 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       const rejectStrays = strayDelivers(parsed)
       if (rejectStrays !== undefined) return usage(emptyReject(), rejectStrays)
       if (parsed.positionals.length !== 1) return usage(emptyReject(), 'change reject takes one change id')
-      if (parsed.reason === undefined || parsed.reason.trim() === '') {
+      if (parsed.reasonFile !== undefined)
+        return usage(emptyReject(), 'change reject takes --reason "<why>", not --reason-file')
+      if (parsed.reason.length === 0 || parsed.reason[0]!.trim() === '') {
         return usage(emptyReject(), 'change reject takes --reason "<why>": a rejection says why')
       }
+      if (parsed.reason.length > 1) return usage(emptyReject(), 'change reject takes one --reason')
+      const reason = parsed.reason[0]!
       const loaded = await load(cwd, parsed, parsed.positionals[0]!)
       if (!loaded.ok) return usage(emptyReject(), loaded.message)
       const { change, prepared } = loaded
@@ -1324,20 +1356,20 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         actor: actorOf(root),
         channel: howSent(context),
         decision: 'rejected',
-        reason: parsed.reason,
+        reason,
         targets: [target.given]
       })
       let posted: boolean | undefined
       let postError: string | undefined
       if (parsed.post) {
-        const sent = await post(root, change.id, target, context, 'request-changes', parsed.reason)
+        const sent = await post(root, change.id, target, context, 'request-changes', reason)
         posted = sent.posted
         postError = sent.postError
       }
       const result: ChangeRejectResult = {
         change: change.id,
         state: 'rejected',
-        reason: parsed.reason,
+        reason,
         posted,
         postError,
         next: `Address what the rejection named, then run krudo change review ${change.id}.`,
@@ -1516,8 +1548,8 @@ const agreeText = (result: ChangeAgreeResult, tickedLine?: string): string => {
     : bad(`change ${result.change} is not agreed: ${open.length} item${open.length === 1 ? '' : 's'} still open`)
   const lines: Array<string> = [said, '']
   if (result.items.length > 0) lines.push(...itemLines(result.items), '')
-  if (result.passed !== undefined)
-    lines.push(quiet(`passed over: item ${result.passed.n} — ${result.passed.reason}`), '')
+  if (result.passed !== undefined && result.passed.length > 0)
+    lines.push(...result.passed.map((p) => quiet(`passed over: item ${p.n} — ${p.reason}`)), '')
   if (tickedLine !== undefined) lines.push(quiet(tickedLine), '')
   if (result.tickError !== undefined)
     lines.push(caution(`the change is agreed, but the tasks were not ticked: ${result.tickError}`), '')
@@ -1685,7 +1717,7 @@ Example:
     1  unverified  contract  whether interface "Save" is implemented could not be asked: no source is configured. To verify: add designs.sources to krudo.config.ts: agent-lsp (a language server) or codebase-memory (a graph). Without a source, only file-path matches are shown.
     2  unverified  review  no review exists at the head 9f3c2d1 — verified by krudo change review c_9f3c2d1e4b5a
 
-  next: Fix what the gates named, or pass an item over with krudo change agree c_9f3c2d1e4b5a --pass <n> --reason "<why>"; then krudo change review c_9f3c2d1e4b5a.`
+  next: Fix what the gates named, or pass items over with krudo change agree c_9f3c2d1e4b5a --pass <n>[,<n>...] --reason "<why>"; then krudo change review c_9f3c2d1e4b5a.`
 
 const reviewHelp = `krudo change review: what the change does, and where the risks are
 
@@ -1776,19 +1808,27 @@ before it is posted: when gh fails, the answer says so and the exit is 1.
 ${ROOT_LINE}
 
 Usage:
-  krudo change agree <change> [--pass <n> --reason "<why>"] [--post] [--root <dir>] [--json]
+  krudo change agree <change> [--pass <n>[,<n>...] --reason "<why>" | --pass <n> --reason "<why>" ... | --reason-file <file>] [--post] [--root <dir>] [--json]
   krudo change agree --help
 
 Arguments:
   change   The change's id
 
 Options:
-  --pass <n>        Pass item n over, as krudo change lint numbered it
-  --reason "<why>"  Why it is passed over; required with --pass
-  --post            Post the approval to the pull request
-  --root <dir>      The krudo root
-  --json            Print JSON instead of text
-  -h, --help        Show what this command does
+  --pass <n>[,<n>...]  Pass one or more items over, as krudo change lint
+                       numbered them. Accepts repeated flags (--pass 1 --pass 2)
+                       and comma-separated values (--pass 1,2,3). Repeat the
+                       pair to give each --pass its own reason (--pass 1
+                       --reason "a" --pass 2 --reason "b").
+  --reason "<why>"     Why they are passed over; required with --pass. One
+                       --reason for all items, or one per --pass in order, or
+                       --reason-file with one line per item.
+  --reason-file <file> One reason per line, paired with the items of --pass
+                       in order; replaces --reason
+  --post               Post the approval to the pull request
+  --root <dir>         The krudo root
+  --json               Print JSON instead of text
+  -h, --help           Show what this command does
 
 Exit codes:
   0  Agreed (and posted, with --post)
