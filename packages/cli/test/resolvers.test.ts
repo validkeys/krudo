@@ -359,7 +359,8 @@ describe('a bare alias resolves to the file its target names', () => {
     const context = tree(
       [
         'packages/web/tsconfig.json',
-        '{ "compilerOptions": { "baseUrl": "./src", "paths": { "@/*": ["./src/app/*"] } } }'
+        // The target is written against the baseUrl: ./app/* is src/app/*.
+        '{ "compilerOptions": { "baseUrl": "./src", "paths": { "@/*": ["./app/*"] } } }'
       ],
       ['packages/web/src/app/order.ts', ''],
       ['packages/web/src/lib/widget.ts', '']

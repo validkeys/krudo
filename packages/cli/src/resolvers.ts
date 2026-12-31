@@ -88,13 +88,21 @@ const dirOf = (path: string): string => {
   return at === -1 ? '.' : path.slice(0, at)
 }
 
-/** A relative path joined to a directory, with `.` and `..` folded away. */
+/**
+ * A relative path joined to a directory, with `.` and `..` folded away. A
+ * `..` with nothing left to fold stays: the join of a target that climbs
+ * past the krudo root comes back starting with `../`, which is how the
+ * resolver sees that a file cannot be in the tree.
+ */
 const joinPosix = (dir: string, relative: string): string => {
   const out: Array<string> = []
   for (const segment of `${dir}/${relative}`.split('/')) {
     if (segment === '' || segment === '.') continue
-    if (segment === '..') out.pop()
-    else out.push(segment)
+    if (segment === '..') {
+      const top = out[out.length - 1]
+      if (top === '..' || top === undefined) out.push('..')
+      else out.pop()
+    } else out.push(segment)
   }
   return out.join('/')
 }
@@ -313,7 +321,7 @@ const jsFileOf = (base: string, paths: ReadonlySet<string>): string | undefined 
   return candidates.find((candidate) => paths.has(candidate))
 }
 
-/** What a matched alias answers: krudo does not resolve it, and says what would. */
+/** What a matched alias with no target in the tree answers: nothing placed it, and this says what would. */
 const ALIAS = {
   reason: 'a tsconfig path alias',
   verifiedBy: 'a tsconfig paths resolver'
@@ -332,6 +340,38 @@ const namesAlias = (alias: PathAlias, specifier: string): boolean =>
     : specifier.startsWith(alias.prefix) &&
       specifier.length >= alias.prefix.length + alias.suffix.length &&
       specifier.endsWith(alias.suffix)
+
+/**
+ * The file of the tree one matched alias places a specifier on: each target
+ * rewritten for what the specifier keeps between the pattern's prefix and
+ * suffix, joined to `base`, and probed. A target with more than one `*` is
+ * skipped, and so is one whose join folds past the krudo root — a file
+ * outside the root cannot be in the tree, and the first such target is
+ * remembered so the answer can name it.
+ */
+const placedByAlias = (
+  alias: PathAlias,
+  specifier: string,
+  base: string,
+  paths: ReadonlySet<string>
+): { readonly found: string | undefined; readonly outside: string | undefined } => {
+  let outside: string | undefined
+  for (const target of alias.targets) {
+    const star = target.indexOf('*')
+    if (star !== -1 && target.indexOf('*', star + 1) !== -1) continue
+    const captured =
+      star === -1 ? '' : specifier.slice(alias.prefix.length, specifier.length - (alias.suffix?.length ?? 0))
+    const rewritten = star === -1 ? target : `${target.slice(0, star)}${captured}${target.slice(star + 1)}`
+    const joined = joinPosix(base, rewritten)
+    if (joined.startsWith('../')) {
+      outside ??= rewritten
+      continue
+    }
+    const found = jsFileOf(joined, paths)
+    if (found !== undefined) return { found, outside: undefined }
+  }
+  return { found: undefined, outside }
+}
 
 /** Reads JSON with comments and trailing commas, as a tsconfig is written. Undefined when it is not JSON. */
 const readJsonc = (text: string): unknown => {
@@ -494,9 +534,11 @@ const readConfig = (
 
 /**
  * TypeScript and JavaScript: a relative specifier against the file that
- * imports it. A bare specifier is a package and stays as written, unless the
- * nearest `tsconfig.json` declares a `paths` pattern it matches: krudo does
- * not resolve aliases, so that import is unverified, saying what would.
+ * imports it. A bare specifier is placed by the nearest `tsconfig.json`: a
+ * `paths` pattern it matches is rewritten and probed against the tree, and
+ * an import no path placed goes under the `baseUrl`. What still lands
+ * nowhere is a package, kept as written; a matched alias with no target in
+ * the tree stays unverified, saying what would resolve it.
  */
 export const resolveJs = (specifier: string, file: string, context: ResolveContext): Resolution => {
   const dir = dirOf(file)
@@ -508,8 +550,27 @@ export const resolveJs = (specifier: string, file: string, context: ResolveConte
       : { kind: 'path', path: found }
   }
   const placed = context.aliasesOf(dir)
-  if (placed?.unreadable) return { kind: 'unverified', ...UNREADABLE }
-  const alias = placed?.entries.find((candidate) => namesAlias(candidate, specifier))
+  if (placed === undefined) return { kind: 'external', specifier }
+  if (placed.unreadable) return { kind: 'unverified', ...UNREADABLE }
+  const bare = specifier.replace(/[?#].*$/, '')
+  const alias = placed.entries.find((candidate) => namesAlias(candidate, bare))
+  let outside: string | undefined
+  if (alias !== undefined) {
+    // The baseUrl in effect overrides the directory that declared the entry: its targets are written against it.
+    const placement = placedByAlias(alias, bare, placed.baseUrl ?? alias.declaredIn, context.paths)
+    if (placement.found !== undefined) return { kind: 'path', path: placement.found }
+    outside = placement.outside
+  }
+  if (placed.baseUrl !== undefined) {
+    const found = jsFileOf(joinPosix(placed.baseUrl, bare), context.paths)
+    if (found !== undefined) return { kind: 'path', path: found }
+  }
+  if (outside !== undefined)
+    return {
+      kind: 'unverified',
+      reason: `alias target ${outside} is outside the krudo root`,
+      verifiedBy: 'a target under the krudo root'
+    }
   return alias === undefined ? { kind: 'external', specifier } : { kind: 'unverified', ...ALIAS }
 }
 
