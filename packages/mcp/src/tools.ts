@@ -212,10 +212,7 @@ const reviewOutput = z.object({
   brief: z.string().optional().describe('The brief id.'),
   onCourse: z.boolean().optional().describe('Whether the work is on course.'),
   findings: z.array(z.string()).optional().describe('Any findings that need attention.'),
-  refereeSkipped: z
-    .string()
-    .optional()
-    .describe('When set, the Referee was not asked and this field says why.')
+  refereeSkipped: z.string().optional().describe('When set, the Referee was not asked and this field says why.')
 })
 
 /** What a brief agreement is for, as `krudo brief agree <brief> <what>` takes it. No proposal is numbered 0. */
