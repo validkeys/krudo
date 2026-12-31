@@ -26,6 +26,7 @@ import {
   readWorktree,
   REVISION_PATTERN,
   revParse,
+  throwIfNotRevision,
   underRoot,
   worktreeFiles
 } from './gitrev.js'
@@ -891,13 +892,14 @@ export const ruleLintVerb: Verb<RuleLintResult> = {
     let parsed: Parsed
     try {
       parsed = parse(args)
+      // The one revision guard (issue 17): refused before git is asked, with the
+      // shared message. A revision the pattern accepts goes to git, whose own
+      // error for an unknown one propagates unchanged.
+      if (parsed.baseline !== undefined) throwIfNotRevision(parsed.baseline)
     } catch (e) {
       return usage(e instanceof Error ? e.message : String(e))
     }
     if (parsed.help) return { exit: 0, result: empty, text: help, diagnostics: [] }
-    if (parsed.baseline !== undefined && !REVISION_PATTERN.test(parsed.baseline)) {
-      return usage(`not a revision: "${parsed.baseline}"`)
-    }
     // A range is one way of saying what to lint and what to measure it from: it goes with neither a baseline nor a path.
     const range = parsed.diff === undefined ? undefined : rangeOf(parsed.diff)
     if (parsed.diff !== undefined) {
