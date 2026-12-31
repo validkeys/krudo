@@ -1,10 +1,22 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { assertsSomething, scan, testingLayerFiles } from '../src/scan.js'
 
 const repo = join(import.meta.dirname, '../../..')
 const exampleKrudo = join(repo, 'examples/cart/krudo')
+
+const dirs: Array<string> = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const scratch = (): string => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-scan-')))
+  dirs.push(dir)
+  return dir
+}
 
 describe('scan: skipped-test', () => {
   it('it.skip on line 3 gives one finding on line 3', () => {
@@ -155,6 +167,32 @@ describe('testingLayerFiles', () => {
     // Must NOT include any file under src.
     expect(files.every((f) => !f.includes('/src/'))).toBe(true)
   })
+
+  it('collects the languages that gain fouls under krudo/ as well', () => {
+    const dir = scratch()
+    mkdirSync(join(dir, 'krudo', 'executors'), { recursive: true })
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    writeFileSync(join(dir, 'krudo', 'CART-R.example.ts'), '')
+    writeFileSync(join(dir, 'krudo', 'env.ts'), '')
+    writeFileSync(join(dir, 'krudo', 'executors', 'app.ts'), '')
+    writeFileSync(join(dir, 'krudo', 'executors', 'checkout_test.go'), '')
+    writeFileSync(join(dir, 'krudo', 'executors', 'helpers.py'), '')
+    writeFileSync(join(dir, 'krudo', 'executors', 'GatewayTest.java'), '')
+    writeFileSync(join(dir, 'krudo', 'executors', 'GatewayTest.kt'), '')
+    writeFileSync(join(dir, 'src', 'checkout.go'), '')
+    const files = testingLayerFiles(dir)
+    // The TypeScript files are collected as today.
+    expect(files.some((f) => f.endsWith('krudo/CART-R.example.ts'))).toBe(true)
+    expect(files.some((f) => f.endsWith('krudo/env.ts'))).toBe(true)
+    expect(files.some((f) => f.endsWith('krudo/executors/app.ts'))).toBe(true)
+    // The languages that gain fouls are collected under krudo/ too.
+    expect(files.some((f) => f.endsWith('krudo/executors/checkout_test.go'))).toBe(true)
+    expect(files.some((f) => f.endsWith('krudo/executors/helpers.py'))).toBe(true)
+    expect(files.some((f) => f.endsWith('krudo/executors/GatewayTest.java'))).toBe(true)
+    expect(files.some((f) => f.endsWith('krudo/executors/GatewayTest.kt'))).toBe(true)
+    // The application file outside krudo/ is never collected.
+    expect(files.every((f) => !f.includes('/src/'))).toBe(true)
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -274,6 +312,42 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
     expect(linesOf('a_test.go', text, 'skipped-test')).toEqual([4, 5, 7])
   })
 
+  it('Go: time.Sleep and a retry-named helper give sleep and retry', () => {
+    const text = [
+      'package cart_test',
+      '',
+      'func TestCheckout(t *testing.T) {',
+      '\ttime.Sleep(100 * time.Millisecond)',
+      '\tretry.Do(func() error { return nil }, retry.Attempts(3))',
+      '\tretry(func() error { return nil })',
+      '\tt.Log("fine")',
+      '\t// time.Sleep commented',
+      '\tmsg := "retry.Do in a string"',
+      '\tre := regexp.MustCompile("time.Sleep")',
+      '}'
+    ].join('\n')
+    expect(linesOf('cart_test.go', text, 'sleep')).toEqual([4])
+    expect(linesOf('cart_test.go', text, 'retry')).toEqual([5, 6])
+  })
+
+  it('Go: a stub boundary is httptest, gomock or a mock-named constructor', () => {
+    const text = [
+      'package cart_test',
+      '',
+      'func TestCheckout(t *testing.T) {',
+      '\tsrv := httptest.NewServer(nil)',
+      '\trec := httptest.NewRecorder()',
+      '\tctrl := gomock.NewController(t)',
+      '\tcart := mocks.NewCartMock(ctrl)',
+      '\tt.Log("fine")',
+      '\tsrv.Close()',
+      '\t// httptest.NewRecorder commented',
+      '\tmsg := "gomock.NewController in a string"',
+      '}'
+    ].join('\n')
+    expect(linesOf('cart_test.go', text, 'stub')).toEqual([4, 5, 6, 7])
+  })
+
   it('Python, Java and Kotlin: the decorator or annotation that stops a test', () => {
     const python = [
       'class T(unittest.TestCase):',
@@ -307,13 +381,89 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
     expect(linesOf('ATest.kt', kotlin, 'skipped-test')).toEqual([2, 3, 4, 5])
   })
 
+  it('Java: Thread.sleep and a Mockito boundary give sleep and stub', () => {
+    const text = [
+      'class CartTest {',
+      '  void testPay() throws Exception {',
+      '    Thread.sleep(100);',
+      '    sleep(50);',
+      '    Mockito.mock(Cart.class);',
+      '    when(gateway.pay()).thenReturn(ok);',
+      '    verify(cart).charge(10);',
+      '    cart.charge(10);',
+      '    // Thread.sleep commented',
+      '    String s = "Thread.sleep in a string";',
+      '    Pattern p = Pattern.compile("Thread.sleep");',
+      '  }',
+      '',
+      '  @Mock Gateway gateway;',
+      '}'
+    ].join('\n')
+    expect(linesOf('CartTest.java', text, 'sleep')).toEqual([3, 4])
+    expect(linesOf('CartTest.java', text, 'stub')).toEqual([5, 6, 7, 14])
+  })
+
+  it('Kotlin: Thread.sleep and mockk/Mockito give sleep and stub', () => {
+    const text = [
+      'class CartTest {',
+      '  @Test fun testPay() {',
+      '    Thread.sleep(100)',
+      '    mockk<Gateway>()',
+      '    every { gateway.pay() } returns ok',
+      '    verify { cart.charge(10) }',
+      '    cart.charge(10)',
+      '    // Thread.sleep commented',
+      '    val s = "Thread.sleep in a string"',
+      '    val re = "Thread.sleep".toRegex()',
+      '  }',
+      '}'
+    ].join('\n')
+    expect(linesOf('CartTest.kt', text, 'sleep')).toEqual([3])
+    expect(linesOf('CartTest.kt', text, 'stub')).toEqual([4, 5, 6])
+  })
+
+  it('Python: time.sleep and its forms give sleep', () => {
+    const text = [
+      'import time',
+      '',
+      'class T(unittest.TestCase):',
+      '    def test_pay(self):',
+      '        time.sleep(1)',
+      '        asyncio.sleep(0.5)',
+      '        page.wait_for_timeout(500)',
+      '        sleep(1)',
+      '        # time.sleep commented',
+      '        msg = "time.sleep in a string"',
+      '        pattern = re.compile(r"time\\.sleep")',
+      ''
+    ].join('\n')
+    expect(linesOf('test_pay.py', text, 'sleep')).toEqual([5, 6, 7, 8])
+  })
+
+  it('Python: a stub is mock vocabulary or monkeypatch', () => {
+    const text = [
+      'from unittest import mock',
+      '',
+      'class T(unittest.TestCase):',
+      '    def test_load(self, monkeypatch):',
+      '        fake = mock.Mock()',
+      '        flaky = mock.MagicMock()',
+      '        loader = mock.patch("cart.load")',
+      '        patched = monkeypatch.setattr(cart, "total", 10)',
+      '        patch("cart.load")',
+      '        setattr(cart, "total", 10)',
+      ''
+    ].join('\n')
+    expect(linesOf('test_stub.py', text, 'stub')).toEqual([5, 6, 7, 8, 9])
+  })
+
   it('a .tsx file is read as TypeScript with JSX', () => {
     expect(
       linesOf('a.test.tsx', "export const X = <T,>(a: T) => <div>{a}</div>\nit.skip('x', () => {})\n", 'skipped-test')
     ).toEqual([2])
   })
 
-  it('sleep, retry and implementation-check are read in TypeScript and JavaScript only', () => {
+  it('implementation-check is read in TypeScript and JavaScript only', () => {
     expect(scan('x.go', 'q := "SELECT * FROM t"\n')).toEqual([])
     expect(scan('x_test.go', 't.Log("SELECT")\n')).toEqual([])
     expect(scan('x.py', 'q = "SELECT * FROM t"\n')).toEqual([])
