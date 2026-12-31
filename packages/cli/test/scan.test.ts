@@ -459,7 +459,7 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
     ).toEqual([2])
   })
 
-  it('sleep, retry and implementation-check are read in TypeScript and JavaScript only', () => {
+  it('implementation-check is read in TypeScript and JavaScript only', () => {
     expect(scan('x.go', 'q := "SELECT * FROM t"\n')).toEqual([])
     expect(scan('x_test.go', 't.Log("SELECT")\n')).toEqual([])
     expect(scan('x.py', 'q = "SELECT * FROM t"\n')).toEqual([])

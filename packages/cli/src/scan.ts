@@ -22,8 +22,9 @@ export interface Finding {
 // ---------------------------------------------------------------------------
 // Line patterns
 //
-// The floor under the syntax tree: a file that does not parse is read this
-// way for all six fouls. A file that parses is read from the tree only.
+// The floor under the syntax tree in TypeScript and JavaScript: a file that
+// does not parse is read this way for all six fouls. A file that parses is
+// read from the tree only.
 // ---------------------------------------------------------------------------
 
 // Strips a line-comment from text, returning the code part only.
@@ -118,6 +119,9 @@ const TAUTOLOGY_PATTERNS = [
 //
 // Each query captures the foul as `@foul`, on the node whose first line the
 // finding names. A text predicate sits inside its pattern's parentheses.
+// The reach: skipped-test, sleep and stub in every language krudo reads;
+// retry in TypeScript, JavaScript and Go; implementation-check and
+// tautology in TypeScript and JavaScript only.
 // ---------------------------------------------------------------------------
 
 /** The languages whose tests are written on `it`, `test`, `describe` and `specify`. */
@@ -420,13 +424,13 @@ const followedByMatcher = (node: SyntaxNode): boolean => {
  *
  * Every foul is read from the syntax tree, so each holds however it is
  * written and wherever a comment, a string or a regular expression holds the
- * same words (F6). `skipped-test` is read in every language krudo reads; the
- * other five in TypeScript and JavaScript, Go reads sleep, retry and
- * stub too, Python reads sleep and stub, and Java and Kotlin read sleep and
- * stub. A stub, a sleep or an implementation check has its reason on a
+ * same words (F6). The reach: skipped-test, sleep and stub in every
+ * language krudo reads; retry in TypeScript, JavaScript and Go;
+ * implementation-check and tautology in TypeScript and JavaScript only.
+ * A stub, a sleep or an implementation check has its reason on a
  * comment: krudo-stub, krudo-wait or krudo-impl. The line patterns are the
- * floor under the tree: a file that does not parse is read by both
- * (decision 81).
+ * floor under the tree in TypeScript and JavaScript: a file that does not
+ * parse is read by both (decision 81).
  */
 export const scan = (file: string, text: string): ReadonlyArray<Finding> => {
   const language = languageOf(file)
