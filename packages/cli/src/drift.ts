@@ -4,9 +4,11 @@ import type { Brief } from './briefstore.js'
 /**
  * A git revision as krudo takes one from a caller, written out to mirror
  * REVISION_PATTERN in gitrev.ts. Written out again because a test loads this
- * module with node alone, so it imports nothing of krudo.
+ * module with node alone, so it imports nothing of krudo. A test in
+ * test/drift.test.ts asserts this copy equals gitrev's literal, so the two
+ * cannot drift apart silently (issue 17).
  */
-const BASE_COMMIT = /^[A-Za-z0-9][-A-Za-z0-9._/^~@{}]*$/
+export const BASE_COMMIT = /^[A-Za-z0-9][-A-Za-z0-9._/^~@{}]*$/
 
 // ---------------------------------------------------------------------------
 // DriftInput
