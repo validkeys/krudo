@@ -68,7 +68,13 @@ const repo = (files: Record<string, string> = {}): string => {
   write(root, 'krudo/architecture/rules.yaml', RULES)
   write(root, 'internal/storage/store.go', 'package storage\n\nvar X = 1\n')
   write(root, 'internal/app/app.go', 'package app\n\nvar X = 1\n')
-  write(root, 'internal/domain/order.go', 'package domain\n\nimport "github.com/x/mod/internal/app"\n\nvar _ = app.X\n')
+  // The domain declares the ports the proposals name, so the interfaces gate
+  // finds their symbols in process when it reads the tree.
+  write(
+    root,
+    'internal/domain/order.go',
+    'package domain\n\nimport "github.com/x/mod/internal/app"\n\ntype Save interface {\n\tSave(key string) error\n}\n\ntype Load interface {\n\tLoad(key string) error\n}\n\nvar _ = app.X\n'
+  )
   for (const [path, text] of Object.entries(files)) write(root, path, text)
   git(root, 'add', '-A')
   git(root, '-c', 'user.name=Kay', '-c', 'user.email=kay@x', 'commit', '-q', '-m', 'init')
@@ -220,6 +226,22 @@ describe('krudo feature plan', () => {
     expect(answer.text).toContain(`design ${id} proposed`)
     expect(answer.text).toContain(`next: krudo feature agree ${id} shape`)
     expect(answer.diagnostics).toEqual([])
+  })
+
+  it('the gates read the symbols of the tree: an interface whose file names no such symbol is a finding', async () => {
+    // The tree holds no Save: the real table runNumbered builds knows no symbol
+    // where the interface names one, and the gate says so.
+    const root = repo({
+      'internal/domain/order.go': 'package domain\n\nimport "github.com/x/mod/internal/app"\n\nvar _ = app.X\n'
+    })
+    const { open } = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: scriptedAsk() })
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.items.map((item) => [item.kind, item.gate, item.text])).toEqual([
+      ['finding', 'interfaces', 'interface "Save" names no symbol of internal/domain/order.go in process'],
+      ['unverified', 'blast-radius', 'who calls interface "Save" could not be asked: no source is configured']
+    ])
+    expect(answer.result.gates.find((g) => g.gate === 'interfaces')?.status).toBe('finding')
   })
 
   it('the Planner is asked once, with the goal, the architecture, the lint and the brief; its skill when one is bound', async () => {
@@ -428,7 +450,7 @@ describe('krudo feature lint and krudo feature list', () => {
     write(
       root,
       'internal/domain/order.go',
-      'package domain\n\nimport "github.com/x/mod/internal/storage"\n\nvar _ = storage.X\n'
+      'package domain\n\nimport "github.com/x/mod/internal/storage"\n\ntype Save interface {\n\tSave(key string) error\n}\n\nvar _ = storage.X\n'
     )
     const dirty = await lint.run(['--root', root, id], root)
     expect(dirty.exit).toBe(1)
