@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { UsageError } from './command.js'
@@ -157,6 +157,103 @@ export const filesAt = (root: string, revision: string): ReadonlyArray<string> =
 /** The text of one file at a revision, exactly as committed; undefined when it is not there. */
 export const readBlob = (root: string, revision: string, path: string): string | undefined =>
   git(root, ['show', `${revision}:./${path}`])
+
+/** One batch read of a revision's blobs failed: git is missing, refused, said something on stderr, or answered out of frame. */
+export class GitError extends Error {}
+
+/**
+ * Parses one `git cat-file --batch` answer stream against the requests
+ * that were written to it, and returns one entry per request, in the
+ * requests' order: the blob's bytes, or undefined where git holds
+ * nothing for the request (`<request> missing`). cat-file --batch
+ * answers in the order of the requests (git-cat-file(1)), so answers
+ * zip with requests by position; this parser is that zip, and any
+ * framing it cannot account for is a GitError, never a silent shift.
+ */
+export const parseGitCatFileBatch = (out: Buffer, requests: ReadonlyArray<string>): Array<Buffer | undefined> => {
+  const answers: Array<Buffer | undefined> = []
+  const outOfFrame = (detail: string): GitError => new GitError(`git cat-file --batch answered out of frame: ${detail}`)
+  let at = 0
+  for (const request of requests) {
+    // Header state: the answer's head runs to the next newline; a stream that ends mid-header is git's to have broken.
+    const lineEnd = out.indexOf(0x0a, at)
+    if (lineEnd === -1) throw outOfFrame(`the stream ended before "${request}"'s header`)
+    const header = out.subarray(at, lineEnd).toString('utf8')
+    at = lineEnd + 1
+    if (header === `${request} missing`) {
+      answers.push(undefined)
+      continue
+    }
+    const found = /^[0-9a-f]{40,64} (?:blob|commit|tag|tree) (\d+)$/.exec(header)
+    if (found === null) throw outOfFrame(`unexpected header "${header}" where "${request}" was asked`)
+    const size = Number(found[1])
+    if (at + size > out.length) throw outOfFrame(`"${header}" promises ${size} bytes the stream does not hold`)
+    // Content state: the next `size` bytes are the answer — subarray, so the bytes stay git's instead of a copy.
+    answers.push(out.subarray(at, at + size))
+    at += size
+    // Git frames every answer with exactly one trailing newline, so a byte
+    // here that is not one means the stream already desynced: tolerating it
+    // would land every later answer on the wrong request, which is worse
+    // than stopping.
+    if (out[at] !== 0x0a) throw outOfFrame(`no newline after "${request}"'s content`)
+    at += 1
+  }
+  if (at !== out.length) throw outOfFrame(`${out.length - at} bytes follow the ${requests.length} answers`)
+  return answers
+}
+
+/**
+ * The blobs of many paths at one revision, read through one
+ * `git cat-file --batch` process: a Map keyed by path, a path git
+ * holds nothing for absent — the caller decides that policy, exactly
+ * as `readBlob`'s undefined did. Content is raw bytes; callers call
+ * `.toString('utf8')` explicitly. The answers come back in the order
+ * of the requests (git-cat-file(1)), which parseGitCatFileBatch pins.
+ *
+ * Two bounds worth knowing: a pass whose answers exceed `maxBuffer`
+ * fails as a GitError (the same ceiling the per-file reads applied to
+ * each file); and a path holding a newline cannot be framed at all —
+ * the protocol delimits requests with newlines and escapes nothing —
+ * so such a path is refused as a GitError and `readBlob` stays its
+ * reader.
+ */
+export const batchReadBlobs = (root: string, revision: string, paths: ReadonlyArray<string>): Map<string, Buffer> => {
+  const blobs = new Map<string, Buffer>()
+  // Nothing asked, nothing spawned: an empty pass is an empty Map.
+  if (paths.length === 0) return blobs
+  // Refused here, loudly, rather than let an unframeable request corrupt the
+  // framing of every answer after it.
+  const unframeable = paths.find((path) => path.includes('\n'))
+  if (unframeable !== undefined)
+    throw new GitError(`a path holding a newline cannot be asked of git cat-file --batch: "${unframeable}"`)
+  const requests = paths.map((path) => `${revision}:./${path}`)
+  // spawnSync is the no-leak shape the solution asks for: the call returns only
+  // after the child has exited, so there is no handle to release and nothing to
+  // leak on interruption — one process per call, never one per file (issue 30).
+  const run = spawnSync('git', ['cat-file', '--batch'], {
+    cwd: root,
+    input: `${requests.join('\n')}\n`,
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+  if (run.error !== undefined) throw new GitError(`git cat-file --batch could not run: ${run.error.message}`)
+  if (run.status !== 0)
+    throw new GitError(`git cat-file --batch failed (${run.status}): ${run.stderr.toString('utf8').trim()}`)
+  // Git has nothing to say on a clean batch run, so stderr output on exit 0 is
+  // a failure signal in its own right — mapped here, not merely quoted.
+  if (run.stderr.length > 0) throw new GitError(`git cat-file --batch failed: ${run.stderr.toString('utf8').trim()}`)
+  const answers = parseGitCatFileBatch(run.stdout, requests)
+  // The count assertion the ordering guarantee rests on: one parsed answer per
+  // request, so the fold below never shifts a blob onto a neighbouring path.
+  if (answers.length !== requests.length)
+    throw new GitError(`git cat-file --batch answered ${answers.length} times for ${requests.length} requests`)
+  paths.forEach((path, at) => {
+    const blob = answers[at]
+    // A path git holds nothing for stays absent; the caller decides what that means.
+    if (blob !== undefined) blobs.set(path, blob)
+  })
+  return blobs
+}
 
 /** Directories that hold dependencies or build output under a name no source directory takes. A dot directory is never walked. */
 const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'vendor', 'venv', '__pycache__'])

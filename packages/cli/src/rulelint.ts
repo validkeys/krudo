@@ -15,6 +15,7 @@ import {
 import { count, coverageLine, type Coverage, type Source, type UnverifiedFile } from './codefacts.js'
 import { type Command, err, UsageError } from './command.js'
 import {
+  batchReadBlobs,
   canonical,
   codeRoot,
   defaultBranch,
@@ -156,6 +157,11 @@ export interface Evaluation {
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
+
+/** One opt-in timing line on stderr, and only when DEBUG names krudo:lint: a lint is measured, not watched. */
+const debugLint = (line: string): void => {
+  if ((process.env['DEBUG'] ?? '').split(',').includes('krudo:lint')) console.error(`[krudo:lint] ${line}`)
+}
 
 /** A script test file, as vitest, jest and Playwright collect them: `a.test.ts`, `a.spec.tsx`, `a.test.mjs`. */
 const scriptTest = (path: string): boolean => /\.(test|spec)\.[cm]?[jt]sx?$/.test(path)
@@ -407,6 +413,8 @@ export type LintAnswer =
 export interface Tree {
   readonly files: ReadonlyArray<string>
   readonly read: (path: string) => string | undefined
+  /** Reads many paths in one pass — one `git cat-file --batch` process for a revision's blobs (issue 30). Absent means the path is not in the tree at that revision, the same answer per-path `read` gives. The working tree needs no batch (readFileSync, no fork) and leaves this off. */
+  readonly readAll?: (paths: ReadonlyArray<string>) => Map<string, string>
   readonly revision: string
 }
 
@@ -421,8 +429,45 @@ export const workingTree = (root: string): Tree => ({
 export const treeAt = (root: string, revision: string): Tree => ({
   files: filesAt(root, revision),
   read: (path) => readBlob(root, revision, path),
+  // One batch for the many source files, one pass (issue 30); the per-path read
+  // stays for the handful of config reads the resolvers make (go.mod,
+  // tsconfig.json, package.json) and for change.ts's one-file reads. A missing
+  // baseline file answers undefined here, so factsOf leaves it out of the
+  // baseline facts and nothing is grandfathered from a file the baseline does
+  // not have — the same policy the per-file readBlob had.
+  readAll: (paths) => {
+    const text = new Map<string, string>()
+    for (const [path, blob] of batchReadBlobs(root, revision, paths)) text.set(path, blob.toString('utf8'))
+    return text
+  },
   revision
 })
+
+/** A copy of a tree whose every read is timed into `stats` and remembered by path: the cost of reading the tree, and of what. */
+const timedTree = (tree: Tree, stats: { ms: number; files: Set<string> }): Tree => {
+  const { readAll } = tree
+  const read = (path: string): string | undefined => {
+    const at = performance.now()
+    const text = tree.read(path)
+    stats.ms += performance.now() - at
+    stats.files.add(path)
+    return text
+  }
+  if (readAll === undefined) return { files: tree.files, revision: tree.revision, read }
+  return {
+    files: tree.files,
+    revision: tree.revision,
+    read,
+    // A pre-read is timed as one call, and every path asked of it is remembered with the reads it stands for.
+    readAll: (paths) => {
+      const at = performance.now()
+      const text = readAll(paths)
+      stats.ms += performance.now() - at
+      for (const path of paths) stats.files.add(path)
+      return text
+    }
+  }
+}
 
 /**
  * The facts of one file: extract, then resolve (F5, F13). Undefined when the
@@ -480,10 +525,16 @@ export const factsOf = (
       (wanted === undefined || wanted.has(path)) &&
       (scope === '' || path === scope || path.startsWith(`${scope}/`))
   )
+  // One pass for the tree's scoped files when it offers one (issue 30): the
+  // loop reads from the pre-read, and the per-path reads stay for the trees
+  // that offer none — the working tree, and designgates' trees.
+  const pre = tree.readAll?.(scoped)
+  const reading: Tree =
+    pre === undefined ? tree : { files: tree.files, revision: tree.revision, read: (path) => pre.get(path) }
   const facts: Array<FileFacts> = []
   const digests: Array<string> = []
   for (const path of scoped) {
-    const fact = fileFacts(tree, path, context)
+    const fact = fileFacts(reading, path, context)
     if (fact === undefined) continue
     digests.push(`${path}:${fact.digest}`)
     facts.push(fact)
@@ -559,6 +610,12 @@ const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: 
  * tree holds.
  */
 export const lint = (options: LintOptions): LintAnswer => {
+  // The run is measured for its opt-in timing line: the numbers leave only behind DEBUG=krudo:lint, and never touch the result.
+  const started = performance.now()
+  const baselineReads = { ms: 0, files: new Set<string>() }
+  // One line per run, whatever exit it takes: the format lives here, once.
+  const timingLine = () =>
+    `baseline ${baseline.revision.slice(0, 7)}: ${baselineReads.files.size} files, ${Math.round(baselineReads.ms)} ms reading the baseline, ${Math.round(performance.now() - started)} ms total`
   const { root, languages: allowed } = options
   const rulesRel = defaultRulesPath
   const rulesAbs = join(root, rulesRel)
@@ -617,6 +674,7 @@ export const lint = (options: LintOptions): LintAnswer => {
   // and one that could not be read is left out by factsOf's contract.
   if (headFacts.facts.length === 0) {
     const label = diff !== undefined ? sinceLabel(diff.from) : scope === '' ? 'the krudo root' : scope
+    debugLint(timingLine())
     return {
       ok: true,
       result: {
@@ -638,7 +696,8 @@ export const lint = (options: LintOptions): LintAnswer => {
 
   let baselineFindings: ReadonlyArray<Finding> = []
   if (baseline.revision !== 'none') {
-    const baseFacts = factsOf(treeAt(root, baseline.revision), scope, allowed, only)
+    // The baseline read is the cost being priced (issue 30): the tree goes to factsOf through a timed copy.
+    const baseFacts = factsOf(timedTree(treeAt(root, baseline.revision), baselineReads), scope, allowed, only)
     baselineFindings = evaluate(parsed.rules, baseFacts.facts, {
       go: baseFacts.context.go,
       revision: baseline.revision,
@@ -661,6 +720,7 @@ export const lint = (options: LintOptions): LintAnswer => {
           ? `A target names a folder alone: add to ${rulesRel} the form that matches the files under it, then run krudo rule lint again.`
           : 'The architecture rules are kept. Run krudo rule lint again after moving code.'
 
+  debugLint(timingLine())
   return {
     ok: true,
     result: {
