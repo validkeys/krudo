@@ -11,6 +11,7 @@ import {
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { fileURLToPath } from 'node:url'
 import { type EvidenceSource, type EvidenceSourceName, type KrudoConfig } from '@krudo/core'
+import { headSha } from './gitrev.js'
 import { type Language } from './syntax.js'
 
 // ---------------------------------------------------------------------------
@@ -175,6 +176,15 @@ export const SOURCE_TIMEOUT_MS = 60_000
 /** Indexing a tree for the first time may take minutes; it is not a question. */
 export const SOURCE_INDEX_TIMEOUT_MS = 10 * 60_000
 
+/**
+ * One diagnostic line on stderr, and only when KRUDO_DEBUG is 1: how long a
+ * source took to start and how long indexing took, so the cost of a question
+ * is measurable.
+ */
+const debug = (line: string): void => {
+  if (process.env['KRUDO_DEBUG'] === '1') console.error(`[krudo] ${line}`)
+}
+
 /** Why a call did not answer, in a sentence. */
 const whyNot = (error: unknown, timeoutMs: number): string => {
   if (error instanceof SdkError && error.code === SdkErrorCode.RequestTimeout) {
@@ -270,6 +280,20 @@ export const openSource = async (
   return { name, call, close }
 }
 
+/**
+ * Opens one source for a question, timing the start of a command source when
+ * KRUDO_DEBUG is 1: a url source is expected to be running already, so its
+ * connect is not krudo's cost to explain.
+ */
+const openTimed = async (configured: ConfiguredSource, root: string): Promise<SourceLink> => {
+  const started = Date.now()
+  const link = await openSource(configured, root)
+  if (configured.source.command !== undefined) {
+    debug(`started ${configured.source.command} in ${root} in ${Date.now() - started}ms`)
+  }
+  return link
+}
+
 // ---------------------------------------------------------------------------
 // The lifecycle `sourceFor` owns (issue 25)
 // ---------------------------------------------------------------------------
@@ -300,7 +324,11 @@ export interface SourcedLink {
   readonly link: SourceLink
   /** True when a session connection opened earlier answered; false when krudo opened the source for this call. */
   readonly reused: boolean
-  /** True when the source was pointed at the root on this call; a reused connection was pointed when it opened. */
+  /**
+   * True when the source was pointed at the root on this call: on open, and on
+   * a reused graph whose checkout moved since the stored index. A reused
+   * connection the freshness check cleared was pointed the last time it was.
+   */
   readonly pointed: boolean
   /** The languages the source serves for the root, when it could say; the caller then takes every language. */
   readonly serves: ReadonlyArray<Language> | undefined
@@ -335,29 +363,59 @@ const _sessionConnections = new Map<string, SessionConnection>()
 const _pending = new Map<string, Promise<SourceLink>>()
 
 /**
- * The index state per session connection, filled when a freshness check runs;
- * declared with the cache so the close path can clear it with the connection.
+ * The commit a session's graph index was built from, per cache key: a reused
+ * connection whose checkout still sits at that commit is not indexed again.
+ * Filled only once an index succeeded, and cleared with the connection.
  */
-const _sessionIndexState = new Map<string, { revision: number }>()
+const _sessionIndexState = new Map<string, { readonly revision: string }>()
 
 /** The cache key of one session's connection to one configured source. */
 const sessionKey = (sessionId: string, configured: ConfiguredSource): string =>
   `${sessionId}:${canonicalKey(configured)}`
 
-/** The answer's view of one session connection: fresh connections were pointed on this call, reused ones were not. */
-const sourcedOf = (connection: SessionConnection, reused: boolean): SourcedLink => ({
+/** The answer's view of one session connection: whether a connection opened earlier answered, and whether this call pointed it at the root. */
+const sourcedOf = (connection: SessionConnection, reused: boolean, pointed: boolean): SourcedLink => ({
   link: connection.link,
   reused,
-  pointed: !reused,
+  pointed,
   serves: connection.serves,
   freshness: { stale: false }
 })
 
 /**
+ * Remembers the commit a graph's index was built from — only after the index
+ * succeeded, so until a success is stored every call indexes. Outside a git
+ * repository nothing is stored: the next call cannot confirm freshness and
+ * indexes again.
+ */
+const rememberIndexed = (key: string, configured: ConfiguredSource, root: string): void => {
+  if (configured.kind !== 'codebaseMemory') return
+  const head = headSha(root)
+  if (head !== undefined) _sessionIndexState.set(key, { revision: head })
+}
+
+/**
+ * Whether a reused session connection must be pointed at the root again on
+ * this call: only a graph is, and only when the checkout's HEAD is not the
+ * commit the stored index was built from — outside a repository, or with
+ * nothing stored, krudo cannot confirm the index is fresh, so it indexes. A
+ * language server is never re-pointed: `start_lsp` already ran on that live
+ * connection.
+ */
+const mustRepoint = (key: string, configured: ConfiguredSource, root: string): boolean => {
+  if (configured.kind !== 'codebaseMemory') return false
+  const head = headSha(root)
+  if (head === undefined) return true
+  const stored = _sessionIndexState.get(key)
+  return stored === undefined || stored.revision !== head
+}
+
+/**
  * Opens the session connection for a cache key through the pending slot: the
- * first caller opens, points and stores the connection, and every concurrent
- * caller awaits that one open. An open, point or serves failure closes what
- * was opened, frees the slot, and leaves no cache entry.
+ * first caller opens, points and stores the connection — remembering the
+ * commit the index was built from, so a later reuse can skip it — and every
+ * concurrent caller awaits that one open. An open, point or serves failure
+ * closes what was opened, frees the slot, and leaves no cache entry.
  */
 const openSessionConnection = async (
   key: string,
@@ -370,9 +428,10 @@ const openSessionConnection = async (
     return _sessionConnections.get(key)!
   }
   const opening = (async (): Promise<SourceLink> => {
-    const link = await openSource(configured, root)
+    const link = await openTimed(configured, root)
     try {
       await pointAt(configured, link, root)
+      rememberIndexed(key, configured, root)
       const serves = await languagesServed(configured, link, root)
       _sessionConnections.set(key, { link, inFlight: 0, serves })
       return link
@@ -415,7 +474,7 @@ export const sourceFor = async <T>(
         for (const link of _nonSession) void link.close()
       })
     }
-    const link = await openSource(configured, root)
+    const link = await openTimed(configured, root)
     _nonSession.add(link)
     try {
       await pointAt(configured, link, root)
@@ -429,23 +488,40 @@ export const sourceFor = async <T>(
   const key = sessionKey(sessionId, configured)
   const cached = _sessionConnections.get(key)
   const connection = cached ?? (await openSessionConnection(key, configured, root))
-  const answerWith = async (entry: SessionConnection, reused: boolean): Promise<T> => {
+  const answerWith = async (entry: SessionConnection, reused: boolean, pointed: boolean): Promise<T> => {
     entry.inFlight++
     try {
-      return await fn(sourcedOf(entry, reused))
+      return await fn(sourcedOf(entry, reused, pointed))
     } finally {
       entry.inFlight--
     }
   }
   try {
-    return await answerWith(connection, cached !== undefined)
+    const reused = cached !== undefined
+    // A reused graph whose checkout moved is indexed again before the
+    // question, under the in-flight count, so a close waits for the index as
+    // it waits for a question.
+    let pointed = !reused
+    if (reused) {
+      connection.inFlight++
+      try {
+        if (mustRepoint(key, configured, root)) {
+          await pointAt(configured, connection.link, root)
+          rememberIndexed(key, configured, root)
+          pointed = true
+        }
+      } finally {
+        connection.inFlight--
+      }
+    }
+    return await answerWith(connection, reused, pointed)
   } catch {
     // The connection died under the question: drop it, open once more through the pending slot,
     // and retry the question there; a second failure comes through.
     if (_sessionConnections.get(key) === connection) _sessionConnections.delete(key)
     void connection.link.close()
     const fresh = await openSessionConnection(key, configured, root)
-    return answerWith(fresh, false)
+    return answerWith(fresh, false, true)
   }
 }
 
@@ -577,7 +653,14 @@ const primerSourceFiles = async (root: string): Promise<ReadonlyArray<string>> =
  */
 export const pointAt = async (configured: ConfiguredSource, link: SourceLink, root: string): Promise<void> => {
   if (configured.kind === 'codebaseMemory') {
-    await link.call('index_repository', { repo_path: root }, { timeoutMs: SOURCE_INDEX_TIMEOUT_MS })
+    debug(`indexing ${root} for codebase-memory`)
+    const started = Date.now()
+    try {
+      await link.call('index_repository', { repo_path: root }, { timeoutMs: SOURCE_INDEX_TIMEOUT_MS })
+    } finally {
+      // Said even when the index failed: the wait before the failure is the cost.
+      debug(`indexed ${root} for codebase-memory in ${Date.now() - started}ms`)
+    }
     return
   }
   if (configured.source.command !== undefined) {

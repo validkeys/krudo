@@ -1,7 +1,8 @@
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { KrudoConfig } from '@krudo/core'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { designConfig, languagesOf } from '../src/rulelint.js'
 import {
   canonicalKey,
@@ -17,6 +18,7 @@ import {
   agentLspAnswers,
   alive,
   answersFile,
+  callsOf,
   codebaseMemoryAnswers,
   processesOf,
   rmdirs,
@@ -41,11 +43,39 @@ const project = (): { root: string; file: string } => {
   return { root, file: answersFile(agentLspAnswers()) }
 }
 
+/** Runs git in a folder, quietly: a scratch root is not a repository until the test makes it one. */
+const git = (root: string, args: ReadonlyArray<string>): void => {
+  execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+}
+
+/** A scratch root that is a git repository with one commit, so headSha names a revision. */
+const gitRoot = (): string => {
+  const root = scratch()
+  write(root, 'src/app/cart.ts', 'export const total = (items: number[]) => items.reduce((a, b) => a + b, 0)\n')
+  git(root, ['init', '-q'])
+  git(root, ['config', 'user.email', 'tests@krudo.dev'])
+  git(root, ['config', 'user.name', 'krudo tests'])
+  git(root, ['add', '.'])
+  git(root, ['commit', '-q', '-m', 'one'])
+  return root
+}
+
+/** One more commit on a git scratch root: HEAD moves, so a stored index no longer matches it. */
+const commitAgain = (root: string, message: string): void => {
+  git(root, ['commit', '--allow-empty', '-q', '-m', message])
+}
+
 /** A config whose `designs.sources` is whatever the test wrote, well-formed or not. */
 const config = (sources: unknown): KrudoConfig => ({ runners: [], designs: { sources } }) as KrudoConfig
 
 /** The configured source of most tests: one stdio stub answering agent-lsp's tools from `file`. */
 const lspSource = (file: string): ConfiguredSource => ({ kind: 'agentLsp', source: stdioCommand('agent-lsp', file) })
+
+/** The configured source of the graph tests: one stdio stub answering codebase-memory's tools from `file`. */
+const graphSource = (file: string): ConfiguredSource => ({
+  kind: 'codebaseMemory',
+  source: stdioCommand('codebase-memory', file)
+})
 
 /** The process id the stub started with, read while its link is the only one running. */
 const stubPid = (file: string): number => Number(readFileSync(`${file}.pid`, 'utf8'))
@@ -453,5 +483,113 @@ describe('sourceFor in a session (issue 25)', () => {
       return 'answered'
     })
     expect(reused).toBe(false)
+  })
+
+  it('two questions on an unchanged checkout index once, and the second reuses the connection', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-index-unchanged'
+    const root = gitRoot()
+    const file = answersFile(codebaseMemoryAnswers())
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const seen: Array<{ reused: boolean; pointed: boolean }> = []
+    for (let round = 0; round < 2; round++) {
+      await sourceFor(sessionId, graphSource(file), root, async (sourced) => {
+        seen.push({ reused: sourced.reused, pointed: sourced.pointed })
+        return sourced.link.call('search_graph', { query: 'total' })
+      })
+    }
+    expect(seen).toEqual([
+      { reused: false, pointed: true },
+      { reused: true, pointed: false }
+    ])
+    const indexed = callsOf(file).filter((call) => call.name === 'index_repository')
+    expect(indexed).toHaveLength(1)
+  })
+
+  it('a commit moves HEAD: the next question indexes the reused connection again, and then holds', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-index-commit'
+    const root = gitRoot()
+    const file = answersFile(codebaseMemoryAnswers())
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const seen: Array<{ reused: boolean; pointed: boolean }> = []
+    const ask = (): Promise<unknown> =>
+      sourceFor(sessionId, graphSource(file), root, async (sourced) => {
+        seen.push({ reused: sourced.reused, pointed: sourced.pointed })
+        return sourced.link.call('search_graph', { query: 'total' })
+      })
+    await ask()
+    commitAgain(root, 'two')
+    await ask()
+    // No commit now: the revision the re-index stored holds, so nothing is indexed again.
+    await ask()
+    // The second question was answered from a reused connection, but HEAD had
+    // moved, so it indexed again; the third then held at the new revision.
+    expect(seen).toEqual([
+      { reused: false, pointed: true },
+      { reused: true, pointed: true },
+      { reused: true, pointed: false }
+    ])
+    const indexed = callsOf(file).filter((call) => call.name === 'index_repository')
+    expect(indexed).toHaveLength(2)
+  })
+
+  it('a moved HEAD never re-points agent-lsp: start_lsp ran once on the live connection', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-lsp-still'
+    const root = gitRoot()
+    const file = answersFile(agentLspAnswers())
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    await sourceFor(sessionId, lspSource(file), root, async () => 'answered')
+    commitAgain(root, 'two')
+    await sourceFor(sessionId, lspSource(file), root, async () => 'answered')
+    const names = callsOf(file).map((call) => call.name)
+    expect(names.filter((name) => name === 'start_lsp')).toHaveLength(1)
+    expect(names.filter((name) => name === 'detect_lsp_servers')).toHaveLength(1)
+  })
+
+  it('KRUDO_DEBUG=1 times the index on stderr, and without it nothing is logged', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-index-debug'
+    const root = gitRoot()
+    const file = answersFile(codebaseMemoryAnswers())
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      process.env['KRUDO_DEBUG'] = '1'
+      await sourceFor(sessionId, graphSource(file), root, async () => 'answered')
+      const lines = errorSpy.mock.calls.map((call) => call.map(String).join(' '))
+      expect(lines.some((line) => line.includes('indexing') && line.includes(root))).toBe(true)
+      expect(lines.some((line) => line.includes('indexed') && /\d+ms/.test(line))).toBe(true)
+      // Without the flag even a fresh index says nothing.
+      errorSpy.mockClear()
+      delete process.env['KRUDO_DEBUG']
+      commitAgain(root, 'two')
+      await sourceFor(sessionId, graphSource(file), root, async () => 'answered')
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      delete process.env['KRUDO_DEBUG']
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('closeAllSessionSources clears the stored revision with the connection: the first call indexes again', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-index-clear'
+    const root = gitRoot()
+    const file = answersFile(codebaseMemoryAnswers())
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const pointed: Array<boolean> = []
+    const ask = (): Promise<unknown> =>
+      sourceFor(sessionId, graphSource(file), root, async (sourced) => {
+        pointed.push(sourced.pointed)
+        return sourced.link.call('search_graph', { query: 'total' })
+      })
+    await ask()
+    await closeAllSessionSources(sessionId)
+    await ask()
+    expect(pointed).toEqual([true, true])
+    const indexed = callsOf(file).filter((call) => call.name === 'index_repository')
+    expect(indexed).toHaveLength(2)
   })
 })
