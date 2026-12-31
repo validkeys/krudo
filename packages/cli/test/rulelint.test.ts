@@ -1509,3 +1509,45 @@ describe('the rule lint command', () => {
     expect(out).toContain('--baseline')
   })
 })
+
+// ---------------------------------------------------------------------------
+// Opt-in timing (issue 30, step 1): a lint is measured, not watched —
+// one stderr line behind DEBUG=krudo:lint, and silence without it
+// ---------------------------------------------------------------------------
+
+describe('rule lint timing behind DEBUG=krudo:lint (issue 30)', () => {
+  /** A repo with a baseline the lint reads: the violation committed, then a further change committed. */
+  const measured = (): string => {
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    write(root, 'internal/domain/violating.go', GO_STORAGE)
+    commit(root, 'a violation')
+    write(root, 'internal/domain/order.go', GO_STORAGE)
+    commit(root, 'changed again')
+    return root
+  }
+
+  it('with DEBUG=krudo:lint a run prints exactly one line: the baseline short sha, its file count, the two times', async () => {
+    process.env['DEBUG'] = 'krudo:lint'
+    try {
+      const error = vi.spyOn(console, 'error')
+      const answer = await ruleLintVerb.run(['--json', '--root', measured()], process.cwd())
+      expect(answer.exit).toBe(0)
+      expect(error).toHaveBeenCalledTimes(1)
+      const line = String(error.mock.calls[0]![0])
+      // The pinned format: `[krudo:lint] baseline <short>: <n> files, <ms> ms reading the baseline, <total> ms total`.
+      expect(line).toMatch(
+        /^\[krudo:lint\] baseline [0-9a-f]{7}: \d+ files, \d+ ms reading the baseline, \d+ ms total$/
+      )
+      expect(Number(/baseline [0-9a-f]{7}: (\d+) files,/.exec(line)![1])).toBeGreaterThanOrEqual(1)
+    } finally {
+      delete process.env['DEBUG']
+    }
+  })
+
+  it('without the flag the same run prints no console.error at all', async () => {
+    delete process.env['DEBUG']
+    const error = vi.spyOn(console, 'error')
+    await ruleLintVerb.run(['--json', '--root', measured()], process.cwd())
+    expect(error).not.toHaveBeenCalled()
+  })
+})

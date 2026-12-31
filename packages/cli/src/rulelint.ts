@@ -157,6 +157,11 @@ export interface Evaluation {
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 
+/** One opt-in timing line on stderr, and only when DEBUG names krudo:lint: a lint is measured, not watched. */
+const debugLint = (line: string): void => {
+  if ((process.env['DEBUG'] ?? '').split(',').includes('krudo:lint')) console.error(`[krudo:lint] ${line}`)
+}
+
 /** A script test file, as vitest, jest and Playwright collect them: `a.test.ts`, `a.spec.tsx`, `a.test.mjs`. */
 const scriptTest = (path: string): boolean => /\.(test|spec)\.[cm]?[jt]sx?$/.test(path)
 
@@ -424,6 +429,35 @@ export const treeAt = (root: string, revision: string): Tree => ({
   revision
 })
 
+/** A tree that may pre-read many paths in one call. No tree carries readAll yet (m1 wires it); the timing already covers it. */
+type BatchTree = Tree & { readAll?: (paths: ReadonlyArray<string>) => ReadonlyMap<string, Buffer> }
+
+/** A copy of a tree whose every read is timed into `stats` and remembered by path: the cost of reading the tree, and of what. */
+const timedTree = (tree: BatchTree, stats: { ms: number; files: Set<string> }): BatchTree => {
+  const { readAll } = tree
+  const timed: BatchTree = {
+    files: tree.files,
+    revision: tree.revision,
+    read: (path) => {
+      const at = performance.now()
+      const text = tree.read(path)
+      stats.ms += performance.now() - at
+      stats.files.add(path)
+      return text
+    }
+  }
+  // A pre-read is timed as one call, and every path asked of it is remembered with the reads it stands for (m1 wires readAll).
+  if (readAll !== undefined)
+    timed.readAll = (paths) => {
+      const at = performance.now()
+      const blobs = readAll(paths)
+      stats.ms += performance.now() - at
+      for (const path of paths) stats.files.add(path)
+      return blobs
+    }
+  return timed
+}
+
 /**
  * The facts of one file: extract, then resolve (F5, F13). Undefined when the
  * file cannot be read or has no language krudo reads. The gate and `evidence
@@ -555,6 +589,9 @@ const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: 
  * tree holds.
  */
 export const lint = (options: LintOptions): LintAnswer => {
+  // The run is measured for its opt-in timing line: the numbers leave only behind DEBUG=krudo:lint, and never touch the result.
+  const started = performance.now()
+  const baselineReads = { ms: 0, files: new Set<string>() }
   const { root, languages: allowed } = options
   const rulesRel = defaultRulesPath
   const rulesAbs = join(root, rulesRel)
@@ -613,6 +650,9 @@ export const lint = (options: LintOptions): LintAnswer => {
   // and one that could not be read is left out by factsOf's contract.
   if (headFacts.facts.length === 0) {
     const label = diff !== undefined ? sinceLabel(diff.from) : scope === '' ? 'the krudo root' : scope
+    debugLint(
+      `baseline ${baseline.revision.slice(0, 7)}: ${baselineReads.files.size} files, ${Math.round(baselineReads.ms)} ms reading the baseline, ${Math.round(performance.now() - started)} ms total`
+    )
     return {
       ok: true,
       result: {
@@ -634,7 +674,8 @@ export const lint = (options: LintOptions): LintAnswer => {
 
   let baselineFindings: ReadonlyArray<Finding> = []
   if (baseline.revision !== 'none') {
-    const baseFacts = factsOf(treeAt(root, baseline.revision), scope, allowed, only)
+    // The baseline read is the cost being priced (issue 30): the tree goes to factsOf through a timed copy.
+    const baseFacts = factsOf(timedTree(treeAt(root, baseline.revision), baselineReads), scope, allowed, only)
     baselineFindings = evaluate(parsed.rules, baseFacts.facts, {
       go: baseFacts.context.go,
       revision: baseline.revision,
@@ -657,6 +698,9 @@ export const lint = (options: LintOptions): LintAnswer => {
           ? `A target names a folder alone: add to ${rulesRel} the form that matches the files under it, then run krudo rule lint again.`
           : 'The architecture rules are kept. Run krudo rule lint again after moving code.'
 
+  debugLint(
+    `baseline ${baseline.revision.slice(0, 7)}: ${baselineReads.files.size} files, ${Math.round(baselineReads.ms)} ms reading the baseline, ${Math.round(performance.now() - started)} ms total`
+  )
   return {
     ok: true,
     result: {
