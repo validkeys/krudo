@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { type ImportSpec, type Language, languageOf, parseTree, queryTree } from './syntax.js'
 
 // ---------------------------------------------------------------------------
@@ -22,24 +25,50 @@ export interface GoContext {
   readonly dirs: ReadonlySet<string>
 }
 
-/** One `paths` pattern of a tsconfig: a bare specifier that begins with `prefix` and ends with `suffix` is an alias. */
+/** One `paths` entry of a tsconfig: a pattern, the targets it names, and the config that declared it. */
 export interface PathAlias {
+  /** The pattern as written, the key it holds in `paths`. */
+  readonly pattern: string
+  /** The part of a specifier before the `*`; the whole pattern when it has none. */
   readonly prefix: string
   /** Undefined when the pattern has no `*`: then the whole specifier must be the prefix. */
   readonly suffix: string | undefined
-  /** Why krudo did not place the specifier. */
-  readonly reason: string
-  /** What would place it. */
-  readonly verifiedBy: string
+  /** The targets of the pattern, as written: relative, with their own `*`. */
+  readonly targets: ReadonlyArray<string>
+  /** The directory of the tsconfig that declared the entry, in posix form under the krudo root. */
+  readonly declaredIn: string
 }
+
+/** What one chain of tsconfig files declares: its paths entries, its baseUrl, and whether krudo could read all of it. */
+export interface TsAliases {
+  /** True when any tsconfig of the chain could not be read: a config krudo cannot fully read places nothing. */
+  readonly unreadable: boolean
+  /** The baseUrl in effect, in posix form under the krudo root; a child's replaces a parent's. */
+  readonly baseUrl: string | undefined
+  /** The merged entries: a child's entry replaces a parent's for the same pattern; parent-only entries keep their place. */
+  readonly entries: ReadonlyArray<PathAlias>
+}
+
+/**
+ * What a package `extends` names: its config file and its text. `fromDir` is
+ * the directory of the tsconfig that extends, so resolution starts where
+ * TypeScript's would: at the config, walking node_modules upward. The default
+ * reads node_modules as it is on disk, through createRequire; a tree of a
+ * revision still reads node_modules from the disk, since node_modules is
+ * never part of a tree.
+ */
+export type PackageConfig = (
+  specifier: string,
+  fromDir: string
+) => { readonly path: string; readonly text: string } | undefined
 
 /** What the resolvers need about the tree. Built once per tree by `resolveContext`; a language's resolver reads what it needs. */
 export interface ResolveContext {
   readonly go: GoContext
   /** Every path of the tree, in posix form: where a relative import can be. */
   readonly paths: ReadonlySet<string>
-  /** The path aliases that apply to files under a directory: those of the nearest tsconfig.json above it. Undefined when there is none. */
-  readonly aliasesOf: (dir: string) => ReadonlyArray<PathAlias> | undefined
+  /** What the nearest tsconfig.json above a directory declares, merged through its extends. Undefined when there is none. */
+  readonly aliasesOf: (dir: string) => TsAliases | undefined
   /** Every Python module and package, by every dotted name it can be imported under. */
   readonly python: ReadonlyMap<string, ReadonlyArray<PythonPlace>>
   /** Every Java and Kotlin type and package, by every dotted name it can be imported under. */
@@ -63,13 +92,21 @@ const dirOf = (path: string): string => {
   return at === -1 ? '.' : path.slice(0, at)
 }
 
-/** A relative path joined to a directory, with `.` and `..` folded away. */
+/**
+ * A relative path joined to a directory, with `.` and `..` folded away. A
+ * `..` with nothing left to fold stays: the join of a target that climbs
+ * past the krudo root comes back starting with `../`, which is how the
+ * resolver sees that a file cannot be in the tree.
+ */
 const joinPosix = (dir: string, relative: string): string => {
   const out: Array<string> = []
   for (const segment of `${dir}/${relative}`.split('/')) {
     if (segment === '' || segment === '.') continue
-    if (segment === '..') out.pop()
-    else out.push(segment)
+    if (segment === '..') {
+      const top = out[out.length - 1]
+      if (top === '..' || top === undefined) out.push('..')
+      else out.pop()
+    } else out.push(segment)
   }
   return out.join('/')
 }
@@ -288,17 +325,17 @@ const jsFileOf = (base: string, paths: ReadonlySet<string>): string | undefined 
   return candidates.find((candidate) => paths.has(candidate))
 }
 
-const ALIAS: Pick<PathAlias, 'reason' | 'verifiedBy'> = {
+/** What a matched alias with no target in the tree answers: nothing placed it, and this says what would. */
+const ALIAS = {
   reason: 'a tsconfig path alias',
   verifiedBy: 'a tsconfig paths resolver'
-}
+} as const
 
-const UNREADABLE: PathAlias = {
-  prefix: '',
-  suffix: '',
+/** What an unreadable tsconfig answers: a config krudo cannot fully read places nothing. */
+const UNREADABLE = {
   reason: 'tsconfig.json could not be read',
   verifiedBy: 'a tsconfig.json that parses'
-}
+} as const
 
 /** Whether a bare specifier matches a `paths` pattern. */
 const namesAlias = (alias: PathAlias, specifier: string): boolean =>
@@ -307,6 +344,38 @@ const namesAlias = (alias: PathAlias, specifier: string): boolean =>
     : specifier.startsWith(alias.prefix) &&
       specifier.length >= alias.prefix.length + alias.suffix.length &&
       specifier.endsWith(alias.suffix)
+
+/**
+ * The file of the tree one matched alias places a specifier on: each target
+ * rewritten for what the specifier keeps between the pattern's prefix and
+ * suffix, joined to `base`, and probed. A target with more than one `*` is
+ * skipped, and so is one whose join folds past the krudo root — a file
+ * outside the root cannot be in the tree, and the first such target is
+ * remembered so the answer can name it.
+ */
+const placedByAlias = (
+  alias: PathAlias,
+  specifier: string,
+  base: string,
+  paths: ReadonlySet<string>
+): { readonly found: string | undefined; readonly outside: string | undefined } => {
+  let outside: string | undefined
+  for (const target of alias.targets) {
+    const star = target.indexOf('*')
+    if (twoStars(target)) continue
+    const captured =
+      star === -1 ? '' : specifier.slice(alias.prefix.length, specifier.length - (alias.suffix?.length ?? 0))
+    const rewritten = star === -1 ? target : `${target.slice(0, star)}${captured}${target.slice(star + 1)}`
+    const joined = joinPosix(base, rewritten)
+    if (joined.startsWith('../')) {
+      outside ??= rewritten
+      continue
+    }
+    const found = jsFileOf(joined, paths)
+    if (found !== undefined) return { found, outside: undefined }
+  }
+  return { found: undefined, outside }
+}
 
 /** Reads JSON with comments and trailing commas, as a tsconfig is written. Undefined when it is not JSON. */
 const readJsonc = (text: string): unknown => {
@@ -356,76 +425,195 @@ const readJsonc = (text: string): unknown => {
   }
 }
 
-/** The aliases a tsconfig's `paths` declares. */
-const aliasesInPaths = (compilerOptions: unknown): ReadonlyArray<PathAlias> => {
-  const paths = isRecord(compilerOptions) ? compilerOptions['paths'] : undefined
-  if (!isRecord(paths)) return []
-  return Object.keys(paths).map((pattern) => {
-    const star = pattern.indexOf('*')
-    return star === -1
-      ? { ...ALIAS, prefix: pattern, suffix: undefined }
-      : { ...ALIAS, prefix: pattern.slice(0, star), suffix: pattern.slice(star + 1) }
-  })
+/**
+ * The default `PackageConfig`: what node_modules holds as it is on disk, by
+ * the name the `extends` writes, resolved upward from the config's own
+ * directory as TypeScript resolves it. The anchor is built per call so the
+ * working directory is read when a config is followed, not when this module
+ * is imported. A package extends that names no file is not reported here:
+ * the caller treats it as absent, which is this resolver's only way to say
+ * so.
+ */
+const defaultPackageConfig: PackageConfig = (specifier, fromDir) => {
+  const anchor = join(process.cwd(), fromDir, 'index.js')
+  const candidates = specifier.endsWith('.json')
+    ? [specifier]
+    : [specifier, `${specifier}.json`, `${specifier}/tsconfig.json`]
+  for (const candidate of candidates) {
+    try {
+      const path = createRequire(anchor).resolve(candidate)
+      return { path, text: readFileSync(path, 'utf8') }
+    } catch {
+      continue
+    }
+  }
+  return undefined
 }
 
-/** The aliases a tsconfig declares, with those of the tsconfig it extends by a relative path. Undefined when there is no such file. */
-const aliasesIn = (
+/** Whether a pattern or a target carries more than one `*`: such a shape is skipped, never guessed at. */
+const twoStars = (shape: string): boolean => {
+  const star = shape.indexOf('*')
+  return star !== -1 && shape.indexOf('*', star + 1) !== -1
+}
+
+/** The `paths` entries one tsconfig declares, keyed by pattern: a pattern with one `*` or none is an entry, more are skipped. */
+const entriesInPaths = (json: Record<string, unknown>, dir: string): Record<string, PathAlias> => {
+  const compilerOptions = json['compilerOptions']
+  const paths = isRecord(compilerOptions) ? compilerOptions['paths'] : undefined
+  if (!isRecord(paths)) return {}
+  const entries: Record<string, PathAlias> = {}
+  for (const pattern of Object.keys(paths)) {
+    const star = pattern.indexOf('*')
+    if (twoStars(pattern)) continue
+    const written = paths[pattern]
+    const targets = Array.isArray(written)
+      ? written.filter((target): target is string => typeof target === 'string')
+      : []
+    entries[pattern] = {
+      pattern,
+      prefix: star === -1 ? pattern : pattern.slice(0, star),
+      suffix: star === -1 ? undefined : pattern.slice(star + 1),
+      targets,
+      declaredIn: dir
+    }
+  }
+  return entries
+}
+
+/**
+ * The tsconfig one `extends` value names: a relative path is read from the
+ * tree, with `.json` added when the value omits it; anything else is a
+ * package, put to `packageConfig` the same way. Undefined when nothing names
+ * a file, and the parent is then treated as absent — a resolver has no
+ * channel to complain in, so the degradation itself is what the user sees.
+ */
+const followExtends = (
   read: (path: string) => string | undefined,
+  packageConfig: PackageConfig,
+  value: string,
+  dir: string,
+  visited: Set<string>
+): TsAliases | undefined => {
+  if (value.startsWith('./') || value.startsWith('../')) {
+    const direct = joinPosix(dir, value)
+    const candidates = value.endsWith('.json') ? [direct] : [direct, `${direct}.json`]
+    for (const candidate of candidates) {
+      if (read(candidate) !== undefined) return readConfig(read, packageConfig, candidate, visited)
+    }
+    return undefined
+  }
+  const found =
+    packageConfig(value, dir) ??
+    (value.endsWith('.json')
+      ? undefined
+      : (packageConfig(`${value}.json`, dir) ?? packageConfig(`${value}/tsconfig.json`, dir)))
+  if (found === undefined) return undefined
+  // The parent's text came from node resolution, not the tree: readConfig sees exactly it, at the path it was found at.
+  return readConfig((path) => (path === found.path ? found.text : undefined), packageConfig, found.path, visited)
+}
+
+/**
+ * What one chain of tsconfig files declares: the parents the file extends,
+ * left to right, with the file's own entries on top — a child's entry
+ * replaces a parent's for the same pattern, its baseUrl replaces theirs. A
+ * chain already visited stops, which is the cycle stop; a parent that cannot
+ * be found is absent; a config anywhere in the chain that cannot be read
+ * makes the whole chain unreadable. Undefined when the file itself is absent.
+ */
+const readConfig = (
+  read: (path: string) => string | undefined,
+  packageConfig: PackageConfig,
   file: string,
-  seen: Set<string>
-): ReadonlyArray<PathAlias> | undefined => {
-  if (seen.has(file)) return undefined
-  seen.add(file)
+  visited: Set<string>
+): TsAliases | undefined => {
+  if (visited.has(file)) return undefined
+  visited.add(file)
   const text = read(file)
   if (text === undefined) return undefined
   const json = readJsonc(text)
-  if (!isRecord(json)) return [UNREADABLE]
-  const own = aliasesInPaths(json['compilerOptions'])
-  const ext = json['extends']
-  // An `extends` that names a package is not followed: krudo does not resolve packages.
-  const parents = (Array.isArray(ext) ? ext : [ext]).filter(
-    (parent): parent is string => typeof parent === 'string' && (parent.startsWith('./') || parent.startsWith('../'))
-  )
-  const inherited = parents.flatMap((parent) => aliasesIn(read, joinPosix(dirOf(file), parent), seen) ?? [])
-  return [...own, ...inherited]
+  if (!isRecord(json)) return { unreadable: true, baseUrl: undefined, entries: [] }
+  const dir = dirOf(file)
+  const compilerOptions = json['compilerOptions']
+  const base = isRecord(compilerOptions) ? compilerOptions['baseUrl'] : undefined
+  const baseUrl = typeof base === 'string' ? joinPosix(dir, base) : undefined
+  const values: ReadonlyArray<unknown> = Array.isArray(json['extends']) ? json['extends'] : [json['extends']]
+  const merged: Record<string, PathAlias> = {}
+  let inherited: string | undefined
+  for (const value of values.filter((parent): parent is string => typeof parent === 'string')) {
+    const parent = followExtends(read, packageConfig, value, dir, visited)
+    if (parent === undefined) continue
+    // An unreadable parent short-circuits the chain: nothing of it places anything.
+    if (parent.unreadable) return parent
+    for (const entry of parent.entries) merged[entry.pattern] = entry
+    // Later parents win, as TypeScript merges an extends array: entries by replacement above, baseUrl by overwrite here.
+    if (parent.baseUrl !== undefined) inherited = parent.baseUrl
+  }
+  const entries = { ...merged, ...entriesInPaths(json, dir) }
+  return { unreadable: false, baseUrl: baseUrl ?? inherited, entries: Object.values(entries) }
 }
 
 /**
  * TypeScript and JavaScript: a relative specifier against the file that
- * imports it. A bare specifier is a package and stays as written, unless the
- * nearest `tsconfig.json` declares a `paths` pattern it matches: krudo does
- * not resolve aliases, so that import is unverified, saying what would.
+ * imports it. A bare specifier is placed by the nearest `tsconfig.json`: a
+ * `paths` pattern it matches is rewritten and probed against the tree, and
+ * an import no path placed goes under the `baseUrl`. What still lands
+ * nowhere is a package, kept as written; a matched alias with no target in
+ * the tree stays unverified, saying what would resolve it.
  */
 export const resolveJs = (specifier: string, file: string, context: ResolveContext): Resolution => {
   const dir = dirOf(file)
+  const bare = specifier.replace(/[?#].*$/, '')
   if (specifier.startsWith('./') || specifier.startsWith('../')) {
-    const base = joinPosix(dir, specifier.replace(/[?#].*$/, ''))
+    const base = joinPosix(dir, bare)
     const found = jsFileOf(base, context.paths)
     return found === undefined
       ? { kind: 'unverified', reason: 'file not found', verifiedBy: `a file at ${base} under the krudo root` }
       : { kind: 'path', path: found }
   }
-  const alias = context.aliasesOf(dir)?.find((candidate) => namesAlias(candidate, specifier))
-  return alias === undefined
-    ? { kind: 'external', specifier }
-    : { kind: 'unverified', reason: alias.reason, verifiedBy: alias.verifiedBy }
+  const placed = context.aliasesOf(dir)
+  if (placed === undefined) return { kind: 'external', specifier }
+  if (placed.unreadable) return { kind: 'unverified', ...UNREADABLE }
+  const alias = placed.entries.find((candidate) => namesAlias(candidate, bare))
+  let outside: string | undefined
+  if (alias !== undefined) {
+    // TypeScript merges first, resolves second: the baseUrl in effect — the child's, else the parents' — applies to every entry, wherever it was declared.
+    const placement = placedByAlias(alias, bare, placed.baseUrl ?? alias.declaredIn, context.paths)
+    if (placement.found !== undefined) return { kind: 'path', path: placement.found }
+    outside = placement.outside
+  }
+  if (placed.baseUrl !== undefined) {
+    const found = jsFileOf(joinPosix(placed.baseUrl, bare), context.paths)
+    if (found !== undefined) return { kind: 'path', path: found }
+  }
+  if (outside !== undefined)
+    return {
+      kind: 'unverified',
+      reason: `alias target ${outside} is outside the krudo root`,
+      verifiedBy: 'a target under the krudo root'
+    }
+  return alias === undefined ? { kind: 'external', specifier } : { kind: 'unverified', ...ALIAS }
 }
 
 // ---------------------------------------------------------------------------
 // The table
 // ---------------------------------------------------------------------------
 
-/** Builds what the resolvers need from a tree: its paths, its module path, and a reader for what sits in it. */
+/**
+ * Builds what the resolvers need from a tree: its paths, its module path, and
+ * a reader for what sits in it. A package `extends` is resolved through
+ * `packageConfig`, node_modules on disk by default; a test injects its own.
+ */
 export const resolveContext = (
   files: ReadonlyArray<string>,
-  read: (path: string) => string | undefined
+  read: (path: string) => string | undefined,
+  packageConfig: PackageConfig = defaultPackageConfig
 ): ResolveContext => {
   const paths = new Set(files)
-  const cache = new Map<string, ReadonlyArray<PathAlias> | undefined>()
-  const aliasesOf = (dir: string): ReadonlyArray<PathAlias> | undefined => {
+  const cache = new Map<string, TsAliases | undefined>()
+  const aliasesOf = (dir: string): TsAliases | undefined => {
     if (cache.has(dir)) return cache.get(dir)
     const at = dir === '.' ? 'tsconfig.json' : `${dir}/tsconfig.json`
-    const own = read(at) === undefined ? undefined : aliasesIn(read, at, new Set())
+    const own = read(at) === undefined ? undefined : readConfig(read, packageConfig, at, new Set())
     const aliases = own ?? (dir === '.' ? undefined : aliasesOf(dirOf(dir)))
     cache.set(dir, aliases)
     return aliases
