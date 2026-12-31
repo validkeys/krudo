@@ -212,6 +212,30 @@ const GO_SKIP = `
   (#match? @method "^(Skip|Skipf|SkipNow)$")) @foul
 `
 
+/** A wait in a Go test: time.Sleep, and nothing else. */
+const GO_SLEEP = `
+(call_expression
+  function: (selector_expression operand: (identifier) @pkg field: (field_identifier) @fn)
+  (#eq? @pkg "time")
+  (#eq? @fn "Sleep")) @foul
+`
+
+/** A retry in a Go test: a retry-named helper, bare or through its package. */
+const GO_RETRY = `
+(call_expression
+  function: (selector_expression operand: (identifier) @pkg)
+  (#eq? @pkg "retry")) @foul
+(call_expression function: (identifier) @fn (#eq? @fn "retry")) @foul
+`
+
+/** A stub boundary in a Go test: a New-named constructor on httptest, gomock or a mock-named package. */
+const GO_STUB = `
+(call_expression
+  function: (selector_expression operand: (identifier) @pkg field: (field_identifier) @fn)
+  (#match? @pkg "^(httptest|gomock|mocks|mock|minimock)$")
+  (#match? @fn "^New")) @foul
+`
+
 /** The decorator's last name is the one that says the test does not run: `@unittest.skip`, `@pytest.mark.skip`, `@pytest.mark.xfail`. */
 const PY_SKIP = `
 (decorator
@@ -259,7 +283,12 @@ const skippedOnly = (query: string): ReadonlyArray<TreeRule> => [{ query, rule: 
 const TREE_RULES: Partial<Record<Language, ReadonlyArray<TreeRule>>> = {
   ts: SCRIPT_RULES,
   js: SCRIPT_RULES,
-  go: skippedOnly(GO_SKIP),
+  go: [
+    { query: GO_SKIP, rule: 'skipped-test' },
+    { query: GO_SLEEP, rule: 'sleep' },
+    { query: GO_RETRY, rule: 'retry' },
+    { query: GO_STUB, rule: 'stub' }
+  ],
   python: skippedOnly(PY_SKIP),
   java: skippedOnly(JAVA_SKIP),
   kotlin: skippedOnly(KOTLIN_SKIP)
@@ -311,7 +340,8 @@ const followedByMatcher = (node: SyntaxNode): boolean => {
  * Every foul is read from the syntax tree, so each holds however it is
  * written and wherever a comment, a string or a regular expression holds the
  * same words (F6). `skipped-test` is read in every language krudo reads; the
- * other five in TypeScript and JavaScript. A stub, a sleep or an
+ * other five in TypeScript and JavaScript, and Go reads sleep, retry and
+ * stub too. A stub, a sleep or an
  * implementation check has its reason on a comment: krudo-stub, krudo-wait
  * or krudo-impl. The line patterns are the floor under the tree: a file that
  * does not parse is read by both (decision 81).
