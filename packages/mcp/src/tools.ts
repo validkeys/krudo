@@ -784,7 +784,7 @@ const krudo_rule_lint: Tool = vocabTool({
   more:
     'Evaluates the resolved imports of the krudo root against krudo/architecture/rules.yaml and reports the ' +
     'violations new since the baseline; the answer carries coverage per language, and a file krudo could not evaluate is unverified, never clean. ' +
-    'A target that names a folder alone, over files that neither it nor another target of its rule matches, is a hint: it cannot match their imports; hints come only from a lint of the whole tree. ' +
+    'A target that names a folder alone, over imports that resolve under the folder and match no other target of its rule, is a hint: it cannot match their imports; hints come only from a lint of the whole tree. ' +
     'With diff, only the files that differ between two revisions are read, at the head, measured from the base.',
   inputSchema: z.strictObject({
     root: commandText(z.string())
@@ -818,7 +818,7 @@ const krudo_rule_lint: Tool = vocabTool({
       )
       .optional()
       .describe(
-        'Targets that name a folder alone, over files no other target of their rule matches: a note, never a finding.'
+        'Targets that name a folder alone, over imports that resolve under them and match no other target of their rule: a note, never a finding.'
       ),
     baseline: z
       .object({
