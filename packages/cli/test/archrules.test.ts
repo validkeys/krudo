@@ -221,6 +221,18 @@ describe('the glob matcher, ported from plainer-code', () => {
     expect(matchGlobPath('internal/storage/**', 'github.com/x/mod/internal/storage')).toBe(false)
   })
 
+  it('the two-target rule a mixed repository wrote before this still works unchanged', () => {
+    expect(matchGlobPath('internal/storage', 'internal/storage')).toBe(true)
+    expect(matchGlobPath('internal/storage', 'github.com/x/mod/internal/storage')).toBe(true)
+    expect(matchGlobPath('internal/storage', 'internal/storage/store.ts')).toBe(false)
+    expect(matchGlobPath('internal/storage/**', 'internal/storage/store.ts')).toBe(true)
+    expect(matchGlobPath('internal/storage/**', 'internal/storage/sub/deep.ts')).toBe(true)
+    expect(matchGlobPath('internal/storage', 'internal/cache')).toBe(false)
+    expect(matchGlobPath('internal/storage', 'internal/storage-fake')).toBe(false)
+    expect(matchGlobPath('internal/storage/**', 'internal/cache')).toBe(false)
+    expect(matchGlobPath('internal/storage/**', 'internal/storage-fake')).toBe(false)
+  })
+
   it('the rule id is the layer and the target', () => {
     expect(ruleId('code-domain', 'internal/storage')).toBe('code-domain/internal/storage')
   })
