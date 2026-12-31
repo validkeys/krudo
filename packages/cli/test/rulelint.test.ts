@@ -513,6 +513,34 @@ describe('krudo rule lint', () => {
     expect(upward.diagnostics).toEqual(['krudo: nothing at nope under the krudo root'])
   })
 
+  it('a folder with only a yaml file says nothing to lint, not kept', async () => {
+    // The scope is there but holds no file of a language krudo reads: the lint is clean,
+    // and the wording says what it has nothing of instead of claiming the rules are kept.
+    const root = repo({ 'internal/domain/order.go': GO_CLEAN, 'internal/app/app.go': GO_APP })
+    const answer = await ruleLintVerb.run(['--json', '--root', root, 'krudo'], root)
+    expect(answer.exit).toBe(0)
+    const result = answer.result as RuleLintResult
+    expect(result.next).toBe('Nothing to lint under krudo: no file of a language krudo reads')
+    expect(result.findings).toEqual([])
+    expect(result.unverified).toEqual([])
+    expect(result.coverage).toEqual([])
+    const text = await ruleLintVerb.run(['--root', root, 'krudo'], root)
+    expect(text.text).toContain('Nothing to lint under krudo: no file of a language krudo reads')
+    expect(text.text).not.toContain('kept')
+    expect(text.text).not.toContain('coverage:')
+  })
+
+  it('a root with no file of a language krudo reads says nothing to lint under the krudo root', async () => {
+    const root = repo({})
+    rmSync(join(root, 'internal/storage/store.go'))
+    git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'no source')
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    expect((answer.result as RuleLintResult).next).toBe(
+      'Nothing to lint under the krudo root: no file of a language krudo reads'
+    )
+  })
+
   it('prints nothing itself; the CLI prints and the MCP door returns (P4)', async () => {
     const root = repo({ 'internal/domain/order.go': GO_STORAGE, 'internal/app/app.go': GO_APP })
     const out = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
@@ -1004,19 +1032,25 @@ describe('krudo rule lint --diff <a..b>: the changed files at the head, measured
     expect((broken.result as RuleLintResult).unverified.map((u) => u.path)).toEqual(['scripts/broken.ts'])
   })
 
-  it('a range with no source file in it is clean, with nothing to evaluate', async () => {
+  it('a range with no file of a language krudo reads says nothing to lint under the range', async () => {
     const { root } = branched()
     write(root, 'docs/more.md', 'more\n')
     const before = git(root, 'rev-parse', 'HEAD')
     commit(root, 'docs')
     const answer = await ruleLintVerb.run(['--json', '--root', root, '--diff', `${before}..HEAD`], root)
     expect(answer.exit).toBe(0)
-    expect(answer.result).toMatchObject({
-      findings: [],
-      unverified: [],
-      coverage: [],
-      diff: { files: ['docs/more.md'] }
-    })
+    const result = answer.result as RuleLintResult
+    expect(result.findings).toEqual([])
+    expect(result.unverified).toEqual([])
+    expect(result.coverage).toEqual([])
+    expect(result.diff).toMatchObject({ files: ['docs/more.md'] })
+    // sinceLabel reads each full-sha end as seven characters.
+    const label = `${before.slice(0, 7)}..HEAD`
+    expect(result.next).toBe(`Nothing to lint under ${label}: no file of a language krudo reads`)
+    const text = await ruleLintVerb.run(['--root', root, '--diff', `${before}..HEAD`], root)
+    expect(text.text).toContain(`Nothing to lint under ${label}: no file of a language krudo reads`)
+    expect(text.text).not.toContain('kept')
+    expect(text.text).not.toContain('coverage:')
   })
 
   it('usage, each exit 2: --diff beside --baseline, beside a path, a range that is not one, an unknown revision, no git', async () => {
