@@ -64,7 +64,7 @@ describe('doneAnswer', () => {
     expect(answer.done).toBe(true)
     expect(answer.notDone).toEqual([])
     expect(typeof answer.report).toBe('string')
-    expect(answer.next).toContain('krudo brief review')
+    expect(answer.next).toContain('krudo_brief_review')
     expect(answer.next).toContain('on course')
     expect(answer.next).toContain('open brief')
   })
@@ -143,10 +143,11 @@ describe('every answer function gives next and report', () => {
 // ---------------------------------------------------------------------------
 
 describe('ToolError helpers', () => {
-  it('unknownBrief of b_x gives an error whose message has b_x and the words krudo brief', () => {
+  it('unknownBrief of b_x names krudo_brief_open', () => {
     const err = unknownBrief('b_x')
     expect(err.message).toContain('b_x')
-    expect(err.message).toContain('krudo brief')
+    expect(err.message).toContain('krudo_brief_open')
+    expect(err.next).toBe('krudo_brief_open')
   })
 
   it('needsTheUser names the terminal', () => {
@@ -489,6 +490,13 @@ describe('every answer has exactly the shape its tool declares', () => {
     ] as const) {
       expectDeclaredShapeOnly(verb, fn(result))
     }
+  })
+
+  it('agreeAnswer with no next in the verb result points at krudo_generate, not the CLI form', () => {
+    const answer = agreeAnswer(
+      ok({ brief: 'b_a1b2c3d4e5f6', state: 'agreed', report: 'krudo/briefs/b_a1b2c3d4e5f6.json' })
+    )
+    expect(answer).toMatchObject({ next: 'krudo_generate' })
   })
 
   it('krudo_generate in gap-check surfaces the pending gaps and points at agreeing them', () => {
@@ -846,7 +854,7 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
       openQuestions: [{ id: 'q1', text: 'Which item?' }]
     })
     expect(declared('krudo_brief_open', { ...round, openQuestions: [] })).toMatchObject({
-      next: 'krudo brief agree b_a1b2c3d4e5f6 requirements'
+      next: 'krudo_brief_agree'
     })
   })
 
@@ -870,6 +878,8 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
     expect(declared('krudo_brief_list', { briefs: [], at: '.', next: 'krudo brief "<what you want>"' })).toMatchObject({
       next: 'krudo brief "<what you want>"'
     })
+    // No briefs and no next from the verb: the fallback names the served open tool.
+    expect(declared('krudo_brief_list', { briefs: [], at: '.' })).toMatchObject({ next: 'krudo_brief_open' })
     // A call that cannot be made says where the command is described, as a failed krudo claim list does.
     expect(briefsAnswer(usage('x is not a directory')).next).toBe('krudo brief list --help')
     // The newest brief closed or archived: its own next is a dash, so the verb's next is the step to take.

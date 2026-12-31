@@ -49,11 +49,11 @@ export interface ToolError {
   readonly blocked?: true
 }
 
-/** No brief with that id is here. The message says so and names `krudo brief`. */
+/** No brief with that id is here. The message says so and names `krudo_brief_open`. */
 export const unknownBrief = (briefId: string): ToolError => ({
   error: true,
-  message: `No brief ${briefId} here. To start a new brief: krudo brief "<text>"`,
-  next: 'krudo brief "<text>"'
+  message: `No brief ${briefId} here. To start a new brief: krudo_brief_open`,
+  next: 'krudo_brief_open'
 })
 
 /**
@@ -344,7 +344,7 @@ export const claimsAnswer = (answer: VerbAnswer): ClaimsAnswer | ToolError => {
 
 /** `briefAnswer`: the brief id, state, and first round. */
 export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
-  const err = failureOf(answer, 'krudo brief "<text>"')
+  const err = failureOf(answer, 'krudo_brief_open')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
   const openQuestions = questionsFrom(answer.result)
@@ -353,8 +353,8 @@ export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
     next: briefId
       ? openQuestions.length > 0
         ? `krudo brief answer ${briefId} "<your words>"`
-        : `krudo brief agree ${briefId} requirements`
-      : 'krudo brief "<text>"',
+        : 'krudo_brief_agree'
+      : 'krudo_brief_open',
     report: reportFrom(answer.result)
   }
   if (briefId) result.brief = briefId
@@ -402,7 +402,7 @@ export const agreeAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
   const err = failureOf(answer, 'krudo brief agree <brief> requirements')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
-  const nextStep = stringFrom(answer.result, 'next') || (briefId ? `krudo brief generate ${briefId}` : 'krudo done')
+  const nextStep = stringFrom(answer.result, 'next') || (briefId ? 'krudo_generate' : 'krudo done')
   const result: AgreeAnswer = {
     next: nextStep,
     report: reportFrom(answer.result)
@@ -526,7 +526,7 @@ export const briefsAnswer = (answer: VerbAnswer): BriefsAnswer | ToolError => {
   const first = briefs[0]
   // The verb's own next is the step to take: a newest brief that is closed or archived has only a dash for its own.
   return {
-    next: stringFrom(answer.result, 'next') || (first !== undefined ? first.next : 'krudo brief "<what you want>"'),
+    next: stringFrom(answer.result, 'next') || (first !== undefined ? first.next : 'krudo_brief_open'),
     report: reportFrom(answer.result),
     briefs
   }
@@ -587,7 +587,7 @@ export const doneAnswer = (answer: VerbAnswer): DoneAnswer | ToolError => {
       : `Call krudo_claim_next to find what to implement next. Also tell the user to run \`krudo claim agree\` to clear ${preExistingFouls.length} pre-existing foul(s).`
   } else {
     next = done
-      ? 'Run "krudo brief review" to judge whether the work is on course (needs an open brief).'
+      ? 'Call krudo_brief_review to judge whether the work is on course (needs an open brief).'
       : 'Call krudo_claim_next to find what to implement next.'
   }
 
