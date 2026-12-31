@@ -513,15 +513,21 @@ export const assertsSomething = (observe: string): boolean => {
 // testingLayerFiles
 // ---------------------------------------------------------------------------
 
-/** Recursively collect .ts files from a directory (non-recursive by default). */
-const collectTs = (dir: string): Array<string> => {
+/** The extensions of the files the testing layer collects: the languages krudo reads fouls of, `.d.ts` aside. */
+const SOURCE_EXTENSIONS: ReadonlyArray<string> = ['.ts', '.mts', '.cts', '.go', '.py', '.java', '.kt', '.kts']
+
+const isSourceFile = (name: string): boolean =>
+  SOURCE_EXTENSIONS.some((extension) => name.endsWith(extension)) && !name.endsWith('.d.ts')
+
+/** Recursively collect source files from a directory. */
+const collectSource = (dir: string): Array<string> => {
   const results: Array<string> = []
   try {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name)
       if (entry.isDirectory()) {
-        results.push(...collectTs(path))
-      } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+        results.push(...collectSource(path))
+      } else if (entry.isFile() && isSourceFile(entry.name)) {
         results.push(path)
       }
     }
@@ -534,12 +540,9 @@ const collectTs = (dir: string): Array<string> => {
 /**
  * Returns the files of the testing layer for a package.
  *
- * The testing layer is:
- * - The claim files (as claimFiles already finds them).
- * - All .ts files under `krudo/executors/`.
- * - `krudo/env.ts`.
- *
- * The application code (src/) is not part of the testing layer.
+ * The testing layer is the claim files and the executors of `krudo/`, in the
+ * languages krudo reads fouls of, plus `krudo/env.ts` — env is a TypeScript
+ * convention. The application code (src/) is not part of the testing layer.
  */
 export const testingLayerFiles = (pkgPath: string): ReadonlyArray<string> => {
   const files: Array<string> = []
@@ -548,7 +551,7 @@ export const testingLayerFiles = (pkgPath: string): ReadonlyArray<string> => {
   const krudoDir = join(pkgPath, 'krudo')
   try {
     for (const entry of readdirSync(krudoDir, { withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+      if (entry.isFile() && isSourceFile(entry.name)) {
         files.push(join(krudoDir, entry.name))
       }
     }
@@ -558,7 +561,7 @@ export const testingLayerFiles = (pkgPath: string): ReadonlyArray<string> => {
 
   // Files under krudo/executors/.
   const executorsDir = join(krudoDir, 'executors')
-  files.push(...collectTs(executorsDir).filter((f) => !f.endsWith('.d.ts')))
+  files.push(...collectSource(executorsDir).filter((f) => !f.endsWith('.d.ts')))
 
   // Deduplicate, sort.
   return [...new Set(files)].sort()
