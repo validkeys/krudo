@@ -257,6 +257,13 @@ export const readChange = (root: string, id: string): ChangeRead => {
   ) {
     return { ok: false, message: `${at} has no delivers krudo knows (task ids)` }
   }
+  // A record that delivers but names no design cannot be ticked: the agree
+  // path ticks the design's tasks and would skip in silence. krudo itself
+  // never writes this shape, so a hand-edited record is the only way here,
+  // and it is the one case where the reader must say what is wrong.
+  if (delivers !== undefined && typeof parsed['design'] !== 'string') {
+    return { ok: false, message: `${at} has delivers but no design: add design to target.json` }
+  }
   return {
     ok: true,
     change: {

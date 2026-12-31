@@ -164,6 +164,23 @@ describe('krudo change store', () => {
     expect(listed.changes.map((c) => c.id)).toEqual(['c_111111111111'])
   })
 
+  it('a record that delivers but names no design stops the read: the hand-edited word gets an answer', () => {
+    const root = scratch()
+    // krudo itself never writes delivers without design (change open refuses
+    // --delivers with no --design); only a hand-edited target.json gets here.
+    saveTarget(root, change({ delivers: ['T1'] }))
+    expect(readChange(root, 'c_0123456789ab')).toEqual({
+      ok: false,
+      message: 'krudo/changes/c_0123456789ab/target.json has delivers but no design: add design to target.json'
+    })
+    // A record that names the design still reads, delivers and all.
+    saveTarget(root, change({ design: 'd_0123456789ab', delivers: ['T1'] }))
+    expect(readChange(root, 'c_0123456789ab')).toMatchObject({
+      ok: true,
+      change: { design: 'd_0123456789ab', delivers: ['T1'] }
+    })
+  })
+
   it('the gate run is written to findings.json and reads back; a run that does not read is none', () => {
     const root = scratch()
     saveTarget(root, change())
