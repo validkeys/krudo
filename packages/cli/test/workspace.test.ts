@@ -1,5 +1,14 @@
 import { execSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect as vitestExpect, it as vitestIt } from 'vitest'
@@ -209,6 +218,31 @@ it.effect('a relative --root resolves against the verb cwd: resolveWorkspace and
     expect(fromCode).toBe(w.root)
     expect(w.root).toBe(join(base, 'real', 'pkg'))
   })
+)
+
+it.effect(
+  'a root through a symlink is the same root as the real path: resolveWorkspace and codeRoot give the same root',
+  () =>
+    Effect.gen(function* () {
+      // The root sits behind a link: whatever door it is reached through, the
+      // root is one folder, so both answers are the real path, as
+      // resolveWorkspace already gives it.
+      const base = scratch()
+      const cwd = join(base, 'deeper')
+      mkdirSync(cwd, { recursive: true })
+      write(join(base, 'real', 'krudo.config.ts'), 'export {}\n')
+      write(join(base, 'real', 'package.json'), '{ "name": "real", "type": "module" }\n')
+      symlinkSync(join(base, 'real'), join(base, 'link'), 'dir')
+      try {
+        expect(codeRoot(cwd, join(base, 'link'))).toBe(join(base, 'real'))
+        expect(codeRoot(cwd, join(base, 'real'))).toBe(join(base, 'real'))
+        expect((yield* resolveWorkspace({ start: cwd, root: join(base, 'link') })).root).toBe(join(base, 'real'))
+      } finally {
+        // The link goes before the afterEach rmSync, so the scratch root is read
+        // as files and folders, not through the link.
+        rmSync(join(base, 'link'))
+      }
+    })
 )
 
 const dirs: Array<string> = []

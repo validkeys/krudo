@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -165,6 +165,24 @@ describe('readRoster', () => {
     const other = scratch()
     write(other, 'agents/pilot.md', agentFile('pilot'))
     expect(readRoster(root, { roster: join(other, 'agents') }).agents.map((a) => a.name)).toEqual(['pilot'])
+  })
+
+  it('a roster folder reached through a symlink shows the same relative paths', () => {
+    const root = scratch()
+    write(root, 'krudo/agents/pilot.md', agentFile('pilot'))
+    const link = join(root, 'link')
+    symlinkSync(root, link, 'dir')
+    try {
+      // The same folder, reached through the link: the file is named relative
+      // to the root, as reading the folder without the link names it.
+      const throughLink = readRoster(root, { roster: join(link, 'krudo', 'agents') })
+      expect(throughLink.agents.map((a) => a.file)).toEqual(['krudo/agents/pilot.md'])
+      expect(throughLink.agents.map((a) => a.file)).toEqual(readRoster(root).agents.map((a) => a.file))
+    } finally {
+      // The link goes before the afterEach rmSync, so the scratch root is
+      // cleaned up as files and folders, not through the link.
+      rmSync(link)
+    }
   })
 
   it('sorts the agents by name and the invalid by file', () => {
