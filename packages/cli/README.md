@@ -384,7 +384,11 @@ directory and a TypeScript import to a file. One target names both:
 Python package, a Java or Kotlin star import) and every file under it
 (`internal/storage/store.ts`, `internal/storage/sub/deep.ts`), because `**`
 spans zero or more segments. A sibling (`internal/cache`), the parent
-(`internal`) and an unrelated path (`cmd/server/main.go`) do not match.
+(`internal`) and an unrelated path (`cmd/server/main.go`) do not match. The
+one form `dir/**` does not match is the bare directory named inside a full
+import path kept as written (`github.com/x/mod/internal/storage`): the bare
+target matches that, and still matches only the directory. Keep the bare
+target alongside `dir/**` when a rule must cover that form too.
 
 **A rules file using `dir/**` pairs with plainer-code at commit
 bb5123b75c9931487560b53d87086fd0e8e227ab (2026-12-15), the commit krudo ports

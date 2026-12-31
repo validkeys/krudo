@@ -378,7 +378,14 @@ describe('the folder scope and the baseline wording of krudo rule lint are docum
 describe('the one-target form of krudo rule lint is documented where it ships', () => {
   it('the CLI README states one target covers a directory and what is under it', () => {
     const section = read('packages/cli/README.md').split('## krudo rule lint')[1]!.split('\n## ')[0]!
-    for (const word of ['internal/storage/**', 'zero or more segments', 'bb5123b', 'no error']) {
+    for (const word of [
+      'internal/storage/**',
+      'zero or more segments',
+      'bb5123b',
+      'no error',
+      'kept as written',
+      'github.com/x/mod/internal/storage'
+    ]) {
       expect(section, word).toContain(word)
     }
     expect(section).not.toContain('Name both forms')
