@@ -114,7 +114,7 @@ export type Opener = (configured: ConfiguredSource, root: string) => Promise<Ope
 
 /** The session id when krudo serves a session's verbs, else undefined: what `sourceFor` keys a connection on. Unset falls back to the canonical root, so two sessions in one process never share a cache. */
 const sessionIdOf = (root: string): string | undefined =>
-  process.env['KRUDO_SESSION'] === '1' ? (process.env['KRUDO_SESSION_ID'] || canonical(root)) : undefined
+  process.env['KRUDO_SESSION'] === '1' ? process.env['KRUDO_SESSION_ID'] || canonical(root) : undefined
 
 /** The adapter of one link, as the configured kind reads its answers. */
 const adapterOf = (configured: ConfiguredSource, root: string, link: SourceLink): SourceAdapter =>
