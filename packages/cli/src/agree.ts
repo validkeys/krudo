@@ -73,11 +73,7 @@ export const daemonContext = (): VerbContext => (howSent() === 'agent' ? { chann
  * context explicitly and does not use this function.
  */
 export const agentDoorContext = (context?: VerbContext): VerbContext =>
-  context?.agreedBy !== undefined
-    ? { channel: 'agent' }
-    : context === undefined
-      ? { channel: 'agent' }
-      : context
+  context?.agreedBy !== undefined ? { channel: 'agent' } : context === undefined ? { channel: 'agent' } : context
 
 /** The markers of every host krudo knows, as the blocked answer names them. */
 const HOST_MARKERS: string = hosts.flatMap((host) => host.env).join(', ')
