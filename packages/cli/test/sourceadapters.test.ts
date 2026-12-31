@@ -354,9 +354,11 @@ describe('the agent-lsp adapter', () => {
         rows: [{ path: 'src/app/memory-store.ts', line: 7, column: 14, name: 'MemoryStore' }],
         stale: []
       })
+      // The recorded go_to_symbol answer is the declaration start; 'Store' is not on that line,
+      // so the column is sent as the server answered it.
       expect(callsOf(file)[1]).toEqual({
         name: 'go_to_implementation',
-        arguments: { file_path: `${root}/src/app/cart.ts`, line: 3, column: 14 }
+        arguments: { file_path: `${root}/src/app/cart.ts`, line: 3, column: 1 }
       })
     } finally {
       await close()

@@ -734,14 +734,13 @@ export const pointAt = async (configured: ConfiguredSource, link: SourceLink, ro
     }
     return
   }
-  if (configured.source.command !== undefined) {
-    await link.call('start_lsp', { root_dir: root })
-    // typescript-language-server indexes asynchronously after the first document
-    // is opened: workspace/symbol queries return nothing until it is ready.
-    // Open one file from each tsconfig include path to prime all projects, then
-    // poll until the server responds with at least one symbol (or give up after
-    // 10 seconds). Other language servers handle open_document and find_symbol
-    // gracefully, so this does not break them.
+  // typescript-language-server indexes asynchronously after the first document
+  // is opened: workspace/symbol queries return nothing until it is ready.
+  // Open one file from each tsconfig include path to prime all projects, then
+  // poll until the server responds with at least one symbol (or give up after
+  // 10 seconds). Other language servers handle open_document and find_symbol
+  // gracefully, so this does not break them.
+  const prime = async (): Promise<void> => {
     const primers = await primerSourceFiles(root)
     if (primers.length > 0) {
       for (const primer of primers) {
@@ -754,11 +753,34 @@ export const pointAt = async (configured: ConfiguredSource, link: SourceLink, ro
         if (Array.isArray(probe) && probe.length > 0) break
       }
     }
+  }
+  if (configured.source.command !== undefined) {
+    await link.call('start_lsp', { root_dir: root })
+    await prime()
     return
   }
-  const listed = recordOf(await link.call('list_workspace_folders', {}))
-  const folders = Array.isArray(listed?.['workspace_folders']) ? (listed['workspace_folders'] as unknown[]) : []
-  const there = folders.some((folder) => {
+  // Observed 2026-12-30 (agent-lsp 0.30.3): a fresh agent-lsp HTTP server has
+  // no LSP client, and its first list_workspace_folders answers isError
+  // "LSP client not initialized; call start_lsp first" — a real url-source
+  // run failed there with "nothing could verify it". On a server that cold
+  // there is no language server running that start_lsp would shut down, and
+  // start_lsp answers "LSP server started successfully" and registers the
+  // root itself. start_lsp alone still answers nothing until a document is
+  // opened, so the same primer open and index poll the command branch runs
+  // warm it here; the list below then answers and finds the root.
+  const folders = async (): Promise<unknown> => {
+    try {
+      return await link.call('list_workspace_folders', {})
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes('LSP client not initialized')) throw error
+      await link.call('start_lsp', { root_dir: root })
+      await prime()
+      return await link.call('list_workspace_folders', {})
+    }
+  }
+  const listed = recordOf(await folders())
+  const known = Array.isArray(listed?.['workspace_folders']) ? (listed['workspace_folders'] as unknown[]) : []
+  const there = known.some((folder) => {
     const uri = recordOf(folder)?.['uri']
     return typeof uri === 'string' && canonical(pathOfUri(uri)) === canonical(root)
   })

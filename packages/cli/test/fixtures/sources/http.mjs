@@ -68,6 +68,10 @@ const resultOf = (message) => {
         has_more: false
       }
     }
+    // As the real agent-lsp does: one answer can carry several text parts, the JSON payload first, then hints.
+    if (canned.parts !== undefined) {
+      return { content: canned.parts.map((part) => ({ type: 'text', text: withRoot(part) })) }
+    }
     return {
       content: [{ type: 'text', text: JSON.stringify(withRoot(canned.result ?? canned.text)) }],
       ...(canned.structured === true ? { structuredContent: withRoot(canned.result) } : {})

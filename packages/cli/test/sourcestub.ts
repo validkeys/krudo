@@ -31,6 +31,8 @@ export const write = (root: string, path: string, text: string): void => {
 export interface Canned {
   readonly result?: unknown
   readonly text?: string
+  /** Several text parts in one answer — the JSON payload first, hint texts after — as the real agent-lsp sends them; rendered with no `structuredContent`. */
+  readonly parts?: ReadonlyArray<string>
   readonly structured?: boolean
   readonly isError?: boolean
   readonly sleepMs?: number
@@ -152,11 +154,12 @@ const range = (startLine: number, startCharacter: number, endLine: number, endCh
   end: { line: endLine, character: endCharacter }
 })
 
-/** What agent-lsp answers for the fixture, as its tool reference documents (JSON output; `find_callers` is 0-based). */
+/** What agent-lsp 0.30.3 answered for the fixture, as recorded from the real server on 2026-12-30 (`agentlsp-recorded.json`; `find_callers` ranges are LSP 0-based). */
 export const agentLspAnswers = (overrides: Answers = {}): Answers => ({
   start_lsp: { text: 'LSP server started successfully' },
   open_document: { text: 'Document opened: $ROOT/src/app/cart.ts' },
-  list_workspace_folders: { result: { workspace_folders: [{ uri: 'file://$ROOT/src', name: 'src' }] } },
+  // The real answer names the folder with its full path, not a basename.
+  list_workspace_folders: { result: { workspace_folders: [{ uri: 'file://$ROOT/src', name: '$ROOT/src' }] } },
   add_workspace_folder: { result: { added: '$ROOT', workspace_folders: [{ uri: 'file://$ROOT', name: 'root' }] } },
   detect_lsp_servers: {
     result: {
@@ -174,13 +177,21 @@ export const agentLspAnswers = (overrides: Answers = {}): Answers => ({
       not_installed: []
     }
   },
-  go_to_symbol: { result: [{ file: '$ROOT/src/app/cart.ts', line: 3, column: 14, end_line: 3, end_column: 19 }] },
+  // The real answer carries the declaration start (column 1 of the declaration line) and a hint
+  // part after the payload; the adapter's ontoName() moves the column onto the name, as in the real flow.
+  go_to_symbol: {
+    parts: [
+      '[{"file":"$ROOT/src/app/cart.ts","line":3,"column":1,"end_line":3,"end_column":75}]',
+      'Next step: Use inspect_symbol for type info, or find_references for all usages.'
+    ]
+  },
   find_callers: {
     result: {
       items: [
         {
           name: 'total',
           kind: 12,
+          detail: '',
           uri: 'file://$ROOT/src/app/cart.ts',
           range: range(2, 13, 4, 1),
           selectionRange: range(2, 13, 2, 18)
@@ -220,9 +231,11 @@ export const agentLspAnswers = (overrides: Answers = {}): Answers => ({
     result: [{ file: '$ROOT/src/app/memory-store.ts', line: 7, column: 14, end_line: 30, end_column: 2 }]
   },
   find_symbol: {
-    result: [
-      { name: 'total', kind: 12, location: { uri: 'file://$ROOT/src/app/cart.ts', range: range(2, 13, 4, 1) } },
-      { name: 'Order', kind: 5, location: { uri: 'file://$ROOT/src/app/order.ts', range: range(3, 0, 20, 1) } }
+    // The real answer carries hint parts after the payload; payloadOf reads the first part alone.
+    parts: [
+      '[{"name":"total","kind":12,"location":{"uri":"file://$ROOT/src/app/cart.ts","range":{"start":{"line":2,"character":13},"end":{"line":4,"character":1}}}},{"name":"Order","kind":5,"location":{"uri":"file://$ROOT/src/app/order.ts","range":{"start":{"line":3,"character":0},"end":{"line":20,"character":1}}}}]',
+      'Next step: Use inspect_symbol on a symbol for type details.',
+      'indexed=true'
     ]
   },
   ...overrides

@@ -203,6 +203,11 @@ const notFound = <T>(): Answer<T> => ({ ok: true, found: false, target: undefine
  * lines); when the server has no call hierarchy for the item, or none at
  * all, `find_references` answers and its rows say they are references.
  *
+ * Observed 2026-12-30, agent-lsp 0.30.3: the tools take 1-BASED positions
+ * (a 0 line is refused: "line must be >= 1, got 0") and answer LSP 0-based
+ * rows in `incoming`/`fromRanges` and in `find_symbol` ranges, which the
+ * adapter maps +1.
+ *
  * @param krudoStarted - true when krudo launched the server (command source);
  *   false when krudo connects to one the user started (url source). The hint
  *   for an unreadable non-JSON answer only mentions AGENT_LSP_OUTPUT_FORMAT
@@ -234,9 +239,11 @@ export const agentLspAdapter = (link: SourceLink, root: string, krudoStarted = t
     // typescript-language-server indexes asynchronously after the first document
     // is opened: go_to_symbol returns a plain-text string while the project is
     // loading and a JSON array once it is ready. agent-lsp also returns a known
-    // plain-text string ("no symbols found for symbol_path: ...") when the
-    // symbol does not exist in the workspace — that is a clean not-found, not
-    // an error; any other plain-text string means indexing is in progress.
+    // plain-text string when the symbol does not exist in the workspace —
+    // observed verbatim 2026-12-30, agent-lsp 0.30.3: "no symbols found for
+    // symbol_path: ...", matching AGENT_LSP_NO_SYMBOLS_PREFIX — a clean
+    // not-found, not an error; any other plain-text string means indexing is
+    // in progress.
     let raw: unknown
     for (let wait = 200; wait <= 4000; wait *= 2) {
       raw = await link.call('go_to_symbol', { symbol_path: symbol, workspace_root: root })
@@ -276,6 +283,10 @@ export const agentLspAdapter = (link: SourceLink, root: string, krudoStarted = t
     const target = await locate(symbol)
     if (target === undefined) return notFound()
     const at = position(target)
+    // The exact missing-provider error string was never observed (2026-12-30,
+    // agent-lsp 0.30.3: neither installed server — typescript-language-server,
+    // clangd — lacks callHierarchyProvider), so the regex below stays as
+    // documented and is covered by the stub test, not by a live observation.
     const hierarchy = await link
       .call('find_callers', { ...at, direction: 'incoming' })
       .catch((error: unknown) =>

@@ -494,10 +494,15 @@ serves the architecture alone, and `krudo run` says it has nothing to run.
 - **agent-lsp** wraps real language servers; **codebase-memory** is an
   approximated graph. Each is a `command` krudo starts in the krudo root and
   stops when it is done, or a `url` of a server krudo expects to be running
-  (krudo adds the krudo root to its workspace and never stops it). A source
-  that names both, or neither, is refused. krudo reads JSON: it starts agent-lsp
-  with `AGENT_LSP_OUTPUT_FORMAT=json`, and a server you start yourself must run
-  with it too, or its answers are refused as unreadable.
+  (krudo adds the krudo root to its workspace and never stops it; against
+  agent-lsp 0.30.3, observed 2026-12-30, it also starts the server's LSP
+  client itself when none runs yet, so a freshly started server answers). A
+  source that names both, or neither, is refused. krudo reads JSON: it starts
+  agent-lsp with `AGENT_LSP_OUTPUT_FORMAT=json`, and a server you start
+  yourself must run with it too, or its answers are refused as unreadable.
+  The env is honoured (observed 2026-12-30): every answer arrived as JSON,
+  often as several text parts — the payload first, then "Next step" hints;
+  krudo reads the first.
 - **Precedence (F3).** With both, every source is asked. When they name the
   same callers the list is one and `sources` names both. When they disagree,
   the language server's rows are the answer and `disagreements` records what
@@ -512,6 +517,14 @@ serves the architecture alone, and `krudo run` says it has nothing to run.
   and says what would verify it. Every answer carries `coverage` (per
   language: its files and the sources that serve it) and `sources` (what
   answered, asked what, at which revision, from which digest).
+
+This package pins `@blackwell-systems/agent-lsp` at exactly `0.30.3` in its
+`devDependencies` (the npm bare name `agent-lsp` is an unrelated placeholder).
+The pin exists so the recorded fixture (`test/fixtures/sources/agentlsp-recorded.json`,
+captured from the real server on 2026-12-30) and the integration tests
+(`test/agentlsp-live.test.ts`, which run only when `AGENT_LSP_AVAILABLE=1` is
+set — CI never sets it, so a normal run skips them) describe one exact server:
+the one every observed answer came from.
 
 ```sh
 pnpm krudo evidence callers total [--rev <sha>]
@@ -540,8 +553,17 @@ server gives one row per call site: its `path`, `line` and `column`, the
 `name` of the function that makes it, whether a test makes it (`test`), and
 its `source`. The graph gives one row per caller symbol: its `path`, the
 `line` where that caller is declared, its `name` and `source`, and no column.
-A server with no call hierarchy for the item answers from references instead,
-and those rows say `kind: 'reference'`. A symbol is a
+Bases observed 2026-12-30, agent-lsp 0.30.3: the tools take 1-BASED positions
+(a 0 line is refused: "line must be >= 1, got 0"); `go_to_symbol` and
+`find_references` answer 1-based rows, and the LSP ranges (`find_symbol`,
+`incoming`, `fromRanges`) are 0-based, mapped +1 by the adapter. A server
+with no call hierarchy for the item answers from references instead, and
+those rows say `kind: 'reference'`: observed as `find_callers` answering the
+plain text "No call hierarchy item found at \<file\>:\<line\>:\<col\>" when the
+position is not on a symbol, and krudo falls back to `find_references` there;
+the missing-`callHierarchyProvider` branch of that fallback was never
+observed live (neither installed server lacks the provider) and is covered by
+the stub test. A symbol is a
 name, or a dotted path as agent-lsp takes it (`Order.total`). `search` asks
 the sources for symbols and reads the krudo root in process for the files
 whose path matches, by keyword and fuzzily: a symbol needs a source, a file
