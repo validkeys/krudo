@@ -7,7 +7,7 @@ import React from 'react'
 import { parse as parseYaml } from 'yaml'
 import type { Command } from './command.js'
 import { frontmatterOf } from './frontmatter.js'
-import { codeRoot } from './gitrev.js'
+import { canonical, codeRoot } from './gitrev.js'
 import { loadKrudoConfig } from './krudoconfig.js'
 import { resolveSkills } from './skillfiles.js'
 import { relativeTo, resolveWorkspace } from './workspace.js'
@@ -61,10 +61,16 @@ export interface Roster {
 /** The name an agent file may carry: lower-case letters, digits and hyphens (R1). */
 const NAME = /^[a-z0-9-]+$/
 
-/** The folder the roster reads, from the `designs.roster` config value; default `krudo/agents` (decision 102). */
+/**
+ * The folder the roster reads, from the `designs.roster` config value; default
+ * `krudo/agents` (decision 102). An absolute roster is canonicalised because
+ * `root` already is: one that reaches the same folder through a symlink would
+ * otherwise stop matching the `startsWith` containment check in `shown` and be
+ * echoed back as an absolute path instead of a root-relative one.
+ */
 export const rosterFolder = (root: string, roster?: string | undefined): string => {
   if (roster === undefined || roster === '') return join(root, 'krudo', 'agents')
-  return isAbsolute(roster) ? roster : join(root, roster)
+  return isAbsolute(roster) ? canonical(roster) : join(root, roster)
 }
 
 /** A string array the frontmatter holds; undefined when the field is absent, a reason when it is the wrong shape. */
