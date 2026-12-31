@@ -16,7 +16,7 @@ import { type Design, nextOf as designNext } from './designstore.js'
 import { loadRules, type AskFn } from './designgates.js'
 import { verdictOf } from './done.js'
 import { fouls, type FoulsInput } from './guard.js'
-import { REVISION, defaultBranch, diffNames, headSha, mergeBaseOf, revParse } from './gitrev.js'
+import { REVISION_PATTERN, defaultBranch, diffNames, headSha, mergeBaseOf, revParse } from './gitrev.js'
 import { gh, type GhPort } from './github.js'
 import { parseLock, type LockFile } from './lock.js'
 import { isKrudoOwn, isTestFile, lint, treeAt, type Tree } from './rulelint.js'
@@ -171,7 +171,7 @@ export const resolveTarget = async (root: string, given: string, ghPort: GhPort 
   if (headSha(root) === undefined) return notGit
   if (given.startsWith('branch:')) {
     const name = given.slice(7)
-    if (!REVISION.test(name)) return { ok: false, message: `branch:${name} is not a branch name` }
+    if (!REVISION_PATTERN.test(name)) return { ok: false, message: `branch:${name} is not a branch name` }
     const head = revParse(root, name)
     if (head === undefined) return { ok: false, message: `unknown revision "${name}"` }
     const defaultBranch_ = defaultBranch(root)
@@ -201,7 +201,7 @@ export const resolveTarget = async (root: string, given: string, ghPort: GhPort 
   const parts = given.split('..')
   if (parts.length === 2) {
     const [from, to] = parts as [string, string]
-    if (!REVISION.test(from) || !REVISION.test(to)) {
+    if (!REVISION_PATTERN.test(from) || !REVISION_PATTERN.test(to)) {
       return { ok: false, message: `"${given}" is not a range: <a>..<b> names two revisions with two dots between` }
     }
     const base = revParse(root, from)

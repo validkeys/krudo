@@ -24,7 +24,7 @@ import {
   mergeBase,
   readBlob,
   readWorktree,
-  REVISION,
+  REVISION_PATTERN,
   revParse,
   underRoot,
   worktreeFiles
@@ -744,7 +744,7 @@ const rangeOf = (given: string): { readonly base: string; readonly head: string 
   const parts = given.split('..')
   if (parts.length !== 2) return undefined
   const [base, head] = parts as [string, string]
-  return REVISION.test(base) && REVISION.test(head) ? { base, head } : undefined
+  return REVISION_PATTERN.test(base) && REVISION_PATTERN.test(head) ? { base, head } : undefined
 }
 
 /** What the arguments of `krudo rule lint` say. */
@@ -895,7 +895,7 @@ export const ruleLintVerb: Verb<RuleLintResult> = {
       return usage(e instanceof Error ? e.message : String(e))
     }
     if (parsed.help) return { exit: 0, result: empty, text: help, diagnostics: [] }
-    if (parsed.baseline !== undefined && !REVISION.test(parsed.baseline)) {
+    if (parsed.baseline !== undefined && !REVISION_PATTERN.test(parsed.baseline)) {
       return usage(`not a revision: "${parsed.baseline}"`)
     }
     // A range is one way of saying what to lint and what to measure it from: it goes with neither a baseline nor a path.
