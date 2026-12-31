@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A rule's target must name "a directory and what is under it" in one form. A mixed Go and TypeScript repository places both a package directory (`internal/storage`) and a file (`internal/storage/store.ts`); today one target matches one form only, so a rule needs two targets to cover both. This document is the contract any surface syntax must satisfy, in krudo and plainer-code alike. Tracked in [validkeys/krudo#29](https://github.com/validkeys/krudo/issues/29).
+A rule's target must name "a directory and what is under it" in one form. A mixed Go and TypeScript repository places both a package directory (`internal/storage`) and a file (`internal/storage/store.ts`); one target `dir/**` covers both — the directory and what is under it — in both forms the resolvers place. This document is the contract any surface syntax must satisfy, in krudo and plainer-code alike. Tracked in [validkeys/krudo#29](https://github.com/validkeys/krudo/issues/29).
 
 ## The two forms
 
