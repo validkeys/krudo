@@ -34,12 +34,15 @@ import {
 
 /**
  * Determine how the agreement was made: terminal, agent, or elicitation.
- * The agent test is the same table of host markers `setup init` writes for
- * (hosts.ts), so every host krudo knows gates its own agrees (F9).
+ * The caller's own declaration wins: a context that names its channel is
+ * taken at its word, ahead of the shell the process runs in. The agent test
+ * is the same table of host markers `setup init` writes for (hosts.ts), so
+ * every host krudo knows gates its own agrees (F9).
  */
 export const howSent = (context?: VerbContext): AgreeRecord['through'] => {
   if (context?.agreedBy === 'elicitation') return 'elicitation'
   if (context?.channel === 'agent') return 'agent'
+  if (context?.channel === 'terminal') return 'terminal'
   if (runningHost() !== undefined) return 'agent'
   return 'terminal'
 }
@@ -55,19 +58,22 @@ export const forTheUser = (context?: VerbContext): boolean => howSent(context) !
  * The context the CLI sends the daemon for this process (F1): the daemon runs
  * the verb in its own process, so the caller's host marker never reaches
  * `howSent` there — the client declares the channel it knows, and the session
- * applies it. Undefined when this process is the user's own word.
+ * applies it. The terminal declares itself as `{ channel: 'terminal' }` so
+ * the socket door always has an explicit declaration to work from.
  */
-export const daemonContext = (): VerbContext | undefined => (howSent() === 'agent' ? { channel: 'agent' } : undefined)
+export const daemonContext = (): VerbContext => (howSent() === 'agent' ? { channel: 'agent' } : { channel: 'terminal' })
 
 /**
  * The context a door that never puts a question to the user passes on: a
  * context that carries `agreedBy` names an elicitation the door did not make,
  * so the call is taken for an agent's and the verb's own gate refuses it. A
- * request with no context is passed as it arrived — whether it may count as
- * the user's word is not decided (issue 73).
+ * request with no context runs as an agent's too: the daemon cannot tell the
+ * CLI from another process on the same socket, so only an explicit
+ * `{ channel: 'terminal' }` is the user's word. The MCP door sends its
+ * context explicitly and does not use this function.
  */
-export const agentDoorContext = (context?: VerbContext): VerbContext | undefined =>
-  context?.agreedBy !== undefined ? { channel: 'agent' } : context
+export const agentDoorContext = (context?: VerbContext): VerbContext =>
+  context?.agreedBy !== undefined ? { channel: 'agent' } : context === undefined ? { channel: 'agent' } : context
 
 /** The markers of every host krudo knows, as the blocked answer names them. */
 const HOST_MARKERS: string = hosts.flatMap((host) => host.env).join(', ')

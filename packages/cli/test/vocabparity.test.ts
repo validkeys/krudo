@@ -1148,7 +1148,8 @@ describe('one verb, three doors (P1): krudo feature plan, list, lint, agree, rev
     const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
     try {
       for (const { verb, command, args } of calls) {
-        const reference = await verbs[verb]!.run([...args, '--json'], root)
+        // Both sides name the user's word explicitly, so the parity holds in any shell.
+        const reference = await verbs[verb]!.run([...args, '--json'], root, { channel: 'terminal' })
         // A list is not a check: it exits 0. The lint and the agreement meet an unverified check and exit 1.
         expect(reference.exit, verb).toBe(verb === 'feature_list' ? 0 : 1)
         vi.stubEnv('KRUDO_DAEMON', 'off')
@@ -1156,7 +1157,10 @@ describe('one verb, three doors (P1): krudo feature plan, list, lint, agree, rev
         const cli = await throughCli([...command, '--json', ...args], root)
         expect(cli.exit, verb).toBe(reference.exit)
         expect(JSON.parse(cli.stdout), verb).toEqual(reference.result)
-        const called = await call({ id: 1, verb, args: [...args, '--json'], cwd: root }, { socket })
+        const called = await call(
+          { id: 1, verb, args: [...args, '--json'], cwd: root, context: { channel: 'terminal' } },
+          { socket }
+        )
         expect(called.result, verb).toEqual(reference.result)
         const json = await throughDaemon(socket, [...command, '--json', ...args], root)
         expect(json.status, `${verb}: ${json.stderr}`).toBe(reference.exit)
@@ -1506,14 +1510,18 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
     const opened = await changeVerbs.open.run(['--json', '--root', root, 'branch:feat'], root)
     const id = opened.result.change
     const own = ['--root', root, id]
-    const refused = await changeVerbs.agree.run([...own, '--json'], root)
+    // The refusal is of the change's state, not of the caller: the user's own declared word meets it too.
+    const refused = await changeVerbs.agree.run([...own, '--json'], root, { channel: 'terminal' })
     expect(refused.exit).toBe(1)
     expect((refused.result as { agreed: boolean }).agreed).toBe(false)
 
     const socket = join(scratch(), 'daemon.sock')
     const daemon = await serve({ socket, krudoBin, sessionIdleMs: 60_000, idleMs: 60_000 })
     try {
-      const called = await call({ id: 1, verb: 'change_agree', args: [...own, '--json'], cwd: root }, { socket })
+      const called = await call(
+        { id: 1, verb: 'change_agree', args: [...own, '--json'], cwd: root, context: { channel: 'terminal' } },
+        { socket }
+      )
       expect(called.exit).toBe(1)
       expect(called.result).toEqual(refused.result)
       const binary = await throughDaemon(socket, ['change', 'agree', '--json', ...own], root)

@@ -159,10 +159,10 @@ describe('runSession', () => {
     expect(r.diagnostics.join(' ')).toContain('Only the user agrees')
   })
 
-  it('a request with no context reaches the verb as it arrived, undefined', async () => {
-    // Whether a no-context request may count as the user's word is not
-    // decided (issue 73); what is pinned here is that the session passes it
-    // through untouched while that is so.
+  it("a request with no context runs as an agent's: the verb sees channel agent", async () => {
+    // The session never puts a question to the user, and it cannot tell the
+    // CLI from another process on the socket, so an undeclared caller is an
+    // agent's (the decision of issue 73).
     const contexts: Array<unknown> = []
     const originalRun = verbs['claims']!.run.bind(verbs['claims'])
     vi.spyOn(verbs['claims']!, 'run').mockImplementation(async (args, cwd, ctx) => {
@@ -181,7 +181,39 @@ describe('runSession', () => {
     await done
 
     expect(responses).toHaveLength(1)
-    expect(contexts).toEqual([undefined])
+    expect(contexts).toEqual([{ channel: 'agent' }])
+  })
+
+  it("a request declaring channel terminal reaches the verb as the user's: the verb sees channel terminal", async () => {
+    // The honest CLI declares terminal from the user's own terminal, and the
+    // door passes an explicit declaration through untouched.
+    const contexts: Array<unknown> = []
+    const originalRun = verbs['claims']!.run.bind(verbs['claims'])
+    vi.spyOn(verbs['claims']!, 'run').mockImplementation(async (args, cwd, ctx) => {
+      contexts.push(ctx)
+      return originalRun(args, cwd, ctx)
+    })
+
+    const input = new PassThrough()
+    const output = new PassThrough()
+    const done = runSession({ root: workspace, input, output })
+
+    input.write(
+      encode({
+        id: nextId++,
+        verb: 'claims',
+        args: ['--json', '--root', workspace],
+        cwd: workspace,
+        context: { channel: 'terminal' }
+      })
+    )
+    input.end()
+
+    const responses = await collectResponses(output)
+    await done
+
+    expect(responses).toHaveLength(1)
+    expect(contexts).toEqual([{ channel: 'terminal' }])
   })
 
   it('a claims request is answered with the same result krudo claims --json prints', async () => {
