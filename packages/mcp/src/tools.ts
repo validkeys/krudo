@@ -1579,12 +1579,18 @@ const krudo_feature_lint: Tool = vocabTool({
   }
 })
 
+/** The phrase naming the items a call passes over, for the user's question. */
+const passingPhrase = (pass: unknown): string => {
+  if (typeof pass === 'number') return `, passing item ${pass} over`
+  if (Array.isArray(pass) && pass.length > 0) return `, passing items ${pass.join(' and ')} over`
+  return ''
+}
+
 /** The question krudo_feature_agree puts to the user: the part of the design, and any item passed over. */
 const designAgreeQuestion = (args: Record<string, unknown>): string => {
   const design = typeof args['design'] === 'string' ? args['design'] : 'this design'
   const part = args['part'] === 'tasks' ? 'tasks' : 'shape'
-  const pass = typeof args['pass'] === 'number' ? `, passing item ${args['pass']} over` : ''
-  return `Do you, the user, agree the ${part} of design ${design}${pass}? Only the user agrees.`
+  return `Do you, the user, agree the ${part} of design ${design}${passingPhrase(args['pass'])}? Only the user agrees.`
 }
 
 const krudo_feature_agree: Tool = {
@@ -1594,7 +1600,8 @@ const krudo_feature_agree: Tool = {
     title: 'The user agrees the design',
     more:
       'Only the user. The code gates run first; the agreement is refused, and recorded as refused, while an item is open or a check ' +
-      'could not run, unless it is passed over with --pass <n> and --reason, as in krudo feature agree <id> shape --pass 2 --reason "why". ' +
+      'could not run, unless the items are passed over with --pass <n> and --reason — several items may be passed in one call, one reason each — ' +
+      'as in krudo feature agree <id> shape --pass 2 --reason "why" --pass 5 --reason "also why". ' +
       'Agreeing the shape accepts the summary, the interfaces ' +
       'and the phases; agreeing the tasks accepts the task list; a design is agreed when both are. ' +
       'Every decision is appended to krudo/designs/<id>/decisions.jsonl.',
@@ -1605,13 +1612,29 @@ const krudo_feature_agree: Tool = {
         part: z
           .enum(['shape', 'tasks'])
           .describe('What to agree: the shape (summary, interfaces, phases) or the tasks.'),
-        pass: z.number().int().min(1).optional().describe('Pass this item over, as krudo feature lint numbered it.'),
-        reason: commandText(z.string()).optional().describe('Why it is passed over; required with pass.')
+        pass: z
+          .union([z.number().int().min(1), z.array(z.number().int().min(1))])
+          .optional()
+          .describe('Pass these items over, as krudo feature lint numbered them. One number, or a list.'),
+        reason: z
+          .union([commandText(z.string()), z.array(commandText(z.string()))])
+          .optional()
+          .describe('Why each named item is passed over. One reason for all of them, or one per pass, in order.'),
+        reason_file: commandText(z.string())
+          .optional()
+          .describe('A file of reasons, one line per passed-over item. Not with reason.')
       })
-      .refine((value) => value.pass === undefined || (typeof value.reason === 'string' && value.reason !== ''), {
-        message: 'reason is required with pass',
-        path: ['reason']
-      }),
+      .refine(
+        (value) =>
+          value.pass === undefined ||
+          (typeof value.reason === 'string' && value.reason !== '') ||
+          (Array.isArray(value.reason) && value.reason.length > 0) ||
+          (typeof value.reason_file === 'string' && value.reason_file !== ''),
+        {
+          message: 'reason is required with pass',
+          path: ['reason']
+        }
+      ),
     outputSchema: z.object({
       ...baseOutput,
       design: designId.optional(),
@@ -1626,8 +1649,13 @@ const krudo_feature_agree: Tool = {
       if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
       if (typeof args['design'] === 'string' && args['design']) a.push(args['design'])
       if (args['part'] === 'shape' || args['part'] === 'tasks') a.push(args['part'])
-      if (typeof args['pass'] === 'number') a.push('--pass', String(args['pass']))
-      if (typeof args['reason'] === 'string' && args['reason']) a.push('--reason', args['reason'])
+      // One number or a list: both expand to repeated --pass flags.
+      const passes = typeof args['pass'] === 'number' ? [args['pass']] : Array.isArray(args['pass']) ? args['pass'] : []
+      for (const n of passes) a.push('--pass', String(n))
+      const reasons =
+        typeof args['reason'] === 'string' ? [args['reason']] : Array.isArray(args['reason']) ? args['reason'] : []
+      for (const r of reasons) a.push('--reason', r)
+      if (typeof args['reason_file'] === 'string' && args['reason_file']) a.push('--reason-file', args['reason_file'])
       return a
     }
   }),
@@ -2126,9 +2154,8 @@ const krudo_change_ask: Tool = vocabTool({
 /** The question krudo_change_agree puts to the user: the change, any item passed over, and whether it will be posted. */
 const changeAgreeQuestion = (args: Record<string, unknown>): string => {
   const change = typeof args['change'] === 'string' ? args['change'] : 'this change'
-  const pass = typeof args['pass'] === 'number' ? `, passing item ${args['pass']} over` : ''
   const post = args['post'] === true ? ', and posting the approval to its pull request' : ''
-  return `Do you, the user, agree change ${change}${pass}${post}? Only the user agrees.`
+  return `Do you, the user, agree change ${change}${passingPhrase(args['pass'])}${post}? Only the user agrees.`
 }
 
 /** The question krudo_change_reject puts to the user. */
@@ -2145,27 +2172,44 @@ const krudo_change_agree: Tool = {
     title: 'The user agrees the change',
     more:
       'Only the user. The blocking checks and the review check run first; the agreement is refused, and recorded as refused, while an item is open, a check could not run ' +
-      'or no review exists at the head, unless an item is passed over with --pass <n> and --reason, as in krudo change agree <id> --pass 2 --reason "why". ' +
+      'or no review exists at the head, unless the items are passed over with --pass <n> and --reason — several items may be passed in one call, one reason each — ' +
+      'as in krudo change agree <id> --pass 2 --reason "why" --pass 5 --reason "also why". ' +
       'With post, the approval is posted to the pull request (gh pr review --approve). Every decision is appended to krudo/changes/<id>/decisions.jsonl. ' +
       'Agreeing a change that names the tasks it delivers ticks each of them in krudo/designs/<design>/tasks.md; the agreement stands when the tick cannot be written, and tickError names the file to fix by hand.',
     inputSchema: z
       .strictObject({
         root: changeRoot,
         change: changeId,
-        pass: z.number().int().min(1).optional().describe('Pass this item over, as krudo change lint numbered it.'),
-        reason: commandText(z.string()).optional().describe('Why it is passed over; required with pass.'),
+        pass: z
+          .union([z.number().int().min(1), z.array(z.number().int().min(1))])
+          .optional()
+          .describe('Pass these items over, as krudo change lint numbered them. One number, or a list.'),
+        reason: z
+          .union([commandText(z.string()), z.array(commandText(z.string()))])
+          .optional()
+          .describe('Why each named item is passed over. One reason for all of them, or one per pass, in order.'),
+        reason_file: commandText(z.string())
+          .optional()
+          .describe('A file of reasons, one line per passed-over item. Not with reason.'),
         post: z.boolean().optional().describe('Post the approval to the pull request (gh pr review --approve).')
       })
-      .refine((value) => value.pass === undefined || (typeof value.reason === 'string' && value.reason !== ''), {
-        message: 'reason is required with pass',
-        path: ['reason']
-      }),
+      .refine(
+        (value) =>
+          value.pass === undefined ||
+          (typeof value.reason === 'string' && value.reason !== '') ||
+          (Array.isArray(value.reason) && value.reason.length > 0) ||
+          (typeof value.reason_file === 'string' && value.reason_file !== ''),
+        {
+          message: 'reason is required with pass',
+          path: ['reason']
+        }
+      ),
     outputSchema: z.object({
       ...baseOutput,
       change: changeId.optional(),
       agreed: z.boolean().optional(),
       state: changeState.optional(),
-      passed: z.object({ n: z.number(), reason: z.string() }).optional(),
+      passed: z.array(z.object({ n: z.number(), reason: z.string() })).optional(),
       review: z
         .object({ at: z.string(), revision: z.string(), findings: z.number() })
         .optional()
@@ -2188,8 +2232,13 @@ const krudo_change_agree: Tool = {
       const a: string[] = []
       if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
       if (typeof args['change'] === 'string' && args['change']) a.push(args['change'])
-      if (typeof args['pass'] === 'number') a.push('--pass', String(args['pass']))
-      if (typeof args['reason'] === 'string' && args['reason']) a.push('--reason', args['reason'])
+      // One number or a list: both expand to repeated --pass flags.
+      const passes = typeof args['pass'] === 'number' ? [args['pass']] : Array.isArray(args['pass']) ? args['pass'] : []
+      for (const n of passes) a.push('--pass', String(n))
+      const reasons =
+        typeof args['reason'] === 'string' ? [args['reason']] : Array.isArray(args['reason']) ? args['reason'] : []
+      for (const r of reasons) a.push('--reason', r)
+      if (typeof args['reason_file'] === 'string' && args['reason_file']) a.push('--reason-file', args['reason_file'])
       if (args['post'] === true) a.push('--post')
       return a
     }

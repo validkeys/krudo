@@ -707,7 +707,8 @@ and the **decisions** it needs from you.
 A check that could not run is **`unverified`**, never clean: an import krudo
 could not place, or an interface no source could be asked about (no source in
 `designs.sources`). Every item is numbered, and that is the number
-`--pass <n>` names.
+`--pass <n>` names — one call may name several: repeated `--pass` flags, a
+comma list, or a range.
 
 **The files.** `krudo/designs/<id>/` holds `design.md`, `interfaces.md` and
 `tasks.md` (their frontmatter is the record krudo reads back; the markdown
@@ -720,10 +721,12 @@ design's decisions.
 the interfaces and the phases; `krudo feature agree <id> tasks` accepts the
 task list; a design is agreed when both are, in either order. The gates run
 first, and the agreement is refused, and recorded as refused, while an item is
-open or a check could not run — unless you pass it over:
-`--pass <n> --reason "<why>"`. A pass stays on the design; a later run still
-sees it. On MCP the door puts the question to you through elicitation; a
-client that cannot ask gets `needsTheUser` and the command to type.
+open or a check could not run — unless you pass the items over:
+`--pass <n> --reason "<why>"`, one `--reason` for all of them, one `--reason`
+per `--pass` in order, or `--reason-file` with one line per item. A pass stays
+on the design; a later run still sees it. On MCP the door puts the question to
+you through elicitation; a client that cannot ask gets `needsTheUser` and the
+command to type.
 
 **How krudo tells an agent's call from yours.** Every agree verb is for the
 user: `brief agree`, the `claim agree` freeze, `feature agree`, `change agree`
@@ -745,6 +748,7 @@ pnpm krudo feature list
 pnpm krudo feature lint d_1a2b3c4d5e6f
 pnpm krudo feature agree d_1a2b3c4d5e6f shape
 pnpm krudo feature agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source on this machine"
+pnpm krudo feature agree d_1a2b3c4d5e6f shape --pass 1 --reason "No source here" --pass 2 --reason "Never had a source"
 pnpm krudo feature review d_1a2b3c4d5e6f
 pnpm krudo feature import openspec/changes/add-auth
 pnpm krudo agents list
@@ -838,7 +842,8 @@ A gate whose design or brief is absent is `not-linked`: not a check that ran.
 A check that could not run is **`unverified`**, never clean — no source
 configured, a head the repository does not hold, a working tree at another
 commit than the change's head (the sources answer for the working tree). The
-items are numbered, and that is the number `--pass <n>` names.
+items are numbered, and that is the number `--pass <n>` names — one call may
+name several: repeated `--pass` flags, a comma list, or a range.
 
 **The files.** `krudo/changes/<id>/` holds `target.json` (the target and its
 files), `findings.json` (the last gate run, the pass-overs and the last
@@ -869,8 +874,10 @@ it.
 
 **Only the user decides.** `krudo change agree <id>` is refused, and recorded
 as refused, while a blocking finding is open, a check is `unverified` or no
-review exists at the head — unless you pass an item over with
-`--pass <n> --reason "<why>"`. `krudo change reject <id> --reason "<why>"`
+review exists at the head — unless you pass the items over with
+`--pass <n> --reason "<why>"`: one `--reason` for all of them, one `--reason`
+per `--pass` in order, or `--reason-file` with one line per item.
+`krudo change reject <id> --reason "<why>"`
 always says why. With `--post` the decision reaches the pull request
 (`gh pr review --approve`, or `--request-changes`); it is recorded first,
 and when `gh` fails the answer says so. On MCP the door puts the question to you
@@ -887,6 +894,7 @@ pnpm krudo change lint c_1a2b3c4d5e6f
 pnpm krudo change review c_1a2b3c4d5e6f
 pnpm krudo change ask c_1a2b3c4d5e6f "Does Save reject an empty key?" --at internal/domain/order.go:3-5
 pnpm krudo change agree c_1a2b3c4d5e6f --pass 1 --reason "No source on this machine"
+pnpm krudo change agree c_1a2b3c4d5e6f --pass 1 --reason "No source here" --pass 2 --reason "Review is stale"
 pnpm krudo change agree c_1a2b3c4d5e6f --post
 pnpm krudo change reject c_1a2b3c4d5e6f --reason "Save returns nil." --post
 ```

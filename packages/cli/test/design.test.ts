@@ -676,6 +676,226 @@ describe('krudo feature agree', () => {
     expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toHaveLength(2)
   })
 
+  it('--pass 1 --reason a --pass 2 --reason b: each item its own reason, and the gates run once', async () => {
+    // A proposal with two interfaces → two blast-radius unverified items when no source is configured.
+    const twoInterfaces: PlannerOutput = {
+      ...PROPOSAL,
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        },
+        {
+          name: 'Load',
+          signature: 'Load(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        }
+      ]
+    }
+    // A fresh twin learns what one gate run asks the sources, so the batch call's
+    // assertion needs no hardcoded count.
+    const twinRoot = repo()
+    const twinAsk = scriptedAsk()
+    const twin = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask: twinAsk })
+    const twinOpened = await twin.open.run(['--json', '--root', twinRoot, 'Keep the domain clean'], twinRoot)
+    const beforeLint = twinAsk.asked.length
+    await twin.lint.run(['--json', '--root', twinRoot, twinOpened.result.design], twinRoot)
+    const oneRun = twinAsk.asked.length - beforeLint
+    expect(oneRun).toBeGreaterThan(0)
+
+    const root = repo()
+    const ask = scriptedAsk()
+    const { open, agree } = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask })
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+    expect(opened.result.items).toHaveLength(2)
+    const before = ask.asked.length
+
+    const shape = await agree.run(
+      [
+        '--json',
+        '--root',
+        root,
+        id,
+        'shape',
+        '--pass',
+        '1',
+        '--reason',
+        'No source here',
+        '--pass',
+        '2',
+        '--reason',
+        'Never had a source'
+      ],
+      root
+    )
+    expect(shape.exit, JSON.stringify(shape.diagnostics)).toBe(0)
+    expect(shape.result.passed).toEqual([
+      { n: 1, reason: 'No source here' },
+      { n: 2, reason: 'Never had a source' }
+    ])
+    expect(shape.result.items[0]!.passed?.reason).toBe('No source here')
+    expect(shape.result.items[1]!.passed?.reason).toBe('Never had a source')
+    const passedLines = decisionsOf(root, id).filter((d) => d.decision === 'passed over')
+    expect(passedLines.map((d) => d.reason)).toEqual(['No source here', 'Never had a source'])
+    // Two items in one call, but the sources are asked for one gate run only.
+    expect(ask.asked.length - before).toBe(oneRun)
+    expect(shape.text).toContain('No source here')
+    expect(shape.text).toContain('Never had a source')
+  })
+
+  it('--reason-file gives one line per item, in order', async () => {
+    // A proposal with two interfaces → two blast-radius unverified items when no source is configured.
+    const twoInterfaces: PlannerOutput = {
+      ...PROPOSAL,
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        },
+        {
+          name: 'Load',
+          signature: 'Load(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        }
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask: scriptedAsk() })
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+    expect(opened.result.items).toHaveLength(2)
+
+    const reasonsPath = join(root, 'reasons.txt')
+    writeFileSync(reasonsPath, 'One\nTwo\n')
+
+    const { agree } = agreeing()
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1,2', '--reason-file', reasonsPath],
+      root
+    )
+    expect(shape.exit, JSON.stringify(shape.diagnostics)).toBe(0)
+    expect(shape.result.passed).toEqual([
+      { n: 1, reason: 'One' },
+      { n: 2, reason: 'Two' }
+    ])
+    expect(
+      decisionsOf(root, id)
+        .filter((d) => d.decision === 'passed over')
+        .map((d) => d.reason)
+    ).toEqual(['One', 'Two'])
+  })
+
+  it('a reason count that matches no rule is a usage error naming the three forms', async () => {
+    // A proposal with two interfaces → two blast-radius unverified items when no source is configured.
+    const twoInterfaces: PlannerOutput = {
+      ...PROPOSAL,
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        },
+        {
+          name: 'Load',
+          signature: 'Load(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        }
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask: scriptedAsk() })
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+
+    const { agree } = agreeing()
+    const shape = await agree.run(
+      [
+        '--json',
+        '--root',
+        root,
+        id,
+        'shape',
+        '--pass',
+        '1',
+        '--pass',
+        '2',
+        '--reason',
+        'a',
+        '--reason',
+        'b',
+        '--reason',
+        'c'
+      ],
+      root
+    )
+    expect(shape.exit).toBe(2)
+    const said = shape.diagnostics.join('\n')
+    expect(said).toContain('one --reason for all')
+    expect(said).toContain('one --reason per --pass')
+    expect(said).toContain('--reason-file with one line per item')
+  })
+
+  it('--reason and --reason-file together refuse to run', async () => {
+    // A proposal with two interfaces → two blast-radius unverified items when no source is configured.
+    const twoInterfaces: PlannerOutput = {
+      ...PROPOSAL,
+      interfaces: [
+        {
+          name: 'Save',
+          signature: 'Save(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        },
+        {
+          name: 'Load',
+          signature: 'Load(key string): Promise<void>',
+          path: 'internal/domain/order.go',
+          new: false,
+          callers: 1,
+          rules: []
+        }
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([twoInterfaces]), ask: scriptedAsk() })
+    const opened = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = opened.result.design
+
+    const reasonsPath = join(root, 'reasons.txt')
+    writeFileSync(reasonsPath, 'One\n')
+
+    const { agree } = agreeing()
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'a', '--reason-file', reasonsPath],
+      root
+    )
+    expect(shape.exit).toBe(2)
+    expect(shape.diagnostics.join('\n')).toContain('give the reasons with --reason or --reason-file, not both')
+  })
+
   it('--pass <n> --reason passes the item; shape then tasks makes the design agreed; a later run still sees the pass', async () => {
     const { root, id } = await opened()
     const { agree, lint } = agreeing()

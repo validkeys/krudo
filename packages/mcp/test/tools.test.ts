@@ -205,7 +205,8 @@ describe('the tools', () => {
       krudo_feature_list: [{ root: 'examples/cart' }],
       krudo_feature_lint: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
       krudo_feature_agree: [
-        { design: 'd_a1b2c3d4e5f6', part: 'shape', pass: 2, reason: 'Not now', root: 'examples/cart' }
+        { design: 'd_a1b2c3d4e5f6', part: 'shape', pass: 2, reason: 'Not now', root: 'examples/cart' },
+        { design: 'd_a1b2c3d4e5f6', part: 'shape', pass: [1, 2], reason: ['a', 'b'] }
       ],
       krudo_feature_review: [{ design: 'd_a1b2c3d4e5f6', root: 'examples/cart' }],
       krudo_feature_import: [{ folder: 'openspec/changes/add-cart', root: 'examples/cart' }],
@@ -219,7 +220,10 @@ describe('the tools', () => {
       krudo_change_ask: [
         { change: 'c_a1b2c3d4e5f6', question: 'Is the total in scope?', at: 'src/cart.ts:3-4', root: 'examples/cart' }
       ],
-      krudo_change_agree: [{ change: 'c_a1b2c3d4e5f6', pass: 2, reason: 'Not now', post: true, root: 'examples/cart' }],
+      krudo_change_agree: [
+        { change: 'c_a1b2c3d4e5f6', pass: 2, reason: 'Not now', post: true, root: 'examples/cart' },
+        { change: 'c_a1b2c3d4e5f6', pass: [1, 2], reason: ['a', 'b'] }
+      ],
       krudo_change_reject: [{ change: 'c_a1b2c3d4e5f6', reason: 'Not now', post: true, root: 'examples/cart' }],
       krudo_inbox_list: [{ root: 'examples/cart' }],
       krudo_brief_open: [{ text: 'A cart keeps its items', root: 'examples/cart' }],
@@ -1216,8 +1220,29 @@ describe('the design tools', () => {
       '--reason',
       'Known'
     ])
+    // A batch: repeated pairs, one reason per pass.
+    expect(agree.toArgs({ design: 'd_0123456789ab', part: 'shape', pass: [1, 2], reason: ['a', 'b'] })).toEqual([
+      'd_0123456789ab',
+      'shape',
+      '--pass',
+      '1',
+      '--pass',
+      '2',
+      '--reason',
+      'a',
+      '--reason',
+      'b'
+    ])
+    // A reason file replaces the reasons.
+    expect(agree.toArgs({ design: 'd_0123456789ab', part: 'shape', pass: [1, 2], reason_file: 'reasons.txt' })).toEqual(
+      ['d_0123456789ab', 'shape', '--pass', '1', '--pass', '2', '--reason-file', 'reasons.txt']
+    )
     expect(agree.inputSchema.safeParse({ design: 'd_0123456789ab', part: 'all' }).success).toBe(false)
     expect(agree.inputSchema.safeParse({ design: 'd_0123456789ab', part: 'shape', pass: 1 }).success).toBe(false)
+    expect(agree.inputSchema.safeParse({ design: 'd_0123456789ab', part: 'shape', pass: [1, 2] }).success).toBe(false)
+    expect(
+      agree.inputSchema.safeParse({ design: 'd_0123456789ab', part: 'shape', pass: [1, 2], reason: ['a', 'b'] }).success
+    ).toBe(true)
     expect(review.toArgs({ design: 'd_0123456789ab' })).toEqual(['d_0123456789ab'])
     expect(bring.toArgs({ folder: 'openspec/changes/add-auth' })).toEqual(['openspec/changes/add-auth'])
     expect(bring.inputSchema.safeParse({}).success).toBe(false)
@@ -1229,6 +1254,9 @@ describe('the design tools', () => {
     )
     expect(agree.userQuestion!({ design: 'd_0123456789ab', part: 'tasks', pass: 1, reason: 'r' })).toBe(
       'Do you, the user, agree the tasks of design d_0123456789ab, passing item 1 over? Only the user agrees.'
+    )
+    expect(agree.userQuestion!({ design: 'd_0123456789ab', part: 'shape', pass: [1, 2], reason: ['a', 'b'] })).toBe(
+      'Do you, the user, agree the shape of design d_0123456789ab, passing items 1 and 2 over? Only the user agrees.'
     )
   })
 
@@ -1587,6 +1615,23 @@ describe('the change tools', () => {
       '--reason',
       'Known'
     ])
+    // A batch: repeated pairs, one reason per pass.
+    expect(agree.toArgs({ change: 'c_0123456789ab', pass: [1, 2], reason: ['a', 'b'] })).toEqual([
+      'c_0123456789ab',
+      '--pass',
+      '1',
+      '--pass',
+      '2',
+      '--reason',
+      'a',
+      '--reason',
+      'b'
+    ])
+    expect(agree.inputSchema.safeParse({ change: 'c_0123456789ab', pass: 1 }).success).toBe(false)
+    expect(agree.inputSchema.safeParse({ change: 'c_0123456789ab', pass: [1, 2] }).success).toBe(false)
+    expect(
+      agree.inputSchema.safeParse({ change: 'c_0123456789ab', pass: [1, 2], reason_file: 'reasons.txt' }).success
+    ).toBe(true)
     expect(reject.inputSchema.safeParse({ change: 'c_0123456789ab' }).success).toBe(false)
     expect(reject.inputSchema.safeParse({ change: 'c_0123456789ab', reason: '' }).success).toBe(false)
   })
@@ -1605,6 +1650,9 @@ describe('the change tools', () => {
     )
     expect(agree.userQuestion!({ change: 'c_0123456789ab', pass: 1, post: true })).toBe(
       'Do you, the user, agree change c_0123456789ab, passing item 1 over, and posting the approval to its pull request? Only the user agrees.'
+    )
+    expect(agree.userQuestion!({ change: 'c_0123456789ab', pass: [1, 2], reason: ['a', 'b'] })).toBe(
+      'Do you, the user, agree change c_0123456789ab, passing items 1 and 2 over? Only the user agrees.'
     )
     expect(reject.userQuestion!({ change: 'c_0123456789ab', post: true })).toBe(
       'Do you, the user, reject change c_0123456789ab, and posting the rejection to its pull request? Only the user decides.'
@@ -1705,7 +1753,7 @@ describe('the change tools', () => {
       state: 'agreed',
       next: 'The change is agreed; nothing further. The approval is on pr:12.',
       report: 'krudo/changes/c_0123456789ab/decisions.jsonl',
-      passed: { n: 1, reason: 'No source here' },
+      passed: [{ n: 1, reason: 'No source here' }],
       review: { at: '2026-12-23T11:05:00.000Z', revision: 'b'.repeat(40), findings: 0 },
       posted: true,
       items: [item],
