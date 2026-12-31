@@ -513,6 +513,13 @@ serves the architecture alone, and `krudo run` says it has nothing to run.
   language: its files and the sources that serve it) and `sources` (what
   answered, asked what, at which revision, from which digest).
 
+This package pins `@blackwell-systems/agent-lsp` at exactly `0.30.3` in its
+`devDependencies` (the npm bare name `agent-lsp` is an unrelated placeholder).
+The pin exists so the recorded fixture (`test/fixtures/sources/agentlsp-recorded.json`,
+captured from the real server on 2026-12-30) and the `AGENT_LSP_AVAILABLE=1`
+integration tests (issue #23) describe one exact server: the one every
+observed answer came from.
+
 ```sh
 pnpm krudo evidence callers total [--rev <sha>]
 pnpm krudo evidence implementations Store
