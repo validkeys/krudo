@@ -215,6 +215,32 @@ describe('a target resolves to two revisions and its files', () => {
     const noHead = await resolveTarget(root, 'pr:12', async () => ({ ok: true as const, stdout: '{"number":12}' }))
     expect(noHead.ok).toBe(false)
   })
+
+  it('a pull request whose base this repository does not hold is refused with the fetch guidance, not an empty diff', async () => {
+    const { root } = repo()
+    const head = change(root, { 'internal/domain/new.go': CLEAN })
+    const base = '9'.repeat(40)
+    const gh = async () => ({
+      ok: true as const,
+      stdout: JSON.stringify({
+        number: 12,
+        title: 'From a base afar',
+        url: 'u',
+        state: 'OPEN',
+        baseRefName: 'main',
+        headRefName: 'feat',
+        baseRefOid: base,
+        headRefOid: head
+      })
+    })
+    const refused = await resolveTarget(root, 'pr:12', gh)
+    expect(refused.ok).toBe(false)
+    expect(refused.ok ? '' : refused.message).toContain(`pr:12`)
+    expect(refused.ok ? '' : refused.message).toContain(base.slice(0, 7))
+    expect(refused.ok ? '' : refused.message).toContain(
+      `git fetch ${base.slice(0, 7)} into this repository, or check it out`
+    )
+  })
 })
 
 // ---------------------------------------------------------------------------
