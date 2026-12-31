@@ -213,6 +213,45 @@ describe('reportCard', () => {
     expect(card.approvals.entries.map((entry) => entry.type)).toEqual(['design shape agreed'])
   })
 
+  it("an agent bookkeeping line on a linked design's ledger is not an approval: only the user's agreements count", () => {
+    const brief = makeBrief()
+    const linked = [
+      {
+        noun: 'design' as const,
+        id: 'd_0123456789ab',
+        decisions: [
+          { at: '2026-12-11T00:10:00Z', actor: 'builder', channel: 'agent' as const, decision: 'opened' },
+          { at: '2026-12-11T00:20:00Z', actor: 'builder', channel: 'agent' as const, decision: 'imported' },
+          { at: '2026-12-11T00:30:00Z', actor: 'builder', channel: 'agent' as const, decision: 'assigned' },
+          { at: '2026-12-11T01:00:00Z', actor: 'alice', channel: 'terminal' as const, decision: 'shape agreed' },
+          { at: '2026-12-11T01:30:00Z', actor: 'alice', channel: 'terminal' as const, decision: 'tasks agreed' }
+        ]
+      }
+    ]
+    const card = reportCard(brief, [], linked)
+    expect(card.approvals.total).toBe(2)
+    expect(card.approvals.entries.map((entry) => entry.type)).toEqual(['design shape agreed', 'design tasks agreed'])
+  })
+
+  it("an agent bookkeeping line on a linked change's ledger is not an approval: only agreed and rejected count", () => {
+    const brief = makeBrief()
+    const linked = [
+      {
+        noun: 'change' as const,
+        id: 'c_0123456789ab',
+        decisions: [
+          { at: '2026-12-11T00:10:00Z', actor: 'builder', channel: 'agent' as const, decision: 'opened' },
+          { at: '2026-12-11T00:40:00Z', actor: 'builder', channel: 'agent' as const, decision: 'reviewed' },
+          { at: '2026-12-11T01:00:00Z', actor: 'alice', channel: 'elicitation' as const, decision: 'agreed' },
+          { at: '2026-12-11T02:00:00Z', actor: 'alice', channel: 'terminal' as const, decision: 'rejected' }
+        ]
+      }
+    ]
+    const card = reportCard(brief, [], linked)
+    expect(card.approvals.total).toBe(2)
+    expect(card.approvals.entries.map((entry) => entry.type)).toEqual(['change agreed', 'change rejected'])
+  })
+
   it('with no linked decisions the card is as before', () => {
     const brief = makeBrief()
     expect(reportCard(brief, []).approvals.total).toBe(0)
