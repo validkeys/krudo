@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -103,6 +103,17 @@ export const alive = (pid: number): boolean => {
   } catch {
     return false
   }
+}
+
+/**
+ * How many stub processes are running with this answers file, counted from the
+ * process table: the pid file only holds the last process that started, so
+ * telling one live process from two needs the table.
+ */
+export const processesOf = (file: string): number => {
+  const table = execFileSync('ps', ['-axww', '-o', 'command'], { encoding: 'utf8' })
+  const runner = join(fixtures, 'stdio.mjs')
+  return table.split('\n').filter((line) => line.includes(runner) && line.includes(file)).length
 }
 
 /** Waits until `ready` holds, for at most `ms`. */

@@ -314,12 +314,92 @@ const _nonSession = new Set<SourceLink>()
 /** One exit handler for the life of the process, whatever the number of questions. */
 let _nonSessionExitRegistered = false
 
+/** One cached session connection: the live link, the questions on it now, and the languages it said it serves. */
+interface SessionConnection {
+  readonly link: SourceLink
+  inFlight: number
+  readonly serves: ReadonlyArray<Language> | undefined
+}
+
+/**
+ * One connection per session id plus config, kept for the life of the session:
+ * a daemon asks many questions of the same source and must not start it per
+ * question. Closed by `closeAllSessionSources` when the session ends.
+ */
+const _sessionConnections = new Map<string, SessionConnection>()
+
+/**
+ * The open in progress per cache key, so concurrent callers of a miss or a
+ * reconnect await ONE open, never two.
+ */
+const _pending = new Map<string, Promise<SourceLink>>()
+
+/**
+ * The index state per session connection, filled when a freshness check runs;
+ * declared with the cache so the close path can clear it with the connection.
+ */
+const _sessionIndexState = new Map<string, { revision: number }>()
+
+/** The cache key of one session's connection to one configured source. */
+const sessionKey = (sessionId: string, configured: ConfiguredSource): string =>
+  `${sessionId}:${canonicalKey(configured)}`
+
+/** The answer's view of one session connection: fresh connections were pointed on this call, reused ones were not. */
+const sourcedOf = (connection: SessionConnection, reused: boolean): SourcedLink => ({
+  link: connection.link,
+  reused,
+  pointed: !reused,
+  serves: connection.serves,
+  freshness: { stale: false }
+})
+
+/**
+ * Opens the session connection for a cache key through the pending slot: the
+ * first caller opens, points and stores the connection, and every concurrent
+ * caller awaits that one open. An open, point or serves failure closes what
+ * was opened, frees the slot, and leaves no cache entry.
+ */
+const openSessionConnection = async (
+  key: string,
+  configured: ConfiguredSource,
+  root: string
+): Promise<SessionConnection> => {
+  const pending = _pending.get(key)
+  if (pending !== undefined) {
+    await pending
+    return _sessionConnections.get(key)!
+  }
+  const opening = (async (): Promise<SourceLink> => {
+    const link = await openSource(configured, root)
+    try {
+      await pointAt(configured, link, root)
+      const serves = await languagesServed(configured, link, root)
+      _sessionConnections.set(key, { link, inFlight: 0, serves })
+      return link
+    } catch (error) {
+      // Nothing is cached: the caller sees the failure and the slot is free for a retry.
+      await link.close().catch(() => undefined)
+      throw error
+    }
+  })()
+  _pending.set(key, opening)
+  try {
+    await opening
+  } finally {
+    // Freed even when the open failed, so the next attempt opens again.
+    _pending.delete(key)
+  }
+  return _sessionConnections.get(key)!
+}
+
 /**
  * Asks one question of one configured source (issue 25). Outside a session
  * every call opens its own source, points it at the krudo root, and closes it
- * when the question is done — thrown or not. A `sessionId` keeps one
- * connection per configured source for the life of the session, so a daemon
- * does not start a source per question; that path is the session cache.
+ * when the question is done — thrown or not. Inside a session (`sessionId`
+ * given) one connection per configured source is kept for the life of the
+ * session: the second call reuses it, a call the source died under re-opens
+ * once and retries the question once, and the session host closes every
+ * connection with `closeAllSessionSources` when the session ends.
  */
 export const sourceFor = async <T>(
   sessionId: string | undefined,
@@ -327,26 +407,77 @@ export const sourceFor = async <T>(
   root: string,
   fn: (sourced: SourcedLink) => Promise<T>
 ): Promise<T> => {
-  if (sessionId !== undefined) {
-    // The session cache arrives with the daemon work; a session question has no path until then.
-    throw new Error(`sourceFor keeps no session connections yet (session ${sessionId})`)
+  if (sessionId === undefined) {
+    if (!_nonSessionExitRegistered) {
+      _nonSessionExitRegistered = true
+      // 'exit' cannot await: best-effort, so a source krudo started never outlives krudo.
+      process.on('exit', () => {
+        for (const link of _nonSession) void link.close()
+      })
+    }
+    const link = await openSource(configured, root)
+    _nonSession.add(link)
+    try {
+      await pointAt(configured, link, root)
+      const serves = await languagesServed(configured, link, root)
+      return await fn({ link, reused: false, pointed: true, serves, freshness: { stale: false } })
+    } finally {
+      _nonSession.delete(link)
+      await link.close()
+    }
   }
-  if (!_nonSessionExitRegistered) {
-    _nonSessionExitRegistered = true
-    // 'exit' cannot await: best-effort, so a source krudo started never outlives krudo.
-    process.on('exit', () => {
-      for (const link of _nonSession) void link.close()
-    })
+  const key = sessionKey(sessionId, configured)
+  const cached = _sessionConnections.get(key)
+  const connection = cached ?? (await openSessionConnection(key, configured, root))
+  const answerWith = async (entry: SessionConnection, reused: boolean): Promise<T> => {
+    entry.inFlight++
+    try {
+      return await fn(sourcedOf(entry, reused))
+    } finally {
+      entry.inFlight--
+    }
   }
-  const link = await openSource(configured, root)
-  _nonSession.add(link)
   try {
-    await pointAt(configured, link, root)
-    const serves = await languagesServed(configured, link, root)
-    return await fn({ link, reused: false, pointed: true, serves, freshness: { stale: false } })
-  } finally {
-    _nonSession.delete(link)
-    await link.close()
+    return await answerWith(connection, cached !== undefined)
+  } catch {
+    // The connection died under the question: drop it, open once more through the pending slot,
+    // and retry the question there; a second failure comes through.
+    if (_sessionConnections.get(key) === connection) _sessionConnections.delete(key)
+    void connection.link.close()
+    const fresh = await openSessionConnection(key, configured, root)
+    return answerWith(fresh, false)
+  }
+}
+
+/**
+ * Closes the session sources of one session id — every session's when none is
+ * given — as the session host does when the session ends. Waits for the
+ * questions in flight (at most five seconds, then an error naming the source),
+ * closes each connection before removing it, and clears the pending slots and
+ * index state with it.
+ */
+export const closeAllSessionSources = async (sessionId?: string | undefined): Promise<void> => {
+  const prefix = sessionId === undefined ? '' : `${sessionId}:`
+  // Deleting the entry at hand during a Map's own iteration is safe: the passed ones are done.
+  for (const [key, entry] of _sessionConnections) {
+    if (!key.startsWith(prefix)) continue
+    const deadline = Date.now() + 5_000
+    while (entry.inFlight > 0) {
+      if (Date.now() > deadline) {
+        throw new Error(
+          `the ${entry.link.name} source of session ${sessionId ?? '(every session)'} is still answering a question; gave up waiting to close it`
+        )
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    try {
+      await entry.link.close()
+    } finally {
+      // Removed even when close rejects: a half-closed connection is never handed out again.
+      _sessionConnections.delete(key)
+      _sessionIndexState.delete(key)
+      _pending.delete(key)
+    }
   }
 }
 

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { designConfig, languagesOf } from '../src/rulelint.js'
 import {
   canonicalKey,
+  closeAllSessionSources,
   openSource,
   payloadOf,
   type ConfiguredSource,
@@ -17,6 +18,7 @@ import {
   alive,
   answersFile,
   codebaseMemoryAnswers,
+  processesOf,
   rmdirs,
   scratch,
   startHttpStub,
@@ -308,5 +310,148 @@ describe('sourceFor outside a session (issue 25)', () => {
     expect(canonicalKey(one)).not.toBe(canonicalKey({ ...one, agentLsp: { command: 'agent-lsp' } }))
     // Arrays keep their order: the precedence of arguments is part of the config.
     expect(canonicalKey(one)).not.toBe(canonicalKey({ ...one, agentLsp: { command: 'agent-lsp', args: [] } }))
+  })
+})
+
+describe('sourceFor in a session (issue 25)', () => {
+  // The daemon runs inside KRUDO_SESSION=1 with a session id; the sources of the session
+  // must be closed before the scratch folders go, or the stubs would outlive the test.
+  afterEach(async () => {
+    await closeAllSessionSources()
+    delete process.env['KRUDO_SESSION']
+    delete process.env['KRUDO_SESSION_ID']
+  })
+
+  it('two calls with the same config answer from the one source, and the second reuses it', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-reuse'
+    const { root, file } = project()
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const pids: Array<number> = []
+    const reused: Array<boolean> = []
+    for (let round = 0; round < 2; round++) {
+      await sourceFor(sessionId, lspSource(file), root, async (sourced) => {
+        pids.push(stubPid(file))
+        reused.push(sourced.reused)
+        return sourced.link.call('go_to_symbol', { symbol_path: 'total' })
+      })
+    }
+    expect(pids[0]).toBe(pids[1])
+    expect(alive(pids[0]!)).toBe(true)
+    expect(reused).toEqual([false, true])
+    expect(processesOf(file)).toBe(1)
+  })
+
+  it('another session, or another config, does not share the connection', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    const { root, file } = project()
+    const pids: Array<number> = []
+    await sourceFor('session-one', lspSource(file), root, async () => {
+      pids.push(stubPid(file))
+    })
+    await sourceFor('session-two', lspSource(file), root, async () => {
+      pids.push(stubPid(file))
+    })
+    expect(pids[0]).not.toBe(pids[1])
+    expect(alive(pids[0]!)).toBe(true)
+    expect(alive(pids[1]!)).toBe(true)
+    // The same session with a second configured source opens its own connection.
+    const elsewhere = answersFile(agentLspAnswers())
+    let other: number | undefined
+    await sourceFor('session-one', lspSource(elsewhere), root, async () => {
+      other = stubPid(elsewhere)
+    })
+    expect(other).not.toBe(pids[0])
+    expect(alive(other!)).toBe(true)
+    expect(alive(pids[1]!)).toBe(true)
+  })
+
+  it('a call that kills the source re-opens once, and the next call answers from the fresh process', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-reconnect'
+    const { root } = project()
+    const dying = answersFile(agentLspAnswers({ find_callers: { exit: true } }))
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const pids: Array<number> = []
+    let questions = 0
+    await sourceFor(sessionId, lspSource(dying), root, async (sourced) => {
+      pids.push(stubPid(dying))
+      // The first question kills the stub; the retry asks something that answers.
+      return questions++ === 0
+        ? sourced.link.call('find_callers', {})
+        : sourced.link.call('go_to_symbol', { symbol_path: 'total' })
+    })
+    expect(questions).toBe(2)
+    await until(() => !alive(pids[0]!))
+    expect(pids[1]).not.toBe(pids[0])
+    let reused = false
+    await sourceFor(sessionId, lspSource(dying), root, async (sourced) => {
+      reused = sourced.reused
+      pids.push(stubPid(dying))
+      return sourced.link.call('go_to_symbol', { symbol_path: 'total' })
+    })
+    expect(reused).toBe(true)
+    expect(pids[2]).toBe(pids[1])
+    expect(alive(pids[2]!)).toBe(true)
+  })
+
+  it('two concurrent calls on a miss open the source once', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-concurrent'
+    const { root, file } = project()
+    const sessionId = process.env['KRUDO_SESSION_ID']
+    const pids = await Promise.all([
+      sourceFor(sessionId, lspSource(file), root, async () => stubPid(file)),
+      sourceFor(sessionId, lspSource(file), root, async () => stubPid(file))
+    ])
+    expect(pids[0]).toBe(pids[1])
+    expect(processesOf(file)).toBe(1)
+  })
+
+  it('closeAllSessionSources waits for a call in flight, closes that session, and leaves another alone', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    process.env['KRUDO_SESSION_ID'] = 'session-close-a'
+    const { root, file } = project()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let pidA: number | undefined
+    const inFlight = sourceFor(process.env['KRUDO_SESSION_ID'], lspSource(file), root, async () => {
+      pidA = stubPid(file)
+      await gate
+      return 'answered'
+    })
+    await until(() => pidA !== undefined)
+    // Another session's connection, same config, opened while the first call is in flight.
+    let pidB: number | undefined
+    await sourceFor('session-close-b', lspSource(file), root, async () => {
+      pidB = stubPid(file)
+      return 'answered'
+    })
+    let settled = false
+    const closing = closeAllSessionSources(process.env['KRUDO_SESSION_ID']).then(
+      () => {
+        settled = true
+      },
+      () => {
+        settled = true
+      }
+    )
+    // The close waits for the question in flight: the gate is still shut.
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(settled).toBe(false)
+    release()
+    await closing
+    expect(await inFlight).toBe('answered')
+    await until(() => !alive(pidA!))
+    expect(alive(pidB!)).toBe(true)
+    // The closed session's cache entry is gone: the next call opens again.
+    let reused = true
+    await sourceFor(process.env['KRUDO_SESSION_ID'], lspSource(file), root, async (sourced) => {
+      reused = sourced.reused
+      return 'answered'
+    })
+    expect(reused).toBe(false)
   })
 })
