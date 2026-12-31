@@ -271,6 +271,86 @@ export const openSource = async (
 }
 
 // ---------------------------------------------------------------------------
+// The lifecycle `sourceFor` owns (issue 25)
+// ---------------------------------------------------------------------------
+
+/**
+ * The cache key of a configured source: a stable serialisation whose object
+ * keys are sorted at every level and whose arrays keep their order, so two
+ * configs equal but for the order the config listed their keys serialise the
+ * same, and different configs serialise differently.
+ */
+export const canonicalKey = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalKey(item)).join(',')}]`
+  if (isRecord(value)) {
+    const sorted = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return `{${sorted.map(([key, item]) => `${JSON.stringify(key)}:${canonicalKey(item)}`).join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+/**
+ * What `sourceFor` hands the callback: the live link to ask the question of,
+ * whether a session connection opened earlier was reused, whether the source
+ * was pointed at the root on this call (for the graph: indexed), the
+ * languages it serves, and what it could confirm about freshness.
+ */
+export interface SourcedLink {
+  /** The live link to ask the question of. */
+  readonly link: SourceLink
+  /** True when a session connection opened earlier answered; false when krudo opened the source for this call. */
+  readonly reused: boolean
+  /** True when the source was pointed at the root on this call; a reused connection was pointed when it opened. */
+  readonly pointed: boolean
+  /** The languages the source serves for the root, when it could say; the caller then takes every language. */
+  readonly serves: ReadonlyArray<Language> | undefined
+  /** What the source could confirm about the freshness of what it read. */
+  readonly freshness: { readonly stale: boolean; readonly reason?: string }
+}
+
+/** Every non-session link while it is open, so the exit handler can stop what krudo started. */
+const _nonSession = new Set<SourceLink>()
+
+/** One exit handler for the life of the process, whatever the number of questions. */
+let _nonSessionExitRegistered = false
+
+/**
+ * Asks one question of one configured source (issue 25). Outside a session
+ * every call opens its own source, points it at the krudo root, and closes it
+ * when the question is done — thrown or not. A `sessionId` keeps one
+ * connection per configured source for the life of the session, so a daemon
+ * does not start a source per question; that path is the session cache.
+ */
+export const sourceFor = async <T>(
+  sessionId: string | undefined,
+  configured: ConfiguredSource,
+  root: string,
+  fn: (sourced: SourcedLink) => Promise<T>
+): Promise<T> => {
+  if (sessionId !== undefined) {
+    // The session cache arrives with the daemon work; a session question has no path until then.
+    throw new Error(`sourceFor keeps no session connections yet (session ${sessionId})`)
+  }
+  if (!_nonSessionExitRegistered) {
+    _nonSessionExitRegistered = true
+    // 'exit' cannot await: best-effort, so a source krudo started never outlives krudo.
+    process.on('exit', () => {
+      for (const link of _nonSession) void link.close()
+    })
+  }
+  const link = await openSource(configured, root)
+  _nonSession.add(link)
+  try {
+    await pointAt(configured, link, root)
+    const serves = await languagesServed(configured, link, root)
+    return await fn({ link, reused: false, pointed: true, serves, freshness: { stale: false } })
+  } finally {
+    _nonSession.delete(link)
+    await link.close()
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The root a source is pointed at (decision 32)
 // ---------------------------------------------------------------------------
 

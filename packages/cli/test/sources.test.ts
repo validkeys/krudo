@@ -3,7 +3,15 @@ import { join } from 'node:path'
 import type { KrudoConfig } from '@krudo/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { designConfig, languagesOf } from '../src/rulelint.js'
-import { openSource, payloadOf, SourceFailure, sourcesOf } from '../src/sources.js'
+import {
+  canonicalKey,
+  openSource,
+  payloadOf,
+  type ConfiguredSource,
+  sourceFor,
+  SourceFailure,
+  sourcesOf
+} from '../src/sources.js'
 import {
   agentLspAnswers,
   alive,
@@ -14,6 +22,7 @@ import {
   startHttpStub,
   stdioCommand,
   stubSaw,
+  until,
   write
 } from './sourcestub.js'
 
@@ -32,6 +41,12 @@ const project = (): { root: string; file: string } => {
 
 /** A config whose `designs.sources` is whatever the test wrote, well-formed or not. */
 const config = (sources: unknown): KrudoConfig => ({ runners: [], designs: { sources } }) as KrudoConfig
+
+/** The configured source of most tests: one stdio stub answering agent-lsp's tools from `file`. */
+const lspSource = (file: string): ConfiguredSource => ({ kind: 'agentLsp', source: stdioCommand('agent-lsp', file) })
+
+/** The process id the stub started with, read while its link is the only one running. */
+const stubPid = (file: string): number => Number(readFileSync(`${file}.pid`, 'utf8'))
 
 /** The failure a source gave; the test fails when it did not fail. */
 const failureOf = async (opening: Promise<unknown>): Promise<SourceFailure> => {
@@ -242,5 +257,56 @@ describe("how a source's answer is read (decision 40)", () => {
       })
     ).toBe('later')
     expect(payloadOf({ content: [] })).toBeUndefined()
+  })
+})
+
+describe('sourceFor outside a session (issue 25)', () => {
+  it('two calls with the same config each start their own source and leave nothing running', async () => {
+    const { root, file } = project()
+    const configured = lspSource(file)
+    const pids: Array<number> = []
+    const seen: Array<{ reused: boolean; pointed: boolean; serves: unknown }> = []
+    for (let round = 0; round < 2; round++) {
+      await sourceFor(undefined, configured, root, async (sourced) => {
+        // The pid is read while this call's stub is the only one that wrote it.
+        pids.push(stubPid(file))
+        seen.push({ reused: sourced.reused, pointed: sourced.pointed, serves: sourced.serves })
+        return sourced.link.call('go_to_symbol', { symbol_path: 'total' })
+      })
+    }
+    expect(pids[0]).not.toBe(pids[1])
+    await until(() => !alive(pids[0]!))
+    await until(() => !alive(pids[1]!))
+    expect(seen).toEqual([
+      { reused: false, pointed: true, serves: ['ts'] },
+      { reused: false, pointed: true, serves: ['ts'] }
+    ])
+  })
+
+  it('a question that fails still closes the source, and the failure comes through', async () => {
+    const { root, file } = project()
+    let pid: number | undefined
+    const boom = sourceFor(undefined, lspSource(file), root, async () => {
+      pid = stubPid(file)
+      throw new Error('the question failed')
+    })
+    await expect(boom).rejects.toThrow('the question failed')
+    expect(pid).toBeTypeOf('number')
+    await until(() => !alive(pid!))
+  })
+
+  it('canonicalKey sorts keys at every level, so the order the config listed them in does not matter', () => {
+    const one = {
+      codebaseMemory: { url: 'http://127.0.0.1:1/mcp', extra: { b: 2, a: 1 } },
+      agentLsp: { command: 'agent-lsp', args: ['go:gopls'] }
+    }
+    const two = {
+      agentLsp: { args: ['go:gopls'], command: 'agent-lsp' },
+      codebaseMemory: { extra: { a: 1, b: 2 }, url: 'http://127.0.0.1:1/mcp' }
+    }
+    expect(canonicalKey(one)).toBe(canonicalKey(two))
+    expect(canonicalKey(one)).not.toBe(canonicalKey({ ...one, agentLsp: { command: 'agent-lsp' } }))
+    // Arrays keep their order: the precedence of arguments is part of the config.
+    expect(canonicalKey(one)).not.toBe(canonicalKey({ ...one, agentLsp: { command: 'agent-lsp', args: [] } }))
   })
 })
