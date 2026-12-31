@@ -9,6 +9,7 @@ import {
   alive,
   answersFile,
   bearerFile,
+  callsOf,
   codebaseMemoryAnswers,
   headersOf,
   rmdirs,
@@ -325,6 +326,56 @@ describe('a source krudo expects running (decision 11, 32)', () => {
       expect(failure.message).toContain('401')
       expect(failure.message).toContain(stub.url)
       expect(failure.message).toContain('MY_TEST_TOKEN')
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a tokened source sends one Authorization header per POST the stub sees: at least one more than the tool calls', async () => {
+    const { root } = project()
+    const file = answersFile(agentLspAnswers())
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const link = await openSource({ kind: 'agentLsp', source: { url: stub.url, tokenEnv: 'MY_TEST_TOKEN' } }, root, {
+        env: { MY_TEST_TOKEN: 'test-secret' }
+      })
+      await link.call('start_lsp', {})
+      await link.call('open_document', { file_path: 'src/app/cart.ts' })
+      await link.close()
+      const calls = callsOf(file)
+      expect(calls.map((call) => call.name)).toEqual(['start_lsp', 'open_document'])
+      const headers = headersOf(file)
+      expect(headers.length).toBeGreaterThanOrEqual(calls.length + 1)
+      for (const header of headers) expect(header.authorization).toBe('Bearer test-secret')
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a url source without tokenEnv sends no Authorization header', async () => {
+    const { root } = project()
+    const file = answersFile(agentLspAnswers())
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const link = await openSource({ kind: 'agentLsp', source: { url: stub.url } }, root)
+      await link.call('start_lsp', {})
+      await link.close()
+      for (const header of headersOf(file)) expect(header.authorization).toBe('')
+    } finally {
+      await stub.stop()
+    }
+  })
+
+  it('a server that demands a bearer token fails the open of an untokened source, before any tool call', async () => {
+    const { root } = project()
+    const file = bearerFile(agentLspAnswers(), 'right-token')
+    const stub = await startHttpStub('agent-lsp', file)
+    try {
+      const failure = await failureOf(openSource({ kind: 'agentLsp', source: { url: stub.url } }, root))
+      expect(failure.message).toContain('401')
+      expect(failure.message).toContain(stub.url)
+      expect(failure.message).toContain('requires authentication')
+      expect(callsOf(file)).toEqual([])
     } finally {
       await stub.stop()
     }
