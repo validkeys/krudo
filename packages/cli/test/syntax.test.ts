@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { extractDeclarations, extractImports, languageOf, languages, sourceFiles } from '../src/syntax.js'
+import {
+  assertNameLeaf,
+  extractDeclarations,
+  extractImports,
+  languageOf,
+  languages,
+  parseTree,
+  queryTree,
+  sourceFiles,
+  unsupportedExtensions
+} from '../src/syntax.js'
 
 const go = `package domain
 
@@ -463,5 +473,48 @@ describe('grammar smoke: every declaration query really captures on a trivial fi
 
   it('kotlin', () => {
     expect(extractDeclarations('fun one() = 1\n', 'a.kt')!.length).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe('extractDeclarations: the one surface the symbol table calls', () => {
+  it('the go fixture reads the same rows through the exported surface', () => {
+    expect(extractDeclarations(goDeclarations, 'pkg/domain/x.go')).toEqual([
+      { name: 'Greet', kind: 'function', line: 4 },
+      { name: 'Speaker', kind: 'class', line: 6 },
+      { name: 'Speak', kind: 'method', line: 10 },
+      { name: 'Namer', kind: 'interface', line: 12 },
+      { name: 'Count', kind: 'type', line: 16 },
+      { name: 'Id', kind: 'type', line: 18 },
+      { name: 'MaxTries', kind: 'constant', line: 21 },
+      { name: 'Prefix', kind: 'constant', line: 22 }
+    ])
+  })
+
+  it('a file krudo does not read gives no answer; a language without a declaration query gives an empty one', () => {
+    expect(extractDeclarations(goDeclarations, 'README.md')).toBeUndefined()
+    expect(extractDeclarations('export const one = 1\n', 'src/a.ts')).toEqual([])
+    expect(extractDeclarations('const a = require("./b")\n', 'src/a.js')).toEqual([])
+  })
+
+  it('the file types krudo reads no symbols of are listed with a diagnostic, and give no answer', () => {
+    expect(extractDeclarations('<template><div /></template>\n', 'src/App.vue')).toBeUndefined()
+    expect(extractDeclarations('<script>let a = 1</script>\n', 'src/App.svelte')).toBeUndefined()
+    expect(unsupportedExtensions['.vue']).toMatch(/no grammar/)
+    expect(unsupportedExtensions['.svelte']).toMatch(/no grammar/)
+    expect(unsupportedExtensions['.astro']).toMatch(/no grammar/)
+  })
+
+  it('a @name capture that is not a leaf is a query bug: assertNameLeaf names the query and the node', () => {
+    const bad = '(function_declaration) @name'
+    const parsed = parseTree(goDeclarations, 'pkg/domain/x.go')!
+    const [match] = queryTree(parsed, bad)
+    const node = match!.captures[0]!.node
+    expect(node.type).toBe('function_declaration')
+    expect(() => assertNameLeaf(node, bad)).toThrowError(/function_declaration/)
+    try {
+      assertNameLeaf(node, bad)
+    } catch (error) {
+      expect((error as Error).message).toContain(bad)
+    }
   })
 })

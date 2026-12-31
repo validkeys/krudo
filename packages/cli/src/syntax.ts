@@ -158,6 +158,24 @@ const lineOf = (node: SyntaxNode): number => node.startPosition.row + 1
 
 const capture = (match: QueryMatch, name: string): SyntaxNode => match.captures.find((c) => c.name === name)!.node
 
+/**
+ * Asserts a `@name` capture is a leaf node — the name token itself, so the
+ * line the table reports is the name's line. A failing assertion means the
+ * query is wrong, not the data: the message names the query's first line and
+ * the node type the query wrongly captured whole.
+ */
+export const assertNameLeaf = (node: SyntaxNode, query: string): void => {
+  if (node.childCount === 0) return
+  const firstLine =
+    query
+      .split('\n')
+      .find((line) => line.trim() !== '')
+      ?.trim() ?? ''
+  throw new Error(
+    `@name must capture the name token, but the query '${firstLine}' captured a ${node.type} node with children`
+  )
+}
+
 /** Every import a reader reached, in the order of the file. */
 const specsOf = (read: ReadonlyArray<Read>): ReadonlyArray<ImportSpec> =>
   read.map((r) => r.spec).sort((a, b) => a.line - b.line)
@@ -508,6 +526,17 @@ const kotlin: Extractor = {
 
 const extractors: ReadonlyArray<Extractor> = [go, tsJs, tsx, js, python, java, kotlin]
 
+/**
+ * File types krudo reads no symbols of, with the reason, so callers can say
+ * what is not covered. They have no language entry: extracting on one gives
+ * no answer, never a throw.
+ */
+export const unsupportedExtensions: Readonly<Record<string, string>> = {
+  '.vue': 'no grammar: vue single-file components are not read for symbols',
+  '.svelte': 'no grammar: svelte components are not read for symbols',
+  '.astro': 'no grammar: astro components are not read for symbols'
+}
+
 /** The language of a file, by its extension; undefined when krudo does not read that kind of file. */
 export const languageOf = (path: string): Language | undefined => specOf(path)?.language
 
@@ -549,14 +578,25 @@ export const extractImports = (source: string, path: string): Extraction | undef
 /**
  * Extracts the declarations of one file: functions, types, constants — the
  * names a symbol search will find. Undefined when krudo does not read that
- * kind of file; empty when the language has no declaration query. The rows
- * come in the order of the file, sorted by line.
+ * kind of file. Empty when the language has no declaration query: ts and js
+ * return empty here, since their symbols come from the oxc parser instead
+ * (m2), and tree-sitter would read them a second time. The rows come in the
+ * order of the file, sorted by line. Every `@name` capture is checked to be
+ * a leaf before reading, so a wrong query fails loudly here rather than
+ * quietly reporting a statement's line.
  */
 export const extractDeclarations = (source: string, path: string): ReadonlyArray<Declaration> | undefined => {
   const parsed = parseTree(source, path)
   if (parsed === undefined) return undefined
   const spec = specOf(path)!
   if (spec.declarations === undefined) return []
-  const read = spec.declarations.read(queryTree(parsed, spec.declarations.query))
+  const query = spec.declarations.query
+  const matches = queryTree(parsed, query)
+  for (const match of matches) {
+    for (const cap of match.captures) {
+      if (cap.name === 'name') assertNameLeaf(cap.node, query)
+    }
+  }
+  const read = spec.declarations.read(matches)
   return [...read].sort((a, b) => a.line - b.line)
 }
