@@ -342,6 +342,45 @@ describe('scan reads the fouls as syntax trees (F6)', () => {
     expect(linesOf('ATest.kt', kotlin, 'skipped-test')).toEqual([2, 3, 4, 5])
   })
 
+  it('Java: Thread.sleep and a Mockito boundary give sleep and stub', () => {
+    const text = [
+      'class CartTest {',
+      '  void testPay() throws Exception {',
+      '    Thread.sleep(100);',
+      '    sleep(50);',
+      '    Mockito.mock(Cart.class);',
+      '    when(gateway.pay()).thenReturn(ok);',
+      '    verify(cart).charge(10);',
+      '    cart.charge(10);',
+      '    // Thread.sleep commented',
+      '    String s = "Thread.sleep in a string";',
+      '  }',
+      '',
+      '  @Mock Gateway gateway;',
+      '}'
+    ].join('\n')
+    expect(linesOf('CartTest.java', text, 'sleep')).toEqual([3, 4])
+    expect(linesOf('CartTest.java', text, 'stub')).toEqual([5, 6, 7, 13])
+  })
+
+  it('Kotlin: Thread.sleep and mockk/Mockito give sleep and stub', () => {
+    const text = [
+      'class CartTest {',
+      '  @Test fun testPay() {',
+      '    Thread.sleep(100)',
+      '    mockk<Gateway>()',
+      '    every { gateway.pay() } returns ok',
+      '    verify { cart.charge(10) }',
+      '    cart.charge(10)',
+      '    // Thread.sleep commented',
+      '    val s = "Thread.sleep in a string"',
+      '  }',
+      '}'
+    ].join('\n')
+    expect(linesOf('CartTest.kt', text, 'sleep')).toEqual([3])
+    expect(linesOf('CartTest.kt', text, 'stub')).toEqual([4, 5, 6])
+  })
+
   it('Python: time.sleep and its forms give sleep', () => {
     const text = [
       'import time',
