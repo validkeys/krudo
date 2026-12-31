@@ -28,9 +28,13 @@
 // transports.
 // ---------------------------------------------------------------------------
 
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { connect, createServer, type AddressInfo } from 'node:net'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, type TestContext } from 'vitest'
 import { agentLspAdapter, type Answer, type Caller, type SourceAdapter, type SymbolHit } from '../src/sourceadapters.js'
-import { openSource, pointAt, type ConfiguredSource } from '../src/sources.js'
+import { openSource, pointAt, type ConfiguredSource, type SourceLink } from '../src/sources.js'
 import { rmdirs, scratch, write } from './sourcestub.js'
 
 // ---------------------------------------------------------------------------
@@ -97,23 +101,89 @@ const needTsserver = (ctx: TestContext): void => {
   }
 }
 
-/** The three questions the evidence verbs ask, asked the same way over both transports. */
-interface Three {
-  readonly searchTotal: Answer<SymbolHit>
-  readonly callersTotal: Answer<Caller>
-  readonly callersCheckout: Answer<Caller>
+/** The three questions, answered and narrowed: a source that did not answer throws its reason. */
+interface Answered {
+  readonly searchTotal: Extract<Answer<SymbolHit>, { ok: true }>
+  readonly callersTotal: Extract<Answer<Caller>, { ok: true }>
+  readonly callersCheckout: Extract<Answer<Caller>, { ok: true }>
 }
 
-const askThree = async (adapter: SourceAdapter): Promise<Three> => ({
-  searchTotal: await adapter.search('total'),
-  callersTotal: await adapter.callers('total'),
-  callersCheckout: await adapter.callers('checkout')
+const askThree = async (adapter: SourceAdapter): Promise<Answered> => ({
+  searchTotal: unwrap(await adapter.search('total')),
+  callersTotal: unwrap(await adapter.callers('total')),
+  callersCheckout: unwrap(await adapter.callers('checkout'))
 })
 
 /** The answer as found; a source that did not answer fails the test with its reason. */
 const unwrap = <T>(answer: Answer<T>): Extract<Answer<T>, { ok: true }> => {
   if (!answer.ok) throw new Error(answer.reason)
   return answer
+}
+
+/**
+ * The stdio answers the HTTP test compares against. Tests within one file run
+ * in order in one worker, so the stdio describe has stored them by the time the
+ * HTTP describe asks.
+ */
+let stdioAnswers: Answered | undefined
+
+/**
+ * A port nothing is listening on: the system hands one out on port 0 and the
+ * listener is closed again before the server is asked to take it.
+ */
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const port = (server.address() as AddressInfo).port
+      server.close(() => resolve(port))
+    })
+  })
+
+/**
+ * Polls a TCP connect until the server has opened the port or 15 seconds pass
+ * (the standard port-0 pattern's health check, before the first question).
+ * The banner, so far, goes into the failure message.
+ */
+const waitListening = async (port: number, banner: () => string): Promise<void> => {
+  const end = Date.now() + 15_000
+  for (;;) {
+    const open = await new Promise<boolean>((resolve) => {
+      const socket = connect(port, '127.0.0.1')
+      socket.once('connect', () => {
+        socket.destroy()
+        resolve(true)
+      })
+      socket.once('error', () => {
+        socket.destroy()
+        resolve(false)
+      })
+    })
+    if (open) return
+    if (Date.now() > end) throw new Error(`agent-lsp --http never opened port ${port}; it said: ${banner().trim()}`)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  }
+}
+
+/**
+ * Opens the fixture documents and waits for the index, as the command branch of
+ * pointAt does. Observed over HTTP (agent-lsp 0.30.3): a server that start_lsp
+ * started answers find_symbol with nothing for at least 20 seconds and
+ * go_to_symbol with "No Project." until a document is opened — the url branch
+ * of pointAt opens none.
+ */
+const prime = async (link: SourceLink, root: string): Promise<void> => {
+  for (const file of ['src/app/cart.ts', 'src/app/checkout.ts']) {
+    await link.call('open_document', { file_path: join(root, file) }).catch(() => undefined)
+  }
+  const end = Date.now() + 30_000
+  for (;;) {
+    const answer = await link.call('find_symbol', { query: 'total' }).catch(() => undefined)
+    if (Array.isArray(answer) && answer.length > 0) return
+    if (Date.now() > end) throw new Error('agent-lsp never indexed the fixture')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +203,7 @@ describe('live agent-lsp over stdio', () => {
     // Starts the language server, opens a primer document and waits for the index.
     await pointAt(configured, link, root)
     const answered = await askThree(agentLspAdapter(link, root))
+    stdioAnswers = answered
 
     // a. search: one row, the declaration on 1-based line 2 (find_symbol's LSP
     //    range starts at 0-based line 1 and krudo adds 1), kind function (SymbolKind 12).
@@ -189,5 +260,79 @@ describe('live agent-lsp over stdio', () => {
     const empty = unwrap(await adapter.search('no_such_symbol_anywhere'))
     expect(empty.found).toBe(false)
     expect(empty.rows).toEqual([])
+  }, 60_000)
+})
+
+// ---------------------------------------------------------------------------
+// m1-002: the same questions over the HTTP transport
+// ---------------------------------------------------------------------------
+
+describe('live agent-lsp over HTTP', () => {
+  it('answers the same three questions with the same rows as stdio', async (ctx) => {
+    needTsserver(ctx)
+    expect(stdioAnswers, 'the stdio answers are the baseline the HTTP answers are compared to').toBeDefined()
+
+    const root = fixtureTree()
+    const port = await freePort()
+    // Observed 2026-12-30: HTTP mode refuses to start without a token ("HTTP
+    // mode requires an auth token; set AGENT_LSP_TOKEN environment variable"),
+    // so the spawn passes --no-auth as the server itself suggests.
+    const child = spawn(
+      'agent-lsp',
+      ['--http', '--port', String(port), '--no-auth', '--config', join(root, 'agent-lsp.json')],
+      { env: { ...process.env, AGENT_LSP_OUTPUT_FORMAT: 'json' }, stdio: ['ignore', 'pipe', 'pipe'] }
+    )
+    child.on('error', () => undefined)
+    let banner = ''
+    child.stdout?.on('data', (chunk: Buffer) => {
+      banner += String(chunk)
+    })
+    child.stderr?.on('data', (chunk: Buffer) => {
+      banner += String(chunk)
+    })
+    stoppers.push(async () => {
+      child.kill()
+      await once(child, 'exit').catch(() => undefined)
+    })
+    await waitListening(port, () => banner)
+
+    // The endpoint path comes from the banner, not from assumption. Observed:
+    // the banner names only the listen address ("[info] agent-lsp HTTP server
+    // listening on 127.0.0.1:PORT"); the endpoint answers at /mcp. A path a
+    // banner ever names explicitly wins.
+    const named = /listening on (\S+)/.exec(banner)?.[1]
+    let path = '/mcp'
+    if (named !== undefined && named.startsWith('http')) {
+      const namedPath = new URL(named).pathname
+      if (namedPath !== '/') path = namedPath
+    }
+    const url = `http://127.0.0.1:${port}${path}`
+
+    const configured: ConfiguredSource = { kind: 'agentLsp', source: { url } }
+    const link = await openSource(configured, root)
+    stoppers.push(() => link.close())
+
+    // Observed: a fresh agent-lsp over HTTP has no LSP client, and until one
+    // starts, list_workspace_folders answers isError "LSP client not
+    // initialized; call start_lsp first" — pointAt would throw on its first
+    // call. The server's own remedy is start_lsp, which answers "LSP server
+    // started successfully" and registers the root among the workspace
+    // folders; the url branch of pointAt then lists the root and skips the add.
+    // The workspace-folder list is shared across clients, so a folder added by
+    // the stdio describe could make add_workspace_folder a no-op either way —
+    // the assertions below do not depend on which branch of pointAt ran.
+    await link.call('start_lsp', { root_dir: root })
+    await prime(link, root)
+    await pointAt(configured, link, root)
+    const answered = await askThree(agentLspAdapter(link, root, false))
+
+    // The same three questions the stdio describe asked, with rows compared —
+    // the expectations are reused, not restated.
+    expect(answered.searchTotal.found).toBe(true)
+    expect(answered.searchTotal.rows).toEqual(stdioAnswers!.searchTotal.rows)
+    expect(answered.callersTotal.found).toBe(true)
+    expect(answered.callersTotal.rows).toEqual(stdioAnswers!.callersTotal.rows)
+    expect(answered.callersCheckout.found).toBe(true)
+    expect(answered.callersCheckout.rows).toEqual(stdioAnswers!.callersCheckout.rows)
   }, 60_000)
 })
