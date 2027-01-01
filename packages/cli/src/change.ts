@@ -75,6 +75,8 @@ export interface ChangeDeps {
   readonly modelPort: ModelPort
   readonly ask: AskFn
   readonly gh: GhPort
+  /** The task ticker, injectable so a test can fault the write; the real tickTasks is the default. */
+  readonly tickFn?: typeof tickTasks
 }
 
 /** The design and the brief a change is linked to, by id, and the tasks it delivers (D1). */
@@ -1250,7 +1252,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       let tickError: string | undefined
       if (change.delivers !== undefined && change.design !== undefined) {
         try {
-          const tick = tickTasks(root, change.design, change.delivers)
+          const tick = (deps.tickFn ?? tickTasks)(root, change.design, change.delivers)
           if (tick.ok) ticked = [...tick.ticked]
           else tickError = tick.message
         } catch (error) {
