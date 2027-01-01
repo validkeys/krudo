@@ -235,7 +235,8 @@ describe('planRulesOf', () => {
   })
 
   it('a heading mid-file: the rules keep the text before and after the section', () => {
-    const text = '# How we work\n\nKeep ports small.\n\n## Plan Rules\n\n30-150 minutes per task.\n\n## After\n\nThe tail.\n'
+    const text =
+      '# How we work\n\nKeep ports small.\n\n## Plan Rules\n\n30-150 minutes per task.\n\n## After\n\nThe tail.\n'
     expect(planRulesOf(text)).toEqual({
       rules: '# How we work\n\nKeep ports small.\n\n## After\n\nThe tail.',
       planRules: '## Plan Rules\n\n30-150 minutes per task.'
