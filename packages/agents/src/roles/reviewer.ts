@@ -46,21 +46,47 @@ export interface ReviewerInput {
   readonly gateAnchors: ReadonlyArray<string>
   /** The lines the diff changed in each file at the head: a finding is anchored on one of them. */
   readonly changedLines: ReadonlyArray<ChangedLines>
+  /** The rules the user agreed for the linked design, when there are any: the Reviewer answers each. */
+  readonly rules?: ReadonlyArray<{ readonly id: string; readonly text: string }> | undefined
 }
 
 // ---------------------------------------------------------------------------
 // ReviewerOutput — C7
 // ---------------------------------------------------------------------------
 
+/** One rule's answer: whether the change keeps the rule, and the evidence for it. */
+export const RuleVerdict = Schema.Struct({
+  id: Schema.NonEmptyString,
+  kept: Schema.Boolean,
+  /** Free text that must cite `path:N` — path a file of the diff, N a line it changed — for a kept:false verdict. */
+  evidence: Schema.String
+})
+export type RuleVerdict = typeof RuleVerdict.Type
+
 /** The Reviewer's output (C7): the risks, the missing tests and the drift, each anchored where it applies. */
 export const ReviewerOutput = Schema.Struct({
-  findings: Schema.Array(ReviewFinding)
+  findings: Schema.Array(ReviewFinding),
+  // Optional: every existing producer and test of `{ findings }` stays valid; the gate enforces presence per-input.
+  ruleVerdicts: Schema.optional(Schema.Array(RuleVerdict))
 })
 export type ReviewerOutput = typeof ReviewerOutput.Type
 
 /** Whether a line is among a file's changed lines. */
 export const lineChanged = (changed: ChangedLines | undefined, line: number): boolean =>
   changed?.ranges.some(([from, to]) => line >= from && line <= to) ?? false
+
+/** Whether an evidence text cites `path:N` where path is a file of the diff and N a line the diff changed. */
+export const evidenceCited = (
+  evidence: string,
+  files: ReadonlyArray<{ readonly path: string }>,
+  changed: ReadonlyArray<ChangedLines>
+): boolean => {
+  const changedOf = new Map(changed.map((lines) => [lines.path, lines]))
+  for (const [, path, line] of evidence.matchAll(/([^\s:;,()'"`]+):(\d+)/g)) {
+    if (files.some((file) => file.path === path) && lineChanged(changedOf.get(path!), Number(line!))) return true
+  }
+  return false
+}
 
 // ---------------------------------------------------------------------------
 // reviewer — the Role
@@ -87,12 +113,16 @@ Rules:
 - Every finding names a file of the diff that exists at the head, a line the diff changed, a severity (error or warning) and a text that says what is wrong and what it would take.
 - Do not repeat what the blocking checks found.
 - Report only what you can see in the hunks and the contract. Invent nothing.
-- When you see nothing, findings is empty.
+- When the input names rules to verify, answer every one in ruleVerdicts: its id, kept (true when the change keeps the rule), and evidence citing \`path:line\` of a line the diff changed.
+- When you see nothing, findings is empty — unless rules to verify were given; then every rule is answered.
 
 Respond with valid JSON:
 {
   "findings": [
     { "path": "<file>", "line": 12, "severity": "error"|"warning", "text": "<the risk, the missing test or the drift>" }
+  ],
+  "ruleVerdicts": [
+    { "id": "<rule id>", "kept": true|false, "evidence": "<why the change keeps or drops the rule>" }
   ]
 }`,
 
@@ -123,6 +153,31 @@ Respond with valid JSON:
         reasons.push(`${where} is not a line the diff changed.`)
       }
       if (anchors.has(where)) reasons.push(`${where} repeats a finding of the blocking checks.`)
+    }
+    // The agreed rules are answered: one verdict each, and a changed-line citation when a rule is dropped.
+    if (input.rules !== undefined && input.rules.length > 0) {
+      const verdicts = output.ruleVerdicts ?? []
+      if (output.findings.length === 0 && verdicts.length === 0) {
+        reasons.push('the change has agreed rules to verify: answer every one, or name a finding.')
+      }
+      const answered = new Map<string, number>()
+      for (const verdict of verdicts) answered.set(verdict.id, (answered.get(verdict.id) ?? 0) + 1)
+      for (const rule of input.rules) {
+        if (!answered.has(rule.id)) reasons.push(`no verdict for rule "${rule.id}"`)
+      }
+      const agreed = new Set(input.rules.map((rule) => rule.id))
+      for (const [id, count] of answered) {
+        if (!agreed.has(id)) reasons.push(`verdict "${id}" names no agreed rule`)
+        if (count > 1) reasons.push(`rule "${id}" is answered twice`)
+      }
+      for (const verdict of verdicts) {
+        // A kept:true verdict without a citation is not a refusal: the CLI flags it unverified (milestone m2).
+        if (!verdict.kept && !evidenceCited(verdict.evidence, input.files, input.changedLines)) {
+          reasons.push(
+            `the verdict for rule "${verdict.id}" keeps nothing and cites no changed line of the diff as evidence`
+          )
+        }
+      }
     }
     return reasons
   }
@@ -157,6 +212,9 @@ export const renderReviewerInput = (input: ReviewerInput): string => {
       lines.push(`- ${task.id} ${task.title}: ${task.paths.join(', ')}`)
     }
     lines.push('')
+  }
+  if (input.rules !== undefined && input.rules.length > 0) {
+    lines.push('## Rules to verify', '', ...input.rules.map((rule) => `- ${rule.id}: ${rule.text}`), '')
   }
   if (input.brief !== undefined) {
     lines.push('## The brief it is held to', '', input.brief.text, '')
