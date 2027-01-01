@@ -141,6 +141,7 @@ pnpm krudo add feature "Checkout" --domain "Payments" # generate one complete fe
 pnpm krudo add requirement "I can pay with a credit card" --feature "Checkout" # one complete requirement
 pnpm krudo claim gaps                  # situations not claimed yet, for the whole product, a feature or a brief
 pnpm krudo claim heal <brief> <claim>  # change act in one failing test
+pnpm krudo claim analyse <code>        # classify changed observes; clear the improvements
 pnpm krudo claim brief <claim>         # show the goalpost for one claim before implementing
 pnpm krudo claim next                  # find the next uncovered claim and show its brief
 pnpm krudo brief review <brief>        # answer "am I on course?"

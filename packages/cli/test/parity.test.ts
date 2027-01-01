@@ -24,7 +24,7 @@ const krudoBin = join(here, '../bin/krudo.mjs')
 // credentials. A verb that lands in no tier — or in two — fails the meta-test,
 // so a registry rename is a test failure, not a silent coverage gap.
 const tierA = ['claims', 'lint', 'done', 'guard', 'examples', 'claim-brief', 'claim_next']
-const tierB = ['brief', 'briefs', 'answer', 'agree', 'generate', 'gaps', 'heal', 'review', 'from-code']
+const tierB = ['brief', 'briefs', 'answer', 'agree', 'generate', 'gaps', 'heal', 'analyse', 'review', 'from-code']
 const tierC = ['ai_check', 'ai_setup_rules']
 
 // ---------------------------------------------------------------------------
@@ -354,10 +354,11 @@ describe('parity', () => {
     expect(new Set(classified).size).toBe(classified.length)
   })
 
-  // Tier B — brief, briefs, answer, agree, generate, gaps, heal, review,
+  // Tier B — brief, briefs, answer, agree, generate, gaps, heal, analyse, review,
   // from-code — drives or reads a live session: briefs write brief folders,
   // answers and agrees mutate brief state, generate and heal write claim
-  // files. Fixture-driven parity needs a frozen session contract first.
+  // files, analyse writes the lock. Fixture-driven parity needs a frozen
+  // session contract first.
   it.todo('requires a live session; fixture-driven parity not yet implemented')
 
   // Tier C — ai_check, ai_setup_rules — calls a model and reads OS keychain
