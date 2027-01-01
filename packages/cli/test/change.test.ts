@@ -26,7 +26,13 @@ import {
   write
 } from './changefixture.js'
 import { decisionsOf, changeDir, readChange, readRun } from '../src/changestore.js'
-import { decisionsOf as designDecisionsOf, readDesign, saveDesign } from '../src/designstore.js'
+import {
+  decisionsOf as designDecisionsOf,
+  readDesign,
+  record as recordDesign,
+  saveDesign,
+  saveDesignRules
+} from '../src/designstore.js'
 import { changeVerbs, makeChange } from '../src/change.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 
@@ -504,6 +510,77 @@ describe('krudo change review', () => {
     }
     // The summary says what the change delivers.
     expect(readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')).toContain('Delivers: T1')
+  })
+
+  const agreeRules = (root: string, options: { rules?: boolean } = {}): void => {
+    if (options.rules !== false) {
+      saveDesignRules(root, 'd_0123456789ab', [
+        { id: 'R1', text: 'Save rejects an empty key.' },
+        { id: 'R2', text: 'Errors carry a code.' }
+      ])
+    }
+    recordDesign(root, 'd_0123456789ab', {
+      at: '2026-12-23T10:30:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'rules agreed',
+      targets: []
+    })
+  }
+
+  it('with the linked design\u2019s rules agreed, the Reviewer is asked to answer each, and the verdicts are kept in the review', async () => {
+    const { root, id } = await opened()
+    agreeRules(root)
+    const verdicts = [
+      { id: 'R1', kept: true, evidence: 'internal/domain/order.go:4 the change keeps the rule' },
+      { id: 'R2', kept: true, evidence: 'internal/domain/order.go:3 the change keeps the rule' }
+    ]
+    const model = port([SUMMARY, { findings: [], ruleVerdicts: verdicts }])
+    const { review } = made({ modelPort: model })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    // The prompt carries the agreed rules, each with its id and text.
+    expect(model.prompts[1]).toContain('## Rules to verify')
+    expect(model.prompts[1]).toContain('- R1: Save rejects an empty key.')
+    expect(model.prompts[1]).toContain('- R2: Errors carry a code.')
+    // The review keeps what the Reviewer answered about each.
+    expect(readRun(root, id)?.review).toMatchObject({ ruleVerdicts: verdicts })
+  })
+
+  it('with the design linked but its rules never agreed, the prompt has no rules section and the review carries no verdicts', async () => {
+    const { root, id } = await opened()
+    const model = port([SUMMARY, REVIEW])
+    const { review } = made({ modelPort: model })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(0)
+    expect(model.prompts[1]).not.toContain('## Rules to verify')
+    const saved = readRun(root, id)?.review
+    expect(saved !== undefined && 'ruleVerdicts' in saved).toBe(false)
+  })
+
+  it('with the rules agreed but rules.yaml absent, the Reviewer sees no rules: the file holds none', async () => {
+    const { root, id } = await opened()
+    agreeRules(root, { rules: false })
+    const model = port([SUMMARY, REVIEW])
+    const { review } = made({ modelPort: model })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(0)
+    expect(model.prompts[1]).not.toContain('## Rules to verify')
+    const saved = readRun(root, id)?.review
+    expect(saved !== undefined && 'ruleVerdicts' in saved).toBe(false)
+  })
+
+  it('a Reviewer that answers no rule while rules were agreed is refused: the review ends refused with its reasons', async () => {
+    const { root, id } = await opened()
+    agreeRules(root)
+    const { review } = made({ modelPort: port([SUMMARY, REVIEW, REVIEW, REVIEW]) })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics[0]).toMatch(/^krudo: the review was refused \(3 attempts\): the Reviewer\n  - /)
+    expect(answer.diagnostics.join('\n')).toContain('no verdict for rule "R1"')
+    expect(answer.diagnostics.join('\n')).toContain('no verdict for rule "R2"')
+    expect(readRun(root, id)?.review).toBeUndefined()
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
   })
 
   it('a finding off the diff refuses the review: exit 1, the reasons named, the last review stays', async () => {

@@ -54,7 +54,16 @@ import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { loadRules, numberItems, openItems, type AskFn } from './designgates.js'
-import { readDesign, tickAndRecord, type Design, type PassOver, deliveredTasksOf } from './designstore.js'
+import {
+  readDesign,
+  tickAndRecord,
+  type Design,
+  type DesignRule,
+  type PassOver,
+  deliveredTasksOf,
+  decisionsOf,
+  readDesignRules
+} from './designstore.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { gh, type GhPort } from './github.js'
 import { canonical, changedLines, codeRoot, diffByFile, revParse } from './gitrev.js'
@@ -827,6 +836,15 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       // not this change's to answer for: an interface belongs to a delivered
       // task when its file is among that task's paths, as the gates read it.
       const delivered = deliveredTasksOf(design, change.delivers)
+      // A4: the rules the user agreed for the linked design go before the
+      // Reviewer, and only when the ledger records the agreement and the file
+      // reads: a never-agreed, deleted or unreadable rules.yaml binds nobody.
+      const rules = ((): ReadonlyArray<DesignRule> | undefined => {
+        if (design === undefined) return undefined
+        if (!decisionsOf(root, design.id).some((decision) => decision.decision === 'rules agreed')) return undefined
+        const read = readDesignRules(root, design.id)
+        return read.ok && 'rules' in read && read.rules.length > 0 ? read.rules : undefined
+      })()
       const reviewerInput: ReviewerInput = {
         target: summarizerInput.target,
         ...(summarizerInput.title === undefined ? {} : { title: summarizerInput.title }),
@@ -859,6 +877,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
                       }))
               }
             }),
+        ...(rules === undefined ? {} : { rules }),
         ...(summarizerInput.brief === undefined ? {} : { brief: summarizerInput.brief }),
         items: gateRun.items.map((item) => `${item.n}  ${item.kind}  ${item.gate}  ${item.text}`),
         gateAnchors: gateRun.items
@@ -950,13 +969,17 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         )
       }
 
+      // A4: the verdicts join the review, so the gates can hold the change to
+      // every agreed rule; findings.json keeps its shape when none were agreed.
+      const verdicts = second.proposal.output!.ruleVerdicts ?? []
       const review: ChangeReview = {
         at: new Date().toISOString(),
         revision: gateRun.revision,
         summary: first.proposal.output!.summary,
         digest: first.proposal.output!.files,
         findings: second.proposal.output!.findings,
-        effort: { summarizer: effortOf(first), reviewer: effortOf(second) }
+        effort: { summarizer: effortOf(first), reviewer: effortOf(second) },
+        ...(verdicts.length > 0 ? { ruleVerdicts: verdicts } : {})
       }
       writeRun(root, change.id, review.at, gateRun, gateRun.items, gateRun.passedOver, review)
       saveSummary(root, change.id, change, review)
@@ -1754,7 +1777,9 @@ Summarizer says what the change does, with one digest per file of the diff
 (its gate: exactly the files of the diff, and no path outside it cited),
 and the Reviewer names every risk, missing test and drift it can see, each
 anchored at a line the diff changed and none where a blocking check already
-found one. The summary is written to krudo/changes/<id>/summary.md and the
+found one. When the linked design's rules were agreed, the Reviewer answers
+each with a verdict, and krudo change agree refuses while any rule is not
+kept, uncited or unanswered. The summary is written to krudo/changes/<id>/summary.md and the
 review to findings.json, at the head it ran against. Both say what each role
 took: attempts, and seconds. A review that does not finish replaces nothing.
 When the Reviewer gives no judged answer, the last review stays, and the
