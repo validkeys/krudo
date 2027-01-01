@@ -119,7 +119,7 @@ Usage:
   krudo claim analyse --help
 
 Options:
-  --code <code>      The claim's code or id (the positional argument)
+  <code>             The claim's code or id (the positional argument)
   --root <dir>       The krudo root: a path relative to the current directory
                      (default: found upward from the current directory)
   --json             Print JSON instead of text
