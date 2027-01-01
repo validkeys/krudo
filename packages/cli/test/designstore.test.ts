@@ -13,9 +13,11 @@ import {
   newDesignId,
   nextOf,
   readDesign,
+  readDesignRules,
   readGateRun,
   record,
   saveDesign,
+  saveDesignRules,
   saveGateRun,
   tickAndRecord,
   tickTasks,
@@ -317,6 +319,74 @@ describe('a design is written as five files and reads back the same', () => {
       passedOver: []
     })
     expect(readGateRun(root, 'd_0123456789ab')).toMatchObject({ revision: 'abc123', items: [{ n: 1 }] })
+  })
+})
+
+describe('the rules.yaml of a design is written whole and read back', () => {
+  it('save then readDesignRules round-trips one and two rules', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    saveDesignRules(root, 'd_0123456789ab', [{ id: 'R1', text: 'The cart total is rounded half-up.' }])
+    expect(readDesignRules(root, 'd_0123456789ab')).toEqual({
+      ok: true,
+      rules: [{ id: 'R1', text: 'The cart total is rounded half-up.' }]
+    })
+    saveDesignRules(root, 'd_0123456789ab', [
+      { id: 'R1', text: 'The cart total is rounded half-up.' },
+      { id: 'R2', text: 'A removed item stays in the session for one retry.' }
+    ])
+    expect(readDesignRules(root, 'd_0123456789ab')).toEqual({
+      ok: true,
+      rules: [
+        { id: 'R1', text: 'The cart total is rounded half-up.' },
+        { id: 'R2', text: 'A removed item stays in the session for one retry.' }
+      ]
+    })
+  })
+
+  it('a rules.yaml that is not there reads as absent, not an error, and an empty list reads as an empty list', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    expect(readDesignRules(root, 'd_0123456789ab')).toEqual({ ok: true, absent: true })
+    saveDesignRules(root, 'd_0123456789ab', [])
+    expect(readDesignRules(root, 'd_0123456789ab')).toEqual({ ok: true, rules: [] })
+  })
+
+  it('a file that is not YAML, an entry without text, and duplicate ids each read as ok:false with the file named', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const file = join(designsDir(root), 'd_0123456789ab', 'rules.yaml')
+    writeFileSync(file, 'rules: [ { id: R1,\n')
+    expect(readDesignRules(root, 'd_0123456789ab')).toEqual({
+      ok: false,
+      message: 'krudo/designs/d_0123456789ab/rules.yaml is not readable YAML'
+    })
+    writeFileSync(file, 'rules:\n  - id: R1\n    text: The cart total is rounded half-up.\n  - id: R2\n')
+    expect(readDesignRules(root, 'd_0123456789ab')).toEqual({
+      ok: false,
+      message: 'krudo/designs/d_0123456789ab/rules.yaml holds a rule "R2" with no text'
+    })
+    writeFileSync(file, 'rules:\n  - id: R1\n    text: One.\n  - id: R1\n    text: Two.\n')
+    expect(readDesignRules(root, 'd_0123456789ab')).toEqual({
+      ok: false,
+      message: 'krudo/designs/d_0123456789ab/rules.yaml: rule id "R1" is used twice'
+    })
+  })
+
+  it('a bare list without the rules wrapper reads the same as the wrapped form', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    writeFileSync(
+      join(designsDir(root), 'd_0123456789ab', 'rules.yaml'),
+      '- id: R1\n  text: The cart total is rounded half-up.\n- id: R2\n  text: Coupons land after tax.\n'
+    )
+    expect(readDesignRules(root, 'd_0123456789ab')).toEqual({
+      ok: true,
+      rules: [
+        { id: 'R1', text: 'The cart total is rounded half-up.' },
+        { id: 'R2', text: 'Coupons land after tax.' }
+      ]
+    })
   })
 })
 
