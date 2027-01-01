@@ -646,8 +646,29 @@ const runAuthorPhase = async (
   // refused run leaves nothing behind.
   const applied: Array<AppliedEntry> = []
   // The relative paths on disk from this run: each later batch sees them as
-  // existing files to import from, never to write again.
+  // existing files to import from; its own requirement paths it may rewrite.
   const written = new Set<string>()
+  // Which requirement number owns each requirement-file path this run has
+  // placed. A batch gets its own numbers' paths back as rewrites, and a
+  // batch that re-emits a foreign path is refused by name (issue #142).
+  const writtenByNumber = new Map<number, Set<string>>()
+  const trackOwnership = (files: ReadonlyArray<AuthorFile>): void => {
+    for (const file of files) {
+      if (file.what !== 'requirement' || file.requirementNumber === undefined) continue
+      let owned = writtenByNumber.get(file.requirementNumber)
+      if (owned === undefined) {
+        owned = new Set<string>()
+        writtenByNumber.set(file.requirementNumber, owned)
+      }
+      owned.add(file.path)
+    }
+  }
+  const untrackOwnership = (files: ReadonlyArray<AuthorFile>): void => {
+    for (const file of files) {
+      if (file.what !== 'requirement' || file.requirementNumber === undefined) continue
+      writtenByNumber.get(file.requirementNumber)?.delete(file.path)
+    }
+  }
   // Every file the batches produced, for the evidence gate.
   const authorFiles: Array<AuthorFile> = []
   const authorNotes: Array<string> = []
@@ -670,37 +691,30 @@ const runAuthorPhase = async (
   }
 
   const batches = chunk(inScope, AUTHOR_BATCH_SIZE)
+  // Loop-invariant: the executor boundary names the project has.
+  const boundaries = dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries))
 
   for (const [bi, batch] of batches.entries()) {
     port.log(
       `krudo: writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`
     )
     port.onStageStart(batchStage(bi + 1, batches.length))
-    // Build the Author input for this batch.
-    const batchInput: AuthorInput = {
-      requirements: batch.map((r) => ({
-        n: r.n,
-        name: r.name,
-        outcome: r.outcome,
-        behaviour: r.behaviour,
-        placement: {
-          feature: r.placement.feature,
-          existing: r.placement.existing,
-          reason: r.placement.reason
-        }
-      })),
-      rewriteFiles: rewriteFiles.filter((f) =>
-        // Narrow to files whose existing requirement name matches a requirement
-        // in this specific batch — the Author only writes this batch's claims.
-        batch.some((r) => nameByPath.get(f) === r.name)
-      ),
-      requirementNumbers: batch.map((r) => r.n),
-      boundaries: dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries)),
-      patterns,
+    // Build the Author input for this batch — fresh immediately before every
+    // runRole, so each attempt sees the placements and undos of the attempts
+    // before it (issue #142, and the stale-snapshot class from issue #118).
+    const batchInput = buildBatchInput({
+      batch,
+      inScope,
+      importOnly,
+      written,
+      baseRewriteFiles: rewriteFiles,
+      nameByPath,
+      writtenByNumber,
       previousFiles,
-      existingClaimFiles: [...importOnly, ...written],
+      boundaries,
+      patterns,
       featureFileExports: featureExportsMeta
-    }
+    })
 
     // Run the Author for this batch (up to 3 attempts). A gate refusal a
     // previous attempt left on the brief rides along, so the retry fixes the
@@ -749,7 +763,7 @@ const runAuthorPhase = async (
     // A file in `rewriteFiles` for this batch is an overwrite: the Author was
     // explicitly allowed to replace it, so we use 'overwrite' so the existing
     // content is recorded for undo and the file is written regardless.
-    const batchRewriteSet = new Set(rewriteFiles.filter((f) => batch.some((r) => nameByPath.get(f) === r.name)))
+    const batchRewriteSet = new Set(batchInput.rewriteFiles)
     const plan = authorOutput.files.map((f) => ({
       path: f.path,
       action: (batchRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
@@ -762,6 +776,7 @@ const runAuthorPhase = async (
     for (const entry of batchApplied) {
       written.add(entry.path)
     }
+    trackOwnership(authorOutput.files)
     // Placed names are known post-placement only: the batch row's children.
     port.onBatchDone(
       bi + 1,
@@ -785,6 +800,9 @@ const runAuthorPhase = async (
         // typecheck errors injected as a refusal note, up to 2 extra attempts.
         undoFiles(pkgPath, batchApplied)
         for (const entry of batchApplied) written.delete(entry.path)
+        // The undone attempt's ownership goes with it, so the rebuilt input
+        // does not widen this batch's rewrites with paths no longer on disk.
+        untrackOwnership(authorOutput.files)
         // Remove batchApplied from the accumulated applied list and the author outputs.
         applied.splice(applied.length - batchApplied.length)
         authorFiles.splice(authorFiles.length - authorOutput.files.length)
@@ -794,11 +812,27 @@ const runAuthorPhase = async (
           `\n\nThe previous attempt had TypeScript errors. Fix them in this attempt:\n` +
           batchTypecheckReport.errors.map((e) => `- ${e}`).join('\n')
 
+        // Rebuild the input from the post-undo state: reusing the snapshot
+        // would show the Author a rewrite allowance for files it no longer
+        // has, and would pin every later attempt to the pre-retry world.
+        const retryInput = buildBatchInput({
+          batch,
+          inScope,
+          importOnly,
+          written,
+          baseRewriteFiles: rewriteFiles,
+          nameByPath,
+          writtenByNumber,
+          previousFiles,
+          boundaries,
+          patterns,
+          featureFileExports: featureExportsMeta
+        })
         const retryProposal = await Effect.runPromise(
           runRole(
             author,
-            batchInput,
-            `${authorCtx.context}\n\n${renderAuthorInput(batchInput, featureExportsRender)}${refusalNote}${typecheckNote}`,
+            retryInput,
+            `${authorCtx.context}\n\n${renderAuthorInput(retryInput, featureExportsRender)}${refusalNote}${typecheckNote}`,
             modelPort,
             { attempts: 3 }
           )
@@ -822,17 +856,19 @@ const runAuthorPhase = async (
           writeFileSync(dest, file.source, 'utf8')
         }
 
+        const retryRewriteSet = new Set(retryInput.rewriteFiles)
         const retryBatchApplied = applyFiles(
           pkgPath,
           retryOutput.files.map((f) => ({
             path: f.path,
-            action: (batchRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
+            action: (retryRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
             exportName: f.exportName,
             source: f.source
           }))
         )
         applied.push(...retryBatchApplied)
         for (const entry of retryBatchApplied) written.add(entry.path)
+        trackOwnership(retryOutput.files)
         // The first attempt's files were undone: the batch row must show what
         // is actually placed now, not what the failed attempt placed.
         port.onBatchDone(
