@@ -86,6 +86,37 @@ describe('doneAnswer', () => {
     expect(answer.notDone[0]).toContain('shop.r')
     expect(answer.notDone[1]).toContain('shop.s')
   })
+
+  it('a result with approved observe changes yields the same one-line strings; without the field it is omitted', () => {
+    const lines = ['CART-R.add at App — by krudo (classifier) (auto)', 'CART-R.add at Api — by alice']
+    const withApprovals = ok({
+      done: true,
+      evidenceAt: '2026-01-01T00:00:00.000Z',
+      reasons: [],
+      claims: [],
+      stale: [],
+      fouls: [],
+      approvedObserveChanges: lines,
+      ruleOverrides: []
+    })
+    const answer = doneAnswer(withApprovals) as DoneAnswer
+    expect(isError(answer)).toBe(false)
+    expect(answer.approvedObserveChanges).toEqual(lines)
+
+    // An answer without the field omits it entirely.
+    const without = ok({
+      done: true,
+      evidenceAt: '2026-01-01T00:00:00.000Z',
+      reasons: [],
+      claims: [],
+      stale: [],
+      fouls: [],
+      ruleOverrides: []
+    })
+    const bare = doneAnswer(without) as DoneAnswer
+    expect(isError(bare)).toBe(false)
+    expect('approvedObserveChanges' in bare).toBe(false)
+  })
 })
 
 // ---------------------------------------------------------------------------

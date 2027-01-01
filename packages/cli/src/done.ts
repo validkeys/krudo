@@ -206,7 +206,10 @@ export const toObject = (verdict: Verdict) => ({
   stale: verdict.stale,
   reasons: verdict.reasons,
   fouls: verdict.fouls,
-  approvedObserveChanges: verdict.approvedObserveChanges,
+  // One human-readable line per approval — the MCP answer carries strings only.
+  approvedObserveChanges: verdict.approvedObserveChanges.map(
+    (a) => `${a.key} at ${a.boundary} — by ${a.by}${a.auto ? ' (auto)' : ''}`
+  ),
   briefFouls: verdict.briefFouls,
   preExistingFouls: verdict.preExistingFouls,
   ruleOverrides: verdict.ruleOverrides

@@ -787,9 +787,9 @@ tautology in TypeScript and JavaScript. An observe-asserts-nothing check
 reads the observe the same way.
 
 Fouls checked:
-  observe-changed           An observe was edited after it was agreed. An approved
-                            observe change per boundary is listed, and there are two
-                            ways out: krudo claim analyse, or krudo claim agree <code> observe
+  observe-changed           An observe was edited after it was agreed
+                            An observe change approved per boundary (krudo claim analyse, or
+                            krudo claim agree <code> observe) is listed, not fouled.
   name-changed              The claim name changed
   givens-changed            The givens changed
   registrations-changed     An executor was added or removed
