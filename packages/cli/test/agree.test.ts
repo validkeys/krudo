@@ -1131,6 +1131,36 @@ describe('krudo agree <brief> tests (through agree.main)', () => {
     expect(stderr + _stdout).toContain('frozen')
   })
 
+  it('a frozen brief refused without --amend names the --amend --reason escape hatch', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    expect(await run([briefId, 'tests', '--json'], pkg)).toBe(0)
+
+    const exit = await run([briefId, 'tests'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('--amend')
+    expect(stderr + _stdout).toContain('--reason')
+  })
+
+  it('missing applied files are all reported together in one diagnostic', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    const { read: readBriefFn, save: saveBrief } = await import('../src/briefstore.js')
+
+    // Freeze with the one placed file on disk.
+    expect(await run([briefId, 'tests', '--json'], pkg), stderr + _stdout).toBe(0)
+
+    // The brief now names two placed files; neither is on disk any more.
+    rmSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'))
+    const frozen = readBriefFn(pkg, briefId)!
+    saveBrief(pkg, { ...frozen, applied: ['krudo/SHOP-R.add-item.ts', 'krudo/SHOP-R.remove-item.ts'] })
+
+    const exit = await run([briefId, 'tests', '--amend', '--reason', 'why'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('SHOP-R.add-item.ts')
+    expect(stderr + _stdout).toContain('SHOP-R.remove-item.ts')
+  })
+
   it('in any other state it exits 1 with the state', async () => {
     const pkg = makePackageForBrief()
     const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')

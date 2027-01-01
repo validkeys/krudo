@@ -572,7 +572,7 @@ const runBriefTests = async (
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
       diagnostics: [
-        `krudo: brief ${briefId} is in state "${brief.state}", not "proposed"\n\nTo freeze tests, the brief must be in state proposed (after krudo generate).`
+        `krudo: brief ${briefId} is in state "${brief.state}", not "proposed"\n\nTo freeze tests, the brief must be in state proposed (after krudo generate).\n\nTo re-agree tests on a frozen brief — for example, if the generated claims contained broken helpers that you fixed — run: krudo brief agree ${briefId} tests --amend --reason '<why>'`
       ]
     }
   }
@@ -596,6 +596,28 @@ const runBriefTests = async (
 
   // For each placed claim file, write a lock entry.
   const appliedPaths = brief.applied as ReadonlyArray<string>
+
+  // Every missing placed file is named together, so a broken placement is
+  // fixed in one pass instead of one failure per run. Nothing is written
+  // while any applied file is missing.
+  const missing: Array<string> = []
+  for (const relPath of appliedPaths) {
+    const absPath = relPath.startsWith('/') ? relPath : `${pkgPath}/${relPath}`
+    try {
+      readFileSync(absPath, 'utf8')
+    } catch {
+      missing.push(relPath)
+    }
+  }
+  if (missing.length > 0) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through },
+      text: '',
+      diagnostics: [`krudo: placed files missing:\n${missing.map((p) => `  ${p}`).join('\n')}`]
+    }
+  }
+
   const entries: Array<{
     claim: { readonly id: string; readonly code: string | undefined }
     fp: ReturnType<typeof fingerprint>
