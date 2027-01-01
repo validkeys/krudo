@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   makeGenerate,
+  inFlightRegistry,
   acquireBriefLock,
   briefLockFile,
   briefStageFile,
@@ -12,6 +13,7 @@ import {
   writeStageSidecar,
   type GenerateResult
 } from '../src/generate.js'
+import { progressStages } from '../src/ui.js'
 import { open as openBrief, save as saveBrief, read as readBrief } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
@@ -1559,5 +1561,128 @@ describe('krudo generate — stage sidecar', () => {
     // The stage went into the text only: the brief was not touched.
     const brief = readBrief(pkg, briefId)
     expect(brief!.state).toBe('agreed')
+  })
+})
+
+describe('krudo generate — progress port', () => {
+  const featureSource = `import { feature } from '@krudo/core'\nexport const ShoppingCart = feature('Shopping cart')\n`
+  const requirementSource = `import { requirement, executor } from '@krudo/core'\nexport const addItem = requirement('A shopper can add an item').pipe(executor(Api, { act: () => Effect.succeed(undefined), observe: () => Effect.succeed(undefined) }))\n`
+  const authorTwoFiles = {
+    files: [
+      {
+        path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+        exportName: 'ShoppingCart',
+        what: 'feature',
+        source: featureSource
+      },
+      {
+        path: 'krudo/SHOP-R.add-item.ts',
+        exportName: 'addItem',
+        what: 'requirement',
+        requirementNumber: 1,
+        source: requirementSource
+      }
+    ],
+    notes: []
+  }
+
+  it('after a completed run the stage sidecar is gone', async () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    // releaseBriefLock removes the lock and the sidecar together.
+    expect(existsSync(briefLockFile(pkg, briefId))).toBe(false)
+    expect(existsSync(briefStageFile(pkg, briefId))).toBe(false)
+  })
+
+  it('while async work is in flight the sidecar names the stage, and the busy and poll calls report it', async () => {
+    process.env['KRUDO_SESSION'] = '1'
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+
+    // Gate the gate on a promise we control: while it waits, the run is in
+    // flight and the run's shell has long since written its stages.
+    let releaseClaims: () => void = () => {}
+    const claimsGate = new Promise<void>((resolve) => {
+      releaseClaims = resolve
+    })
+    const evidence = [
+      { code: 'addItem', boundary: 'Api', passed: false, vacuous: false },
+      { code: 'addItem', boundary: 'Api', passed: true, vacuous: true }
+    ]
+    let inFlightStage: string | undefined
+    const asyncDeps = {
+      runClaims: async () => {
+        // Mid-flight: the sidecar names the stage the run shell last started.
+        const raw = JSON.parse(readFileSync(briefStageFile(pkg, briefId), 'utf8')) as { stage?: string }
+        inFlightStage = raw.stage
+        await claimsGate
+        return evidence
+      },
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+    }
+    const generate = makeGenerate(asyncDeps)
+
+    // The async dispatch answers at once with state generating.
+    capture()
+    const firstExit = await generate.cmd.main([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(firstExit).toBe(0)
+    expect((JSON.parse(stdout) as GenerateResult).state).toBe('generating')
+
+    // Wait for the background work to reach the gated runClaims.
+    await vi.waitFor(() => {
+      expect(inFlightStage).toBeDefined()
+    })
+    // The deferred runClaims saw the run shell's last stage on disk.
+    expect(inFlightStage).toBe(progressStages.gapCheck)
+
+    // Busy poll: the lock is live (our own pid), so the call says so — with
+    // the stage from the sidecar, em-dashes flattened for display.
+    capture()
+    const busyExit = await generate.cmd.main([briefId], pkg)
+    vi.restoreAllMocks()
+    expect(busyExit).toBe(0)
+    const busyStage = (inFlightStage ?? '').replace(/ — /g, ' ')
+    expect(stdout).toContain(`already generating — ${busyStage}`)
+
+    // The result.next string is byte-identical to before the stage existed.
+    capture()
+    const busyJsonExit = await generate.cmd.main([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(busyJsonExit).toBe(0)
+    expect((JSON.parse(stdout) as GenerateResult).next).toBe(
+      `Run \`krudo brief generate ${briefId}\` again to get the result.`
+    )
+
+    // Poll window: the safety net's 'still generating' path is reachable
+    // only while inFlight is live but the lock file is gone — open it here.
+    rmSync(briefLockFile(pkg, briefId))
+    capture()
+    const pollExit = await generate.cmd.main([briefId], pkg)
+    vi.restoreAllMocks()
+    expect(pollExit).toBe(0)
+    expect(stdout).toContain(`still generating — ${busyStage}`)
+
+    capture()
+    const pollJsonExit = await generate.cmd.main([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(pollJsonExit).toBe(0)
+    expect((JSON.parse(stdout) as GenerateResult).next).toBe(
+      `Run \`krudo brief generate ${briefId}\` again to get the result.`
+    )
+
+    // Let the work finish.
+    releaseClaims()
+    await inFlightRegistry.get(briefId)
+
+    // The finished work released the lock and the sidecar with it.
+    expect(existsSync(briefLockFile(pkg, briefId))).toBe(false)
+    expect(existsSync(briefStageFile(pkg, briefId))).toBe(false)
   })
 })
