@@ -225,6 +225,16 @@ Respond with valid JSON:
       }
     }
 
+    // Outside work against a file that is agreed somewhere or placed by the
+    // brief: the Referee must never advise removing or deferring it.
+    for (const work of output.outsideWork) {
+      if (input.protectedFiles.includes(work.path)) {
+        reasons.push(
+          `outsideWork names "${work.path}" which is locked or placed by a brief — never advise removing or deferring it.`
+        )
+      }
+    }
+
     // A request for approval that names a claim not agreed.
     if (output.approvalRequest !== undefined) {
       if (!agreedSet.has(output.approvalRequest.claim)) {

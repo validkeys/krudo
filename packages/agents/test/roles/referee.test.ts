@@ -147,6 +147,83 @@ it('outside work that names a changed file is accepted with onCourse false', () 
   expect(reasons).toHaveLength(0)
 })
 
+it('outside work naming a locked-or-placed file is refused even when the file is in the changed list', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [],
+    outsideWork: [
+      { path: 'krudo/claims/add-an-item.ts', advice: 'remove it', reason: 'not related to any agreed claim' }
+    ]
+  }
+  const reasons = referee.gate(
+    output,
+    makeInput({
+      changedFiles: ['krudo/claims/add-an-item.ts'],
+      protectedFiles: ['krudo/claims/add-an-item.ts']
+    })
+  )
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('krudo/claims/add-an-item.ts')
+  expect(reasons.join(' ')).toMatch(/locked or placed/i)
+})
+
+it('outside work naming a locked-or-placed file is refused even when the file is not in the changed list', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [],
+    outsideWork: [{ path: 'krudo/claims/add-an-item.ts', advice: 'remove it', reason: 'some reason' }]
+  }
+  const reasons = referee.gate(
+    output,
+    makeInput({
+      changedFiles: [],
+      protectedFiles: ['krudo/claims/add-an-item.ts']
+    })
+  )
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('krudo/claims/add-an-item.ts')
+})
+
+it('outside work naming a changed file still passes when the locked-or-placed list is empty', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [],
+    outsideWork: [
+      { path: 'src/known.ts', advice: 'looks outside the brief', reason: 'this file is not part of the agreed claims' }
+    ]
+  }
+  const reasons = referee.gate(
+    output,
+    makeInput({
+      changedFiles: ['src/known.ts'],
+      protectedFiles: []
+    })
+  )
+  expect(reasons).toHaveLength(0)
+})
+
+it('a rail is not refused merely because its reason names a locked-or-placed file', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [
+      {
+        factId: 'd1',
+        advice: 'leave krudo/claims/add-an-item.ts alone',
+        reason: 'krudo/claims/add-an-item.ts has nothing to remove'
+      }
+    ],
+    outsideWork: []
+  }
+  const reasons = referee.gate(
+    output,
+    makeInput({
+      driftFacts: [{ id: 'd1', kind: 'changed', sentence: 'stuff changed' }],
+      protectedFiles: ['krudo/claims/add-an-item.ts']
+    })
+  )
+  expect(reasons).toHaveLength(0)
+})
+
 it('onCourse true beside any outside work is refused', () => {
   const output: RefereeOutput = {
     onCourse: true,
