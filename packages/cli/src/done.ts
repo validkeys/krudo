@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { Evidence } from '@krudo/core'
 import { type Command, parse, runEffect, UsageError } from './command.js'
 import { index, type AuditableClaim, type LoadError } from './claims.js'
-import { type EvidenceFile, knownKey, readLatest } from './evidence.js'
+import { type EvidenceFile, knownKey, normalizeSlot, readLatest, slotKey } from './evidence.js'
 import { type Workspace, resolveWorkspace, claimFiles, relativeTo } from './workspace.js'
 import { emit, type Verb } from './verb.js'
 import { good, bad, quiet, head } from './style.js'
@@ -21,6 +21,8 @@ export type Status = 'passed' | 'failed' | 'vacuous' | 'todo' | 'skipped'
 /** One executor's result for a claim. */
 export interface Registration {
   readonly boundary: string
+  /** The executor slot this result belongs to; absent in old evidence, where it is 0. */
+  readonly executorIndex?: number | undefined
   /** `vacuous` when the claim still passes with act replaced by a no-op. */
   readonly status: Status
 }
@@ -71,15 +73,17 @@ export interface Verdict {
 const where = (claim: AuditableClaim): string => (claim.dir === '' ? claim.package : claim.dir)
 
 const registration = (records: ReadonlyArray<Evidence>): Registration => {
-  // With retries, the last attempt is the one that counts.
+  // With retries, the last attempt is the one that counts — the bucket holds one slot's records.
   const last = (vacuous: boolean): Evidence | undefined => records.filter((r) => r.vacuous === vacuous).at(-1)
   // A todo record means the boundary is claimed but intentionally not run.
-  if (records.every((r) => r.status === 'todo')) return { boundary: records[0]?.boundary ?? '', status: 'todo' }
+  if (records.every((r) => r.status === 'todo'))
+    return { boundary: records[0]?.boundary ?? '', executorIndex: records[0]?.executorIndex ?? 0, status: 'todo' }
   // A skipped record means the boundary is permanently excluded by design.
-  if (records.every((r) => r.status === 'skipped')) return { boundary: records[0]?.boundary ?? '', status: 'skipped' }
+  if (records.every((r) => r.status === 'skipped'))
+    return { boundary: records[0]?.boundary ?? '', executorIndex: records[0]?.executorIndex ?? 0, status: 'skipped' }
   const status: Status =
     last(false)?.status === 'failed' ? 'failed' : last(true)?.status === 'failed' ? 'vacuous' : 'passed'
-  return { boundary: records[0]?.boundary ?? '', status }
+  return { boundary: records[0]?.boundary ?? '', executorIndex: records[0]?.executorIndex ?? 0, status }
 }
 
 /** Joins the claims with the evidence of a run. */
@@ -103,11 +107,15 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
   const verdicts = claims.map((claim): ClaimVerdict => {
     const byBoundary = new Map<string, Array<Evidence>>()
     for (const record of owned.get(claim) ?? []) {
-      byBoundary.set(record.boundary, [...(byBoundary.get(record.boundary) ?? []), record])
+      // Bucket by executor slot, not bare boundary name: two executors on one
+      // boundary are judged separately, so a failure cannot hide behind a pass.
+      const slot = slotKey(record.boundary, record.executorIndex)
+      byBoundary.set(slot, [...(byBoundary.get(slot) ?? []), record])
     }
     const registrations = [...byBoundary.values()].map(registration)
-    const known = evidence?.known[knownKey(claim.id)] ?? []
-    const notRun = known.filter((boundary) => !byBoundary.has(boundary))
+    // Known entries may be old bare names or new slot keys; both normalize to the same slot.
+    const knownSlots = [...new Set((evidence?.known[knownKey(claim.id)] ?? []).map(normalizeSlot))]
+    const notRun = knownSlots.filter((slot) => !byBoundary.has(slot))
     if (registrations.length === 0) {
       reasons.push(
         `${claim.id} (${where(claim)}) was never run: no executor is registered for it, or its tests were not run`
@@ -115,7 +123,9 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
     }
     // A pass must not overstate what was verified: an executor that did not run is named, not skipped.
     if (notRun.length > 0) {
-      reasons.push(`${claim.id} (${where(claim)}) was not run at ${notRun.join(', ')} in this run`)
+      // The slot's bare boundary part keeps the reason readable; position labels come later.
+      const boundaries = notRun.map((slot) => slot.slice(0, slot.indexOf('#')))
+      reasons.push(`${claim.id} (${where(claim)}) was not run at ${boundaries.join(', ')} in this run`)
     }
     for (const { boundary, status } of registrations) {
       if (status === 'failed') reasons.push(`${claim.id} (${where(claim)}) fails at ${boundary}`)
