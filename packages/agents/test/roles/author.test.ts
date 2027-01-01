@@ -210,6 +210,50 @@ it('a path that is an existing claim file is accepted when it was given to rewri
   expect(reasons).toHaveLength(0)
 })
 
+it('a path this run wrote is refused with the this-run wording, not the already-exists one', () => {
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-R.add-item.ts'],
+    runWrittenFiles: ['krudo/SHOP-R.add-item.ts']
+  })
+  const output: AuthorOutput = {
+    files: [goodOutput.files[1]!],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toMatch(/written by an earlier attempt/)
+  expect(reasons.join(' ')).not.toContain('already exists as a claim file')
+})
+
+it("a path from before the run keeps today's already-exists wording", () => {
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-R.add-item.ts'],
+    runWrittenFiles: ['krudo/SHOP-R.some-other-file.ts']
+  })
+  const output: AuthorOutput = {
+    files: [goodOutput.files[1]!],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('already exists as a claim file')
+  expect(reasons.join(' ')).toContain('The Author may not create it unless it was given to rewrite')
+})
+
+it('runWrittenFiles absent behaves exactly as today', () => {
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-R.add-item.ts'],
+    runWrittenFiles: undefined
+  })
+  const output: AuthorOutput = {
+    files: [goodOutput.files[1]!],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('already exists as a claim file')
+})
+
 // ---------------------------------------------------------------------------
 // renderAuthorInput — the patterns must reach the prompt
 // ---------------------------------------------------------------------------

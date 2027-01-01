@@ -63,6 +63,19 @@ export interface AuthorInput {
   /** The claim files that already exist in the package. */
   readonly existingClaimFiles: ReadonlyArray<string>
   /**
+   * Paths this generate call has already placed, plus the previous attempt's
+   * paths. The gate uses it to tell a this-run path apart from a pre-existing
+   * one: the Author may revise its own earlier output, but may never create a
+   * file that was on disk before the run began (issue #142).
+   */
+  readonly runWrittenFiles?: ReadonlyArray<string> | undefined
+  /**
+   * Requirement file path → the 1-based requirement number that owns it.
+   * Requirement files only: the gate refuses one batch's requirement file at
+   * a path another requirement owns, so the owning batch can write it there.
+   */
+  readonly pathOwner?: ReadonlyMap<string, number> | undefined
+  /**
    * The previous attempt's output, when a refused run left it behind. The
    * Author revises it: every file not named by the refusal stays as it was.
    */
@@ -344,10 +357,19 @@ Respond with valid JSON matching the AuthorOutput schema:
       }
 
       // An existing claim file (not in rewriteFiles) must not be proposed.
+      // A path this run wrote itself is a different refusal: the version
+      // shown above is the Author's own earlier output, so it is told to
+      // revise that, not to leave the file alone (issue #142).
       if (input.existingClaimFiles.includes(file.path) && !input.rewriteFiles.includes(file.path)) {
-        reasons.push(
-          `File "${file.path}" already exists as a claim file. The Author may not create it unless it was given to rewrite.`
-        )
+        if (input.runWrittenFiles?.includes(file.path) === true) {
+          reasons.push(
+            `File "${file.path}" was written by an earlier attempt of this run and is yours to rewrite — revise the version shown above.`
+          )
+        } else {
+          reasons.push(
+            `File "${file.path}" already exists as a claim file. The Author may not create it unless it was given to rewrite.`
+          )
+        }
       }
     }
 
