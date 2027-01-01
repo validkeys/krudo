@@ -146,6 +146,7 @@ pnpm krudo claim brief <claim>         # show the goalpost for one claim before 
 pnpm krudo claim next                  # find the next uncovered claim and show its brief
 pnpm krudo brief review <brief>        # answer "am I on course?"
 pnpm krudo daemon mcp                  # start the MCP server over stdio (for a harness)
+pnpm krudo daemon restart              # stop the daemon and start a fresh one, so source changes take effect
 pnpm krudo rule lint                   # imports against krudo/architecture/rules.yaml; only new violations fail
 pnpm krudo skill list                  # every skill: the copy that resolves and every other copy
 pnpm krudo skill show <name>           # one skill's body, its frontmatter stripped

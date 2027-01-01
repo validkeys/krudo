@@ -1935,7 +1935,7 @@ describe('a blocked agree is not silent at the text door (F3)', () => {
     const dir = scratch2()
     const answer = await agreeVerb.run(['--root', dir], dir)
     expect(answer.exit).toBe(1)
-    for (const word of ['Only the user agrees', ...markers, 'terminal', 'agent host']) {
+    for (const word of ['Only the user agrees', ...markers, 'terminal', 'agent host', 'KRUDO_DAEMON=off', 'daemon']) {
       expect(answer.result.next, word).toContain(word)
       expect(answer.diagnostics.join('\n'), word).toContain(word)
     }
@@ -2007,6 +2007,45 @@ describe('R9 through the daemon (F1)', () => {
       expect(readLock(dir)).toBeDefined()
     } finally {
       await close()
+    }
+  }, 30_000)
+
+  it("with OPENCODE in the daemon's env, a declared terminal agree runs and a no-context agree is blocked", async () => {
+    // The daemon runs in-process and spawns its session child with no env
+    // override (getOrCreateSession in daemon.ts), so the child inherits the
+    // stubbed marker — this reproduces a daemon an agent host started.
+    vi.stubEnv('OPENCODE', '1')
+    const { serve } = await import('../src/daemon.js')
+    const { call } = await import('../src/daemon.js')
+    const dir = scratch2()
+    const socketPath = join(dir, 'd.sock')
+    const { close } = await serve({
+      socket: socketPath,
+      krudoBin: join(import.meta.dirname, '../bin/krudo.mjs'),
+      sessionIdleMs: 60_000,
+      idleMs: 60_000
+    })
+    try {
+      // The session's env carries the marker and the caller gives the door no
+      // word of its own, so an undeclared request stays an agent's.
+      const undeclared = await call(
+        { id: 1, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir },
+        { socket: socketPath, connectTimeoutMs: 5000, timeoutMs: 30_000 }
+      )
+      expect(undeclared.exit).toBe(1)
+      expect(undeclared.result).toMatchObject({ blocked: true })
+      expect(existsSync(lockFile(dir))).toBe(false)
+
+      // The caller's declared word wins over the session's poisoned env.
+      const human = await call(
+        { id: 2, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir, context: { channel: 'terminal' } },
+        { socket: socketPath, connectTimeoutMs: 5000, timeoutMs: 30_000 }
+      )
+      expect(human.exit).toBe(0)
+      expect(readLock(dir)).toBeDefined()
+    } finally {
+      await close()
+      vi.unstubAllEnvs()
     }
   }, 30_000)
 })

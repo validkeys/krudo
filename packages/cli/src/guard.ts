@@ -326,13 +326,35 @@ export const fouls = (input: FoulsInput): FoulsResult => {
             message: `${key}: the givens changed`
           })
         } else if (change.kind === 'registrations-changed') {
-          // Compare the agreed registrations and the current ones as multisets,
-          // in both directions: removals and additions both count, duplicates
-          // included.
-          const { removed, added } = multisetDiff(lockedClaim.registrations, fp.registrations)
-
-          // A removed registration that has a not-proven record is not a foul.
-          const unexcused = removed.filter((r) => !lockedClaim.notProven.some((np) => np.boundary === r))
+          // Additions count as multiset differences: a new executor on an agreed
+          // claim is a foul even when its boundary was already registered.
+          const { added } = multisetDiff(lockedClaim.registrations, fp.registrations)
+          // A registration that is missing but has a not-proven record is not a foul.
+          // Occurrence counts, not set membership: two executors on the same boundary are
+          // distinct registrations, and one not-proven record excuses exactly one removal.
+          const remaining = new Map<string, number>()
+          for (const r of fp.registrations as ReadonlyArray<string>) {
+            remaining.set(r, (remaining.get(r) ?? 0) + 1)
+          }
+          const removedRegistrations: Array<string> = []
+          for (const r of lockedClaim.registrations) {
+            const count = remaining.get(r) ?? 0
+            if (count > 0) remaining.set(r, count - 1)
+            else removedRegistrations.push(r)
+          }
+          // One not-proven record per boundary excuses exactly one removal of that boundary.
+          const excuses = new Map<string, number>()
+          for (const np of lockedClaim.notProven) {
+            excuses.set(np.boundary, (excuses.get(np.boundary) ?? 0) + 1)
+          }
+          const unexcused = removedRegistrations.filter((r) => {
+            const left = excuses.get(r) ?? 0
+            if (left > 0) {
+              excuses.set(r, left - 1)
+              return false
+            }
+            return true
+          })
           if (unexcused.length > 0) {
             found.push({
               rule: 'registrations-changed',
@@ -352,7 +374,7 @@ export const fouls = (input: FoulsInput): FoulsResult => {
           }
           // Equal multisets in a different order still foul — this branch is only
           // reached because diffFingerprint saw an ordered difference.
-          if (removed.length === 0 && added.length === 0) {
+          if (removedRegistrations.length === 0 && added.length === 0) {
             found.push({
               rule: 'registrations-changed',
               id: key,

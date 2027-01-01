@@ -208,3 +208,34 @@ describe('krudo up', () => {
     expect(code).toBe(0)
   }, 10_000)
 })
+
+describe('krudo daemon restart', () => {
+  /** Spawns the real binary with args and collects stdout, stderr and the exit code. */
+  const krudo = async (args: ReadonlyArray<string>): Promise<{ stdout: string; stderr: string; code: number | null }> =>
+    new Promise((resolve) => {
+      const child = spawn('node', [krudoBin, ...args], { stdio: 'pipe' })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (c: Buffer) => {
+        stdout += c.toString()
+      })
+      child.stderr.on('data', (c: Buffer) => {
+        stderr += c.toString()
+      })
+      child.on('close', (code) => resolve({ stdout, stderr, code }))
+    })
+
+  it('krudo daemon restart --help exits 0 and names the shutdown verb and the socket', async () => {
+    const result = await krudo(['daemon', 'restart', '--help'])
+    expect(result.code).toBe(0)
+    const text = result.stdout + result.stderr
+    expect(text).toContain('shutdown')
+    expect(text).toMatch(/socket/i)
+  })
+
+  it('the main help lists krudo daemon restart', async () => {
+    const result = await krudo(['--help'])
+    expect(result.code).toBe(0)
+    expect(result.stdout).toContain('krudo daemon restart')
+  })
+})
