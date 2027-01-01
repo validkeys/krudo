@@ -1012,7 +1012,9 @@ describe('krudo generate — gate', () => {
   }
 
   /** Creates generate with specific gate evidence. */
-  const makeGateDeps = (evidence: Array<{ code: string; boundary: string; passed: boolean; vacuous?: boolean }>) => {
+  const makeGateDeps = (
+    evidence: Array<{ code: string; boundary: string; executorIndex?: number; passed: boolean; vacuous?: boolean }>
+  ) => {
     return {
       runClaims: async (_codes: ReadonlyArray<string>) => evidence,
       lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
@@ -1196,6 +1198,89 @@ describe('krudo generate — gate', () => {
     expect(getStdout() + getStderr()).toMatch(/vacuous/)
 
     expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
+  })
+
+  it('a claim with two executors on one boundary is checked slot by slot and accepted when both pass', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    // Real run failed (new behaviour ✓) and vacuity run passed, for BOTH slots.
+    const evidence = [
+      { code: 'addItem', boundary: 'Cli', executorIndex: 0, passed: false, vacuous: false },
+      { code: 'addItem', boundary: 'Cli', executorIndex: 0, passed: true, vacuous: true },
+      { code: 'addItem', boundary: 'Cli', executorIndex: 1, passed: false, vacuous: false },
+      { code: 'addItem', boundary: 'Cli', executorIndex: 1, passed: true, vacuous: true }
+    ]
+    const deps = makeGateDeps(evidence)
+    const { run: gateRun } = makeGateRun(deps)
+
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('proposed')
+  })
+
+  it('a same-boundary slot missing its vacuity run is refused, naming the bare boundary once', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    const briefId = makeAgreedBrief(pkg)
+
+    // Slot 0 has both records; slot 1 has no vacuity record. Slot 0's records
+    // must not satisfy slot 1's vacuity check.
+    const evidence = [
+      { code: 'addItem', boundary: 'Cli', executorIndex: 0, passed: false, vacuous: false },
+      { code: 'addItem', boundary: 'Cli', executorIndex: 0, passed: true, vacuous: true },
+      { code: 'addItem', boundary: 'Cli', executorIndex: 1, passed: false, vacuous: false }
+    ]
+    const deps = makeGateDeps(evidence)
+    const { run: gateRun, getStdout, getStderr } = makeGateRun(deps)
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+    // The bare boundary name keeps the observe-asserts-nothing classifier working.
+    expect(getStdout() + getStderr()).toContain('at "Cli": vacuity run record missing.')
+  })
+
+  it('an existing-behaviour claim that failed at slot 1 while slot 0 passed is refused, not masked', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    // Brief with existing behaviour requirement
+    let brief = openBrief(pkg, 'test', new Date())
+    brief = {
+      ...brief,
+      state: 'agreed',
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item in cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'r' },
+          behaviour: 'existing',
+          covers: [],
+          agreed: true
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+
+    // Slot 0 passed (real + vacuity); slot 1's real run failed. A first-match
+    // lookup on the shared boundary name would read slot 0's pass and accept.
+    const evidence = [
+      { code: 'addItem', boundary: 'Cli', executorIndex: 0, passed: true, vacuous: false },
+      { code: 'addItem', boundary: 'Cli', executorIndex: 0, passed: true, vacuous: true },
+      { code: 'addItem', boundary: 'Cli', executorIndex: 1, passed: false, vacuous: false },
+      { code: 'addItem', boundary: 'Cli', executorIndex: 1, passed: true, vacuous: true }
+    ]
+    const deps = makeGateDeps(evidence)
+    const { run: gateRun, getStdout, getStderr } = makeGateRun(deps)
+    const exit = await gateRun([brief.id, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+    expect(getStdout() + getStderr()).toMatch(/existing-behaviour test failed/)
   })
 
   it('a lint error undoes the run: the files are gone and exit is 1', async () => {

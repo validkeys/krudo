@@ -43,6 +43,7 @@ import { patternsOf } from './patterns.js'
 import { applyFiles, undoFiles, type AppliedEntry } from './apply.js'
 import { head, quiet, caution, cmd as runCmd } from './style.js'
 import { lintLines, runTests } from './prove.js'
+import { slotKey } from './evidence.js'
 import { dedupeGaps } from './gapdedupe.js'
 import { progressStages, batchStage, reviserStage } from './ui.js'
 
@@ -57,6 +58,8 @@ export interface ClaimEvidence {
   /** The claim's code, or its dot-path id when it has no code. */
   readonly code: string
   readonly boundary: string
+  /** The executor slot this record belongs to; absent in older producers. */
+  readonly executorIndex?: number | undefined
   readonly passed: boolean
   readonly vacuous?: boolean | undefined
 }
@@ -854,9 +857,15 @@ const runAuthorPhase = async (
         (e) => e.code === reqCode || e.code === metaCode || e.code === dotPathId || e.id === dotPathId
       )
 
-      for (const boundary of reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => e.boundary))] : ['']) {
-        const realRun = reqEvidence.find((e) => e.boundary === boundary && !e.vacuous)
-        const vacuityRun = reqEvidence.find((e) => e.boundary === boundary && e.vacuous === true)
+      // One iteration per executor slot, so both same-boundary executors are checked.
+      const slots =
+        reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => slotKey(e.boundary, e.executorIndex)))] : ['']
+      for (const slot of slots) {
+        const realRun = reqEvidence.find((e) => slotKey(e.boundary, e.executorIndex) === slot && !e.vacuous)
+        const vacuityRun = reqEvidence.find((e) => slotKey(e.boundary, e.executorIndex) === slot && e.vacuous === true)
+        // Error messages keep the bare boundary name: they are user-facing, and the
+        // observe-asserts-nothing classifier parses `boundary "([^"]+)"` out of them.
+        const boundary = slot.slice(0, slot.indexOf('#'))
 
         if (reqEvidence.length === 0) {
           runErrs.push(
