@@ -1346,7 +1346,7 @@ describe('krudo feature agree', () => {
     expect(sizing).toMatchObject({ kind: 'finding', severity: 'warning', key: 'plan-sizing:T1:missing' })
     expect(sizing?.text).toBe('Task "T1" carries no estimated_minutes (target 30-150).')
     const agreed = await agree.run(
-      ['--json', '--root', root, id, 'tasks', '--pass', '1', '--reason', 'small task'],
+      ['--json', '--root', root, id, 'tasks', '--pass', '1', '--reason', 'Small task: one file, one afternoon'],
       root
     )
     expect(agreed.exit, agreed.diagnostics.join('\n')).toBe(0)
