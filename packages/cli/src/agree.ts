@@ -10,14 +10,17 @@ import { claimFiles, relativeTo, resolveWorkspace } from './workspace.js'
 import {
   type AgreeRecord,
   agree as agreeEntries,
+  diffFingerprint,
   fingerprint,
   lockFile,
   readLock,
   recordChangeApproved,
   recordNotProven,
-  writeLock
+  writeLock,
+  type Change,
+  type LockedClaim
 } from './lock.js'
-import { readClaimSource } from './source.js'
+import { readClaimSource, type ClaimSource } from './source.js'
 import { emit, type Verb, type VerbContext, type VerbResult } from './verb.js'
 import {
   read as readBrief,
@@ -1532,6 +1535,14 @@ export const agreeVerb: Verb<AgreeResult> = {
       return runBriefForm(firstPositional, stateWord, restArgs, cwd, context)
     }
 
+    // `krudo claim agree <code> observe`: approve a reviewed observe change
+    // and re-fingerprint in one step. The R9 gate above already refused
+    // agent calls before anything read or wrote.
+    const positionals = args.filter((a) => !a.startsWith('-'))
+    if (positionals.length >= 2 && positionals[1] === 'observe' && !isBriefId(positionals[0]!)) {
+      return runClaimObserveAgree(args, cwd, context)
+    }
+
     const parsed = parse(args)
     if (parsed.positionals.length > 1) throw new UsageError({ message: 'agree takes at most one package' })
 
@@ -1720,6 +1731,161 @@ const runNotProven = async (args: ReadonlyArray<string>, cwd: string): Promise<V
 }
 
 // ---------------------------------------------------------------------------
+// runClaimObserveAgree — `krudo claim agree <code> observe`
+// ---------------------------------------------------------------------------
+
+/** Handles `krudo claim agree <code> observe`: the user approves a reviewed observe change. */
+const runClaimObserveAgree = async (
+  args: ReadonlyArray<string>,
+  cwd: string,
+  context?: VerbContext
+): Promise<VerbResult<AgreeResult>> => {
+  let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
+  try {
+    parsed = parseArgs({
+      args: [...args],
+      allowPositionals: true,
+      options: {
+        boundary: { type: 'string' },
+        root: { type: 'string' }
+      }
+    }) as typeof parsed
+  } catch (e) {
+    throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+  }
+
+  const code = parsed.positionals[0]
+  const boundaryFilter = parsed.values['boundary'] as string | undefined
+  const root = parsed.values['root'] as string | undefined
+  if (!code) {
+    throw new UsageError({ message: 'claim agree observe requires <code>' })
+  }
+
+  const workspace = await runEffect(resolveWorkspace({ start: cwd, root }))
+  const pkg = workspace.packages[0]
+  if (pkg === undefined) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: '',
+      diagnostics: [`krudo: ${code}: no package found`]
+    }
+  }
+
+  const lock = readLock(pkg.path)
+  const entry = lock !== undefined ? lock.claims[code] : undefined
+  if (lock === undefined || entry === undefined) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: '',
+      diagnostics: [`krudo: ${code}: not in lock — agree it first with "krudo claim agree"`]
+    }
+  }
+
+  // Find the claim source so the entry can be re-fingerprinted.
+  let found: { filePath: string; claimSrc: ClaimSource } | undefined
+  for (const filePath of await runEffect(claimFiles(pkg.path))) {
+    const text = (() => {
+      try {
+        return readFileSync(filePath, 'utf8')
+      } catch {
+        return undefined
+      }
+    })()
+    if (text === undefined) continue
+    const src = readClaimSource(filePath, text)
+    if (!('claims' in src)) continue
+    const hit = src.claims.find((c) => c.export === entry.id || c.name === entry.name)
+    if (hit !== undefined) {
+      found = { filePath, claimSrc: hit }
+      break
+    }
+  }
+  if (found === undefined) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: '',
+      diagnostics: [`krudo: ${code}: could not read the claim source to re-fingerprint`]
+    }
+  }
+
+  const fp = fingerprint(
+    {
+      id: found.claimSrc.export,
+      name: found.claimSrc.name,
+      givens: found.claimSrc.givens,
+      executors: found.claimSrc.executors.map((e) => e.tag)
+    },
+    found.claimSrc
+  )
+  const observeChanges = diffFingerprint(code, entry, fp).filter(
+    (c): c is Extract<Change, { kind: 'observe-changed' }> => c.kind === 'observe-changed'
+  )
+  const scoped =
+    boundaryFilter !== undefined ? observeChanges.filter((c) => c.boundary === boundaryFilter) : observeChanges
+  const pending = scoped.filter((c) => entry.observeApproved?.[c.boundary] === undefined)
+  const already = scoped.filter((c) => entry.observeApproved?.[c.boundary] !== undefined)
+
+  // Nothing pending and the fingerprint is current: a no-op, nothing written.
+  if (pending.length === 0 && already.length === 0 && entry.hash === fp.hash) {
+    return {
+      exit: 0,
+      result: { agreed: [], files: [], through: howSent(context) },
+      text: `nothing to approve — ${code} is already current with the lock`,
+      diagnostics: []
+    }
+  }
+
+  const at = process.env['KRUDO_AGREE_AT'] ?? new Date().toISOString()
+  const by = readBy(pkg.path)
+  const observeApproved = { ...entry.observeApproved }
+  for (const change of pending) {
+    observeApproved[change.boundary] = {
+      by,
+      at,
+      auto: false,
+      reason: 'approved by the user after review (krudo claim agree <code> observe)'
+    }
+  }
+  // The lock adopts the new observe only for the boundaries this call settles;
+  // an unapproved boundary keeps its agreed observe, so the guard keeps fouling
+  // it until it is approved or restored.
+  const settled = new Set(scoped.map((c) => c.boundary))
+  const updated: LockedClaim = {
+    ...entry,
+    hash: fp.hash,
+    name: fp.name,
+    givens: fp.givens,
+    registrations: fp.registrations,
+    observes: fp.observes.map((o) => {
+      if (settled.has(o.boundary)) return o
+      return entry.observes.find((p) => p.boundary === o.boundary) ?? o
+    }),
+    observeApproved,
+    history: pending.length > 0 ? [...entry.history, { hash: entry.hash, agreed: entry.agreed }] : entry.history
+  }
+  writeLock(pkg.path, { ...lock, claims: { ...lock.claims, [code]: updated } })
+
+  const textLines: Array<string> = []
+  for (const change of pending) {
+    textLines.push(`  approved  ${code} at ${change.boundary}`)
+  }
+  for (const change of already) {
+    textLines.push(`  skipped   ${code} at ${change.boundary} — already approved`)
+  }
+  textLines.push(`  wrote     ${relativeTo(workspace.root, lockFile(pkg.path))}`)
+
+  return {
+    exit: 0,
+    result: { agreed: [], files: [lockFile(pkg.path)], through: howSent(context) },
+    text: textLines.join('\n'),
+    diagnostics: []
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Command
 // ---------------------------------------------------------------------------
 
@@ -1743,6 +1909,7 @@ Usage:
   krudo brief agree <brief> pass <n> [--reason "<why>"]
   krudo brief agree <brief> tests
   krudo brief agree <brief> change <n>
+  krudo claim agree <code> observe [--boundary <name>]
   krudo claim agree --not-proven <claim> <boundary> --reason <text> --owner <name>
 
 Options:
@@ -1781,6 +1948,11 @@ Use after the gate accepted them. Only the user runs it. The next step is:
 krudo done.
 
 The --not-proven form writes a record for one boundary of one claim.
+
+The claim observe form reviews the guard's observe-changed foul: it approves
+the new observe for the named boundaries (all changed boundaries when
+--boundary is absent), re-fingerprints the claim, and records the approval
+per boundary. Only the user runs it.
 
 Exit codes: 0 on success, 1 when something could not be read or found, 2 for a usage error.
 
