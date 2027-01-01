@@ -211,7 +211,7 @@ const runBriefForm = async (
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
       diagnostics: [
-        `krudo: a brief id requires a state word\n\nForms:\n  krudo brief agree <brief> requirements\n  krudo brief agree <brief> rule "<rule>" --reason "<why>"`
+        `krudo: a brief id requires a state word\n\nForms:\n  krudo brief agree <brief> requirements\n  krudo brief agree <brief> rule "<rule>" --reason "<why>"\n  krudo brief agree <brief> tests [--amend --reason "<why>"]`
       ]
     }
   }
@@ -249,7 +249,7 @@ const runBriefForm = async (
     result: { agreed: [], files: [], through: 'terminal' },
     text: '',
     diagnostics: [
-      `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo brief agree <brief> requirements\n  krudo brief agree <brief> rule "<rule>" --reason "<why>"\n  krudo brief agree <brief> proposal <n>\n  krudo brief agree <brief> proposals [n,n] [--pass n,n] [--reason "<why>"]\n  krudo brief agree <brief> pass <n> [--reason "<why>"]\n  krudo brief agree <brief> tests\n  krudo brief agree <brief> change <n>`
+      `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo brief agree <brief> requirements\n  krudo brief agree <brief> rule "<rule>" --reason "<why>"\n  krudo brief agree <brief> proposal <n>\n  krudo brief agree <brief> proposals [n,n] [--pass n,n] [--reason "<why>"]\n  krudo brief agree <brief> pass <n> [--reason "<why>"]\n  krudo brief agree <brief> tests [--amend --reason "<why>"]\n  krudo brief agree <brief> change <n>`
     ]
   }
 }
