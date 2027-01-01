@@ -571,8 +571,7 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   // belongs to a delivered task when its file is among that task's paths.
   const wanted = facts.delivers
   const tasks = deliveredTasksOf(design, wanted)
-  const delivered =
-    tasks === undefined ? undefined : new Set(tasks.flatMap((task) => task.paths.map((p) => p.path)))
+  const delivered = tasks === undefined ? undefined : new Set(tasks.flatMap((task) => task.paths.map((p) => p.path)))
   if (design !== undefined && tree === undefined) {
     // The files of the diff are unknown, so whether each is in scope cannot be said.
     unreadable('scope')
