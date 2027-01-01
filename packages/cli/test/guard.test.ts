@@ -210,6 +210,16 @@ describe('fouls', () => {
     expect(result.lockPresent).toBe(true)
   })
 
+  it('a claim with two executors on the same boundary, agreed and unedited, gives zero fouls', () => {
+    // The issue #123 repro at the guard level: the lock was written from this exact
+    // source (as `krudo brief agree tests` would) and nothing was edited — guard must
+    // report nothing, no spurious observe-changed between the two same-boundary slots.
+    const { dir, lock } = makePackage(CLAIM_TEXT_TWO_SAME_BOUNDARIES)
+    const input = makeInput(dir, CLAIM_TEXT_TWO_SAME_BOUNDARIES, lock)
+    const result = fouls(input)
+    expect(result.fouls).toHaveLength(0)
+  })
+
   it('an edited observe gives observe-changed with both texts in the diff', () => {
     const { dir, lock } = makePackage()
     const input = makeInput(dir, CLAIM_TEXT_CHANGED_OBSERVE, lock)
