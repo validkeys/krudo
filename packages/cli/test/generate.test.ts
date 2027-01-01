@@ -1943,6 +1943,20 @@ describe('krudo generate — refactor green gate', () => {
     lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
   })
 
+  /**
+   * Deps whose suite is green the way a real repo can be: every claim passes
+   * at one boundary while another boundary is a skip the project agreed to.
+   * The runner records a skip with passed false; its status says why.
+   */
+  const greenWithSkipDeps = () => ({
+    runClaims: async (codes: ReadonlyArray<string>) =>
+      codes.flatMap((code) => [
+        { code, boundary: 'Api', passed: true, vacuous: false },
+        { code, boundary: 'Browser', passed: false, vacuous: false, status: 'skipped' as const }
+      ]),
+    lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+  })
+
   /** Runs generate with the given deps and --json, capturing stdout. */
   const runWith = async (deps: GenerateDeps, args: ReadonlyArray<string>, cwd: string): Promise<number> => {
     capture()
@@ -2076,5 +2090,43 @@ describe('krudo generate — refactor green gate', () => {
     expect(brief.lastRefusal!.stage).toBe('gate')
     expect(brief.lastRefusal!.reasons).toContain('krudo/cart.ts(3,20): error TS2304: Cannot find name Api')
     expect(brief.rounds).toHaveLength(0)
+  })
+
+  it('an agreed skip does not block the green gate: the brief freezes when every ran boundary passes', async () => {
+    // The scenario UAT run 1 found: a claim passes at its api boundary while
+    // its browser boundary is a skip() the project agreed and documented.
+    // The runner records the skip with passed false and status 'skipped';
+    // done.ts counts it as an intentional non-run, and so does this gate.
+    delete process.env['KRUDO_MODEL_REPLAY']
+    const pkg = makeRefactorPackage()
+    const briefId = makeRefactorBrief(pkg)
+
+    const exit = await runWith(greenWithSkipDeps(), [briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+
+    const brief = readBrief(pkg, briefId)!
+    expect(brief.state).toBe('frozen')
+    expect(brief.applied).toEqual([])
+    expect(brief.lastRefusal).toBeUndefined()
+  })
+
+  it('a todo boundary does not block the green gate either', async () => {
+    delete process.env['KRUDO_MODEL_REPLAY']
+    const pkg = makeRefactorPackage()
+    const briefId = makeRefactorBrief(pkg)
+
+    const deps = {
+      runClaims: async (codes: ReadonlyArray<string>) =>
+        codes.flatMap((code) => [
+          { code, boundary: 'Api', passed: true, vacuous: false },
+          { code, boundary: 'Browser', passed: false, vacuous: false, status: 'todo' as const }
+        ]),
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+    }
+    const exit = await runWith(deps, [briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+    expect(readBrief(pkg, briefId)!.state).toBe('frozen')
   })
 })

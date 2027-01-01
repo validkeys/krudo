@@ -178,22 +178,23 @@ const makeFakeDeps = (rerunBehaviour: 'pass' | 'fail' | 'vacuous', rerunCallCoun
       boundary: string
       passed: boolean
       vacuous: boolean
+      status: 'passed' | 'failed' | 'vacuous'
     }>
   > => {
     if (rerunCallCount) rerunCallCount.count++
     const code = codes[0] ?? 'TEST-R.add-item'
     if (rerunBehaviour === 'pass') {
       return [
-        { code, boundary: 'Web', passed: true, vacuous: false },
-        { code, boundary: 'Web', passed: true, vacuous: true }
+        { code, boundary: 'Web', passed: true, vacuous: false, status: 'passed' as const },
+        { code, boundary: 'Web', passed: true, vacuous: true, status: 'vacuous' as const }
       ]
     } else if (rerunBehaviour === 'fail') {
-      return [{ code, boundary: 'Web', passed: false, vacuous: false }]
+      return [{ code, boundary: 'Web', passed: false, vacuous: false, status: 'failed' as const }]
     } else {
       // vacuous: main passes, vacuity run fails (the check says it IS vacuous)
       return [
-        { code, boundary: 'Web', passed: true, vacuous: false },
-        { code, boundary: 'Web', passed: false, vacuous: true }
+        { code, boundary: 'Web', passed: true, vacuous: false, status: 'passed' as const },
+        { code, boundary: 'Web', passed: false, vacuous: true, status: 'failed' as const }
       ]
     }
   }

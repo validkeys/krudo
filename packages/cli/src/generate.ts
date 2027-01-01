@@ -59,6 +59,12 @@ export interface ClaimEvidence {
   readonly boundary: string
   readonly passed: boolean
   readonly vacuous?: boolean | undefined
+  /**
+   * What the runner called the record: `todo` and `skipped` are intentional
+   * non-runs the project agreed to. Absent in older producers, which only
+   * carry `passed`; the green gate then judges on `passed` alone.
+   */
+  readonly status?: 'passed' | 'failed' | 'vacuous' | 'todo' | 'skipped' | undefined
 }
 
 /** The lint report from lintOf. */
@@ -1565,7 +1571,9 @@ export const makeGenerate = (
       // Then the suite: every claim in the index must run and pass. A claim
       // that did not run is red — this is "the suite stayed green", not a
       // claim review, so there is no vacuity requirement and no rule that a
-      // new test must fail first.
+      // new test must fail first. A boundary the project agreed not to run
+      // is not red either: todo and skipped records are intentional
+      // non-runs, and done.ts counts them as neither pass nor failure.
       p.log(`krudo: running tests…`)
       p.onStageStart(progressStages.tests)
       const claimCodes = idx.claims.map((c) => c.code ?? c.id)
@@ -1577,7 +1585,8 @@ export const makeGenerate = (
         if (!ran.has(code)) runReasons.push(`claim "${code}" did not run`)
       }
       for (const record of evidence) {
-        if (record.passed !== true && !failedCodes.has(record.code)) {
+        const intentionalNonRun = record.status === 'todo' || record.status === 'skipped'
+        if (record.passed !== true && !intentionalNonRun && !failedCodes.has(record.code)) {
           failedCodes.add(record.code)
           runReasons.push(`claim "${record.code}" did not pass`)
         }

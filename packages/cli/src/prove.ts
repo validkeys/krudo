@@ -22,6 +22,12 @@ export interface RunRecord {
   readonly passed: boolean
   /** True for the run with act replaced by a no-op. */
   readonly vacuous: boolean
+  /**
+   * The runner's own verdict for the record: `todo` and `skipped` are
+   * intentional non-runs the project agreed to, not failures. Kept so the
+   * refactor green gate can follow `krudo done` and not block on them.
+   */
+  readonly status: 'passed' | 'failed' | 'vacuous' | 'todo' | 'skipped'
 }
 
 /** The lint of the claims as lines: what must be fixed, and what is worth a look. */
@@ -48,7 +54,8 @@ export const shownBy = (evidence: EvidenceFile): ReadonlyArray<RunRecord> =>
     code: record.code ?? record.id,
     boundary: record.boundary,
     passed: record.status === 'passed',
-    vacuous: record.vacuous
+    vacuous: record.vacuous,
+    status: record.status
   }))
 
 /**
