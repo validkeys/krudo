@@ -18,6 +18,8 @@ export interface RunRecord {
   /** The claim's code, or its dot-path id when it has no code. */
   readonly code: string
   readonly boundary: string
+  /** The executor slot the record belongs to; absent in older evidence. */
+  readonly executorIndex?: number | undefined
   /** Whether the real run passed. */
   readonly passed: boolean
   /** True for the run with act replaced by a no-op. */
@@ -47,6 +49,7 @@ export const shownBy = (evidence: EvidenceFile): ReadonlyArray<RunRecord> =>
     id: record.id,
     code: record.code ?? record.id,
     boundary: record.boundary,
+    executorIndex: record.executorIndex,
     passed: record.status === 'passed',
     vacuous: record.vacuous
   }))

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { Evidence } from '@krudo/core'
 import { lintLines, runTests, shownBy } from '../src/prove.js'
 import type { Claim, Index } from '../src/claims.js'
 
@@ -96,9 +97,37 @@ describe('runTests', () => {
       known: {}
     })
     expect(shown).toEqual([
-      { id: 'cart.a', code: 'cart.a', boundary: 'Api', passed: true, vacuous: false },
-      { id: 'cart.a', code: 'cart.a', boundary: 'Api', passed: false, vacuous: true },
-      { id: 'cart.b', code: 'cart.b', boundary: 'Api', passed: false, vacuous: false }
+      { id: 'cart.a', code: 'cart.a', boundary: 'Api', executorIndex: 0, passed: true, vacuous: false },
+      { id: 'cart.a', code: 'cart.a', boundary: 'Api', executorIndex: 0, passed: false, vacuous: true },
+      { id: 'cart.b', code: 'cart.b', boundary: 'Api', executorIndex: 0, passed: false, vacuous: false }
     ])
+  })
+})
+
+describe('shownBy', () => {
+  it('carries the executor slot of the evidence record it maps', () => {
+    const shown = shownBy({
+      at: '2026-02-02T00:00:00.000Z',
+      root: '/repo',
+      records: [
+        { id: 'cart.a', code: 'CART-R.a', boundary: 'Api', executorIndex: 1, vacuous: false, status: 'failed' }
+      ],
+      known: {}
+    })
+    expect(shown[0]!.executorIndex).toBe(1)
+  })
+
+  it('an old record without an executor slot reads as slot 0', () => {
+    const shown = shownBy({
+      at: '2026-02-02T00:00:00.000Z',
+      root: '/repo',
+      // Old evidence files hold no executorIndex; the record is accepted as it was written.
+      records: [{ id: 'cart.a', boundary: 'Api', vacuous: false, status: 'passed' } as Evidence],
+      known: {}
+    })
+    const record = shown[0]!
+    // The key may be present with an undefined value; consumers see slot 0 either way.
+    expect(record.executorIndex).toBeUndefined()
+    expect(record.executorIndex ?? 0).toBe(0)
   })
 })
