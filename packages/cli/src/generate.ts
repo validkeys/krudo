@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
+import type { Evidence } from '@krudo/core'
 import { parseSync } from 'oxc-parser'
 import { readClaimSource, replaceRange } from './source.js'
 import {
@@ -61,10 +62,12 @@ export interface ClaimEvidence {
   readonly vacuous?: boolean | undefined
   /**
    * What the runner called the record: `todo` and `skipped` are intentional
-   * non-runs the project agreed to. Absent in older producers, which only
-   * carry `passed`; the green gate then judges on `passed` alone.
+   * non-runs the project agreed to, and the green gate follows `krudo done`
+   * in not blocking on them. Absent in older producers, which only carry
+   * `passed`; the gate then judges on `passed` alone. A record is never
+   * `vacuous`: that rides the boolean.
    */
-  readonly status?: 'passed' | 'failed' | 'vacuous' | 'todo' | 'skipped' | undefined
+  readonly status?: Evidence['status'] | undefined
 }
 
 /** The lint report from lintOf. */

@@ -178,7 +178,7 @@ const makeFakeDeps = (rerunBehaviour: 'pass' | 'fail' | 'vacuous', rerunCallCoun
       boundary: string
       passed: boolean
       vacuous: boolean
-      status: 'passed' | 'failed' | 'vacuous'
+      status: 'passed' | 'failed'
     }>
   > => {
     if (rerunCallCount) rerunCallCount.count++
@@ -186,7 +186,7 @@ const makeFakeDeps = (rerunBehaviour: 'pass' | 'fail' | 'vacuous', rerunCallCoun
     if (rerunBehaviour === 'pass') {
       return [
         { code, boundary: 'Web', passed: true, vacuous: false, status: 'passed' as const },
-        { code, boundary: 'Web', passed: true, vacuous: true, status: 'vacuous' as const }
+        { code, boundary: 'Web', passed: true, vacuous: true, status: 'passed' as const }
       ]
     } else if (rerunBehaviour === 'fail') {
       return [{ code, boundary: 'Web', passed: false, vacuous: false, status: 'failed' as const }]
