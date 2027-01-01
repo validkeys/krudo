@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -20,7 +20,15 @@ import {
   searchByText,
   type SearchResult
 } from '../src/evidencesource.js'
-import { agentLspAnswers, answersFile, codebaseMemoryAnswers, rmdirs, scratch, write } from './sourcestub.js'
+import {
+  agentLspAnswers,
+  answersFile,
+  codebaseMemoryAnswers,
+  rmdirs,
+  scratch,
+  stdioCommand,
+  write
+} from './sourcestub.js'
 
 // ---------------------------------------------------------------------------
 // A TypeScript project with two stub sources named in krudo.config.ts
@@ -254,13 +262,50 @@ describe('krudo evidence callers: the answer', () => {
     expect(result.coverage).toEqual([{ language: 'ts', files: 7, sources: [] }])
     // Both kinds of source, as the command's help states them: a language server, or a graph.
     expect(result.next).toBe(
-      'Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: ' +
-        "'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
+      "Configure a source in krudo.config.ts: designs.sources = 'auto' to detect one automatically, or designs.sources = " +
+        "{ agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
         "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph; with both, the language " +
         'server wins a disagreement.'
     )
     expect(answer.text.split('\n')[0]).toBe('callers of total: nothing could verify it')
     expect(answer.text).toContain('unverified: no source is configured. To verify: add designs.sources')
+  })
+
+  it("designs.sources 'auto' resolves the language server the tree and its node_modules/.bin name", async () => {
+    const { root, head } = project()
+    // What 'auto' looks for: a tsconfig.json, and typescript-language-server to serve it — here the
+    // stub in the root's own node_modules/.bin, answering as agent-lsp answers.
+    write(root, 'tsconfig.json', '{ "include": ["src"] }\n')
+    const stub = stdioCommand('agent-lsp', answersFile(agentLspAnswers()))
+    const bin = join(root, 'node_modules', '.bin')
+    const quoted = stub.args.map((arg) => JSON.stringify(arg)).join(' ')
+    write(
+      root,
+      join('node_modules', '.bin', 'typescript-language-server'),
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${quoted} "$@"\n`
+    )
+    chmodSync(join(bin, 'typescript-language-server'), 0o755)
+    // Nothing else the machine has installed may be found — in particular its own codebase-memory-mcp —
+    // so the PATH is the root's node_modules/.bin alone, with git so the verb can read the tree.
+    symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), join(bin, 'git'))
+    write(root, 'krudo.config.ts', "export default { runners: [], designs: { sources: 'auto' } }\n")
+    const saved = process.env['PATH']
+    process.env['PATH'] = bin
+    try {
+      const answer = await evidenceCallersVerb.run(['--json', '--root', root, 'total'], root)
+      expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+      const result = answer.result as CallersResult
+      // The question was asked of the detected language server, not left unverified for want of a source.
+      expect(result.unverified).toEqual([])
+      expect(result.failed).toEqual([])
+      expect(result.coverage).toEqual([{ language: 'ts', files: 7, sources: ['agent-lsp'] }])
+      expect(result.callers.map((row) => row.source)).toEqual(['agent-lsp', 'agent-lsp', 'agent-lsp'])
+      expect(result.sources).toEqual([
+        { source: 'agent-lsp', query: 'callers total', revision: head, digest: expect.stringMatching(/^[0-9a-f]{64}$/) }
+      ])
+    } finally {
+      process.env['PATH'] = saved
+    }
   })
 
   it('--rev at the head is the default answer; another revision is stale, an unknown one is a usage error', async () => {
@@ -635,7 +680,8 @@ describe('krudo evidence search: the answer', () => {
     const next = result.next
     expect(next).toBe(
       'Symbols read in process: krudo read them itself. A call site still needs a source — Configure a source in krudo.config.ts: ' +
-        "designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
+        "designs.sources = 'auto' to detect one automatically, or designs.sources = " +
+        "{ agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
         "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph."
     )
     expect(next.split('\n').length).toBe(1)
@@ -695,7 +741,8 @@ describe('krudo evidence search: the answer', () => {
       'coverage: ts 7 files (no source)',
       '',
       'next: Symbols read in process: krudo read them itself. A call site still needs a source — Configure a source in krudo.config.ts: ' +
-        "designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
+        "designs.sources = 'auto' to detect one automatically, or designs.sources = " +
+        "{ agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
         "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph."
     ])
   })

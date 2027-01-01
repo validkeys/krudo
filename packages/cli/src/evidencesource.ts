@@ -16,7 +16,7 @@ import {
 import { codeRoot, revParse, throwIfNotRevision } from './gitrev.js'
 import { designConfig, krudoConfigFile, languagesOf, workingTree } from './rulelint.js'
 import type { Caller, Implementation, Located, SymbolHit } from './sourceadapters.js'
-import { type ConfiguredSource, sourcesOf, type SourceName } from './sources.js'
+import { type ConfiguredSource, resolveAutoSources, sourcesOf, type SourceName } from './sources.js'
 import { type Language, languageOf, sourceFiles, unsupportedNoteOf } from './syntax.js'
 import { buildSymbolTable, SYMBOLS_SHOWN } from './symbols.js'
 import { caution, head, quiet } from './style.js'
@@ -78,7 +78,8 @@ export interface SearchResult extends Basis {
 
 // Both kinds of source, as the help states them (F10): a hint that showed only agent-lsp read as if the graph were not krudo's.
 const SOURCE_CONFIG =
-  "Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
+  "Configure a source in krudo.config.ts: designs.sources = 'auto' to detect one automatically, or designs.sources = " +
+  "{ agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
   "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph"
 const SOURCE_HINT = `${SOURCE_CONFIG}; with both, the language server wins a disagreement.`
 
@@ -503,7 +504,13 @@ const prepare = async (
   const languages = languagesOf(design.config)
   if (!languages.ok) return { ok: false, message: languages.message }
   const sources = sourcesOf(design.config)
-  if (!sources.ok) return { ok: false, message: sources.message }
+  let configured: ReadonlyArray<ConfiguredSource>
+  if (sources.ok === 'auto') {
+    const resolved = await resolveAutoSources(root)
+    if (!resolved.ok) return { ok: false, message: resolved.message }
+    configured = resolved.sources
+  } else if (!sources.ok) return { ok: false, message: sources.message }
+  else configured = sources.sources
 
   const tree = workingTree(root)
   // A language allowlist that names no language of the tree leaves nothing a source could be asked about.
@@ -524,7 +531,7 @@ const prepare = async (
       root,
       tree,
       wanted: revision,
-      configured: sources.sources,
+      configured,
       languages: languages.languages,
       nothingToAsk
     }
