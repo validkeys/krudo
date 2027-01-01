@@ -182,7 +182,7 @@ const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> =>
 // ---------------------------------------------------------------------------
 
 describe('explainTypecheckError', () => {
-  it("a TS2532 line returns the explanation naming noUncheckedIndexedAccess", () => {
+  it('a TS2532 line returns the explanation naming noUncheckedIndexedAccess', () => {
     const explanation = explainTypecheckError(
       `krudo/SHOP-R.add-item.ts(53,33): error TS2532: Object is possibly 'undefined'.`
     )
@@ -199,7 +199,7 @@ describe('explainTypecheckError', () => {
     expect(explanation).toContain('noUncheckedIndexedAccess')
   })
 
-  it("a TS2345 line returns undefined", () => {
+  it('a TS2345 line returns undefined', () => {
     expect(
       explainTypecheckError(
         `krudo/SHOP-R.add-item.ts(10,5): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.`
@@ -207,7 +207,7 @@ describe('explainTypecheckError', () => {
     ).toBeUndefined()
   })
 
-  it("a line with no error code returns undefined", () => {
+  it('a line with no error code returns undefined', () => {
     expect(explainTypecheckError('krudo: something went wrong')).toBeUndefined()
   })
 })
@@ -1302,7 +1302,11 @@ describe('krudo generate — gate', () => {
     // The Author's first answer fails the per-batch typecheck, so one retry
     // answer follows; then the gate fails twice more and each Reviser attempt
     // answers with a change that cannot clear the faked typecheck.
-    const reviserChange = { kind: 'change', act: '() => Effect.succeed(undefined).pipe(Effect.orDie)', reason: 'asserted the length before indexing' }
+    const reviserChange = {
+      kind: 'change',
+      act: '() => Effect.succeed(undefined).pipe(Effect.orDie)',
+      reason: 'asserted the length before indexing'
+    }
     writeReplay(pkg, [criticNoGaps, authorTwoFiles, authorTwoFiles, reviserChange, reviserChange])
     const briefId = makeAgreedBrief(pkg)
 
