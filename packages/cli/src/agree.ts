@@ -1296,6 +1296,18 @@ const runBriefProposals = async (
     }
   })()
 
+  // Space-separated numbers never reach the comma-list parser; reject
+  // them here so the batch is never half-applied.
+  if (parsed.positionals.length > 1) {
+    const allInts = parsed.positionals.every((p) => /^[1-9]\d*$/.test(p))
+    const hint = allInts
+      ? `proposal numbers are comma-separated in one argument: proposals ${parsed.positionals.join(',')}`
+      : `proposals takes one comma-separated list of numbers`
+    throw new UsageError({
+      message: `${hint}\n\nForm: krudo brief agree ${briefId} proposals 4,5 --pass 2`
+    })
+  }
+
   const closeArg = parsed.positionals[0]
   const closeNamed = closeArg !== undefined ? parseNumberList(closeArg) : []
   const passValue = parsed.values['pass']
