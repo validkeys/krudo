@@ -35,6 +35,8 @@ export interface AuthorPatterns {
   readonly exampleClaim: string | undefined
   /** The text of krudo.config.ts. */
   readonly config: string | undefined
+  /** The rendered compiler-strictness text (the CLI owns the wording), undefined when the package sets no tracked strictness flag. */
+  readonly compilerOptions: string | undefined
 }
 
 /**
