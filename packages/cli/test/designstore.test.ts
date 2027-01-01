@@ -15,6 +15,7 @@ import {
   readDesign,
   readGateRun,
   record,
+  renderTasksMd,
   saveDesign,
   saveGateRun,
   tickTasks,
@@ -135,6 +136,14 @@ describe('a design is written as five files and reads back the same', () => {
     expect(tasks).toContain('new: `src/app/RemoveButton.tsx`')
   })
 
+  it('the tasks.md body of a rich design is identical to the body of the same design without rich fields', () => {
+    // The body is everything after the closing fence: frontmatter may differ, the human-facing checklist may not.
+    const bodyOf = (text: string): string => text.slice(text.indexOf('\n---\n') + 5)
+    const rich = bodyOf(renderTasksMd(design({ phases: richPhases() })))
+    expect(rich).toContain('- [ ] T1 Add the endpoint')
+    expect(rich).toBe(bodyOf(renderTasksMd(design())))
+  })
+
   it('a task done in the frontmatter reads back done and renders ticked; an open task renders unticked', () => {
     const root = scratch()
     saveDesign(
@@ -198,6 +207,21 @@ describe('a design is written as five files and reads back the same', () => {
       ['T1', undefined],
       ['T2', true]
     ])
+  })
+
+  it('tickTasks keeps every rich field of a rich design and still ticks the checklist', () => {
+    const root = scratch()
+    saveDesign(root, design({ phases: richPhases() }))
+    const ticked = tickTasks(root, 'd_0123456789ab', ['T1'])
+    expect(ticked).toEqual({ ok: true, ticked: ['T1'] })
+    const donePhases = richPhases().map((phase) => ({
+      ...phase,
+      tasks: phase.tasks.map((task) => (task.id === 'T1' ? { ...task, done: true } : task))
+    }))
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({ ok: true, design: design({ phases: donePhases }) })
+    expect(readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')).toContain(
+      '- [x] T1 Add the endpoint'
+    )
   })
 
   it('an id the design does not have is a message, and nothing is written', () => {
@@ -389,6 +413,13 @@ describe('design list', () => {
     expect(listed.designs[0]!.tasks).toEqual({ done: 1, total: 2 })
     tickTasks(root, 'd_0123456789ab', ['T2'])
     expect(listDesigns(root).designs[0]!.tasks).toEqual({ done: 2, total: 2 })
+  })
+
+  it("listDesigns counts a rich design's tasks as before: the new fields do not affect the count", () => {
+    const root = scratch()
+    saveDesign(root, design({ phases: richPhases() }))
+    tickTasks(root, 'd_0123456789ab', ['T1'])
+    expect(listDesigns(root).designs.map((d) => d.tasks)).toEqual([{ done: 1, total: 2 }])
   })
 
   it('no folder is no design and no invalid entry', () => {
