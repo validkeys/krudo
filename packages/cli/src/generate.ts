@@ -374,6 +374,98 @@ const resolveConflicts = (
 }
 
 /**
+ * Builds the Author input for one batch of requirements.
+ *
+ * This owns three decisions the per-batch loop used to inline:
+ * - Narrowing the base rewrites to this batch: only files whose existing
+ *   claim name matches a requirement in this batch.
+ * - Widening the rewrites with the batch's own earlier output: paths this
+ *   run already placed for one of this batch's requirement numbers, plus
+ *   previous-attempt files whose claim name matches a batch requirement.
+ *   Without the widening, the owning batch saw its own required path in
+ *   existingClaimFiles with no rewrite allowance and refused identically on
+ *   every attempt — the retry could only fail (issue #142).
+ * - Carrying the ownership and provenance the Author gate reads (issue
+ *   #142): `pathOwner` names the requirement that owns a requirement-file
+ *   path, so a foreign batch's file there is refused by name and the owning
+ *   batch can still write it; `runWrittenFiles` tells a this-run path apart
+ *   from a pre-existing one, so revising own output gets the rewrite
+ *   wording instead of the already-exists one.
+ *
+ * Pure: no fs, no IO. A previous file's claim name is read with
+ * readClaimSource; a file that does not parse or has no claims widens
+ * nothing.
+ */
+export const buildBatchInput = (parts: {
+  readonly batch: ReadonlyArray<Brief['requirements'][number]>
+  readonly inScope: ReadonlyArray<Brief['requirements'][number]>
+  readonly importOnly: ReadonlyArray<string>
+  readonly written: ReadonlySet<string>
+  readonly baseRewriteFiles: ReadonlyArray<string>
+  readonly nameByPath: ReadonlyMap<string, string>
+  readonly writtenByNumber: ReadonlyMap<number, ReadonlySet<string>>
+  readonly previousFiles: ReadonlyArray<{ readonly path: string; readonly source: string }>
+  readonly boundaries: ReadonlyArray<string>
+  readonly patterns: AuthorInput['patterns']
+  readonly featureFileExports: ReadonlyMap<string, ReadonlyArray<{ readonly name: string; readonly isClass: boolean }>>
+}): AuthorInput => {
+  const batchNames = new Set(parts.batch.map((r) => r.name))
+  const nByName = new Map(parts.inScope.map((r) => [r.name, r.n]))
+
+  // Start from today's narrowing, then widen. pathOwner carries every
+  // writtenByNumber entry — the gate refuses a foreign batch by name — while
+  // the rewrite widening takes only this batch's own numbers.
+  const rewriteFiles = new Set(
+    parts.baseRewriteFiles.filter((f) => parts.batch.some((r) => parts.nameByPath.get(f) === r.name))
+  )
+  const pathOwner = new Map<string, number>()
+  for (const [n, paths] of parts.writtenByNumber) {
+    for (const f of paths) pathOwner.set(f, n)
+  }
+  for (const r of parts.batch) {
+    const owned = parts.writtenByNumber.get(r.n)
+    if (owned === undefined) continue
+    for (const f of owned) rewriteFiles.add(f)
+  }
+  for (const f of parts.previousFiles) {
+    let name: string | undefined
+    try {
+      const parsed = readClaimSource(f.path, f.source)
+      if (!('error' in parsed) && parsed.claims.length > 0) name = parsed.claims[0]!.name
+    } catch {
+      name = undefined
+    }
+    if (name === undefined) continue
+    if (batchNames.has(name)) rewriteFiles.add(f.path)
+    const owner = nByName.get(name)
+    if (owner !== undefined) pathOwner.set(f.path, owner)
+  }
+
+  return {
+    requirements: parts.batch.map((r) => ({
+      n: r.n,
+      name: r.name,
+      outcome: r.outcome,
+      behaviour: r.behaviour,
+      placement: {
+        feature: r.placement.feature,
+        existing: r.placement.existing,
+        reason: r.placement.reason
+      }
+    })),
+    rewriteFiles: [...rewriteFiles],
+    requirementNumbers: parts.batch.map((r) => r.n),
+    boundaries: parts.boundaries,
+    patterns: parts.patterns,
+    previousFiles: parts.previousFiles,
+    existingClaimFiles: [...parts.importOnly, ...parts.written],
+    pathOwner,
+    runWrittenFiles: [...parts.written, ...parts.previousFiles.map((f) => f.path)],
+    featureFileExports: parts.featureFileExports
+  }
+}
+
+/**
  * Runs the Author phase after the gap check passes.
  * Writes files to proposals dir, places them, records applied, moves to proposed.
  * If the Author is refused or the gate rejects the tests, any placed files are

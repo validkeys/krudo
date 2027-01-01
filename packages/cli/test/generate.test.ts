@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   makeGenerate,
+  buildBatchInput,
   inFlightRegistry,
   acquireBriefLock,
   briefLockFile,
@@ -14,7 +15,7 @@ import {
   type GenerateResult
 } from '../src/generate.js'
 import { progressStages, batchStage } from '../src/ui.js'
-import { open as openBrief, save as saveBrief, read as readBrief } from '../src/briefstore.js'
+import { open as openBrief, save as saveBrief, read as readBrief, type Requirement } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -491,6 +492,111 @@ describe('krudo generate — gap check', () => {
     // Both gaps surface as pending — safe fallback when Gatekeeper fails.
     expect(result.proposals).toHaveLength(2)
     expect(result.proposals.every((p) => p.status === 'pending')).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// buildBatchInput — the pure per-batch Author input builder (issue #142)
+// ---------------------------------------------------------------------------
+
+describe('buildBatchInput', () => {
+  const req = (n: number): Requirement => ({
+    n,
+    name: `A shopper can add an item ${n}`,
+    outcome: 'Item appears in the cart',
+    givens: [],
+    placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+    behaviour: 'new',
+    covers: [],
+    agreed: true
+  })
+
+  /** A requirement file source claiming `name`, parseable by readClaimSource. */
+  const claimSourceFor = (name: string): string =>
+    `import { requirement } from '@krudo/core'\nimport { ShoppingCart } from './SHOP-F.shopping-cart.feature.js'\nexport const addItem = requirement('${name}', ShoppingCart)\n`
+
+  const makeParts = (
+    overrides: Partial<Parameters<typeof buildBatchInput>[0]> = {}
+  ): Parameters<typeof buildBatchInput>[0] => ({
+    batch: [req(1)],
+    inScope: [req(1), req(2)],
+    importOnly: [],
+    written: new Set<string>(),
+    baseRewriteFiles: [],
+    nameByPath: new Map<string, string>(),
+    writtenByNumber: new Map<number, ReadonlySet<string>>(),
+    previousFiles: [],
+    boundaries: ['Api'],
+    patterns: { handles: undefined, factories: undefined, exampleClaim: undefined, config: undefined },
+    featureFileExports: new Map<string, ReadonlyArray<{ readonly name: string; readonly isClass: boolean }>>(),
+    ...overrides
+  })
+
+  it('narrows the base rewrites to this batch: a batch 1 file is in, a batch 2 file is out', () => {
+    const input = buildBatchInput(
+      makeParts({
+        batch: [req(1)],
+        baseRewriteFiles: ['krudo/SHOP-R.add-item-1.ts', 'krudo/SHOP-R.add-item-2.ts'],
+        nameByPath: new Map([
+          ['krudo/SHOP-R.add-item-1.ts', 'A shopper can add an item 1'],
+          ['krudo/SHOP-R.add-item-2.ts', 'A shopper can add an item 2']
+        ])
+      })
+    )
+    expect(input.rewriteFiles).toEqual(['krudo/SHOP-R.add-item-1.ts'])
+    expect(input.requirementNumbers).toEqual([1])
+  })
+
+  it('widens the rewrites with paths this run wrote for the batch’s own numbers, not another number’s', () => {
+    const writtenByNumber = new Map([[2, new Set(['krudo/SHOP-R.add-item-2.ts'])]])
+    const own = buildBatchInput(makeParts({ batch: [req(2)], writtenByNumber }))
+    expect(own.rewriteFiles).toContain('krudo/SHOP-R.add-item-2.ts')
+
+    const foreign = buildBatchInput(makeParts({ batch: [req(1)], writtenByNumber }))
+    expect(foreign.rewriteFiles).not.toContain('krudo/SHOP-R.add-item-2.ts')
+  })
+
+  it('widens the rewrites with previous files whose claim name matches this batch; unparseable ones stay out', () => {
+    const input = buildBatchInput(
+      makeParts({
+        batch: [req(2)],
+        writtenByNumber: new Map([[2, new Set(['krudo/SHOP-R.add-item-2.ts'])]]),
+        previousFiles: [
+          { path: 'krudo/SHOP-R.add-item-2.ts', source: claimSourceFor('A shopper can add an item 2') },
+          { path: 'krudo/SHOP-R.broken.ts', source: 'export const broken = (\n' }
+        ]
+      })
+    )
+    expect(input.rewriteFiles).toContain('krudo/SHOP-R.add-item-2.ts')
+    // The same path arriving from both widening sources is deduplicated.
+    expect(input.rewriteFiles.filter((f) => f === 'krudo/SHOP-R.add-item-2.ts')).toHaveLength(1)
+    expect(input.rewriteFiles).not.toContain('krudo/SHOP-R.broken.ts')
+  })
+
+  it('runWrittenFiles is the run’s written paths plus the previous attempt’s paths', () => {
+    const input = buildBatchInput(
+      makeParts({
+        importOnly: ['krudo/SHOP-R.unrelated.ts'],
+        written: new Set(['krudo/SHOP-R.add-item-1.ts']),
+        previousFiles: [{ path: 'krudo/SHOP-R.add-item-2.ts', source: claimSourceFor('A shopper can add an item 2') }]
+      })
+    )
+    expect(input.runWrittenFiles).toEqual(['krudo/SHOP-R.add-item-1.ts', 'krudo/SHOP-R.add-item-2.ts'])
+    // Existing claim files stay untouched by the widening: import-only paths
+    // then written paths.
+    expect(input.existingClaimFiles).toEqual(['krudo/SHOP-R.unrelated.ts', 'krudo/SHOP-R.add-item-1.ts'])
+  })
+
+  it('pathOwner carries the writtenByNumber entries and the name-matched previous files', () => {
+    const input = buildBatchInput(
+      makeParts({
+        batch: [req(2)],
+        writtenByNumber: new Map([[1, new Set(['krudo/SHOP-R.add-item-1.ts'])]]),
+        previousFiles: [{ path: 'krudo/SHOP-R.add-item-2.ts', source: claimSourceFor('A shopper can add an item 2') }]
+      })
+    )
+    expect(input.pathOwner?.get('krudo/SHOP-R.add-item-1.ts')).toBe(1)
+    expect(input.pathOwner?.get('krudo/SHOP-R.add-item-2.ts')).toBe(2)
   })
 })
 
