@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { expandPass, pairPass, readReasonFile } from '../src/pass.js'
+import { expandPass, pairPass, readReasonFile, vacuousReason } from '../src/pass.js'
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -119,6 +119,32 @@ describe('pairPass', () => {
     const result = pairPass(['1,2'], [], undefined)
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.message).toContain('reason is required')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// vacuousReason
+// ---------------------------------------------------------------------------
+
+describe('vacuousReason', () => {
+  it('one word of assent says nothing, with or without a full stop, in any case', () => {
+    for (const reason of ['ok', 'fine.', 'yes', 'done', 'noted']) {
+      expect(vacuousReason(reason)).toBe(true)
+    }
+  })
+
+  it('fewer than three words says nothing either', () => {
+    expect(vacuousReason('Not ok')).toBe(true)
+  })
+
+  it('a reason of three words or more is a sentence', () => {
+    expect(vacuousReason('No source for the types here')).toBe(false)
+    expect(vacuousReason('skip: no source')).toBe(false)
+  })
+
+  it('leading and trailing spaces are trimmed first', () => {
+    expect(vacuousReason('   ok   ')).toBe(true)
+    expect(vacuousReason('  skip: no source  ')).toBe(false)
   })
 })
 

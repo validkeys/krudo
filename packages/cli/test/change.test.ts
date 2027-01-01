@@ -1076,20 +1076,20 @@ describe('krudo change agree and krudo change reject', () => {
       .change
 
     const reasonsPath = join(root, 'reasons.txt')
-    writeFileSync(reasonsPath, 'One\nTwo\n')
+    writeFileSync(reasonsPath, 'No source on this machine\nReview is stale\n')
 
     const { agree } = made({ ask: source.ask })
     const passed = await agree.run(['--json', '--root', root, id, '--pass', '1,2', '--reason-file', reasonsPath], root)
     expect(passed.exit, JSON.stringify(passed.diagnostics)).toBe(0)
     expect(passed.result.passed).toEqual([
-      { n: 1, reason: 'One' },
-      { n: 2, reason: 'Two' }
+      { n: 1, reason: 'No source on this machine' },
+      { n: 2, reason: 'Review is stale' }
     ])
     expect(
       decisionsOf(root, id)
         .filter((d) => d.decision === 'passed over')
         .map((d) => d.reason)
-    ).toEqual(['One', 'Two'])
+    ).toEqual(['No source on this machine', 'Review is stale'])
   })
 
   it('an item already passed over keeps its first reason, and agreeing again stays refused', async () => {
@@ -1103,18 +1103,21 @@ describe('krudo change agree and krudo change reject', () => {
     const { agree } = made({ ask: source.ask })
 
     // Item 1 passes, but item 2 (the review check) is still open: not agreed.
-    const first = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'First reason'], root)
+    const first = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'First real reason'], root)
     expect(first.exit).toBe(1)
-    expect(first.result.passed).toEqual([{ n: 1, reason: 'First reason' }])
+    expect(first.result.passed).toEqual([{ n: 1, reason: 'First real reason' }])
     // Naming item 1 again leaves its first reason standing and writes no second line.
-    const second = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'Second try'], root)
+    const second = await agree.run(
+      ['--json', '--root', root, id, '--pass', '1', '--reason', 'Second real reason'],
+      root
+    )
     expect(second.exit).toBe(1)
-    expect(second.result.items[0]!.passed?.reason).toBe('First reason')
+    expect(second.result.items[0]!.passed?.reason).toBe('First real reason')
     expect(
       decisionsOf(root, id)
         .filter((d) => d.decision === 'passed over')
         .map((d) => d.reason)
-    ).toEqual(['First reason'])
+    ).toEqual(['First real reason'])
     // Once every item is passed the change agrees; any further agree stays refused as before.
     const final = await agree.run(
       [
@@ -1125,7 +1128,7 @@ describe('krudo change agree and krudo change reject', () => {
         '--pass',
         '1',
         '--reason',
-        'First reason',
+        'First real reason',
         '--pass',
         '2',
         '--reason',
@@ -1141,7 +1144,21 @@ describe('krudo change agree and krudo change reject', () => {
       decisionsOf(root, id)
         .filter((d) => d.decision === 'passed over')
         .map((d) => d.reason)
-    ).toEqual(['First reason', 'Review is stale'])
+    ).toEqual(['First real reason', 'Review is stale'])
+  })
+
+  it('a vacuous pass-over reason is refused as usage, and nothing is recorded', async () => {
+    const { root, id } = await opened()
+    const { agree } = deciding()
+    const said = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'ok'], root)
+    expect(said.exit).toBe(2)
+    expect(said.diagnostics.join('\n')).toContain('"ok" says nothing')
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toEqual([])
+    // A three-word reason is a sentence: the batch goes through, and the batch is all or nothing.
+    const sentence = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'Review is stale'], root)
+    expect(sentence.exit, JSON.stringify(sentence.diagnostics)).toBe(0)
+    expect(sentence.result.passed).toEqual([{ n: 1, reason: 'Review is stale' }])
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toHaveLength(1)
   })
 
   it('usage, each exit 2: a pass with no reason, a reason with no pass, both reason forms, a missing reason file', async () => {
@@ -1481,7 +1498,10 @@ describe('krudo change agree and krudo change reject', () => {
     const { root, id } = await reviewed()
     const { agree, reject } = deciding()
     expect((await agree.run(['--json', '--root', root, 'c_000000000000'], root)).exit).toBe(2)
-    expect((await agree.run(['--json', '--root', root, id, '--pass', '9', '--reason', 'r'], root)).exit).toBe(2)
+    expect(
+      (await agree.run(['--json', '--root', root, id, '--pass', '9', '--reason', 'No source on this machine'], root))
+        .exit
+    ).toBe(2)
     expect((await reject.run(['--json', '--root', root, 'nope', '--reason', 'r'], root)).exit).toBe(2)
     expect((await reject.run(['--json', '--root', root, id, 'extra', '--reason', 'r'], root)).exit).toBe(2)
   })
