@@ -11,6 +11,7 @@ const makeTest = (overrides?: object) => ({
   id: 'cart.add-to-cart',
   code: 'CART-R.add-to-cart',
   boundary: 'Web',
+  executorIndex: 0,
   vacuous: false,
   ...overrides
 })
@@ -50,18 +51,29 @@ it.effect('a message of ten lines keeps only its first five', () =>
   })
 )
 
-it.effect('evidence of a passed test is exactly the object it was before (no new fields)', () =>
+it.effect('evidence of a passed test is exactly the base shape plus executorIndex, with no error field', () =>
   Effect.sync(() => {
     const test = makeTest() as any
     const ev = evidence(test, 'passed')
-    // No error field at all — same as before the change.
+    // No error field at all — only the base fields and the forwarded executorIndex.
     expect(ev).toEqual({
       id: 'cart.add-to-cart',
       code: 'CART-R.add-to-cart',
       boundary: 'Web',
+      executorIndex: 0,
       vacuous: false,
       status: 'passed'
     })
+  })
+)
+
+it.effect('evidence forwards the executorIndex of the test it records, failed or passed', () =>
+  Effect.sync(() => {
+    const test = makeTest({ executorIndex: 2 }) as any
+    const failed = evidence(test, 'failed', 'boom')
+    const passed = evidence(test, 'passed')
+    expect(failed.executorIndex).toBe(2)
+    expect(passed.executorIndex).toBe(2)
   })
 )
 

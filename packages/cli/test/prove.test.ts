@@ -84,6 +84,8 @@ describe('runTests', () => {
     const record = (id: string, status: 'passed' | 'failed', vacuous: boolean) => ({
       id,
       boundary: 'Api',
+      // executorIndex is required on Evidence; these fixtures all sit at slot 0.
+      executorIndex: 0,
       vacuous,
       status
     })

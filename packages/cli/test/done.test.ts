@@ -39,6 +39,8 @@ const claim = (name: string, dir = 'packages/shop'): Claim => ({
 const record = (id: string, boundary: string, status: Evidence['status'], vacuous = false): Evidence => ({
   id,
   boundary,
+  // executorIndex is required on Evidence; these fixtures all sit at slot 0.
+  executorIndex: 0,
   vacuous,
   status
 })
