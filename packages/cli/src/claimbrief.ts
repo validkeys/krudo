@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util'
 import { type Command, err, UsageError, runEffect } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace, claimFiles, relativeTo } from './workspace.js'
-import { readLatest } from './evidence.js'
+import { readLatest, slotKey } from './evidence.js'
 import { readClaimSource } from './source.js'
 import { index as indexWorkspace } from './claims.js'
 import { good, bad, quiet, head } from './style.js'
@@ -14,7 +14,13 @@ import { good, bad, quiet, head } from './style.js'
 
 /** One executor's goalpost (the observe block) and its current status. */
 export interface ExecutorBrief {
-  /** The boundary name from evidence, e.g. 'domain', 'api', 'browser'. */
+  /** The executor slot this brief describes, e.g. 'Cli#0'. */
+  readonly slot: string
+  /**
+   * The display label of the executor's boundary: the boundary name from
+   * evidence, position-qualified as 'Cli[1]' when two or more of the claim's
+   * executor slots share the boundary name.
+   */
   readonly boundary: string
   /** The TypeScript identifier from the claim source, e.g. 'App', 'Api', 'Web'. */
   readonly tag: string
@@ -189,31 +195,34 @@ export const makeClaimBrief = (): {
       (r) => r.code === claimTarget || r.id === claim.id || (r.code !== undefined && r.code === claim.code)
     )
 
-    // For each evidence record, determine status (last non-vacuous wins).
-    type BoundaryStatus = { status: 'passed' | 'failed' | 'todo'; failure: string | undefined }
+    // For each evidence record, determine status (last record per executor slot wins).
+    type BoundaryStatus = { slot: string; status: 'passed' | 'failed' | 'todo'; failure: string | undefined }
     const boundaryStatusMap = new Map<string, BoundaryStatus>()
     for (const r of records) {
       if (r.vacuous) continue
-      // Last record per boundary wins (most recent).
-      boundaryStatusMap.set(r.boundary, {
+      const slot = slotKey(r.boundary, r.executorIndex)
+      boundaryStatusMap.set(slot, {
+        slot,
         status: r.status === 'passed' ? 'passed' : r.status === 'todo' ? 'todo' : 'failed',
         failure: r.status === 'failed' ? (r.error ?? 'The test failed') : undefined
       })
     }
 
-    // Derive the boundary order from evidence records (matches executor registration order).
-    const boundaryOrder: Array<string> = []
-    for (const r of records.filter((r) => !r.vacuous)) {
-      if (!boundaryOrder.includes(r.boundary)) boundaryOrder.push(r.boundary)
-    }
+    // Derive the executor slot order from the statuses: first appearance, deduped by slot.
+    const boundaryOrder = [...boundaryStatusMap.values()].map((s) => s.slot)
 
-    // Build executor briefs. We pair executor sources with boundary names by position.
+    // Build executor briefs. We pair executor sources with executor slots by position.
+    const slots = executorSources.map((e, i) => boundaryOrder[i] ?? slotKey(norm(e.tag)))
     const executorBriefs: Array<ExecutorBrief> = executorSources.map((e, i) => {
-      // Map executor to boundary: use the boundary at the same index position in evidence order,
-      // or fall back to the tag name normalised (for cases where no evidence exists yet).
-      const boundary = boundaryOrder[i] ?? norm(e.tag)
-      const evidenceStatus = boundaryStatusMap.get(boundary)
+      const slot = slots[i]!
+      const evidenceStatus = boundaryStatusMap.get(slot)
+      // The display label qualifies the boundary part with the slot's position only
+      // when two or more of this claim's slots share the boundary name (as done.ts does).
+      const boundaryPart = slot.slice(0, slot.indexOf('#'))
+      const repeated = slots.filter((s) => s.slice(0, s.indexOf('#')) === boundaryPart).length > 1
+      const boundary = repeated ? `${boundaryPart}[${slot.slice(slot.indexOf('#') + 1)}]` : boundaryPart
       const brief: ExecutorBrief = {
+        slot,
         boundary,
         tag: e.tag,
         observe: e.observe,
@@ -233,18 +242,18 @@ export const makeClaimBrief = (): {
     const done =
       executorBriefs.length > 0 && nonTodo.every((e) => e.status === 'passed') && failingBoundaries.length === 0
 
-    // Find a model: a fulfilled claim in the same feature at the same boundary as the first failing one.
-    const firstFailingBoundary = executorBriefs.find((e) => e.status === 'failed')?.boundary
+    // Find a model: a fulfilled claim in the same feature at the same executor slot as the first failing one.
+    const failingSlot = executorBriefs.find((e) => e.status === 'failed')?.slot
     let model: ModelExample | undefined
 
-    if (firstFailingBoundary && claimFilePath) {
+    if (failingSlot !== undefined && claimFilePath) {
       // Look for a fulfilled claim in the same feature.
       const fulfilledCandidates = idx.claims.filter(
         (c) => c.id !== claim.id && c.feature === claim.feature && c.meta.outcome === 'fulfilled'
       )
 
       for (const candidate of fulfilledCandidates) {
-        // Find the candidate's file and executor for this boundary.
+        // Find the candidate's file and executor for this slot.
         for (const filePath of files) {
           try {
             const text = readFileSync(filePath, 'utf8')
@@ -252,33 +261,37 @@ export const makeClaimBrief = (): {
             if (!('claims' in src)) continue
             const found = src.claims.find((c) => c.export === candidate.export || c.name === candidate.name)
             if (!found) continue
-            // Check if this claim has evidence passing at the target boundary.
+            // Check if this claim has evidence passing at the failing executor's slot.
+            // The code clause needs a code on both sides: an absent code must not
+            // match the records of unrelated claims.
             const candidateRecords = (evidenceFile?.records ?? []).filter(
               (r) =>
-                (r.code === candidate.code || r.id === candidate.id) &&
-                r.boundary === firstFailingBoundary &&
+                ((candidate.code !== undefined && r.code === candidate.code) || r.id === candidate.id) &&
+                slotKey(r.boundary, r.executorIndex) === failingSlot &&
                 !r.vacuous &&
                 r.status === 'passed'
             )
             if (candidateRecords.length === 0) continue
-            // Find the executor source for this boundary by position.
+            // Find the executor source for this slot by position.
             const candidateBoundaryOrder: Array<string> = []
             const allCandidateRecords = (evidenceFile?.records ?? []).filter(
-              (r) => (r.code === candidate.code || r.id === candidate.id) && !r.vacuous
+              (r) =>
+                ((candidate.code !== undefined && r.code === candidate.code) || r.id === candidate.id) && !r.vacuous
             )
             for (const r of allCandidateRecords) {
-              if (!candidateBoundaryOrder.includes(r.boundary)) candidateBoundaryOrder.push(r.boundary)
+              const slot = slotKey(r.boundary, r.executorIndex)
+              if (!candidateBoundaryOrder.includes(slot)) candidateBoundaryOrder.push(slot)
             }
-            const boundaryIdx = candidateBoundaryOrder.indexOf(firstFailingBoundary)
-            const executorAtBoundary = boundaryIdx !== -1 ? found.executors[boundaryIdx] : found.executors[0]
-            if (!executorAtBoundary) continue
+            const slotIdx = candidateBoundaryOrder.indexOf(failingSlot)
+            const executorAtSlot = slotIdx !== -1 ? found.executors[slotIdx] : found.executors[0]
+            if (!executorAtSlot) continue
 
             model = {
               name: candidate.name,
-              boundary: firstFailingBoundary,
+              boundary: failingSlot.slice(0, failingSlot.indexOf('#')),
               file: relativeTo(workspace.root, filePath),
-              act: executorAtBoundary.act,
-              observe: executorAtBoundary.observe
+              act: executorAtSlot.act,
+              observe: executorAtSlot.observe
             }
             break
           } catch {
