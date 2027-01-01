@@ -920,8 +920,40 @@ const runBriefProposal = async (
   cwd: string,
   context?: VerbContext
 ): Promise<VerbResult<AgreeResult>> => {
+  const parsed = (() => {
+    try {
+      return parseArgs({
+        args: [...rest],
+        allowPositionals: true,
+        options: {
+          // Flags tolerated today stay tolerated; parse and ignore them.
+          reason: { type: 'string' },
+          json: { type: 'boolean' },
+          root: { type: 'string' }
+        }
+      })
+    } catch (e) {
+      throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+    }
+  })()
+
+  // Space-separated numbers never reach any parser below; reject them here
+  // so nothing is agreed by accident.
+  if (parsed.positionals.length > 1) {
+    const allInts = parsed.positionals.every((p) => /^[1-9]\d*$/.test(p))
+    const hint = allInts
+      ? `proposal takes one number — to agree multiple at once: proposals ${parsed.positionals.join(',')}`
+      : `proposal takes one number`
+    return {
+      exit: 2,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: '',
+      diagnostics: [`krudo: ${hint}\n\nForm: krudo brief agree ${briefId} proposal 4`]
+    }
+  }
+
   // The first positional is the number.
-  const nStr = rest[0]
+  const nStr = parsed.positionals[0]
   const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
   if (isNaN(n) || n <= 0) {
     return {
@@ -1126,6 +1158,18 @@ const runBriefPass = async (
     }
   })()
 
+  // Space-separated numbers never reach any parser below; reject them
+  // here so nothing is passed over by accident.
+  if (parsed.positionals.length > 1) {
+    const allInts = parsed.positionals.every((p) => /^[1-9]\d*$/.test(p))
+    const hint = allInts
+      ? `pass takes one number — to pass multiple over at once: proposals --pass ${parsed.positionals.join(',')}`
+      : `pass takes one number`
+    throw new UsageError({
+      message: `${hint}\n\nForm: krudo brief agree ${briefId} pass 4`
+    })
+  }
+
   // The first positional is the number.
   const nStr = parsed.positionals[0]
   const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
@@ -1295,6 +1339,18 @@ const runBriefProposals = async (
       throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
     }
   })()
+
+  // Space-separated numbers never reach the comma-list parser; reject
+  // them here so the batch is never half-applied.
+  if (parsed.positionals.length > 1) {
+    const allInts = parsed.positionals.every((p) => /^[1-9]\d*$/.test(p))
+    const hint = allInts
+      ? `proposal numbers are comma-separated in one argument: proposals ${parsed.positionals.join(',')}`
+      : `proposals takes one comma-separated list of numbers`
+    throw new UsageError({
+      message: `${hint}\n\nForm: krudo brief agree ${briefId} proposals 4,5 --pass 2`
+    })
+  }
 
   const closeArg = parsed.positionals[0]
   const closeNamed = closeArg !== undefined ? parseNumberList(closeArg) : []
