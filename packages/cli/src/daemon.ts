@@ -419,6 +419,17 @@ export const serve = (options: DaemonOptions): Promise<ServeHandle> => {
             continue
           }
 
+          // shutdown is answered by the daemon itself: the response goes out
+          // first, then the daemon finishes in-flight work and closes, so the
+          // client that asked to stop it still gets its answer.
+          if (request.verb === 'shutdown') {
+            socket.write(
+              encode({ id: request.id, exit: 0, result: { bye: true }, text: '', diagnostics: [], cached: false })
+            )
+            void doClose()
+            continue
+          }
+
           routeRequest(request, (response) => {
             try {
               socket.write(encode(response))

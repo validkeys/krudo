@@ -294,6 +294,27 @@ describe('daemon lifecycle', () => {
     expect(resolved).toBe(true)
   }, 10_000)
 
+  it('a shutdown request is answered exit 0, closes the daemon and removes the socket file', async () => {
+    const { existsSync } = await import('node:fs')
+    const socketPath = join(scratch(), 'daemon.sock')
+    const handle = await serve({
+      socket: socketPath,
+      krudoBin,
+      sessionIdleMs: 60_000,
+      idleMs: 60_000
+    })
+
+    try {
+      const response = await ask(socketPath, 'shutdown', [], workspace)
+      expect(response.exit).toBe(0)
+      // The daemon has fully closed: in-flight work done, socket file gone.
+      await handle.done
+      expect(existsSync(socketPath)).toBe(false)
+    } finally {
+      await handle.close()
+    }
+  }, 10_000)
+
   it('a plain file left on the socket path is removed and serve binds', async () => {
     const dir = scratch()
     const socketPath = join(dir, 'daemon.sock')
