@@ -853,7 +853,7 @@ describe('pointAt warns when the workspace TypeScript has no tsserver', () => {
 
   it('a TypeScript 6 workspace still has its tsserver.js: no warning', async () => {
     const root = scratch()
-    write(root, 'node_modules/typescript/package.json', JSON.stringify({ version: '5.9.3' }))
+    write(root, 'node_modules/typescript/package.json', JSON.stringify({ version: '6.9.3' }))
     const file = answersFile(agentLspAnswers())
     const configured = tsStubSource(file, ['typescript:typescript-language-server,--stdio'])
     const link = await openSource(configured, root)
