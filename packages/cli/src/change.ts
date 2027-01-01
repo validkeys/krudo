@@ -54,7 +54,7 @@ import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { loadRules, numberItems, openItems, type AskFn } from './designgates.js'
-import { readDesign, tickTasks, type Design, type PassOver } from './designstore.js'
+import { readDesign, tickAndRecord, type Design, type PassOver } from './designstore.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { gh, type GhPort } from './github.js'
 import { canonical, changedLines, codeRoot, diffByFile, revParse } from './gitrev.js'
@@ -1245,12 +1245,23 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       // effort, and only after the agreement is on disk: a refused agreement
       // ticks nothing, and a design that does not read ticks nothing. The
       // agreement stands whatever the tick did: the tick is reported, in the
-      // answer and as a diagnostic, never thrown and never fatal.
+      // answer and as a diagnostic, never thrown and never fatal. The tick
+      // now also appends the delivered line to the design's ledger, so the
+      // checklist and the ledger tell the same story; a task the design no
+      // longer has returns ok:false before anything is written, the ledger
+      // hears nothing, and the message stands alone, as before.
       let ticked: ReadonlyArray<string> | undefined
       let tickError: string | undefined
       if (change.delivers !== undefined && change.design !== undefined) {
         try {
-          const tick = tickTasks(root, change.design, change.delivers)
+          const tick = tickAndRecord(root, change.design, change.delivers, {
+            at: now(),
+            actor,
+            channel,
+            decision: 'delivered',
+            reason: `change ${change.id}`,
+            targets: [...change.delivers]
+          })
           if (tick.ok) ticked = [...tick.ticked]
           else tickError = tick.message
         } catch (error) {
