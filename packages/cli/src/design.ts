@@ -262,6 +262,8 @@ interface Parsed {
   readonly reason: ReadonlyArray<string>
   /** The file whose lines replace the command line's reasons, when given. */
   readonly reasonFile: string | undefined
+  /** An explicit --agent: the caller disqualifying itself under R9. */
+  readonly agent: boolean
   readonly positionals: ReadonlyArray<string>
   readonly help: boolean
 }
@@ -278,6 +280,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
         pass: { type: 'string', multiple: true },
         reason: { type: 'string', multiple: true },
         'reason-file': { type: 'string' },
+        agent: { type: 'boolean' },
         json: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }
       }
@@ -288,6 +291,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       pass: values.pass ?? [],
       reason: values.reason ?? [],
       reasonFile: values['reason-file'],
+      agent: values.agent ?? false,
       positionals,
       help: values.help ?? false
     }
@@ -711,7 +715,8 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       }
       // R9: only the user agrees. An agent's call is refused once its arguments and its record are
       // checked, and before anything is written: an id that is not there is a usage error to anyone.
-      if (!forTheUser(context)) {
+      // An explicit --agent is the caller disqualifying itself, host marker or not.
+      if (!forTheUser(context, parsed.agent)) {
         return {
           exit: 1,
           result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
@@ -1692,6 +1697,7 @@ Options:
                        --reason-file with one line per item.
   --reason-file <file> One reason per line, paired with the items of --pass
                        in order; replaces --reason
+  --agent              take the call for an agent's (R9 blocks it)
   --root <dir>         The krudo root
   --json               Print JSON instead of text
   -h, --help           Show what this command does

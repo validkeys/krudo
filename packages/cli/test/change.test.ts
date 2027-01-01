@@ -34,6 +34,7 @@ import {
   saveDesignRules
 } from '../src/designstore.js'
 import { changeVerbs, makeChange } from '../src/change.js'
+import { AGENT_AGREE_NEXT } from '../src/agree.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 
 // Every verb resolves the target again and reads the tree at its head through git, so a scenario is a dozen git calls.
@@ -1365,6 +1366,23 @@ describe('krudo change agree and krudo change reject', () => {
       expect(agent.result).not.toMatchObject({ blocked: true })
     }
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+  })
+
+  it('--agent disqualifies the caller under R9 from a clean context, and nothing is recorded; without it the same call is only the usual refusal', async () => {
+    const { root, id } = await opened()
+    const { agree } = deciding()
+    const agent = await agree.run(['--json', '--root', root, id, '--agent'], root)
+    expect(agent.exit).toBe(1)
+    expect(agent.result).toMatchObject({ blocked: true, next: AGENT_AGREE_NEXT })
+    expect(agent.result.next).toContain('--agent')
+    expect(agent.diagnostics.join('\n')).toContain('--agent')
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+    // The same target without --agent from the same clean context is not blocked: it is refused by the gates.
+    const user = await agree.run(['--json', '--root', root, id], root)
+    expect(user.exit).toBe(1)
+    expect(user.result).toMatchObject({ agreed: false, state: 'opened' })
+    expect(user.result.blocked).toBeUndefined()
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'agree refused'])
   })
 
   it('change reject needs a reason, records it, and a rejected change can be agreed once its author addressed it', async () => {

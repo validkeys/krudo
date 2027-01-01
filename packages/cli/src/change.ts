@@ -241,6 +241,8 @@ interface Parsed {
   readonly reasonFile: string | undefined
   readonly at: string | undefined
   readonly post: boolean
+  /** An explicit --agent: the caller disqualifying itself under R9. */
+  readonly agent: boolean
   readonly positionals: ReadonlyArray<string>
   readonly help: boolean
 }
@@ -261,6 +263,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
         'reason-file': { type: 'string' },
         at: { type: 'string' },
         post: { type: 'boolean' },
+        agent: { type: 'boolean' },
         json: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }
       }
@@ -275,6 +278,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       reasonFile: values['reason-file'],
       at: values.at,
       post: values.post ?? false,
+      agent: values.agent ?? false,
       positionals,
       help: values.help ?? false
     }
@@ -1185,7 +1189,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyAgree(), `--post needs a pull request: the target is ${change.target.given}`)
       // R9: only the user agrees. An agent's call is refused once its arguments and its record are
       // checked, and before anything is written: an id that is not there is a usage error to anyone.
-      if (!forTheUser(context)) {
+      // An explicit --agent is the caller disqualifying itself, host marker or not.
+      if (!forTheUser(context, parsed.agent)) {
         return {
           exit: 1,
           result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
@@ -1884,6 +1889,7 @@ Options:
   --reason-file <file> One reason per line, paired with the items of --pass
                        in order; replaces --reason
   --post               Post the approval to the pull request
+  --agent              take the call for an agent's (R9 blocks it)
   --root <dir>         The krudo root
   --json               Print JSON instead of text
   -h, --help           Show what this command does
