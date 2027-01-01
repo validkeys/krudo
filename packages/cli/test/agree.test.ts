@@ -1051,6 +1051,86 @@ describe('krudo agree <brief> tests (through agree.main)', () => {
     expect(entries[0]!.agreed.brief).toBe(briefId)
   })
 
+  it('agreeing tests with --amend --reason on a frozen brief exits 0, keeps the brief frozen, marks testsAmended, and records the re-agreement', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    const { readLock, fingerprint } = await import('../src/lock.js')
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    // Freeze the tests first.
+    const freezeExit = await run([briefId, 'tests', '--json'], pkg)
+    expect(freezeExit, stderr + _stdout).toBe(0)
+
+    // The builder fixed the claim by hand after the freeze: the observe line
+    // changed, so the file no longer matches the fingerprint in the lock.
+    const claimFile = join(pkg, 'krudo', 'SHOP-R.add-item.ts')
+    const frozenText = readFileSync(claimFile, 'utf8')
+    writeFileSync(claimFile, frozenText.replace('assert.deepEqual(r, true)', 'assert.deepEqual(r, false)'))
+
+    // The pre-amend lock state: the hash and its agreed record must move into history.
+    const lockBefore = readLock(pkg)!
+    const entryBefore = Object.values(lockBefore.claims)[0]!
+    const oldHash = entryBefore.hash
+    const agreedBefore = entryBefore.agreed
+
+    const exit = await run([briefId, 'tests', '--amend', '--reason', 'fixed broken helpers', '--json'], pkg)
+    expect(exit, stderr + _stdout).toBe(0)
+
+    // The brief stays frozen and remembers the re-agree.
+    const updated = readBriefFn(pkg, briefId)!
+    expect(updated.state).toBe('frozen')
+    expect(updated.testsAmended).toBe(true)
+    const agreements = updated.agreements ?? []
+    const last = agreements[agreements.length - 1]!
+    expect(last.type).toBe('tests')
+    expect(last.amend).toBe(true)
+
+    // The lock entry carries the new fingerprint, with the old hash and its
+    // original agreed record moved into history.
+    const changedText = readFileSync(claimFile, 'utf8')
+    const { readClaimSource } = (await import('../src/source.js')) as typeof import('../src/source.js')
+    const src = readClaimSource(claimFile, changedText)
+    const claimSrc = 'claims' in src ? src.claims[0]! : undefined
+    expect(claimSrc).toBeDefined()
+    const newFp = fingerprint(
+      {
+        id: 'addItem',
+        name: 'A shopper can add an item',
+        givens: [],
+        executors: claimSrc!.executors.map((e) => e.tag)
+      },
+      claimSrc!
+    )
+    const lockAfter = readLock(pkg)!
+    const entryAfter = Object.values(lockAfter.claims)[0]!
+    expect(entryAfter.hash).toBe(newFp.hash)
+    expect(entryAfter.history).toHaveLength(1)
+    expect(entryAfter.history[0]!.hash).toBe(oldHash)
+    expect(entryAfter.history[0]!.agreed).toEqual(agreedBefore)
+  })
+
+  it('`--amend` without `--reason` exits 2 naming --reason is required with --amend', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    expect(await run([briefId, 'tests', '--json'], pkg)).toBe(0)
+
+    const exit = await run([briefId, 'tests', '--amend'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toContain('--reason is required with --amend')
+  })
+
+  it('`--amend` on a brief that is not frozen exits 1 naming the state', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    // The brief is proposed, not frozen: --amend has nothing to re-agree.
+    const { read: readBriefFn, save: saveBrief } = await import('../src/briefstore.js')
+    saveBrief(pkg, { ...readBriefFn(pkg, briefId)!, state: 'agreed' as const })
+
+    const exit = await run([briefId, 'tests', '--amend', '--reason', 'why'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('frozen')
+  })
+
   it('in any other state it exits 1 with the state', async () => {
     const pkg = makePackageForBrief()
     const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')

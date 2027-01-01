@@ -492,13 +492,42 @@ const runBriefRule = async (
 // runBriefTests — `krudo brief agree <brief> tests`
 // ---------------------------------------------------------------------------
 
-/** Handles `krudo brief agree <brief> tests`. */
+/** Handles `krudo brief agree <brief> tests [--amend --reason "<why>"]`. */
 const runBriefTests = async (
   briefId: string,
-  _rest: ReadonlyArray<string>,
+  rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
 ): Promise<VerbResult<AgreeResult>> => {
+  let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
+  try {
+    parsed = parseArgs({
+      args: [...rest],
+      allowPositionals: true,
+      options: {
+        amend: { type: 'boolean' },
+        reason: { type: 'string' },
+        json: { type: 'boolean' },
+        root: { type: 'string' }
+      }
+    }) as typeof parsed
+  } catch (e) {
+    throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+  }
+  const amend = parsed.values['amend'] === true
+  const reason = parsed.values['reason'] as string | undefined
+
+  if (amend && !reason) {
+    // A re-agree is a deliberate act on a frozen brief: without the reason on
+    // the record, the gate cannot tell it from an accident.
+    return {
+      exit: 2,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: '',
+      diagnostics: [`krudo: --reason is required with --amend`]
+    }
+  }
+
   // Find the package.
   let pkgPath: string | undefined
   let wsRoot: string | undefined
@@ -537,13 +566,26 @@ const runBriefTests = async (
     }
   }
 
-  if (brief.state !== 'proposed') {
+  if (!amend && brief.state !== 'proposed') {
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
       diagnostics: [
         `krudo: brief ${briefId} is in state "${brief.state}", not "proposed"\n\nTo freeze tests, the brief must be in state proposed (after krudo generate).`
+      ]
+    }
+  }
+
+  // --amend is the escape hatch for a frozen brief whose tests changed after
+  // the freeze; on any other state there is nothing frozen to re-agree.
+  if (amend && brief.state !== 'frozen') {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: '',
+      diagnostics: [
+        `krudo: brief ${briefId} is in state "${brief.state}", not "frozen"\n\n--amend re-agrees the tests of a frozen brief.`
       ]
     }
   }
@@ -605,15 +647,18 @@ const runBriefTests = async (
     }
   }
 
-  // Write the lock entries with the brief id.
+  // Write the lock entries with the brief id. agree() moves the old hash into
+  // history wherever the fingerprint changed, so the re-agree keeps the chain.
   const agreeRecord: AgreeRecord = { by, at, through, brief: briefId }
   await agreeEntries({ pkgPath, entries, agreed: agreeRecord })
 
-  // Update the brief to frozen.
-  const newAgreement: BriefAgreement = { type: 'tests', by, at, through }
+  // Update the brief: frozen, as before. A re-agree keeps it frozen and marks
+  // itself on the brief and on the agreement, so the record shows what happened.
+  const newAgreement: BriefAgreement = { type: 'tests', by, at, through, ...(amend ? { amend: true as const } : {}) }
   const frozenBrief: Brief = {
     ...brief,
     state: 'frozen' as const,
+    ...(amend ? { testsAmended: true } : {}),
     agreements: [...(brief.agreements ?? []), newAgreement]
   }
   const briefFilePath = saveBrief(pkgPath, frozenBrief)
@@ -633,7 +678,7 @@ const runBriefTests = async (
       next: 'krudo done'
     } as unknown as AgreeResult,
     text: [
-      head(`Brief ${briefId}: tests frozen.`),
+      amend ? head(`Brief ${briefId}: tests re-frozen.`) : head(`Brief ${briefId}: tests frozen.`),
       `  agreed: ${entries.length} claim${entries.length === 1 ? '' : 's'}`,
       ``,
       `${quiet('Next:')} ${cmd('krudo done')}`
