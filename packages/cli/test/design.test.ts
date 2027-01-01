@@ -101,6 +101,22 @@ const PROPOSAL: PlannerOutput = {
         { id: 'T1', title: 'Declare the port', paths: [{ path: 'internal/domain/order.go', new: false }] },
         { id: 'T2', title: 'Write the test', paths: [{ path: 'internal/domain/port_test.go', new: true }] }
       ]
+    },
+    {
+      name: 'Review & acceptance',
+      goal: 'Verify the implementation is complete and clean.',
+      acceptance: true,
+      tasks: [
+        {
+          id: 'T3',
+          title: 'Run krudo rule lint and the tests; fix all findings',
+          paths: [{ path: 'internal/domain/port_test.go', new: true }],
+          estimated_minutes: 60,
+          tdd_checklist: ['Run: go test ./...', 'Verify: exit 0, no findings'],
+          acceptance_criteria: ['rule lint finds no new violation', 'the tests pass'],
+          drift_policy: 'Stop immediately if files outside the listed set are required.'
+        }
+      ]
     }
   ],
   decisions: [{ question: 'Save at once?', options: ['At once'], recommendation: 'At once' }]
@@ -479,12 +495,12 @@ describe('krudo feature lint and krudo feature list', () => {
   it('design list says how many tasks are done, next to the goal (D1)', async () => {
     const { root, id } = await opened()
     const { list } = verbs()
-    // The proposal of the fixture has two tasks, both open.
+    // The proposal of the fixture has three tasks, all open.
     const before = await list.run(['--root', root], root)
-    expect(before.text).toContain('(tasks 0/2)')
+    expect(before.text).toContain('(tasks 0/3)')
     expect(tickTasks(root, id, ['T1'])).toEqual({ ok: true, ticked: ['T1'] })
     const after = await list.run(['--root', root], root)
-    expect(after.text).toContain('(tasks 1/2)')
+    expect(after.text).toContain('(tasks 1/3)')
   })
 })
 
@@ -1508,6 +1524,18 @@ const ASSIGNMENT = {
           assignee: 'shipper'
         }
       ]
+    },
+    {
+      name: 'Review & acceptance',
+      goal: 'Verify the implementation is complete and clean.',
+      tasks: [
+        {
+          id: 'T3',
+          title: 'Run krudo rule lint and the tests; fix all findings',
+          paths: [{ path: 'internal/domain/port_test.go', new: true }],
+          assignee: 'shipper'
+        }
+      ]
     }
   ]
 }
@@ -1549,7 +1577,14 @@ describe('krudo feature assign', () => {
       tasksMd.split('\n').findIndex((line) => line.startsWith(`- [ ] ${taskId} `)) + 1
     expect(answer.result.tasks).toEqual([
       { phase: 'Port', name: 'T1 Declare the port', assignee: 'shipper', path: tasksPath, line: lineOf('T1') },
-      { phase: 'Port', name: 'T2 Write the test', assignee: 'shipper', path: tasksPath, line: lineOf('T2') }
+      { phase: 'Port', name: 'T2 Write the test', assignee: 'shipper', path: tasksPath, line: lineOf('T2') },
+      {
+        phase: 'Review & acceptance',
+        name: 'T3 Run krudo rule lint and the tests; fix all findings',
+        assignee: 'shipper',
+        path: tasksPath,
+        line: lineOf('T3')
+      }
     ])
     const read = readDesign(root, id)
     expect(read.ok).toBe(true)
@@ -1605,7 +1640,8 @@ describe('krudo feature assign', () => {
         .findIndex((line) => line.startsWith(`- [ ] ${taskId} `) || line.startsWith(`- [x] ${taskId} `)) + 1
     expect(answer.result.tasks.map((task) => [task.name, task.line])).toEqual([
       ['T1 Declare the port', lineOf('T1')],
-      ['T2 Write the test', lineOf('T2')]
+      ['T2 Write the test', lineOf('T2')],
+      ['T3 Run krudo rule lint and the tests; fix all findings', lineOf('T3')]
     ])
     expect(answer.result.tasks[0]!.line).toBeGreaterThan(1)
   })
@@ -1758,7 +1794,8 @@ describe('krudo feature assign', () => {
           goal: 'A goal the user never agreed.',
           tasks: [
             { ...ASSIGNMENT.phases[0]!.tasks[0]!, title: 'Do something else entirely' },
-            ASSIGNMENT.phases[0]!.tasks[1]!
+            ASSIGNMENT.phases[0]!.tasks[1]!,
+            ASSIGNMENT.phases[1]!.tasks[0]!
           ]
         }
       ]
@@ -1768,13 +1805,15 @@ describe('krudo feature assign', () => {
     expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
     expect(answer.result.tasks.map((task) => [task.phase, task.name, task.assignee])).toEqual([
       ['Port', 'T1 Declare the port', 'shipper'],
-      ['Port', 'T2 Write the test', 'shipper']
+      ['Port', 'T2 Write the test', 'shipper'],
+      ['Review & acceptance', 'T3 Run krudo rule lint and the tests; fix all findings', 'shipper']
     ])
     const read = readDesign(root, id)
     expect(read.ok).toBe(true)
     if (read.ok) {
       expect(read.design.phases.map((phase) => [phase.name, phase.goal])).toEqual([
-        ['Port', 'The domain saves through a port.']
+        ['Port', 'The domain saves through a port.'],
+        ['Review & acceptance', 'Verify the implementation is complete and clean.']
       ])
       expect(read.design.phases[0]!.tasks.map((task) => [task.id, task.title])).toEqual([
         ['T1', 'Declare the port'],
