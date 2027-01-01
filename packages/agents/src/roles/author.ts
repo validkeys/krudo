@@ -426,7 +426,8 @@ export const renderAuthorInput = (input: AuthorInput, exportAnnotations: Readonl
     ['Handles (the executors a claim may pipe)', input.patterns.handles],
     ['Factories (krudo/env.ts)', input.patterns.factories],
     ['Example claim (follow this shape exactly)', input.patterns.exampleClaim],
-    ['Runner config (which executors each runner runs)', input.patterns.config]
+    ['Runner config (which executors each runner runs)', input.patterns.config],
+    ["Compiler strictness (from the package's tsconfig)", input.patterns.compilerOptions]
   ]
   for (const [label, text] of patterns) {
     if (text === undefined) continue

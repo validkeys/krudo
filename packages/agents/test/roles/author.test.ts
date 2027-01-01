@@ -59,7 +59,8 @@ const makeInput = (overrides?: Partial<AuthorInput>): AuthorInput => ({
     handles: 'export class Api ...',
     factories: undefined,
     exampleClaim: undefined,
-    config: undefined
+    config: undefined,
+    compilerOptions: undefined
   },
   existingClaimFiles: [],
   featureFileExports: new Map(),
@@ -220,7 +221,8 @@ it('every pattern the input carries is rendered into the prompt', () => {
       handles: 'export class Api extends Context.Service',
       factories: 'export const createUser = (name: string)',
       exampleClaim: 'export const addItem = requirement(...).pipe(executor(Api, ...))',
-      config: 'defineConfig({ runners: [...] })'
+      config: 'defineConfig({ runners: [...] })',
+      compilerOptions: undefined
     }
   })
   const rendered = renderAuthorInput(input, new Map())
@@ -234,13 +236,48 @@ it('every pattern the input carries is rendered into the prompt', () => {
 
 it('pattern parts that are undefined are left out of the prompt', () => {
   const input = makeInput({
-    patterns: { handles: 'export class Api', factories: undefined, exampleClaim: undefined, config: undefined }
+    patterns: {
+      handles: 'export class Api',
+      factories: undefined,
+      exampleClaim: undefined,
+      config: undefined,
+      compilerOptions: undefined
+    }
   })
   const rendered = renderAuthorInput(input, new Map())
   expect(rendered).toContain('export class Api')
   expect(rendered).not.toContain('Factories')
   expect(rendered).not.toContain('Example claim')
   expect(rendered).not.toContain('Runner config')
+})
+
+it('the compiler strictness text is rendered when the package sets a tracked strictness flag', () => {
+  const input = makeInput({
+    patterns: {
+      handles: undefined,
+      factories: undefined,
+      exampleClaim: undefined,
+      config: undefined,
+      compilerOptions: '"strict": true, "noUncheckedIndexedAccess": true'
+    }
+  })
+  const rendered = renderAuthorInput(input, new Map())
+  expect(rendered).toContain("## Compiler strictness (from the package's tsconfig)")
+  expect(rendered).toContain('"strict": true, "noUncheckedIndexedAccess": true')
+})
+
+it('the compiler strictness section is left out when the package sets no tracked strictness flag', () => {
+  const input = makeInput({
+    patterns: {
+      handles: 'export class Api',
+      factories: undefined,
+      exampleClaim: undefined,
+      config: undefined,
+      compilerOptions: undefined
+    }
+  })
+  const rendered = renderAuthorInput(input, new Map())
+  expect(rendered).not.toContain('Compiler strictness')
 })
 
 // ---------------------------------------------------------------------------
