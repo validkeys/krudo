@@ -243,13 +243,22 @@ const briefWhat = z
       .describe('change <n>')
   )
 
-/** A pass-over, its numbers or its reason, belongs to the two forms that have one: the proposals batch, and `pass <n>`. */
+/** A pass-over, its numbers or its reason, belongs to the two forms that have one: the proposals batch and `pass <n>`; a reason also belongs to tests when the user amends, and an amend is tests-only and needs its reason. */
 const withPassOnlyForItsForms = (schema: z.ZodObject<z.ZodRawShape>): z.ZodObject<z.ZodRawShape> =>
   schema.refine(
-    (value: { pass?: unknown; reason?: unknown; what?: unknown }) =>
-      (value['pass'] === undefined && value['reason'] === undefined) ||
-      /^(proposals|pass )/.test(String(value['what'])),
-    { message: 'pass and reason go with the proposals batch or with pass <n>', path: ['pass'] }
+    (value: { pass?: unknown; reason?: unknown; amend?: unknown; what?: unknown }) => {
+      const passForm = /^(proposals|pass )/.test(String(value['what']))
+      return (
+        (value['pass'] === undefined || passForm) &&
+        (value['reason'] === undefined || passForm || (value['what'] === 'tests' && value['amend'] === true)) &&
+        (value['amend'] !== true || (value['what'] === 'tests' && value['reason'] !== undefined))
+      )
+    },
+    {
+      message:
+        'pass goes with the proposals batch or with pass <n>; reason goes with those, or with tests when amend is true; amend is tests-only and needs its reason',
+      path: ['pass']
+    }
   )
 
 /** The input of the two tools that agree a brief: strict for the vocabulary tool, which refuses what it does not know; lenient for the older one, which strips it. */
@@ -267,7 +276,13 @@ const agreeInput = (strict: boolean): z.ZodObject<z.ZodRawShape> =>
         .describe('Proposal numbers to pass over, e.g. "2,5". With no close list, only these are passed over.'),
       reason: commandText(z.string())
         .optional()
-        .describe('Why the passed-over gaps are declined. Used with the pass forms.')
+        .describe(
+          'Why the passed-over gaps are declined (pass forms), or why the tests are re-agreed (tests with amend).'
+        ),
+      amend: z
+        .boolean()
+        .optional()
+        .describe('Re-agree the tests of an already frozen brief. Requires reason. Only with what: "tests".')
     }) as z.ZodObject<z.ZodRawShape>
   )
 
@@ -403,6 +418,7 @@ const krudo_agree: Tool = {
     if (pass !== '') a.push('--pass', pass)
     const reason = typeof args['reason'] === 'string' ? args['reason'] : ''
     if (reason !== '') a.push('--reason', reason)
+    if (args['amend'] === true) a.push('--amend')
     return a
   }
 }
@@ -2413,6 +2429,7 @@ const krudo_brief_agree: Tool = {
         if (typeof args['what'] === 'string') for (const part of args['what'].split(' ')) if (part !== '') a.push(part)
         if (typeof args['pass'] === 'string' && args['pass'] !== '') a.push('--pass', args['pass'])
         if (typeof args['reason'] === 'string' && args['reason'] !== '') a.push('--reason', args['reason'])
+        if (args['amend'] === true) a.push('--amend')
         return a
       }
     }),
