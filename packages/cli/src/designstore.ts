@@ -160,9 +160,19 @@ export interface GateRun {
 /** How a decision reached the ledger. */
 export type DecisionChannel = 'terminal' | 'agent' | 'elicitation'
 
-/** What is decided about a design (L1). `assigned` records who builds each task; it is neither an agreement nor a refusal. `delivered` is past tense because the change delivered these tasks to the design. */
+/**
+ * What is decided about a design (L1). `assigned` records who builds each task; it is neither an agreement nor a refusal. `delivered` is past tense because the change delivered these tasks to the design. `rules agreed` records the user's agreement of `rules.yaml`; the design's state does not move, because rules are optional.
+ */
 export type DecisionKind =
-  'opened' | 'imported' | 'agree refused' | 'passed over' | 'shape agreed' | 'tasks agreed' | 'assigned' | 'delivered'
+  | 'opened'
+  | 'imported'
+  | 'agree refused'
+  | 'passed over'
+  | 'shape agreed'
+  | 'tasks agreed'
+  | 'rules agreed'
+  | 'assigned'
+  | 'delivered'
 
 /** One line of `decisions.jsonl`: append-only, never rewritten (L1). */
 export interface DesignDecision {
@@ -177,6 +187,23 @@ export interface DesignDecision {
 /** What reading a design returns: the design, or why it could not be read, naming the file. */
 export type DesignRead =
   { readonly ok: true; readonly design: Design } | { readonly ok: false; readonly message: string }
+
+/** One non-deterministic rule a design is held to, as `rules.yaml` holds it. */
+export interface DesignRule {
+  readonly id: string
+  readonly text: string
+}
+
+/**
+ * What reading a design's rules gives: the rules when `rules.yaml` is there
+ * (an empty list is a list of none), `absent` when the design has no
+ * `rules.yaml` yet — a caller may need to tell nothing-to-agree from an empty
+ * agreement — or a message naming the file when it does not read.
+ */
+export type DesignRulesRead =
+  | { readonly ok: true; readonly rules: ReadonlyArray<DesignRule> }
+  | { readonly ok: true; readonly absent: true }
+  | { readonly ok: false; readonly message: string }
 
 /**
  * The tasks of a design that a change delivers (D1): every task whose id
@@ -217,6 +244,13 @@ export const DESIGN_FILES = ['design.md', 'interfaces.md', 'tasks.md', 'findings
 
 /** A file of a design, relative to the krudo root: what `report` carries. */
 export const designFile = (id: string, file: (typeof DESIGN_FILES)[number]): string => `krudo/designs/${id}/${file}`
+
+/**
+ * The rules file of a design, relative to the krudo root. A sixth, optional
+ * file beside the five of DESIGN_FILES: the five are a fixed contract (C12),
+ * and a design without rules is complete.
+ */
+export const designRulesFile = (id: string): string => `krudo/designs/${id}/rules.yaml`
 
 // ---------------------------------------------------------------------------
 // Frontmatter
@@ -452,6 +486,51 @@ export const saveDesign = (root: string, design: Design): string => {
   write(join(dir, 'interfaces.md'), renderInterfacesMd(design))
   write(join(dir, 'tasks.md'), renderTasksMd(design))
   return dir
+}
+
+/**
+ * Reads a design's agreed rules. `absent` when the design has no
+ * `rules.yaml` yet — the caller tells nothing-to-agree from an empty
+ * agreement — a message naming the file when it does not parse, holds an
+ * entry without an id or a text, or repeats an id, and the rules otherwise.
+ * Both `{ rules: [...] }` and a bare list of `{ id, text }` read the same.
+ */
+export const readDesignRules = (root: string, id: string): DesignRulesRead => {
+  const named = designRulesFile(id)
+  const text = readText(join(designDir(root, id), 'rules.yaml'))
+  if (text === undefined) return { ok: true, absent: true }
+  let parsed: unknown
+  try {
+    parsed = parseYaml(text)
+  } catch {
+    return { ok: false, message: `${named} is not readable YAML` }
+  }
+  const raw = isRecord(parsed) && Array.isArray(parsed['rules']) ? parsed['rules'] : parsed
+  if (!Array.isArray(raw)) return { ok: false, message: `${named} holds no list of rules` }
+  const rules: Array<DesignRule> = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (!isRecord(entry)) return { ok: false, message: `${named} holds a rule that is not a record of { id, text }` }
+    const ruleId = typeof entry['id'] === 'string' ? entry['id'] : ''
+    const ruleText = typeof entry['text'] === 'string' ? entry['text'] : ''
+    if (ruleId === '') return { ok: false, message: `${named} holds a rule with no id` }
+    if (ruleText === '') return { ok: false, message: `${named} holds a rule "${ruleId}" with no text` }
+    if (seen.has(ruleId)) return { ok: false, message: `${named}: rule id "${ruleId}" is used twice` }
+    seen.add(ruleId)
+    rules.push({ id: ruleId, text: ruleText })
+  }
+  return { ok: true, rules }
+}
+
+/** Writes a design's `rules.yaml` atomically, as `{ rules: [...] }`. The folder is created when absent. Returns the path. */
+export const saveDesignRules = (root: string, id: string, rules: ReadonlyArray<DesignRule>): string => {
+  const dir = designDir(root, id)
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, 'rules.yaml')
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(tmp, stringifyYaml(JSON.parse(JSON.stringify({ rules })) as Record<string, unknown>), 'utf8')
+  renameSync(tmp, file)
+  return file
 }
 
 /**

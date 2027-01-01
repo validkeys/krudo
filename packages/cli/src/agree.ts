@@ -51,8 +51,13 @@ export const howSent = (context?: VerbContext): AgreeRecord['through'] => {
  * Whether the call is the user's own word (R9, decision 108): a human at the
  * terminal, or an elicitation the harness put to them. An agent's agree is
  * blocked: the orchestrator never approves, whatever it was asked to agree.
+ * An explicit --agent is the caller disqualifying itself: a CI runner with no
+ * host-marker env var can say so, and R9 blocks it as it blocks any agent.
+ * The flag can only block, never allow — no path makes an agent's call pass
+ * as the user's.
  */
-export const forTheUser = (context?: VerbContext): boolean => howSent(context) !== 'agent'
+export const forTheUser = (context?: VerbContext, agentFlag?: boolean): boolean =>
+  agentFlag === true ? false : howSent(context) !== 'agent'
 
 /**
  * The context the CLI sends the daemon for this process (F1): the daemon runs
@@ -84,7 +89,7 @@ const HOST_MARKERS: string = hosts.flatMap((host) => host.env).join(', ')
  * marker — and tells a person where their own word is heard.
  */
 export const AGENT_AGREE_NEXT =
-  `Only the user agrees. krudo took this call for an agent's: it came through the agent channel, or this shell carries an agent host's marker (${HOST_MARKERS}). ` +
+  `Only the user agrees. krudo took this call for an agent's: it came through the agent channel, this shell carries an agent host's marker (${HOST_MARKERS}), or the call passed --agent. ` +
   'Put the question to the user. A person agrees from their own terminal, outside the agent host, or by answering the question the MCP server puts to them.'
 
 /** What a blocked agree says on stderr at every door (F3): the text door is not silent either. */

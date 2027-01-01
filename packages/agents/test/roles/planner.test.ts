@@ -304,6 +304,46 @@ it('a decision with no question or no recommendation is refused', () => {
   expect(none.join('\n')).toContain('has no recommendation')
 })
 
+// ---------------------------------------------------------------------------
+// The rules draft: the few rules no gate checks, for the user to agree
+// ---------------------------------------------------------------------------
+
+it('a proposal with two drafted rules passes the gate', () => {
+  const reasons = planner.gate(
+    proposal({
+      rules: [
+        { id: 'R1', text: 'The cart total is rounded half-up in the favour of the shopper.' },
+        { id: 'R2', text: 'A removed item stays in the session for one retry.' }
+      ]
+    }),
+    input
+  )
+  expect(reasons).toEqual([])
+})
+
+it('a duplicate rule id and a rule with no text are refused, each with a readable reason', () => {
+  const twice = planner.gate(
+    proposal({
+      rules: [
+        { id: 'R1', text: 'The cart total is rounded half-up.' },
+        { id: 'R1', text: 'The cart total ignores coupons.' }
+      ]
+    }),
+    input
+  )
+  expect(twice.join('\n')).toContain('rule id "R1" is used twice')
+  const blank = planner.gate(proposal({ rules: [{ id: 'R1', text: '   ' }] }), input)
+  expect(blank.join('\n')).toContain('rule "R1" has no text')
+})
+
+it('a proposal without rules still passes the gate: the draft is optional', () => {
+  expect(planner.gate(good, input)).toEqual([])
+})
+
+it('the instructions mention the rules draft', () => {
+  expect(planner.instructions).toContain('rules no gate checks')
+})
+
 it('renderPlannerInput names the goal, the brief, the layers, the lint, the files and the recall', () => {
   const text = renderPlannerInput(input)
   for (const word of [

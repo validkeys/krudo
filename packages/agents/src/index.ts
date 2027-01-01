@@ -72,6 +72,7 @@ export type {
   PlannerPhase,
   PlannerInterface,
   PlannerDecision,
+  PlannerRule,
   PlannerOutput,
   DesignReviewInput,
   ReviewFinding,
@@ -88,7 +89,7 @@ export type {
 export { orchestrator, gateAssignment, renderOrchestratorInput } from './roles/orchestrator.js'
 export type { ChangeFile, SummarizerInput, SummarizerOutput } from './roles/summarizer.js'
 export { summarizer, renderSummarizerInput, renderChangeFiles, citedPaths, isCitedPath } from './roles/summarizer.js'
-export type { ChangedLines, ReviewerInput, ReviewerOutput } from './roles/reviewer.js'
-export { reviewer, renderReviewerInput, renderRanges, lineChanged } from './roles/reviewer.js'
+export type { ChangedLines, ReviewerInput, ReviewerOutput, RuleVerdict } from './roles/reviewer.js'
+export { reviewer, renderReviewerInput, renderRanges, lineChanged, evidenceCited } from './roles/reviewer.js'
 export type { Quote, ExplainerInput, ExplainerOutput } from './roles/explainer.js'
 export { explainer, renderExplainerInput } from './roles/explainer.js'
