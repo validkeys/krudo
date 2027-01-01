@@ -129,6 +129,18 @@ export const answerVerb: Verb<BriefResult> = {
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${archived}`] }
     }
 
+    // A refactor brief takes no answers: there are no questions and no
+    // Analyst to clarify, whatever state the brief is in. The gate is the
+    // suite staying green, and the only step is generate.
+    if (brief.kind === 'refactor') {
+      return {
+        exit: 1,
+        result: emptyResult(),
+        text: '',
+        diagnostics: [`krudo: a refactor brief takes no answers\n  Run: krudo brief generate ${briefId}`]
+      }
+    }
+
     // Guard: answer is only meaningful in the requirements stage.
     // Other states have their own next commands; running the Analyst on them
     // would wipe agreed requirements and restart the interview.
