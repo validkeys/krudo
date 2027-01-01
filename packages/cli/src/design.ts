@@ -59,7 +59,7 @@ import { contractOf } from './changegates.js'
 import { loadRules, numberItems, openItems, runGates, type AskFn } from './designgates.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { canonical } from './gitrev.js'
-import { pairPass, readReasonFile } from './pass.js'
+import { pairPass, readReasonFile, vacuousReason } from './pass.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { artifactDocuments, memoryDocuments, searchDocuments, type RecallDocument } from './recallindex.js'
 import { memoryFilePath } from './repoid.js'
@@ -745,6 +745,11 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         if (pairing.items.length === 0) return usage(emptyAgree(), `--pass requires at least one item number`)
         const batchPassed: Array<{ n: number; reason: string }> = []
         for (const { n, reason } of pairing.items) {
+          if (vacuousReason(reason))
+            return usage(
+              emptyAgree(),
+              `"${reason}" says nothing: give a full sentence for why item ${n} may be passed over`
+            )
           const item = items.find((i) => i.n === n)
           if (item === undefined || !Number.isInteger(n))
             return usage(emptyAgree(), `there is no item ${n} in this gate run`)
