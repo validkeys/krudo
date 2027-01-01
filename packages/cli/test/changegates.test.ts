@@ -580,6 +580,46 @@ layers:
       }
     ])
   })
+
+  it('B2: a base this repository does not hold is unverified, and the lint does not die with nothing-differs', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/architecture/rules.yaml': WITHOUT_STORAGE })
+    // A target resolved elsewhere, carried here: its base is not a commit this repository holds.
+    const target = await targetOf(root)
+    const run = await gates({ root, target: { ...target, base: 'f'.repeat(40) } })
+    expect(run.ok).toBe(true)
+    expect(ofGate(run, 'rules')).toEqual([
+      {
+        kind: 'unverified',
+        gate: 'rules',
+        key: 'rules:removed:unverified',
+        severity: 'error',
+        text: 'the base of the diff is not a commit this repository holds, so deleted rules could not be named',
+        verifiedBy: 'git fetch main into this repository, or check it out'
+      }
+    ])
+    expect(run.ok && run.gates.find((g) => g.gate === 'rules')?.status).toBe('unverified')
+  })
+
+  it('B1: each of design.md, interfaces.md, tasks.md and rules.yaml of the linked design is a tamper finding', async () => {
+    for (const file of ['design.md', 'interfaces.md', 'tasks.md', 'rules.yaml']) {
+      const { root } = repo()
+      change(root, { [`krudo/designs/d_0123456789ab/${file}`]: '---\n---\n' })
+      const target = await targetOf(root)
+      saveTheDesign(root)
+      const run = await gates({ root, target, design: theDesign(root) })
+      expect(ofGate(run, 'scope'), file).toEqual([
+        expect.objectContaining({
+          kind: 'finding',
+          gate: 'scope',
+          key: `scope:krudo/designs/d_0123456789ab/${file}:tampered`,
+          path: `krudo/designs/d_0123456789ab/${file}`,
+          severity: 'error'
+        })
+      ])
+      expect(run.ok && run.gates.find((g) => g.gate === 'scope')?.status, file).toBe('finding')
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------

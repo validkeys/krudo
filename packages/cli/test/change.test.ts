@@ -1007,6 +1007,77 @@ describe('krudo change agree and krudo change reject', () => {
     expect(later.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
   })
 
+  it('a rule the review answers not kept is a rules-verdict finding, and the agreement refuses while it is open', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    saveDesignRules(root, 'd_0123456789ab', [{ id: 'R1', text: 'Save rejects an empty key.' }])
+    recordDesign(root, 'd_0123456789ab', {
+      at: '2026-12-23T10:30:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'rules agreed',
+      targets: []
+    })
+    const { open } = made()
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    // The review answers the rule and keeps it not, citing a changed line: the Reviewer's gate takes the
+    // verdict, and the rules-verdict gate turns it into the finding the agreement refuses over.
+    const verdicts = [{ id: 'R1', kept: false, evidence: 'internal/domain/order.go:3 the change drops the rule' }]
+    const { review, agree, lint } = made({ modelPort: port([SUMMARY, { findings: [], ruleVerdicts: verdicts }]) })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const refused = await agree.run(['--json', '--root', root, id], root)
+    expect(refused.exit).toBe(1)
+    expect(refused.result).toMatchObject({ change: id, agreed: false, state: 'opened' })
+    expect(refused.result.items.map((item) => [item.n, item.gate, item.kind, item.key])).toEqual([
+      [1, 'rules-verdict', 'finding', 'rules-verdict:R1']
+    ])
+    expect(refused.result.items[0]!.text).toBe('rule R1 is not kept: Save rejects an empty key.')
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed', 'agree refused'])
+    const passed = await agree.run(
+      ['--json', '--root', root, id, '--pass', '1', '--reason', 'The rule is obsolete: Save takes no key anymore'],
+      root
+    )
+    expect(passed.exit).toBe(0)
+    expect(passed.result).toMatchObject({ agreed: true, state: 'agreed' })
+    const after = await lint.run(['--json', '--root', root, id], root)
+    expect(after.exit).toBe(0)
+    expect(after.result.items[0]!.passed).toMatchObject({
+      reason: 'The rule is obsolete: Save takes no key anymore',
+      by: 'Kay'
+    })
+  })
+
+  it('a rule the review keeps without citing a changed line is unverified, and the agreement refuses naming it', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    saveDesignRules(root, 'd_0123456789ab', [{ id: 'R1', text: 'Save rejects an empty key.' }])
+    recordDesign(root, 'd_0123456789ab', {
+      at: '2026-12-23T10:30:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'rules agreed',
+      targets: []
+    })
+    const { open } = made()
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    // A kept:true verdict wants no citation at the Reviewer's gate; the rules-verdict gate does: uncited, it is unverified.
+    const verdicts = [{ id: 'R1', kept: true, evidence: 'the change plainly keeps the rule' }]
+    const { review, agree } = made({ modelPort: port([SUMMARY, { findings: [], ruleVerdicts: verdicts }]) })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const refused = await agree.run(['--json', '--root', root, id], root)
+    expect(refused.exit).toBe(1)
+    expect(refused.result).toMatchObject({ change: id, agreed: false, state: 'opened' })
+    expect(refused.result.items.map((item) => [item.n, item.gate, item.kind, item.key])).toEqual([
+      [1, 'rules-verdict', 'unverified', 'rules-verdict:R1:uncited']
+    ])
+    expect(refused.result.items[0]!.verifiedBy).toBe(`krudo change review ${id}`)
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed', 'agree refused'])
+  })
+
   it('two --pass/--reason pairs in one call: one reason per item, two ledger lines, one gate run', async () => {
     const { root } = repo()
     change(root, { 'internal/domain/order.go': SAVES })

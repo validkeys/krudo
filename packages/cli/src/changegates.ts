@@ -456,6 +456,19 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   // C1: the rules over the changed files, measured from the base.
   if (tree === undefined) {
     unreadable('rules')
+  } else if (revParse(root, target.base) === undefined) {
+    // B2: the diff is measured from the base, and this repository does not hold
+    // it: deleted rules cannot be named, and the lint below needs the same base.
+    // The rules gate answers unverified — never silence (A5), and never the
+    // lint's bare "nothing differs" over a range one end of which is missing.
+    items.push({
+      kind: 'unverified',
+      gate: 'rules',
+      key: 'rules:removed:unverified',
+      severity: 'error',
+      text: 'the base of the diff is not a commit this repository holds, so deleted rules could not be named',
+      verifiedBy: `git fetch ${target.baseLabel} into this repository, or check it out`
+    })
   } else {
     const linted = lint({
       root,
@@ -491,46 +504,35 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
 
     // B2: the architecture rules this diff deletes, by id, the base against the
     // head. The deletion is the file, not a line, so a finding carries no path;
-    // a base this repository does not hold, or a rules file that does not load,
-    // is unverified — never silence (A5).
-    if (revParse(root, target.base) === undefined) {
-      items.push({
-        kind: 'unverified',
-        gate: 'rules',
-        key: 'rules:removed:unverified',
-        severity: 'error',
-        text: 'the base of the diff is not a commit this repository holds, so deleted rules could not be named',
-        verifiedBy: `git fetch ${target.baseLabel} into this repository, or check it out`
-      })
-    } else {
-      const baseText = treeAt(root, target.base).read(defaultRulesPath)
-      // The rules file is new in this diff: nothing to lose, no items.
-      if (baseText !== undefined) {
-        const base = parseRules(baseText)
-        const headText = tree.read(defaultRulesPath)
-        const head = headText === undefined ? undefined : parseRules(headText)
-        if (!base.ok || (head !== undefined && !head.ok)) {
+    // a rules file that does not load is unverified — never silence (A5). The
+    // base itself is checked before the lint: without it nothing can be measured.
+    const baseText = treeAt(root, target.base).read(defaultRulesPath)
+    // The rules file is new in this diff: nothing to lose, no items.
+    if (baseText !== undefined) {
+      const base = parseRules(baseText)
+      const headText = tree.read(defaultRulesPath)
+      const head = headText === undefined ? undefined : parseRules(headText)
+      if (!base.ok || (head !== undefined && !head.ok)) {
+        items.push({
+          kind: 'unverified',
+          gate: 'rules',
+          key: 'rules:removed:unparsed',
+          severity: 'error',
+          text: `the rules file at the ${base.ok ? 'head' : 'base'} does not load, so deleted rules could not be named`,
+          verifiedBy: `a rules file that parses at both ${target.baseLabel} and ${target.headLabel}`
+        })
+      } else {
+        // A head without the file deleted it whole: every id the base held is gone.
+        const headIds = head === undefined ? new Set<string>() : ruleIdsOf(head.rules)
+        for (const id of ruleIdsOf(base.rules)) {
+          if (headIds.has(id)) continue
           items.push({
-            kind: 'unverified',
+            kind: 'finding',
             gate: 'rules',
-            key: 'rules:removed:unparsed',
+            key: `rules:removed:${id}`,
             severity: 'error',
-            text: `the rules file at the ${base.ok ? 'head' : 'base'} does not load, so deleted rules could not be named`,
-            verifiedBy: `a rules file that parses at both ${target.baseLabel} and ${target.headLabel}`
+            text: `rule ${id} is deleted from ${defaultRulesPath} by this diff`
           })
-        } else {
-          // A head without the file deleted it whole: every id the base held is gone.
-          const headIds = head === undefined ? new Set<string>() : ruleIdsOf(head.rules)
-          for (const id of ruleIdsOf(base.rules)) {
-            if (headIds.has(id)) continue
-            items.push({
-              kind: 'finding',
-              gate: 'rules',
-              key: `rules:removed:${id}`,
-              severity: 'error',
-              text: `rule ${id} is deleted from ${defaultRulesPath} by this diff`
-            })
-          }
         }
       }
     }
