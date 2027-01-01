@@ -598,6 +598,26 @@ const daemonOff = (): boolean =>
   process.env['VITEST'] !== undefined ||
   process.env['KRUDO_SESSION'] !== undefined
 
+/**
+ * Prints the one-line daemon notice to stderr, at most once per process.
+ *
+ * A stale daemon keeps serving old results after source edits, and nothing
+ * tells the user why; the notice makes the door visible (KRUDO_DAEMON=off).
+ * Non-TTY sessions — CI, pipes, tests — print nothing.
+ */
+export const showDaemonNotice = (
+  stderr: {
+    isTTY?: boolean | undefined
+    write: (s: string) => void
+  } = process.stderr
+): boolean => {
+  if (process.env['KRUDO_DAEMON_SHOWN'] !== undefined) return false
+  if (!stderr.isTTY) return false
+  process.env['KRUDO_DAEMON_SHOWN'] = '1'
+  stderr.write('krudo: running via daemon — set KRUDO_DAEMON=off to bypass\n')
+  return true
+}
+
 export const route = async (name: string, args: ReadonlyArray<string>, cwd: string): Promise<number> => {
   const verb = verbs[name]
   if (verb === undefined) {
@@ -618,7 +638,9 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
         { socket, connectTimeoutMs: 300 }
       )
       const isJson = args.includes('--json')
-      return emitResponse(response, isJson)
+      const code = emitResponse(response, isJson)
+      showDaemonNotice()
+      return code
     } catch {
       return runInProcess(name, args, cwd)
     }
@@ -637,7 +659,9 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
           { socket }
         )
         const isJson = args.includes('--json')
-        return emitResponse(response, isJson)
+        const code = emitResponse(response, isJson)
+        showDaemonNotice()
+        return code
       } catch (error) {
         err(`krudo: daemon call failed: ${error instanceof Error ? error.message : String(error)}`)
       }
