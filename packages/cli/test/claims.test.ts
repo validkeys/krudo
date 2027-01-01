@@ -548,8 +548,8 @@ describe('claims with the verdict of the latest evidence', () => {
       root: workspace,
       known: {},
       records: [
-        { id: claim, boundary: 'api', vacuous: false, status: 'passed' },
-        { id: claim, boundary: 'web', vacuous: false, status: 'skipped' }
+        { id: claim, boundary: 'api', vacuous: false, status: 'passed', executorIndex: 0 },
+        { id: claim, boundary: 'web', vacuous: false, status: 'skipped', executorIndex: 0 }
       ]
     })
     const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
@@ -563,7 +563,7 @@ describe('claims with the verdict of the latest evidence', () => {
       at: '2026-12-14T00:00:00.000Z',
       root: workspace,
       known: {},
-      records: [{ id: claim, boundary: 'api', vacuous: false, status: 'skipped' }]
+      records: [{ id: claim, boundary: 'api', vacuous: false, status: 'skipped', executorIndex: 0 }]
     })
     const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
     expect(verdicts.get(claim)).toBe(true)
@@ -576,7 +576,7 @@ describe('claims with the verdict of the latest evidence', () => {
       at: '2026-12-14T00:00:00.000Z',
       root: workspace,
       known: {},
-      records: [{ id: claim, boundary: 'api', vacuous: false, status: 'todo' }]
+      records: [{ id: claim, boundary: 'api', vacuous: false, status: 'todo', executorIndex: 0 }]
     })
     const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
     expect(verdicts.get(claim)).toBe(true)
@@ -590,8 +590,8 @@ describe('claims with the verdict of the latest evidence', () => {
       root: workspace,
       known: {},
       records: [
-        { id: claim, boundary: 'api', vacuous: false, status: 'passed' },
-        { id: claim, boundary: 'web', vacuous: false, status: 'todo' }
+        { id: claim, boundary: 'api', vacuous: false, status: 'passed', executorIndex: 0 },
+        { id: claim, boundary: 'web', vacuous: false, status: 'todo', executorIndex: 0 }
       ]
     })
     const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
@@ -605,7 +605,7 @@ describe('claims with the verdict of the latest evidence', () => {
       at: '2026-12-14T00:00:00.000Z',
       root: workspace,
       known: {},
-      records: [{ id: claim, boundary: 'api', vacuous: false, status: 'failed' }]
+      records: [{ id: claim, boundary: 'api', vacuous: false, status: 'failed', executorIndex: 0 }]
     })
     const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
     expect(verdicts.get(claim)).toBe(false)

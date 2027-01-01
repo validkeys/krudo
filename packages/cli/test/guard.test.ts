@@ -19,6 +19,7 @@ import {
   readLock,
   recordNotProven,
   type LockFile,
+  type LockedClaim,
   type NotProvenRecord,
   LOCK_VERSION,
   writeLock
@@ -133,6 +134,48 @@ export const r = requirement('I can do it', F).pipe(
   })
 )
 `
+
+// One file with two exported requirements, composed from a shared header so
+// the variants below can change one claim's observe without touching the other.
+const TWO_CLAIM_HEADER = `import { Effect } from 'effect'
+import { executor, requirement } from '@krudo/core'
+import { F, App } from './f.js'
+`
+
+const FIRST_CLAIM_BODY = `export const first = requirement('I can do it', F).pipe(
+  executor(App, {
+    act: Effect.gen(function* () {
+      return yield* App
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* App
+        yield* assert.deepEqual(result, { ok: true })
+      })
+  })
+)
+`
+
+const SECOND_CLAIM_BODY = FIRST_CLAIM_BODY.replace('export const first', 'export const second').replace(
+  "requirement('I can do it'",
+  "requirement('I can also do it'"
+)
+
+const SECOND_CLAIM_BODY_CHANGED = SECOND_CLAIM_BODY.replace('ok: true', 'ok: false')
+
+const FIRST_CLAIM_BODY_NOTHING = `export const first = requirement('I can do it', F).pipe(
+  executor(App, {
+    act: Effect.gen(function* () {
+      return yield* App
+    }),
+    observe: (_result) => Effect.void
+  })
+)
+`
+
+const TWO_CLAIM_TEXT = `${TWO_CLAIM_HEADER}${FIRST_CLAIM_BODY}${SECOND_CLAIM_BODY}`
+const TWO_CLAIM_TEXT_SECOND_CHANGED = `${TWO_CLAIM_HEADER}${FIRST_CLAIM_BODY}${SECOND_CLAIM_BODY_CHANGED}`
+const TWO_CLAIM_TEXT_FIRST_NOTHING = `${TWO_CLAIM_HEADER}${FIRST_CLAIM_BODY_NOTHING}${SECOND_CLAIM_BODY}`
 
 // ---------------------------------------------------------------------------
 // Build a scratch package with one claim and an in-memory lock
@@ -570,6 +613,134 @@ describe('fouls', () => {
     const f = result.fouls.filter((f) => f.rule === 'sleep')
     expect(f).toHaveLength(1)
     expect(f[0]!.file).toContain('checkout_test.go')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Guard over a multi-claim file: every exported claim is checked (#137 m1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds a scratch package whose one claim file holds two exported
+ * requirements (`first` and `second`), and a lock agreeing the ids in
+ * `lockedIds` (default: both). The lock is fingerprinted from `claimText`
+ * itself, so pass the pristine text here and hand a drifted variant to
+ * `makeMultiInput` to create the drift.
+ */
+const makeMultiPackage = (
+  claimText: string,
+  lockedIds: ReadonlyArray<string> = ['first', 'second']
+): { dir: string; lock: LockFile } => {
+  const dir = scratch()
+  writeFileSync(join(dir, 'package.json'), '{ "name": "@test/pkg" }')
+  mkdirSync(join(dir, 'krudo'), { recursive: true })
+  writeFileSync(join(dir, 'krudo', 'r.ts'), claimText)
+
+  const sourceResult = readClaimSource(join(dir, 'krudo', 'r.ts'), claimText)
+  if ('error' in sourceResult) throw new Error(`parse error: ${sourceResult.error}`)
+  if (sourceResult.claims.length !== 2) throw new Error(`expected two claims, parsed ${sourceResult.claims.length}`)
+
+  // LockFile.claims is a Readonly record, so the full claims object is
+  // assembled in a plain local first and handed to writeLock whole — the lock
+  // is never mutated in place.
+  const claims: Record<string, LockedClaim> = {}
+  for (const id of lockedIds) {
+    const src = sourceResult.claims.find((c) => c.export === id)
+    if (src === undefined) throw new Error(`no source for ${id}`)
+    const fp = fingerprint({ id, name: src.name, givens: src.givens, executors: src.executors.map((e) => e.tag) }, src)
+    claims[id] = {
+      id,
+      file: 'krudo/r.ts',
+      hash: fp.hash,
+      name: fp.name,
+      givens: fp.givens,
+      registrations: fp.registrations,
+      observes: fp.observes,
+      agreed: { by: 'alice', at: '2026-12-11T00:00:00.000Z', through: 'terminal' as const },
+      history: [],
+      notProven: []
+    }
+  }
+  const lock: LockFile = { version: LOCK_VERSION, claims }
+  writeLock(dir, lock)
+
+  return { dir, lock }
+}
+
+/**
+ * Builds a FoulsInput for a multi-claim package: `claims` holds every parsed
+ * claim of the file (as review passes them since m0-002, `code` undefined),
+ * and `sources` holds the whole file, as the contract requires.
+ */
+const makeMultiInput = (dir: string, claimText: string, lock: LockFile | undefined): FoulsInput => {
+  const claimFile = join(dir, 'krudo', 'r.ts')
+  const sourceResult = readClaimSource(claimFile, claimText)
+  if ('error' in sourceResult) throw new Error(`parse error: ${sourceResult.error}`)
+  const sources = sourceResult.claims
+
+  return {
+    claims: sources.map((s) => ({
+      id: s.export,
+      code: undefined,
+      name: s.name,
+      givens: s.givens,
+      executors: s.executors.map((e) => e.tag),
+      file: 'krudo/r.ts'
+    })),
+    sources: new Map([[claimFile, { claims: sources }]]),
+    lock,
+    texts: new Map([[claimFile, { text: claimText, mtimeMs: statSync(claimFile).mtimeMs }]]),
+    agentsText: undefined,
+    evidenceAt: undefined
+  }
+}
+
+describe('fouls — multi-claim files', () => {
+  it('both claims locked, the second drifted: exactly the second yields observe-changed, nothing else fouls', () => {
+    // Lock from the pristine text; the source now carries the second claim's
+    // changed observe. The lookup must find each locked claim its own source.
+    const { dir, lock } = makeMultiPackage(TWO_CLAIM_TEXT)
+    const input = makeMultiInput(dir, TWO_CLAIM_TEXT_SECOND_CHANGED, lock)
+    const result = fouls(input)
+    const changed = result.fouls.filter((f) => f.rule === 'observe-changed')
+    expect(changed).toHaveLength(1)
+    expect(changed[0]!.id).toBe('second')
+    expect(changed[0]!.file).toBe('krudo/r.ts')
+    // The first claim, agreed and untouched, yields none; neither claim is
+    // judged removed or unagreed — both are present and both are locked.
+    expect(result.fouls.some((f) => f.rule === 'claim-removed')).toBe(false)
+    expect(result.fouls.some((f) => f.rule === 'unagreed-claim')).toBe(false)
+    expect(result.fouls).toHaveLength(1)
+  })
+
+  it('only the second locked: no claim-removed for the unlocked-but-present first claim, the second still fouls', () => {
+    // Both claims are passed in `claims` (review after m0-002 passes every
+    // parsed claim), so the first is present-but-unlocked: unagreed-claim is
+    // its true verdict, claim-removed would be false.
+    const { dir, lock } = makeMultiPackage(TWO_CLAIM_TEXT, ['second'])
+    const input = makeMultiInput(dir, TWO_CLAIM_TEXT_SECOND_CHANGED, lock)
+    const result = fouls(input)
+    expect(result.fouls.some((f) => f.rule === 'claim-removed')).toBe(false)
+    // The locked second claim is still fingerprinted against its own source
+    // in the shared file, and its drift is caught.
+    const changed = result.fouls.filter((f) => f.rule === 'observe-changed')
+    expect(changed).toHaveLength(1)
+    expect(changed[0]!.id).toBe('second')
+    // The one genuinely unlocked claim is unagreed, not removed.
+    const unagreed = result.fouls.filter((f) => f.rule === 'unagreed-claim')
+    expect(unagreed).toHaveLength(1)
+    expect(unagreed[0]!.id).toBe('first')
+  })
+
+  it('the first claim checks nothing: observe-asserts-nothing fires for it, not for the second', () => {
+    // The scan walks every claim of every file, not one claim per file.
+    const { dir, lock } = makeMultiPackage(TWO_CLAIM_TEXT_FIRST_NOTHING)
+    const input = makeMultiInput(dir, TWO_CLAIM_TEXT_FIRST_NOTHING, lock)
+    const result = fouls(input)
+    const nothing = result.fouls.filter((f) => f.rule === 'observe-asserts-nothing')
+    expect(nothing).toHaveLength(1)
+    expect(nothing[0]!.id).toBe('first')
+    expect(result.fouls).toHaveLength(1)
   })
 })
 

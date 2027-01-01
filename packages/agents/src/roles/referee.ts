@@ -21,6 +21,12 @@ export interface RefereeInput {
   readonly changedFiles: ReadonlyArray<string>
   /** The fouls found by the kernel, as plain sentences. */
   readonly foulsAsText: ReadonlyArray<string>
+  /**
+   * Claim files agreed anywhere in the lock plus the claim files the brief
+   * under review placed (brief.applied). The Referee must never advise
+   * removing or deferring them.
+   */
+  readonly protectedFiles: ReadonlyArray<string>
 }
 
 /**
@@ -46,6 +52,16 @@ export const renderRefereeInput = (input: RefereeInput): string => {
   if (input.foulsAsText.length === 0) lines.push('(none)')
   for (const foul of input.foulsAsText) {
     lines.push(`- ${foul}`)
+  }
+  lines.push(
+    '<!-- /DATA -->',
+    '',
+    '<!-- DATA: files locked or placed by a brief -->',
+    "a file listed here is locked or placed by a brief — never advise removing or deferring it; drift from the agreement is already reported by the kernel's fouls"
+  )
+  if (input.protectedFiles.length === 0) lines.push('(none)')
+  for (const file of input.protectedFiles) {
+    lines.push(file)
   }
   lines.push('<!-- /DATA -->')
   return lines.join('\n')
@@ -150,6 +166,7 @@ Rules:
 - When onCourse is true, outsideWork must be empty.
 - When a fact of kind "against" or "untouched" was given, onCourse must be false.
 - When you name outside work, onCourse must be false.
+- A file in the locked-or-placed list is agreed somewhere or placed by a brief: never name it in outsideWork, and never advise removing or deferring it in a rail.
 - When a claimed fix requires the promise to change, ask for approval.
 - An empty reason is not allowed.
 
@@ -205,6 +222,16 @@ Respond with valid JSON:
     for (const work of output.outsideWork) {
       if (!changedSet.has(work.path)) {
         reasons.push(`outsideWork names "${work.path}" which is not in the list of changed files.`)
+      }
+    }
+
+    // Outside work against a file that is agreed somewhere or placed by the
+    // brief: the Referee must never advise removing or deferring it.
+    for (const work of output.outsideWork) {
+      if (input.protectedFiles.includes(work.path)) {
+        reasons.push(
+          `outsideWork names "${work.path}" which is locked or placed by a brief — never advise removing or deferring it.`
+        )
       }
     }
 

@@ -53,7 +53,12 @@ export interface FoulsInput {
   }>
   /**
    * The whole readClaimSource result per claim file, keyed by absolute path —
-   * one file can hold several exported requirements.
+   * one file can hold several exported requirements. Each value holds every
+   * exported claim of its file: the locked-claim lookup scans every file's
+   * claims array, so a locked second claim of a multi-claim file still finds
+   * its source (its observe drift is caught), no present claim is judged
+   * removed for sharing a file, and observe-asserts-nothing checks every
+   * claim of every file.
    */
   readonly sources: Map<string, ClaimFileSource>
   /** The lock file, or undefined when absent. */

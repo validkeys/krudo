@@ -398,7 +398,7 @@ describe('isProven', () => {
       // Evidence never records 'vacuous' — judge derives it — so this registration is written literally.
       expect(
         isProven({
-          registrations: [{ boundary: 'api', status: 'vacuous' }, record(a.id, 'web', 'skipped')],
+          registrations: [{ boundary: 'api', status: 'vacuous', executorIndex: 0 }, record(a.id, 'web', 'skipped')],
           notRun: []
         })
       ).toBe(false)

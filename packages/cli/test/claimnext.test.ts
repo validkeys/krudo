@@ -37,14 +37,14 @@ describe('claim next picks the first claim that is not fully proven', () => {
     // under test is the only variable.
     const settled: Array<Evidence> = claims
       .slice(1)
-      .map((c) => ({ id: c.id, boundary: 'api', vacuous: false, status: 'passed' }))
+      .map((c) => ({ id: c.id, boundary: 'api', vacuous: false, status: 'passed', executorIndex: 0 }))
     vi.mocked(readLatest).mockReturnValue({
       at: '2026-12-14T00:00:00.000Z',
       root: workspace,
       known: {},
       records: [
-        { id: target.id, boundary: 'api', vacuous: false, status: 'passed' },
-        { id: target.id, boundary: 'web', vacuous: false, status: 'skipped' },
+        { id: target.id, boundary: 'api', vacuous: false, status: 'passed', executorIndex: 0 },
+        { id: target.id, boundary: 'web', vacuous: false, status: 'skipped', executorIndex: 0 },
         ...settled
       ]
     })
@@ -60,14 +60,14 @@ describe('claim next picks the first claim that is not fully proven', () => {
     // As above: the other claims are settled so only the claim under test varies.
     const settled: Array<Evidence> = claims
       .slice(1)
-      .map((c) => ({ id: c.id, boundary: 'api', vacuous: false, status: 'passed' }))
+      .map((c) => ({ id: c.id, boundary: 'api', vacuous: false, status: 'passed', executorIndex: 0 }))
     vi.mocked(readLatest).mockReturnValue({
       at: '2026-12-14T00:00:00.000Z',
       root: workspace,
       known: {},
       records: [
-        { id: target.id, boundary: 'api', vacuous: false, status: 'failed' },
-        { id: target.id, boundary: 'web', vacuous: false, status: 'skipped' },
+        { id: target.id, boundary: 'api', vacuous: false, status: 'failed', executorIndex: 0 },
+        { id: target.id, boundary: 'web', vacuous: false, status: 'skipped', executorIndex: 0 },
         ...settled
       ]
     })

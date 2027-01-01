@@ -63,10 +63,10 @@ const makeInput = (overrides: Partial<DriftInput> = {}): DriftInput => ({
   changedFiles: [],
   packageDir: '/test/pkg',
   claimFiles: ['krudo/CART-R.add-item.ts'],
+  lockedFiles: [],
   agreedClaims: [
     {
       name: 'A shopper can add an item',
-      claimFile: 'krudo/CART-R.add-item.ts',
       status: 'passed'
     }
   ],
@@ -92,7 +92,7 @@ describe('drift', () => {
 
   it('an agreed claim with status failed gives one against fact', () => {
     const input = makeInput({
-      agreedClaims: [{ name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'failed' }]
+      agreedClaims: [{ name: 'A shopper can add an item', status: 'failed' }]
     })
     const facts = drift(input)
     const against = facts.filter((f) => f.kind === 'against')
@@ -102,7 +102,7 @@ describe('drift', () => {
 
   it('a claim the brief placed, never run, gives one untouched fact, and an agreed requirement with no claim yet gives none', () => {
     const input = makeInput({
-      agreedClaims: [{ name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'never-run' }]
+      agreedClaims: [{ name: 'A shopper can add an item', status: 'never-run' }]
     })
     const facts = drift(input)
     const untouched = facts.filter((f) => f.kind === 'untouched')
@@ -127,7 +127,7 @@ describe('drift', () => {
     const input = makeInput({
       changedFiles: ['src/app.ts', 'krudo/CART-R.other-claim.ts'],
       claimFiles: ['krudo/CART-R.add-item.ts', 'krudo/CART-R.other-claim.ts'],
-      agreedClaims: [{ name: 'A shopper can add an item', claimFile: 'krudo/CART-R.add-item.ts', status: 'failed' }]
+      agreedClaims: [{ name: 'A shopper can add an item', status: 'failed' }]
     })
     const facts = drift(input)
     expect(facts.length).toBeGreaterThan(1)
@@ -147,6 +147,117 @@ describe('drift', () => {
     const changed = facts.filter((f) => f.kind === 'changed')
     expect(changed).toHaveLength(1)
     expect(changed[0]!.sentence).toContain('src/checkout.ts')
+  })
+
+  it('a changed claim file whose agreement is recorded in the lock gives no outside fact', () => {
+    const input = makeInput({
+      changedFiles: ['krudo/CART-R.other-claim.ts'],
+      claimFiles: ['krudo/CART-R.add-item.ts', 'krudo/CART-R.other-claim.ts'],
+      lockedFiles: ['krudo/CART-R.other-claim.ts']
+    })
+    const facts = drift(input)
+    expect(facts.filter((f) => f.kind === 'outside')).toHaveLength(0)
+  })
+
+  it('a changed claim file in neither the lock nor the brief still gives one outside fact with the same sentence', () => {
+    const input = makeInput({
+      changedFiles: ['krudo/CART-R.other-claim.ts'],
+      claimFiles: ['krudo/CART-R.add-item.ts', 'krudo/CART-R.other-claim.ts'],
+      lockedFiles: []
+    })
+    const facts = drift(input)
+    const outside = facts.filter((f) => f.kind === 'outside')
+    expect(outside).toHaveLength(1)
+    expect(outside[0]!.sentence).toBe(
+      'krudo/CART-R.other-claim.ts: this claim file was changed or added but is not part of this brief'
+    )
+  })
+
+  it('a placed claim file that is not agreed yet gives exactly one placed fact naming the agreement verb', () => {
+    const facts = drift(makeInput())
+    const placed = facts.filter((f) => f.kind === 'placed')
+    expect(placed).toHaveLength(1)
+    expect(placed[0]!.sentence).toBe(
+      'krudo/CART-R.add-item.ts: this claim file was placed by this brief but is not agreed yet — run `krudo brief agree b_abc123def456`'
+    )
+  })
+
+  it('a placed claim file that the lock agrees gives no fact at all', () => {
+    const input = makeInput({
+      lockedFiles: ['krudo/CART-R.add-item.ts']
+    })
+    const facts = drift(input)
+    expect(facts).toHaveLength(0)
+  })
+
+  it('a placed file that is gone or is no longer a claim file gives one placed fact naming generate, archive or delete', () => {
+    const input = makeInput({
+      claimFiles: []
+    })
+    const facts = drift(input)
+    const placed = facts.filter((f) => f.kind === 'placed')
+    expect(placed).toHaveLength(1)
+    expect(placed[0]!.sentence).toBe(
+      'krudo/CART-R.add-item.ts: this file was placed by this brief but is gone or is no longer a claim file — re-run `krudo brief generate b_abc123def456` to re-place it, or `krudo brief b_abc123def456 archive` / `krudo brief b_abc123def456 delete` to abandon it'
+    )
+  })
+
+  it('a brief that placed nothing gives no placed facts', () => {
+    const input = makeInput({ brief: makeBrief({ applied: [] }) })
+    const facts = drift(input)
+    expect(facts.filter((f) => f.kind === 'placed')).toHaveLength(0)
+  })
+
+  it('the changed fact names the locked overlap, none when the lock is empty', () => {
+    const input = makeInput({
+      changedFiles: ['src/app.ts']
+    })
+    const facts = drift(input)
+    const changed = facts.filter((f) => f.kind === 'changed')
+    expect(changed).toHaveLength(1)
+    expect(changed[0]!.sentence).toBe(
+      '1 file changed since this brief opened: src/app.ts; of these, 0 are claim files whose agreement is recorded in the lock.'
+    )
+  })
+
+  it('the changed fact counts exactly the changed files the lock agrees, singular', () => {
+    const input = makeInput({
+      changedFiles: ['krudo/CART-R.add-item.ts', 'src/app.ts'],
+      lockedFiles: ['krudo/CART-R.add-item.ts']
+    })
+    const facts = drift(input)
+    const changed = facts.filter((f) => f.kind === 'changed')
+    expect(changed[0]!.sentence).toBe(
+      '2 files changed since this brief opened: krudo/CART-R.add-item.ts, src/app.ts; of these, 1 is a claim file whose agreement is recorded in the lock.'
+    )
+  })
+
+  it('the changed fact still lists the first five files and counts the rest', () => {
+    const input = makeInput({
+      changedFiles: ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts']
+    })
+    const facts = drift(input)
+    const changed = facts.filter((f) => f.kind === 'changed')
+    expect(changed[0]!.sentence).toBe(
+      '6 files changed since this brief opened: a.ts, b.ts, c.ts, d.ts, e.ts and 1 more; of these, 0 are claim files whose agreement is recorded in the lock.'
+    )
+  })
+
+  it('facts keep the declaration order outside, placed, against, untouched, changed with ids d1..dn', () => {
+    const input = makeInput({
+      changedFiles: ['krudo/CART-R.other-claim.ts'],
+      claimFiles: ['krudo/CART-R.add-item.ts', 'krudo/CART-R.other-claim.ts'],
+      lockedFiles: [],
+      agreedClaims: [
+        { name: 'A shopper can add an item', status: 'failed' },
+        { name: 'A shopper can remove an item', status: 'never-run' }
+      ]
+    })
+    const facts = drift(input)
+    expect(facts.map((f) => f.kind)).toEqual(['outside', 'placed', 'against', 'untouched', 'changed'])
+    for (let i = 0; i < facts.length; i++) {
+      expect(facts[i]!.id).toBe(`d${i + 1}`)
+    }
   })
 })
 
