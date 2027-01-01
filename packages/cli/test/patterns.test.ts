@@ -179,4 +179,32 @@ describe('patternsOf — scratch package', () => {
       expect(strictnessOf(dir)).toBeUndefined()
     })
   })
+
+  // -------------------------------------------------------------------------
+  // patternsOf — the compiler-strictness block
+  // -------------------------------------------------------------------------
+
+  describe('patternsOf — compiler strictness', () => {
+    it('a package whose tsconfig sets noUncheckedIndexedAccess gets a block with the flag and the non-null-assertion house rule', async () => {
+      const dir = scratch()
+      write(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg' }))
+      write(
+        join(dir, 'tsconfig.json'),
+        JSON.stringify({ compilerOptions: { noUncheckedIndexedAccess: true, exactOptionalPropertyTypes: true } })
+      )
+
+      const patterns = await patternsOf(dir)
+      expect(patterns.compilerOptions).toContain('noUncheckedIndexedAccess')
+      expect(patterns.compilerOptions).toContain('exactOptionalPropertyTypes')
+      expect(patterns.compilerOptions).toContain('parsed.transactions[0]!')
+    })
+
+    it('a package with no tsconfig gets compilerOptions undefined', async () => {
+      const dir = scratch()
+      write(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg' }))
+
+      const patterns = await patternsOf(dir)
+      expect(patterns.compilerOptions).toBeUndefined()
+    })
+  })
 })

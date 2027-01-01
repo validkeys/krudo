@@ -35,6 +35,13 @@ export interface Patterns {
   readonly exampleClaim: string | undefined
   /** The text of krudo.config.ts. */
   readonly config: string | undefined
+  /**
+   * The rendered compiler-strictness block: one line per curated strictness
+   * flag the package's tsconfig chain turns on, with the house rule spelled
+   * out for the ones that most often bite generated claims. Undefined when
+   * no curated flag is true, so prompts stay byte-identical.
+   */
+  readonly compilerOptions: string | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -189,6 +196,32 @@ export const strictnessOf = (pkgPath: string): ReadonlyArray<string> | undefined
   return trueFlags.size > 0 ? [...trueFlags].sort() : undefined
 }
 
+/**
+ * The house rule spelled out for the strictness flags that most often bite
+ * generated claims. Flags absent here get no extra line.
+ */
+const HOUSE_RULES: Readonly<Record<string, string>> = {
+  noUncheckedIndexedAccess:
+    'under noUncheckedIndexedAccess an index access is `T | undefined`: assert length or use a non-null assertion exactly as the example claim does (`parsed.transactions[0]!`)',
+  exactOptionalPropertyTypes:
+    'under exactOptionalPropertyTypes optional properties do not accept an explicit `undefined`'
+}
+
+/**
+ * Renders the compiler-strictness block: one line per true flag naming it,
+ * and the house rule spelled out under the flags that bite. Kept short —
+ * a handful of lines — so it rides inside the prompt window unchanged.
+ */
+const renderCompilerOptions = (flags: ReadonlyArray<string>): string => {
+  const lines: Array<string> = ['Compiler strictness this package turns on — claims must typecheck under it:']
+  for (const flag of flags) {
+    lines.push(`- ${flag}`)
+    const rule = HOUSE_RULES[flag]
+    if (rule !== undefined) lines.push(`  ${rule}.`)
+  }
+  return lines.join('\n')
+}
+
 // ---------------------------------------------------------------------------
 // patternsOf
 // ---------------------------------------------------------------------------
@@ -204,6 +237,9 @@ export const strictnessOf = (pkgPath: string): ReadonlyArray<string> | undefined
  *   has a pattern for error-path claims (`Effect.exit`, `Cause`/`Exit`/`Option`)
  *   as well as happy-path ones. Each file is capped at TEXT_CAP characters.
  * - `config`: the text of krudo.config.ts, capped at TEXT_CAP.
+ * - `compilerOptions`: the rendered compiler-strictness block, one line per
+ *   curated strictness flag the package's tsconfig chain turns on, undefined
+ *   when none is true so prompts stay byte-identical.
  *
  * Nothing under src/ is ever read.
  */
@@ -299,5 +335,10 @@ export const patternsOf = async (pkgPath: string): Promise<Patterns> => {
   const configFile = join(pkgPath, 'krudo.config.ts')
   const config = safeRead(configFile)
 
-  return { handles, factories, exampleClaim, config }
+  // Compiler strictness: the curated flags the package's tsconfig chain turns on,
+  // rendered only when there is at least one so prompts stay byte-identical otherwise.
+  const strictness = strictnessOf(pkgPath)
+  const compilerOptions = strictness === undefined ? undefined : renderCompilerOptions(strictness)
+
+  return { handles, factories, exampleClaim, config, compilerOptions }
 }
