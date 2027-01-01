@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -79,7 +79,12 @@ describe('krudo change open', () => {
     expect([...readdirSync(changeDir(root, id))].sort()).toEqual(['decisions.jsonl', 'findings.json', 'target.json'])
     expect(readChange(root, id)).toEqual({
       ok: true,
-      change: { id, openedAt: expect.stringMatching(/^\d{4}-/), state: 'opened', target }
+      change: {
+        id,
+        openedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+        state: 'opened',
+        target
+      }
     })
     expect(decisionsOf(root, id).map((d) => [d.decision, d.channel, d.actor, d.targets])).toEqual([
       ['opened', 'terminal', 'Kay', ['branch:feat']]
@@ -137,6 +142,41 @@ describe('krudo change open', () => {
       expect(answer.exit, JSON.stringify(answer.diagnostics)).toBe(2)
       expect(answer.diagnostics.join('\n')).toContain('--delivers belongs to krudo change open')
     }
+    // The refusals decided nothing: the record holds the open alone.
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+  })
+
+  it('the verbs that take what the change records refuse --design and --brief as usage: the links are made by change open alone', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    const { open, list, lint, review, ask, agree, reject } = made()
+    const id = (await open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
+    for (const flag of ['--design', '--brief']) {
+      const answers = [
+        await list.run(['--json', '--root', root, flag, 'd_0123456789ab'], root),
+        await lint.run(['--json', '--root', root, id, flag, 'd_0123456789ab'], root),
+        await review.run(['--json', '--root', root, id, flag, 'd_0123456789ab'], root),
+        await ask.run(
+          ['--json', '--root', root, id, 'What of Save?', '--at', 'internal/domain/order.go:3', flag, 'd_0123456789ab'],
+          root
+        ),
+        await agree.run(['--json', '--root', root, id, flag, 'd_0123456789ab'], root),
+        await reject.run(['--json', '--root', root, id, '--reason', 'Not yet.', flag, 'd_0123456789ab'], root)
+      ]
+      for (const answer of answers) {
+        expect(answer.exit, JSON.stringify(answer.diagnostics)).toBe(2)
+        expect(answer.diagnostics.join('\n')).toContain(`${flag} belongs to krudo change open`)
+      }
+    }
+    // Both strays at once: the first refusal names --design alone.
+    const both = await lint.run(
+      ['--json', '--root', root, id, '--design', 'd_0123456789ab', '--brief', 'b_0123456789ab'],
+      root
+    )
+    expect(both.exit, JSON.stringify(both.diagnostics)).toBe(2)
+    expect(both.diagnostics).toHaveLength(1)
+    expect(both.diagnostics.join('\n')).toContain('--design belongs to krudo change open')
     // The refusals decided nothing: the record holds the open alone.
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
   })
@@ -682,6 +722,52 @@ describe('krudo change ask', () => {
     expect(model.prompts[0]).toContain('+func Save')
   })
 
+  it('with --delivers the Explainer is held to the delivered tasks alone: the prompt lists the delivered interface, and no other', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (
+      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'], root)
+    ).result.change
+    const model = port([ANSWER])
+    const { ask } = made({ modelPort: model, ask: serving() })
+    const answer = await ask.run(
+      ['--json', '--root', root, id, 'Does Save reject an empty key?', '--at', 'internal/domain/order.go:3-5'],
+      root
+    )
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(model.prompts).toHaveLength(1)
+    const explainer = model.prompts[0]!
+    // The design the Explainer is held to holds the delivered task's interface, and nothing else.
+    expect(explainer).toContain('### Interface Save (internal/domain/order.go')
+    for (const absent of ['Next2', 'Next9', '### Interface Next']) {
+      expect(explainer, absent).not.toContain(absent)
+    }
+  })
+
+  it('without --delivers the Explainer answers from every interface of the design, as it always did', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    const model = port([ANSWER])
+    const { ask } = made({ modelPort: model, ask: serving() })
+    const answer = await ask.run(
+      ['--json', '--root', root, id, 'Does Save reject an empty key?', '--at', 'internal/domain/order.go:3-5'],
+      root
+    )
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(model.prompts).toHaveLength(1)
+    const explainer = model.prompts[0]!
+    // Without delivers, every interface of the design is the contract, as it always was.
+    expect(explainer).toContain('### Interface Save')
+    expect(explainer).toContain('### Interface Next2')
+    expect(explainer).toContain('### Interface Next9')
+  })
+
   it('usage, each exit 2: no --at, an --at that is not path:lines, a file outside the diff, a line past the end, a change that links no design and no brief', async () => {
     const { root, id } = await opened()
     const { ask } = made({ modelPort: port([ANSWER]) })
@@ -1125,38 +1211,34 @@ describe('krudo change agree and krudo change reject', () => {
     expect(tasks).not.toContain('- [x]')
   })
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    'an unwritable tasks.md is reported, not thrown: the agreement stands and the answer names the file',
-    async () => {
-      const { root } = repo()
-      change(root, { 'internal/domain/order.go': SAVES })
-      saveNineTaskDesign(root)
-      const { open } = made({ ask: serving() })
-      const id = (
-        await open.run(
-          ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'],
-          root
-        )
-      ).result.change
-      const { review, agree } = made({ modelPort: port([SUMMARY, REVIEW]), ask: serving() })
-      expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
-      const tasksDir = join(root, 'krudo', 'designs', 'd_0123456789ab')
-      chmodSync(tasksDir, 0o555)
-      try {
-        const agreed = await agree.run(['--json', '--root', root, id], root)
-        expect(agreed.exit).toBe(0)
-        expect(agreed.result.agreed).toBe(true)
-        expect(agreed.result.ticked).toBeUndefined()
-        expect(agreed.result.tickError).toContain('krudo/designs/d_0123456789ab/tasks.md')
-        expect(agreed.text).toContain('the tasks were not ticked')
-        expect(agreed.diagnostics.join('\n')).toContain('krudo/designs/d_0123456789ab/tasks.md')
-        expect(readFileSync(join(tasksDir, 'tasks.md'), 'utf8')).toContain('- [ ] T1 Save')
-        expect(readChange(root, id)).toMatchObject({ ok: true, change: { state: 'agreed' } })
-      } finally {
-        chmodSync(tasksDir, 0o755)
+  it('an unwritable tasks.md is reported, not thrown: the agreement stands and the answer names the file', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (
+      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'], root)
+    ).result.change
+    const { review, agree } = made({
+      modelPort: port([SUMMARY, REVIEW]),
+      ask: serving(),
+      tickFn: () => {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
       }
-    }
-  )
+    })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const agreed = await agree.run(['--json', '--root', root, id], root)
+    expect(agreed.exit).toBe(0)
+    expect(agreed.result.agreed).toBe(true)
+    expect(agreed.result.ticked).toBeUndefined()
+    expect(agreed.result.tickError).toContain('krudo/designs/d_0123456789ab/tasks.md')
+    expect(agreed.text).toContain('the tasks were not ticked')
+    expect(agreed.diagnostics.join('\n')).toContain('krudo/designs/d_0123456789ab/tasks.md')
+    expect(readFileSync(join(root, 'krudo', 'designs', 'd_0123456789ab', 'tasks.md'), 'utf8')).toContain(
+      '- [ ] T1 Save'
+    )
+    expect(readChange(root, id)).toMatchObject({ ok: true, change: { state: 'agreed' } })
+  })
 
   it('an agent asking about a change that is not there gets the usage error, for both decisions: the record is checked before the gate (R9)', async () => {
     const { root } = repo()

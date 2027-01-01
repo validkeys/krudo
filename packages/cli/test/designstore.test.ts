@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  deliveredTasksOf,
   decisionsOf,
   designFile,
   designsDir,
@@ -70,6 +71,36 @@ const design = (change: Partial<Design> = {}): Design => ({
     }
   ],
   ...change
+})
+
+describe('deliveredTasksOf selects the tasks a change delivers', () => {
+  it('an undefined design is passed through', () => {
+    expect(deliveredTasksOf(undefined, ['T1'])).toBeUndefined()
+  })
+
+  it('an undefined delivers is no filter: every task counts', () => {
+    expect(deliveredTasksOf(design(), undefined)).toBeUndefined()
+  })
+
+  it('an empty delivers selects no tasks', () => {
+    expect(deliveredTasksOf(design(), [])).toEqual([])
+  })
+
+  it('a known id selects exactly that task', () => {
+    const delivered = deliveredTasksOf(design(), ['T1'])
+    expect(delivered).toHaveLength(1)
+    expect(delivered?.map((task) => task.id)).toEqual(['T1'])
+  })
+
+  it('an id no phase holds is silently ignored', () => {
+    const delivered = deliveredTasksOf(design(), ['T2', 'T9'])
+    expect(delivered?.map((task) => task.id)).toEqual(['T2'])
+    expect(delivered?.every((task) => task !== undefined)).toBe(true)
+  })
+
+  it('phase order governs, not the order of delivers', () => {
+    expect(deliveredTasksOf(design(), ['T2', 'T1'])?.map((task) => task.id)).toEqual(['T1', 'T2'])
+  })
 })
 
 describe('a design is written as five files and reads back the same', () => {

@@ -204,9 +204,9 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
     'the dictionary and the codebase',
     'knows enough to write requirements',
     'instead of inventing requirements',
-    'krudo/briefs/',
-    'krudo brief answer',
-    'krudo brief agree'
+    'krudo/briefs/'
+    // The cross-references moved to the tool names krudo_answer and
+    // krudo_brief_agree, pinned in packages/mcp/test/tools.test.ts.
   ],
   krudo_brief_list: [
     'most recent first',

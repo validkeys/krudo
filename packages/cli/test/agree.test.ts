@@ -11,7 +11,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agree as agreeCmd, agreeVerb, agentDoorContext, howSent } from '../src/agree.js'
+import { agree as agreeCmd, agreeVerb, agentDoorContext, forTheUser, howSent } from '../src/agree.js'
+import { hosts } from '../src/hosts.js'
 import { lockFile, readLock } from '../src/lock.js'
 
 const dirs: Array<string> = []
@@ -1595,6 +1596,13 @@ describe('howSent (m10-008)', () => {
     if (saved !== undefined) process.env['CLAUDECODE'] = saved
     expect(result).toBe('terminal')
   })
+
+  it('an explicitly declared terminal channel wins over a host marker', () => {
+    vi.stubEnv('CLAUDECODE', '1')
+    expect(howSent({ channel: 'terminal' })).toBe('terminal')
+    expect(forTheUser({ channel: 'terminal' })).toBe(true)
+    vi.unstubAllEnvs()
+  })
 })
 
 describe('agentDoorContext', () => {
@@ -1602,7 +1610,7 @@ describe('agentDoorContext', () => {
     expect(agentDoorContext({ channel: 'agent', agreedBy: 'elicitation' })).toEqual({ channel: 'agent' })
     expect(agentDoorContext({ agreedBy: 'elicitation' })).toEqual({ channel: 'agent' })
     expect(agentDoorContext({ channel: 'agent' })).toEqual({ channel: 'agent' })
-    expect(agentDoorContext(undefined)).toBeUndefined()
+    expect(agentDoorContext(undefined)).toEqual({ channel: 'agent' })
   })
 })
 
@@ -1828,15 +1836,27 @@ describe('a blocked agree is not silent at the text door (F3)', () => {
 // ---------------------------------------------------------------------------
 
 describe('R9 through the daemon (F1)', () => {
-  it('the client sends the agent channel when a host marker is set, nothing otherwise', async () => {
+  it('the client sends the agent channel when a host marker is set, and declares terminal otherwise', async () => {
     const { daemonContext } = await import('../src/agree.js')
     vi.stubEnv('CLAUDECODE', '1')
     expect(daemonContext()).toEqual({ channel: 'agent' })
     vi.unstubAllEnvs()
-    expect(daemonContext()).toBeUndefined()
+    // The terminal case must hold in ANY shell, including an agent host (the
+    // suite may run inside one): every marker AGENT_AGREE_NEXT names is
+    // cleared before the call, and restored after.
+    const saved = hosts.flatMap((host) => host.env).map((key) => [key, process.env[key]] as const)
+    try {
+      for (const [key] of saved) delete process.env[key]
+      expect(daemonContext()).toEqual({ channel: 'terminal' })
+    } finally {
+      for (const [key, value] of saved) {
+        if (value !== undefined) process.env[key] = value
+        else delete process.env[key]
+      }
+    }
   })
 
-  it('an agree with the agent channel through a real daemon is blocked, and without it runs', async () => {
+  it('an agree through a real daemon is blocked for the agent channel and for no context, and runs for a declared terminal', async () => {
     const { serve } = await import('../src/daemon.js')
     const { call } = await import('../src/daemon.js')
     const dir = scratch2()
@@ -1856,8 +1876,19 @@ describe('R9 through the daemon (F1)', () => {
       expect(agent.result).toMatchObject({ blocked: true })
       expect(existsSync(lockFile(dir))).toBe(false)
 
-      const human = await call(
+      // The daemon cannot tell the CLI from another process, so an undeclared
+      // request is an agent's and the verb's gate refuses it.
+      const undeclared = await call(
         { id: 2, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir },
+        { socket: socketPath, connectTimeoutMs: 5000, timeoutMs: 30_000 }
+      )
+      expect(undeclared.exit).toBe(1)
+      expect(undeclared.result).toMatchObject({ blocked: true })
+      expect(existsSync(lockFile(dir))).toBe(false)
+
+      // The user's own declared word still freezes through the daemon.
+      const human = await call(
+        { id: 3, verb: 'agree', args: ['--root', dir, '--json'], cwd: dir, context: { channel: 'terminal' } },
         { socket: socketPath, connectTimeoutMs: 5000, timeoutMs: 30_000 }
       )
       expect(human.exit).toBe(0)

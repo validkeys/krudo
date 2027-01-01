@@ -170,6 +170,21 @@ export interface DesignDecision {
 export type DesignRead =
   { readonly ok: true; readonly design: Design } | { readonly ok: false; readonly message: string }
 
+/**
+ * The tasks of a design that a change delivers (D1): every task whose id
+ * `delivers` names, in phase order. `undefined` for either argument means
+ * no filter — every task of the design counts, and the caller keeps its
+ * whole-design path. Task ids in `delivers` that no phase holds are
+ * silently ignored; an empty `delivers` selects no tasks at all.
+ */
+export const deliveredTasksOf = (
+  design: Design | undefined,
+  delivers: ReadonlyArray<string> | undefined
+): ReadonlyArray<TaskRow> | undefined =>
+  design === undefined || delivers === undefined
+    ? undefined
+    : design.phases.flatMap((phase) => phase.tasks.filter((task) => delivers.includes(task.id)))
+
 // ---------------------------------------------------------------------------
 // Paths and ids
 // ---------------------------------------------------------------------------

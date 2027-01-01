@@ -1390,6 +1390,39 @@ layers:
     ])
   })
 
+  it('a Python import that resolves to a package under the folder matches no target, so the lint says what it silently misses', async () => {
+    const root = linted({
+      'internal/storage/__init__.py': '',
+      'internal/storage/sub/__init__.py': '',
+      'internal/domain/order.py': 'from ..storage.sub import X\n'
+    })
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.findings).toEqual([])
+    // The import resolves to the directory internal/storage/sub, which no target of the rule names: kept in silence.
+    expect(answer.result.grandfathered).toEqual([])
+    expect(answer.result.hints).toEqual([
+      {
+        rule: 'domain/internal/storage',
+        target: 'internal/storage',
+        text: 'internal/storage names a folder. It matches only an import that resolves to that path (a Go or Python package, a Java or Kotlin star import), never the python files under it; add "internal/storage/**" to match those.'
+      }
+    ])
+  })
+
+  it('a Python import that resolves to the folder itself matches the target, so nothing is silently missed: no hint', async () => {
+    const root = linted({
+      'internal/storage/__init__.py': '',
+      'internal/domain/order.py': 'import internal.storage\n'
+    })
+    const answer = await ruleLintVerb.run(['--json', '--root', root], root)
+    expect(answer.exit).toBe(0)
+    expect(answer.result.findings).toEqual([])
+    expect(answer.result.hints).toEqual([])
+    // The package import is forbidden and kept on the record: nothing was silently missed.
+    expect(answer.result.grandfathered.map((f) => [f.line, f.imported])).toEqual([[1, 'internal/storage']])
+  })
+
   it('no hint when another target of the rule already matches every file under the folder; the hint stays when a sibling names only one of them', async () => {
     const rules = (targets: string): string =>
       FOLDER_ONLY.replace('targets: ["internal/storage"]', `targets: [${targets}]`)
@@ -1409,10 +1442,12 @@ layers:
     // Nothing imports that Go file; it only sits under the folder, where the glob does not reach it.
     expect(withGoAnswer.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage/store.ts'])
     expect(withGoAnswer.result.hints).toEqual([])
+    // The hint is decided on the imports that resolve under the folder: only store.ts is imported, and the
+    // explicit target matches it; extra.ts is imported by nobody, so nothing is silently missed and no hint fires.
     const partly = linted(files, rules('"internal/storage", "internal/storage/store.ts"'))
     const partlyAnswer = await ruleLintVerb.run(['--json', '--root', partly], partly)
     expect(partlyAnswer.result.grandfathered.map((f) => f.imported)).toEqual(['internal/storage/store.ts'])
-    expect(partlyAnswer.result.hints.map((hint) => hint.target)).toEqual(['internal/storage'])
+    expect(partlyAnswer.result.hints.map((hint) => hint.target)).toEqual([])
   })
 
   it('no hint when the rule forbids what is under the folder too, when no file of a language that imports files sits under it, or over a range', async () => {

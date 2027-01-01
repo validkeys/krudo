@@ -175,7 +175,7 @@ export const makeClaimBrief = (): {
         if (found) {
           claimFilePath = filePath
           executorSources = found.executors.map((e) => ({ tag: e.tag, act: e.act, observe: e.observe }))
-          givens = found.givens
+          givens = found.givens.filter((g): g is string => g !== null)
           break
         }
       } catch {

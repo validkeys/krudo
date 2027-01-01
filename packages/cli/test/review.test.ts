@@ -228,9 +228,43 @@ describe('krudo review', () => {
       const result = JSON.parse(stdout) as ReviewResult
       expect(result.rails).toHaveLength(0)
       expect(stderr).toContain('krudo setup config')
+      // With HOME stubbed, the real runRole's model port fails and returns a
+      // refused proposal, so this drives the no-valid-output branch.
+      expect(result.refereeSkipped).toBeTruthy()
+      // The text output says the guard rails were not checked, and why.
+      await run([brief.id], pkg, deps)
+      expect(stdout).toContain('Guard rails: not checked')
+      expect(stderr).toContain('krudo setup config')
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+
+  it('when the Referee runs but answers nothing usable, the result says so', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    agreeClaimFile(pkg)
+
+    // A scripted role runner that refuses: the model answered nothing usable.
+    const deps = {
+      gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>,
+      runRole: ((_role: unknown, _input: unknown, _prompt: string) =>
+        Effect.succeed({
+          status: 'refused' as const,
+          output: undefined,
+          reasons: [],
+          attempts: 1,
+          cause: 'model'
+        } as any)) as unknown as typeof runRole
+    }
+
+    const _exit = await run([brief.id, '--json'], pkg, deps)
+
+    const result = JSON.parse(stdout) as ReviewResult
+    expect(result.refereeSkipped).toBe('the Referee ran but produced no valid output')
+    expect(result.rails).toHaveLength(0)
+    // The Referee never spoke, so on course is what the fouls alone decide.
+    expect(result.onCourse).toBe(true)
   })
 
   it('the Referee is asked with the drift facts, the changed files and the fouls', async () => {

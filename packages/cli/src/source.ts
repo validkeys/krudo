@@ -84,8 +84,12 @@ export interface ClaimSource {
   readonly name: string
   /** The identifier of the feature argument, e.g. `Cart`. */
   readonly feature: string
-  /** The identifiers of the given arguments, in order. */
-  readonly givens: ReadonlyArray<string>
+  /**
+   * The identifier names of the given arguments, in order; null where an
+   * argument is not a plain identifier (an inline `given(...)` call or a
+   * spread), so positions stay aligned with the runtime `value.givens` array.
+   */
+  readonly givens: ReadonlyArray<string | null>
   /** The executors in pipe order. */
   readonly executors: ReadonlyArray<ExecutorSource>
   /**
@@ -306,13 +310,13 @@ export const readClaimSource = (path: string, text: string): ClaimFileSource => 
       if (featureExpr.type !== 'Identifier') continue
       const feature = (featureExpr as { name: string }).name
 
-      // Remaining args: given identifiers.
-      const givens: Array<string> = []
+      // Remaining args: one slot per given argument — the identifier name,
+      // or null when the argument is not a plain identifier (an inline
+      // given(...) call or a spread). Nothing is skipped, so positions stay
+      // aligned with the runtime value.givens array.
+      const givens: Array<string | null> = []
       for (const arg of baseCall.arguments.slice(2)) {
-        if (arg.type === 'SpreadElement') continue
-        const argExpr = arg as Expression
-        if (argExpr.type !== 'Identifier') continue
-        givens.push((argExpr as { name: string }).name)
+        givens.push(arg.type === 'Identifier' ? (arg as { name: string }).name : null)
       }
 
       // Walk the pipe chain (outermost first) to collect executor calls.

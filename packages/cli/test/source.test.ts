@@ -29,6 +29,15 @@ describe('readClaimSource on examples/cart/krudo/CART-R.add-to-cart.ts', () => {
     expect(claims[0]!.givens).toEqual(['shopper', 'cart'])
   })
 
+  it('an inline given() call keeps its position as null among the givens', () => {
+    const text = `import { given, requirement } from '@krudo/core'
+import { Cart } from './cart.js'
+import { shopper } from './shopper.js'
+export const r = requirement('I can pay', Cart, shopper, given(Effect.succeed(1)))`
+    const claims = assertClaims(readClaimSource('test.ts', text))
+    expect(claims[0]!.givens).toEqual(['shopper', null])
+  })
+
   it('each act text starts with Effect.gen(function* () {', () => {
     const claims = assertClaims(readClaimSource(addToCartPath, addToCartText))
     for (const executor of claims[0]!.executors) {
