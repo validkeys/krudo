@@ -26,7 +26,7 @@ import {
   write
 } from './changefixture.js'
 import { decisionsOf, changeDir, readChange, readRun } from '../src/changestore.js'
-import { readDesign, saveDesign } from '../src/designstore.js'
+import { decisionsOf as designDecisionsOf, readDesign, saveDesign } from '../src/designstore.js'
 import { changeVerbs, makeChange } from '../src/change.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 
@@ -1111,6 +1111,7 @@ describe('krudo change agree and krudo change reject', () => {
     const refused = await agree.run(['--json', '--root', root, id], root)
     expect(refused.exit).toBe(1)
     expect(tasksText()).toContain('- [ ] T1 Save')
+    expect(designDecisionsOf(root, 'd_0123456789ab').filter((d) => d.decision === 'delivered')).toEqual([])
     // Reviewed, then agreed: T1 alone is ticked.
     const { review } = made({ modelPort: port([SUMMARY, REVIEW]), ask: serving() })
     expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
@@ -1122,6 +1123,9 @@ describe('krudo change agree and krudo change reject', () => {
     expect(tasksText()).toContain('- [x] T1 Save')
     expect(tasksText()).toContain('- [ ] T2 Next 2')
     expect(tasksText()).toContain('- [ ] T9 Next 9')
+    const delivered = designDecisionsOf(root, 'd_0123456789ab').filter((d) => d.decision === 'delivered')
+    expect(delivered).toHaveLength(1)
+    expect(delivered[0]).toMatchObject({ targets: ['T1'], reason: `change ${id}` })
     // A change that delivers nothing ticks nothing: its agreement leaves the checklist as it stands.
     const other = (await open.run(['--json', '--root', root, 'branch:feat'], root)).result.change
     const { review: review2, agree: agree2 } = made({ modelPort: port([SUMMARY, REVIEW]) })
@@ -1133,6 +1137,7 @@ describe('krudo change agree and krudo change reject', () => {
     expect(plain.text).not.toContain('ticked')
     expect(tasksText().split('- [x] T1 Save')).toHaveLength(2)
     expect(tasksText()).toContain('- [ ] T2 Next 2')
+    expect(designDecisionsOf(root, 'd_0123456789ab').filter((d) => d.decision === 'delivered')).toHaveLength(1)
   })
 
   it('a change linked to a design that delivers none of its tasks ticks nothing: the checklist keeps every box open', async () => {
