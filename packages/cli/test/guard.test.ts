@@ -587,6 +587,63 @@ describe('krudo guard command (through guard.main)', () => {
     expect(stdoutCapture).toContain('FOUL')
   })
 
+  it('an observe-changed foul prints both resolution hints for the claim key', async () => {
+    const { dir } = makePackage()
+    // Change the observe — the lock on disk still holds the agreed fingerprint.
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED_OBSERVE)
+    const exit = await runGuard(['--root', dir], dir)
+    expect(exit).toBe(1)
+    expect(stdoutCapture).toContain('→ auto-analyse with model: krudo claim analyse r')
+    expect(stdoutCapture).toContain('→ approve after review:    krudo claim agree r observe')
+  })
+
+  it('a foul that is not an observe change prints no resolution hints', async () => {
+    const { dir } = makePackage()
+    writeFileSync(join(dir, 'krudo', 'exec.ts'), `import { it } from 'vitest'\nit.skip('x', () => {})\n`)
+    const exit = await runGuard(['--root', dir], dir)
+    expect(exit).toBe(1)
+    expect(stdoutCapture).toContain('FOUL')
+    expect(stdoutCapture).not.toContain('→ auto-analyse with model')
+    expect(stdoutCapture).not.toContain('→ approve after review')
+  })
+
+  it('an approved observe boundary is listed in the guard JSON and no foul is raised', async () => {
+    const { dir } = makePackage()
+    // Approve the App boundary in writing, then change the observe.
+    const lock = readLock(dir)!
+    const updatedLock: LockFile = {
+      ...lock,
+      claims: {
+        ...lock.claims,
+        r: {
+          ...lock.claims['r']!,
+          observeApproved: {
+            App: {
+              by: 'krudo (classifier)',
+              at: '2027-01-01T00:00:00.000Z',
+              auto: true,
+              reason: 'strengthened — deepEqual still asserts a specific value'
+            }
+          }
+        }
+      }
+    }
+    writeLock(dir, updatedLock)
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED_OBSERVE)
+    const exit = await runGuard(['--root', dir, '--json'], dir)
+    expect(exit, stdoutCapture).toBe(0)
+    const result = JSON.parse(stdoutCapture) as {
+      fouls: Array<{ rule: string }>
+      approvedObserveChanges: Array<{ key: string; boundary: string; by: string; at: string; auto: boolean }>
+    }
+    expect(result.fouls.some((f) => f.rule === 'observe-changed')).toBe(false)
+    expect(result.approvedObserveChanges).toHaveLength(1)
+    expect(result.approvedObserveChanges[0]!.key).toBe('r')
+    expect(result.approvedObserveChanges[0]!.boundary).toBe('App')
+    expect(result.approvedObserveChanges[0]!.by).toBe('krudo (classifier)')
+    expect(result.approvedObserveChanges[0]!.auto).toBe(true)
+  })
+
   it('application code is not judged with the fouls of tests: SQL strings and a timer under src/ are no foul', async () => {
     const { dir } = makePackage()
     mkdirSync(join(dir, 'src'), { recursive: true })

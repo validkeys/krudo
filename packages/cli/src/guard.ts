@@ -444,6 +444,21 @@ export interface GuardReport {
   readonly fouls: ReadonlyArray<Foul>
   /** Rule overrides from krudo.config.ts. Each names a rule and gives a reason. */
   readonly ruleOverrides: ReadonlyArray<{ readonly rule: string; readonly reason: string }>
+  /**
+   * Observe changes approved in writing per boundary, so they are
+   * not counted as fouls. Listed separately so the report can show
+   * them: auto clears (krudo claim analyse) and user approvals
+   * (krudo claim agree <code> observe) both land here.
+   */
+  readonly approvedObserveChanges: ReadonlyArray<{
+    readonly key: string
+    readonly file: string
+    readonly boundary: string
+    readonly by: string
+    readonly at: string
+    readonly auto: boolean
+    readonly reason: string
+  }>
   readonly diagnostics: ReadonlyArray<string>
 }
 
@@ -511,6 +526,15 @@ const runGuardOnWorkspace = async (
 ): Promise<{ result: GuardReport; exit: 0 | 1; text: string; diagnostics: ReadonlyArray<string> }> => {
   const foundFouls: Array<Foul> = []
   const diagnostics: Array<string> = []
+  const approvedObserveChanges: Array<{
+    key: string
+    file: string
+    boundary: string
+    by: string
+    at: string
+    auto: boolean
+    reason: string
+  }> = []
   let lockPresent = false
 
   // Load ruleOverrides from the first package that has a config (or empty).
@@ -613,6 +637,7 @@ const runGuardOnWorkspace = async (
 
     const result = fouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
     foundFouls.push(...result.fouls)
+    approvedObserveChanges.push(...result.approvedObserveChanges)
     if (!result.lockPresent) lockPresent = false
   }
 
@@ -624,11 +649,16 @@ const runGuardOnWorkspace = async (
       textLines.push(`  before: ${foul.diff.before.slice(0, 120).replace(/\n/g, ' ')}`)
       textLines.push(`  after:  ${foul.diff.after.slice(0, 120).replace(/\n/g, ' ')}`)
     }
+    // An observe edit has two ways out — name both, with the exact verbs to run.
+    if (foul.rule === 'observe-changed') {
+      textLines.push(`  → auto-analyse with model: krudo claim analyse ${foul.id}`)
+      textLines.push(`  → approve after review:    krudo claim agree ${foul.id} observe`)
+    }
   }
   textLines.push(`\n${foundFouls.length} foul${foundFouls.length === 1 ? '' : 's'}${clean ? ' — all clear' : ''}`)
 
   return {
-    result: { clean, lockPresent, fouls: foundFouls, ruleOverrides, diagnostics },
+    result: { clean, lockPresent, fouls: foundFouls, ruleOverrides, approvedObserveChanges, diagnostics },
     exit: clean ? 0 : 1,
     text: textLines.join('\n'),
     diagnostics
@@ -685,7 +715,14 @@ export const guardVerb: Verb<GuardReport> = {
           // Not a claim file — exit 0, print nothing.
           return {
             exit: 0,
-            result: { clean: true, lockPresent: false, fouls: [], ruleOverrides: [], diagnostics: [] },
+            result: {
+              clean: true,
+              lockPresent: false,
+              fouls: [],
+              ruleOverrides: [],
+              approvedObserveChanges: [],
+              diagnostics: []
+            },
             text: '',
             diagnostics: []
           }
@@ -705,7 +742,14 @@ export const guardVerb: Verb<GuardReport> = {
         if (!command || !command.includes('git commit')) {
           return {
             exit: 0,
-            result: { clean: true, lockPresent: false, fouls: [], ruleOverrides: [], diagnostics: [] },
+            result: {
+              clean: true,
+              lockPresent: false,
+              fouls: [],
+              ruleOverrides: [],
+              approvedObserveChanges: [],
+              diagnostics: []
+            },
             text: '',
             diagnostics: []
           }
@@ -743,7 +787,9 @@ tautology in TypeScript and JavaScript. An observe-asserts-nothing check
 reads the observe the same way.
 
 Fouls checked:
-  observe-changed           An observe was edited after it was agreed
+  observe-changed           An observe was edited after it was agreed. An approved
+                            observe change per boundary is listed, and there are two
+                            ways out: krudo claim analyse, or krudo claim agree <code> observe
   name-changed              The claim name changed
   givens-changed            The givens changed
   registrations-changed     An executor was added or removed
