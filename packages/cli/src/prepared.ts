@@ -9,7 +9,7 @@ import { type Brief, read as readBrief } from './briefstore.js'
 import { runEffect } from './command.js'
 import { canonical, codeRoot } from './gitrev.js'
 import { allowedLanguages, designConfig } from './rulelint.js'
-import { sourcesOf, type ConfiguredSource } from './sources.js'
+import { resolveAutoSources, sourcesOf, type ConfiguredSource } from './sources.js'
 import { type Language } from './syntax.js'
 import { resolveWorkspaceIfAny } from './workspace.js'
 
@@ -33,6 +33,11 @@ export const prepareRoot = async (
   const config = await designConfig(root)
   if (!config.ok) return config
   const sources = sourcesOf(config.config)
+  if (sources.ok === 'auto') {
+    const resolved = await resolveAutoSources(root)
+    if (!resolved.ok) return resolved
+    return { ok: true, root, config: config.config, languages: allowed.languages, configured: resolved.sources }
+  }
   if (!sources.ok) return sources
   return { ok: true, root, config: config.config, languages: allowed.languages, configured: sources.sources }
 }
