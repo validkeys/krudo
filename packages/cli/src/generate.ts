@@ -1,6 +1,6 @@
 import { Effect } from 'effect'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parseSync } from 'oxc-parser'
@@ -85,6 +85,29 @@ export interface GenerateDeps {
   readonly typecheckOf?: ((pkgPath: string) => Promise<LintReport>) | undefined
 }
 
+/**
+ * Progress commentary out of the generate pipeline. The pipeline calls these
+ * instead of writing to stderr directly: on a terminal the checklist renders
+ * them live, everywhere else they degrade to quiet log lines.
+ */
+export interface ProgressPort {
+  /** Quiet progress commentary — replaces err(quiet(...)). Hard diagnostic err() calls are NOT routed here. */
+  readonly log: (msg: string) => void
+  readonly onStageStart: (stage: string) => void
+  readonly onStageDone: (stage: string, detail?: string) => void
+  /** Called after applyFiles returns for a batch — placedNames are known post-placement only. */
+  readonly onBatchDone: (index: number, total: number, placedNames: ReadonlyArray<string>) => void
+  readonly onReviserAttempt: (attempt: number, max: number, claimName: string) => void
+  readonly onGateResult: (kind: 'lint' | 'typecheck' | 'tests', passed: boolean, detail?: string) => void
+  /**
+   * Renders the final summary lines and unmounts the live view, then makes
+   * every method a no-op. Replaces spin().stop(); the solution's interface
+   * is extended with it because the pipeline needs one shutdown hook that
+   * also carries the "what next" frame. (assumption: true, rationale above)
+   */
+  readonly finish: (summary: ReadonlyArray<string>) => void
+}
+
 // ---------------------------------------------------------------------------
 // GenerateResult
 // ---------------------------------------------------------------------------
@@ -165,24 +188,34 @@ const errResult = (exit: 1 | 2, message: string, briefId: string): VerbResult<Ge
 
 /**
  * The result when another live run holds the brief lock: say so, and ask for
- * a poll. Nothing was started here; the running run owns the brief.
+ * a poll. Nothing was started here; the running run owns the brief. When the
+ * holder left a stage sidecar, its stage is named — with the stage's own
+ * em-dashes flattened, since one em-dash already separates it from the rest.
  */
-const alreadyGenerating = (briefId: string, startedAt: string, report: string): VerbResult<GenerateResult> => ({
-  exit: 0,
-  result: {
-    brief: briefId,
-    state: 'generating',
-    proposals: [],
-    notes: [],
-    ruleOverrides: [],
-    report,
-    next: `Run \`krudo brief generate ${briefId}\` again to get the result.`
-  },
-  text: `Brief ${briefId} is already generating ${quiet(`(started ${startedAt})`)}. Run ${runCmd(
-    `\`krudo brief generate ${briefId}\``
-  )} again to get the result.`,
-  diagnostics: []
-})
+const alreadyGenerating = (
+  briefId: string,
+  startedAt: string,
+  report: string,
+  stage?: string | undefined
+): VerbResult<GenerateResult> => {
+  const stageText = stage === undefined ? '' : ` — ${stage.replace(/ — /g, ' ')}`
+  return {
+    exit: 0,
+    result: {
+      brief: briefId,
+      state: 'generating',
+      proposals: [],
+      notes: [],
+      ruleOverrides: [],
+      report,
+      next: `Run \`krudo brief generate ${briefId}\` again to get the result.`
+    },
+    text: `Brief ${briefId} is already generating${stageText} ${quiet(`(started ${startedAt})`)}. Run ${runCmd(
+      `\`krudo brief generate ${briefId}\``
+    )} again to get the result.`,
+    diagnostics: []
+  }
+}
 
 /**
  * The next-step line after a gap check: it names the gaps actually waiting on
@@ -1112,6 +1145,46 @@ export interface BriefLock {
 /** The lock file for a brief, beside its brief JSON. */
 export const briefLockFile = (pkgPath: string, id: string): string => join(pkgPath, 'krudo', 'briefs', `${id}.lock`)
 
+/** What a stage sidecar holds: the stage a running generate is at. */
+export interface BriefStage {
+  readonly stage: string
+}
+
+/** The stage sidecar file for a brief, beside its lock file. */
+export const briefStageFile = (pkgPath: string, id: string): string =>
+  join(pkgPath, 'krudo', 'briefs', `${id}.stage`)
+
+/**
+ * Records the stage a running generate is at, beside its lock file. Best
+ * effort: a progress write never fails a run. Write-then-rename so a reader
+ * never sees a half-written file (macOS/Linux; the same assumption
+ * process.kill(pid, 0) in briefLockStale already makes).
+ */
+export const writeStageSidecar = (pkgPath: string, id: string, stage: string): void => {
+  try {
+    const file = briefStageFile(pkgPath, id)
+    writeFileSync(`${file}.tmp`, JSON.stringify({ stage } satisfies BriefStage))
+    renameSync(`${file}.tmp`, file)
+  } catch {
+    // Never fail a run for progress.
+  }
+}
+
+/**
+ * Reads the stage a running generate is at. The sidecar is valid only while
+ * the lock it belongs to is still held: no lock, no stage. Returns undefined
+ * when the file is absent, unreadable, or its stage is not a non-empty string.
+ */
+export const readStageSidecar = (pkgPath: string, id: string): string | undefined => {
+  if (readBriefLock(briefLockFile(pkgPath, id)) === undefined) return undefined
+  try {
+    const raw = JSON.parse(readFileSync(briefStageFile(pkgPath, id), 'utf8')) as Partial<BriefStage>
+    return typeof raw.stage === 'string' && raw.stage !== '' ? raw.stage : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Reads a brief lock, or undefined when it is absent or unreadable. */
 export const readBriefLock = (file: string): BriefLock | undefined => {
   try {
@@ -1147,6 +1220,8 @@ export const acquireBriefLock = (pkgPath: string, id: string): BriefLock | undef
   if (existing !== undefined) {
     if (!briefLockStale(existing)) return undefined
     rmSync(file, { force: true })
+    // The stale holder's stage is as dead as its lock: take both over clean.
+    rmSync(briefStageFile(pkgPath, id), { force: true })
   }
   const lock: BriefLock = { pid: process.pid, at: new Date().toISOString() }
   try {
@@ -1164,6 +1239,8 @@ export const releaseBriefLock = (pkgPath: string, id: string): void => {
   const lock = readBriefLock(file)
   if (lock !== undefined && lock.pid !== process.pid) return
   rmSync(file, { force: true })
+  // The sidecar is valid only while the lock exists: remove both together.
+  rmSync(briefStageFile(pkgPath, id), { force: true })
 }
 
 export const makeGenerate = (
@@ -1250,11 +1327,11 @@ export const makeGenerate = (
     const briefFile = `${pkg.path}/krudo/briefs/${briefId}.json`
     const heldLock = readBriefLock(briefLockFile(pkg.path, briefId))
     if (heldLock !== undefined && !briefLockStale(heldLock)) {
-      return alreadyGenerating(briefId, heldLock.at, briefFile)
+      return alreadyGenerating(briefId, heldLock.at, briefFile, readStageSidecar(pkg.path, briefId))
     }
     if (acquireBriefLock(pkg.path, briefId) === undefined) {
       // A racer took it between the read and the take.
-      return alreadyGenerating(briefId, 'just now', briefFile)
+      return alreadyGenerating(briefId, 'just now', briefFile, readStageSidecar(pkg.path, briefId))
     }
 
     // The lock is ours, so the previous holder is gone: a brief left in

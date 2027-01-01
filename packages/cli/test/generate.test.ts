@@ -1,8 +1,17 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeGenerate, type GenerateResult } from '../src/generate.js'
+import {
+  makeGenerate,
+  acquireBriefLock,
+  briefLockFile,
+  briefStageFile,
+  readStageSidecar,
+  releaseBriefLock,
+  writeStageSidecar,
+  type GenerateResult
+} from '../src/generate.js'
 import { open as openBrief, save as saveBrief, read as readBrief } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
@@ -1475,5 +1484,80 @@ describe('krudo generate — async', () => {
     expect(exit).toBe(1)
     expect(outText).toBe('')
     expect(errText.match(/no brief b_000000000000/g)).toHaveLength(1)
+  })
+})
+
+describe('krudo generate — stage sidecar', () => {
+  it('writeStageSidecar then readStageSidecar returns the stage', () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+    mkdirSync(join(pkg, 'krudo', 'briefs'), { recursive: true })
+
+    // The sidecar is valid only under a held lock: take one first.
+    expect(acquireBriefLock(pkg, briefId)).toBeDefined()
+    writeStageSidecar(pkg, briefId, 'Author — batch 2 of 4')
+
+    expect(readStageSidecar(pkg, briefId)).toBe('Author — batch 2 of 4')
+  })
+
+  it('readStageSidecar returns undefined when the lock file is absent even though the sidecar exists', () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+    mkdirSync(join(pkg, 'krudo', 'briefs'), { recursive: true })
+
+    // No lock file: the sidecar alone is stale gossip, never valid.
+    writeFileSync(briefStageFile(pkg, briefId), JSON.stringify({ stage: 'Lint' }))
+
+    expect(readStageSidecar(pkg, briefId)).toBeUndefined()
+  })
+
+  it('releaseBriefLock removes the sidecar with the lock', () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+    mkdirSync(join(pkg, 'krudo', 'briefs'), { recursive: true })
+    expect(acquireBriefLock(pkg, briefId)).toBeDefined()
+    writeStageSidecar(pkg, briefId, 'Test run')
+
+    releaseBriefLock(pkg, briefId)
+
+    expect(existsSync(briefLockFile(pkg, briefId))).toBe(false)
+    expect(existsSync(briefStageFile(pkg, briefId))).toBe(false)
+  })
+
+  it('acquireBriefLock over a stale lock removes a leftover sidecar', () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+    mkdirSync(join(pkg, 'krudo', 'briefs'), { recursive: true })
+    // A lock whose holder is long gone, and the stage it left behind.
+    writeFileSync(
+      briefLockFile(pkg, briefId),
+      JSON.stringify({ pid: process.pid, at: new Date(Date.now() - 31 * 60 * 1000).toISOString() })
+    )
+    writeFileSync(briefStageFile(pkg, briefId), JSON.stringify({ stage: 'Test run' }))
+
+    expect(acquireBriefLock(pkg, briefId)).toBeDefined()
+    expect(existsSync(briefStageFile(pkg, briefId))).toBe(false)
+  })
+
+  it('a held lock with a stage sidecar names the stage, em-dashes normalised', async () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+    mkdirSync(join(pkg, 'krudo', 'briefs'), { recursive: true })
+
+    // A live run (this process) holds the lock and is mid-Author.
+    writeFileSync(briefLockFile(pkg, briefId), JSON.stringify({ pid: process.pid, at: new Date().toISOString() }))
+    writeStageSidecar(pkg, briefId, 'Author — batch 2 of 4')
+
+    capture()
+    const generate = makeGenerate(makeFakeDeps())
+    const exit = await generate.cmd.main([briefId], pkg)
+    vi.restoreAllMocks()
+
+    expect(exit).toBe(0)
+    expect(stdout).toContain('already generating')
+    expect(stdout).toContain('already generating — Author batch 2 of 4')
+    // The stage went into the text only: the brief was not touched.
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('agreed')
   })
 })
