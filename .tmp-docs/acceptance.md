@@ -88,4 +88,32 @@ Exit 0, zero lint/format violations, all tests green.
 ## m3 disposition
 
 - No criterion failed, so per the drift policy no fix commits were made and no source file was touched in m3.
-- `.tmp-docs/acceptance.md` (this file) is the only file written; it is gitignored, so the worktree remains clean at `369032f`.
+- `.tmp-docs/acceptance.md` (this file) is the only file written; it is tracked in the repository (precedent: the issue-113 record of the same name), so the record was committed as `cb07a99`.
+
+## Code review (inline, standards + spec) — outcome
+
+Reviewed 2027-01-01 as `git diff --merge-base main` (7 files, +348/−162) against the issue body, the triage
+solution comment, and the repo conventions in `AGENTS.md`/`CONTRIBUTING.md`.
+
+**Standards — hard violations: none.**
+- Package boundaries respected: only `packages/cli` and `packages/mcp` touched; `packages/mcp` holds schema
+  and `toArgs` mapping only, the behavior lives in the CLI verb.
+- Every relative import ends in `.js`; the new `BriefAgreement.amend` and `Brief.testsAmended` fields carry
+  full-sentence JSDoc; inline comments explain why (the reason-required gate, the escape hatch, the history
+  chain at the `agreeEntries` call site).
+- Commits are conventional (`fix:`, `docs:`, `feat:`); the diff is minimal and nothing unrelated was touched.
+
+**Spec (issue body + solution comment) — findings: none.** All nine acceptance criteria are met: the
+`--amend --reason` flags with the exit-2 diagnostic, the frozen-only gate, the batched missing-path
+diagnostic that writes nothing, the lock-history chain (proven, via the existing `agree()` machinery),
+state stays `frozen` with `testsAmended` and `amend: true` on the record, the escape hatch in the refusal,
+both help lines, the MCP schema on both agree tools, and the three required test paths.
+
+**Judgement-call smells (noted, not remediated — none rise to a violation):**
+1. The shared schema refine reports every refusal on path `['pass']` even when the misuse is reason or
+   amend; the refine message now states all three rules, so the text carries what the path does not.
+2. A placed file that exists is read twice (the missing-path walk, then the fingerprint loop); the walk's
+   shape is what the plan prescribed, and the cost is one extra read per file on a command the user runs
+   by hand.
+3. The `tests` form now rejects unknown flags (`parseArgs` throws into `UsageError`) where the old code
+   silently ignored everything after `tests`; strictness here matches the verb's other forms.
