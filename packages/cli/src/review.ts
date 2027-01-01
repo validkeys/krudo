@@ -213,11 +213,12 @@ Example:
       const sourceResult = readClaimSource(claimFile, text)
       if (!('error' in sourceResult)) {
         sources.set(claimFile, sourceResult)
-        // Review judges one brief's goalpost, so one claim per file is the scope:
-        // a file's later requirements belong to other briefs and must not
-        // widen the fouls this review reports.
-        const src = sourceResult.claims[0]
-        if (src !== undefined) {
+        // Every parsed claim joins the list, like guard's runGuardOnWorkspace:
+        // one file can hold several exported requirements, and the lock may
+        // agree any of them. code stays undefined: production locks are keyed
+        // by id, and populating code would break lock lookup and guard's
+        // claimsByKey matching, producing false claim-removed fouls.
+        for (const src of sourceResult.claims) {
           claimList.push({
             id: src.export,
             code: undefined,
@@ -231,6 +232,19 @@ Example:
     }
 
     const lock = readLock(pkgPath)
+    // Claim files whose claim is agreed somewhere in the lock, by any brief —
+    // the dual lookup: production locks are keyed by id, and a code (when a
+    // claim ever carries one) is the immutable key. Drift scopes outside work
+    // by this list, not by the brief under review.
+    const lockedFiles = [
+      ...new Set(
+        claimList
+          .filter(
+            (c) => lock?.claims[c.id] !== undefined || (c.code !== undefined && lock?.claims[c.code] !== undefined)
+          )
+          .map((c) => c.file)
+      )
+    ]
     let agentsText: string | undefined
     try {
       agentsText = readFileSync(join(pkgPath, 'krudo', 'AGENTS.md'), 'utf8')
@@ -280,14 +294,18 @@ Example:
         }
       })
 
+    // brief.applied paths are package-root-relative; claimFiles and
+    // changedFiles are workspace-root-relative, so normalize them before
+    // drift compares the two. m3 wires the same list into the Referee input.
+    const appliedRootRelative = brief.applied.map((p) => relativeTo(workspace.root, join(pkgPath, p)))
+
     const driftInput: DriftInput = {
       changedFiles,
       packageDir: pkgPath,
       claimFiles: pkgFiles.map((f) => relativeTo(workspace.root, f)),
-      // filled in m0-002
-      lockedFiles: [],
+      lockedFiles,
       agreedClaims,
-      brief
+      brief: { ...brief, applied: appliedRootRelative }
     }
     const driftFacts = drift(driftInput)
 

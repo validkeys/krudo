@@ -7,7 +7,7 @@ import { referee, type runRole } from '@krudo/agents'
 import { makeReview, reviewVerb, type ReviewResult } from '../src/review.js'
 import { open as openBrief, save as saveBrief } from '../src/briefstore.js'
 import type { Brief } from '../src/briefstore.js'
-import { writeLock, LOCK_VERSION, fingerprint } from '../src/lock.js'
+import { writeLock, LOCK_VERSION, fingerprint, readLock } from '../src/lock.js'
 import { readClaimSource } from '../src/source.js'
 
 // These tests recall project memory, which runs git and opens the memory store
@@ -72,6 +72,45 @@ const makePackage = (name = '@test/pkg'): string => {
   return dir
 }
 
+// A second requirement exported from the same claim file.
+const SECOND_CLAIM = `export const r2 = requirement('I can also do it', ft).pipe(
+  executor(appTag, {
+    act: Effect.gen(function* () { return yield* appTag }),
+    observe: (result) => Effect.gen(function* () {
+      const { assert } = yield* appTag
+      yield* assert.deepEqual(result, { ok: true })
+    })
+  })
+)
+`
+const TWO_CLAIM_TEXT = CLAIM_TEXT + SECOND_CLAIM
+
+// A second, distinct claim file for a sibling brief.
+const OTHER_CLAIM_TEXT = `import { Effect } from 'effect'
+import { executor, requirement } from '@krudo/core'
+class F { static _tag = 'F'; static slug = 'f' }
+const ft = F as any
+class App { static key = 'App'; static _tag = 'App' }
+const appTag = App as any
+export const s = requirement('I can be deferred', ft).pipe(
+  executor(appTag, {
+    act: Effect.gen(function* () { return yield* appTag }),
+    observe: (result) => Effect.gen(function* () {
+      const { assert } = yield* appTag
+      yield* assert.deepEqual(result, { ok: true })
+    })
+  })
+)
+`
+
+const makeTwoClaimPackage = (name = '@test/pkg'): string => {
+  const dir = scratch()
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, type: 'module' }))
+  mkdirSync(join(dir, 'krudo'), { recursive: true })
+  writeFileSync(join(dir, 'krudo', 'r.ts'), TWO_CLAIM_TEXT)
+  return dir
+}
+
 const makeFrozenBrief = (pkg: string): Brief => {
   let brief = openBrief(pkg, 'Let a shopper manage their cart', new Date())
   brief = {
@@ -107,22 +146,25 @@ const makePassedEvidence = (pkg: string): void => {
   writeFileSync(join(evidenceDir, 'latest.json'), JSON.stringify(latest, null, 2) + '\n')
 }
 
-/** Agree the claim file (write a lock entry). */
-const agreeClaimFile = (pkg: string): void => {
-  const claimPath = join(pkg, 'krudo', 'r.ts')
-  const src = readClaimSource(claimPath, CLAIM_TEXT)
-  if (!('claims' in src) || src.claims.length === 0) return
-  const claimSrc = src.claims[0]!
+/** Agree one claim of one claim file (merge a lock entry keyed by its export id). */
+const agreeOneClaim = (pkg: string, text: string, exportId: string, file: string): void => {
+  const claimPath = join(pkg, 'krudo', file)
+  const src = readClaimSource(claimPath, text)
+  if (!('claims' in src)) return
+  const claimSrc = src.claims.find((c) => c.export === exportId)
+  if (claimSrc === undefined) return
   const fp = fingerprint(
-    { id: 'r', name: claimSrc.name, givens: claimSrc.givens, executors: claimSrc.executors.map((e) => e.tag) },
+    { id: exportId, name: claimSrc.name, givens: claimSrc.givens, executors: claimSrc.executors.map((e) => e.tag) },
     claimSrc
   )
+  const existing = readLock(pkg)
   writeLock(pkg, {
     version: LOCK_VERSION,
     claims: {
-      r: {
-        id: 'r',
-        file: 'krudo/r.ts',
+      ...existing?.claims,
+      [exportId]: {
+        id: exportId,
+        file: join('krudo', file),
         hash: fp.hash,
         name: fp.name,
         givens: fp.givens,
@@ -134,6 +176,11 @@ const agreeClaimFile = (pkg: string): void => {
       }
     }
   })
+}
+
+/** Agree the claim file (write a lock entry). */
+const agreeClaimFile = (pkg: string): void => {
+  agreeOneClaim(pkg, CLAIM_TEXT, 'r', 'r.ts')
 }
 
 // ---------------------------------------------------------------------------
@@ -367,5 +414,68 @@ describe('krudo review', () => {
     expect(result.result.brief).toBe(brief.id)
     expect(result.result.onCourse).toBe(true)
     expect(result.result.report).toContain(brief.id)
+  })
+
+  it('a locked second claim of a multi-claim file suppresses outside for its file and raises no false claim-removed foul', async () => {
+    const pkg = makeTwoClaimPackage()
+    const brief = makeFrozenBrief(pkg)
+    // Only the second claim of the file is agreed.
+    agreeOneClaim(pkg, TWO_CLAIM_TEXT, 'r2', 'r.ts')
+
+    const deps = {
+      gitChanged: () => ['krudo/r.ts'] as ReadonlyArray<string>,
+      runRole: undefined as any
+    }
+
+    await run([brief.id, '--json'], pkg, deps)
+
+    const result = JSON.parse(stdout) as ReviewResult
+    // The file holds a locked claim, so changing it is agreed work, not outside work.
+    expect(result.facts.some((f) => f.kind === 'outside')).toBe(false)
+    // The locked second claim is in the dictionary, so the lock cannot call it removed.
+    expect(result.fouls.some((f) => f.rule === 'claim-removed')).toBe(false)
+    // And it matches the lock, so it draws no foul of its own either.
+    expect(result.fouls.some((f) => f.id === 'r2')).toBe(false)
+  })
+
+  it('a claim locked under a sibling brief gives no outside fact, whichever brief is reviewed', async () => {
+    const pkg = makePackage()
+    writeFileSync(join(pkg, 'krudo', 's.ts'), OTHER_CLAIM_TEXT)
+    const briefA = makeFrozenBrief(pkg)
+    agreeOneClaim(pkg, CLAIM_TEXT, 'r', 'r.ts')
+    agreeOneClaim(pkg, OTHER_CLAIM_TEXT, 's', 's.ts')
+    // A sibling brief, still open, whose claim is the second file.
+    const briefB = openBrief(pkg, 'Let a shopper defer an item', new Date())
+    saveBrief(pkg, briefB)
+
+    const deps = {
+      gitChanged: () => ['krudo/r.ts', 'krudo/s.ts'] as ReadonlyArray<string>,
+      runRole: undefined as any
+    }
+
+    await run([briefA.id, '--json'], pkg, deps)
+    const resultA = JSON.parse(stdout) as ReviewResult
+    expect(resultA.facts.some((f) => f.kind === 'outside')).toBe(false)
+
+    await run([briefB.id, '--json'], pkg, deps)
+    const resultB = JSON.parse(stdout) as ReviewResult
+    expect(resultB.facts.some((f) => f.kind === 'outside')).toBe(false)
+  })
+
+  it('with no lock written, a changed claim file still yields an outside drift fact', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    // No lock: nothing is agreed anywhere.
+    const deps = {
+      gitChanged: () => ['krudo/r.ts'] as ReadonlyArray<string>,
+      runRole: undefined as any
+    }
+
+    await run([brief.id, '--json'], pkg, deps)
+
+    const result = JSON.parse(stdout) as ReviewResult
+    const outside = result.facts.filter((f) => f.kind === 'outside')
+    expect(outside).toHaveLength(1)
+    expect(outside[0]!.sentence).toContain('krudo/r.ts')
   })
 })
