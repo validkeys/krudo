@@ -132,7 +132,7 @@ it.effect('an executor that ran before but not this time is named', () =>
     const a = claim('a')
     const evidence: EvidenceFile = {
       ...run([record(a.id, 'domain', 'passed')]),
-      known: { [knownKey(a.id)]: ['domain', 'browser'] }
+      known: { [knownKey(a.id)]: ['domain#0', 'browser#0'] }
     }
     const v = judge([a], evidence)
     expect(v.claims[0]?.registrations).toEqual([{ boundary: 'domain', executorIndex: 0, status: 'passed' }])
@@ -514,7 +514,7 @@ it.effect('a boundary that ran before and not this time is a reason, as today', 
     const a = claim('a')
     const evidence: EvidenceFile = {
       ...run([record(a.id, 'domain', 'passed')]),
-      known: { [knownKey(a.id)]: ['domain', 'api'] }
+      known: { [knownKey(a.id)]: ['domain#0', 'api#0'] }
     }
     const v = judge([a], evidence)
     // api was known but not in this run → notRun
@@ -531,7 +531,7 @@ it.effect('with a notProven record for that boundary it is no reason, listed und
     }
     const evidence: EvidenceFile = {
       ...run([record(a.id, 'domain', 'passed')]),
-      known: { [knownKey(a.id)]: ['domain', 'api'] }
+      known: { [knownKey(a.id)]: ['domain#0', 'api#0'] }
     }
     const judged = judge([a], evidence)
     // The verb applies notProven adjustment.

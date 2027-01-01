@@ -1,6 +1,7 @@
-import { Effect } from 'effect'
+import { Context, Effect, Layer } from 'effect'
 import { expect, it } from '@effect/vitest'
-import { evidence } from '../src/plan.js'
+import { executor, feature, requirement } from '../src/index.js'
+import { evidence, plan } from '../src/plan.js'
 
 // ---------------------------------------------------------------------------
 // Minimal test fixture: a stub Test value
@@ -87,5 +88,40 @@ it.effect('the type of a record written by evidence() has error as optional', ()
     const failed = evidence(test, 'failed', 'msg')
     expect('error' in passed).toBe(false)
     expect('error' in failed).toBe(true)
+  })
+)
+
+// ---------------------------------------------------------------------------
+// Same-boundary executors: two registrations sharing one tag key (issue 128)
+// ---------------------------------------------------------------------------
+
+/** The executor handle both registrations share; its key is the boundary `Cli`. */
+class Cli extends Context.Service<Cli, Cli>()('Cli') {}
+
+/** Layer.empty lifted past the contravariant output, the same cast givensLayer needs. */
+const noExecutors = Layer.empty as unknown as Layer.Layer<any, any, any>
+
+const F = feature('fixtures')
+
+/** A requirement registered twice at the same boundary, as two Cli executors would be. */
+const twoCli = requirement('two cli', F).pipe(
+  executor(Cli, { act: Effect.map(Cli, () => undefined), observe: Effect.void }),
+  executor(Cli, { act: Effect.map(Cli, () => undefined), observe: Effect.void })
+)
+
+it.effect('two registrations on one boundary are planned with executor indexes 0 and 1', () =>
+  Effect.sync(() => {
+    const tests = plan(twoCli, { executors: noExecutors, vacuity: false })
+    expect(tests.map((t) => t.boundary)).toEqual(['Cli', 'Cli'])
+    expect(tests.map((t) => t.executorIndex)).toEqual([0, 1])
+  })
+)
+
+it.effect('evidence of the second same-boundary test carries its executor index', () =>
+  Effect.sync(() => {
+    const tests = plan(twoCli, { executors: noExecutors, vacuity: false })
+    const ev = evidence(tests[1]!, 'passed')
+    expect(ev.boundary).toBe('Cli')
+    expect(ev.executorIndex).toBe(1)
   })
 )

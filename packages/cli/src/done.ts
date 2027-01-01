@@ -120,6 +120,9 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
   const reasons: Array<string> = []
   if (evidence === undefined) reasons.push('there is no evidence yet: run "krudo run" first')
   const verdicts = claims.map((claim): ClaimVerdict => {
+    // Bucket by boundary AND executor slot: two executors at one boundary are two
+    // registrations, not retries of each other, so a failing slot cannot be hidden
+    // by a passing one.
     const byBoundary = new Map<string, Array<Evidence>>()
     for (const record of owned.get(claim) ?? []) {
       // Bucket by executor slot, not bare boundary name: two executors on one
@@ -185,6 +188,8 @@ export const format = (verdict: Verdict): string => {
       (nonTodo.length > 0 || registrations.every((r) => r.status === 'todo' || r.status === 'skipped'))
     const claimLine = `${proven ? good('✓') : bad('✗')} ${prefix ? prefix + '  ' : ''}${quiet(claim.feature)}  ${proven ? head(claim.name) : claim.name}`
     lines.push('', claimLine)
+    // The claim's known slots: the ones that ran now, plus the ones that did not.
+    const knownSlots = [...registrations.map((r) => `${r.boundary}#${r.executorIndex}`), ...notRun]
     const results = [
       ...registrations.map((r) =>
         r.status === 'passed'

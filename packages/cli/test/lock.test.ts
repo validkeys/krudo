@@ -353,6 +353,39 @@ describe('diffFingerprint', () => {
     expect(c.label).toBe('App[0]')
   })
 
+  it('two executors on one boundary: a changed observe labels its position, like Cli[1]', () => {
+    const claim = makeClaim({ executors: ['Cli', 'Cli'] })
+    const cliExec = (observe: string) => ({ ...makeSource().executors[0]!, tag: 'Cli', observe })
+    const lockedFp = fingerprint(
+      claim,
+      makeSource({ executors: [cliExec('() => Effect.void'), cliExec('() => Effect.void')] })
+    )
+    // Only the second Cli entry's observe changes; the first is untouched.
+    const fp = fingerprint(
+      claim,
+      makeSource({ executors: [cliExec('() => Effect.void'), cliExec('() => Effect.void or so')] })
+    )
+    const changes = diffFingerprint('shop.add', lockedFp, fp)
+    expect(changes).toHaveLength(1)
+    expect(changes[0]!.kind).toBe('observe-changed')
+    const c = changes[0] as import('../src/lock.js').Change & { kind: 'observe-changed' }
+    expect(c.boundary).toBe('Cli')
+    expect(c.label).toBe('Cli[1]')
+  })
+
+  it('a single executor on a boundary keeps the plain label', () => {
+    const claim = makeClaim({ executors: ['Cli'] })
+    const cliExec = (observe: string) => ({ ...makeSource().executors[0]!, tag: 'Cli', observe })
+    const lockedFp = fingerprint(claim, makeSource({ executors: [cliExec('() => Effect.void')] }))
+    const fp = fingerprint(claim, makeSource({ executors: [cliExec('() => Effect.void or so')] }))
+    const changes = diffFingerprint('shop.add', lockedFp, fp)
+    expect(changes).toHaveLength(1)
+    expect(changes[0]!.kind).toBe('observe-changed')
+    const c = changes[0] as import('../src/lock.js').Change & { kind: 'observe-changed' }
+    expect(c.boundary).toBe('Cli')
+    expect(c.label).toBe('Cli')
+  })
+
   it('a new name gives name-changed', () => {
     const fp = fingerprint(makeClaim({ name: 'I can remove' }), makeSource({ name: 'I can remove' }))
     const changes = diffFingerprint('shop.add', baseRecord(), fp)

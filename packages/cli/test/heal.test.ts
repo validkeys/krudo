@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { healDeps, makeHeal, type HealResult } from '../src/heal.js'
+import { healDeps, makeHeal, type HealDeps, type HealResult } from '../src/heal.js'
 import { open as openBrief, save as saveBrief, read as readBrief } from '../src/briefstore.js'
 import type { Brief } from '../src/briefstore.js'
 
@@ -220,6 +220,88 @@ const makeTwoSlotFailedEvidence = (root: string, code = 'TEST-R.add-item'): void
 }
 
 // ---------------------------------------------------------------------------
+// Two executors at one boundary
+//
+// Two registrations sharing the boundary `Cli` (two classes, one key). The acts
+// differ, so which act the healer replaces tells which slot it targeted.
+// ---------------------------------------------------------------------------
+
+const ACT_A = `panel('first').press()`
+const ACT_B = `panel('second').press()`
+const NEW_ACT = `panel('new').press()`
+const OBS = `check('the panel shows the receipt')`
+
+const makeTwoCliClaimFile = (pkg: string): string => {
+  const claimDir = join(pkg, 'krudo')
+  const claimPath = join(claimDir, 'TEST-R.add-item.ts')
+  writeFileSync(
+    claimPath,
+    `import { Context, Effect } from 'effect'
+import { executor, feature, requirement } from '@krudo/core'
+
+class Cli extends Context.Service<Cli, { readonly out: string }>()('Cli') {}
+class CliTwo extends Context.Service<CliTwo, { readonly out: string }>()('Cli') {}
+
+export const Cart = feature('Cart')
+
+export const addItem = requirement('A shopper can add an item', Cart).pipe(
+  executor(Cli, {
+    act: ${ACT_A},
+    observe: ${OBS}
+  }),
+  executor(CliTwo, {
+    act: ${ACT_B},
+    observe: ${OBS}
+  })
+)
+`
+  )
+  return claimPath
+}
+
+/** Hand-writes the latest evidence: one record per executor slot at the Cli boundary. */
+const makeTwoSlotEvidence = (root: string, slot0: 'passed' | 'failed', slot1: 'passed' | 'failed'): void => {
+  const evidenceDir = join(root, 'krudo', 'evidence')
+  mkdirSync(evidenceDir, { recursive: true })
+  const record = (executorIndex: number, status: 'passed' | 'failed') => ({
+    id: 'test-pkg.a-shopper-can-add-an-item',
+    code: 'TEST-R.add-item',
+    boundary: 'Cli',
+    executorIndex,
+    vacuous: false,
+    status,
+    ...(status === 'failed'
+      ? { error: `Expected the panel to show the receipt but got timeout (slot ${executorIndex})` }
+      : {})
+  })
+  const latest = {
+    at: new Date().toISOString(),
+    root,
+    records: [record(0, slot0), record(1, slot1)],
+    known: { 'test-pkg.a-shopper-can-add-an-item': ['Cli#0', 'Cli#1'] }
+  }
+  writeFileSync(join(evidenceDir, 'latest.json'), JSON.stringify(latest, null, 2) + '\n')
+}
+
+/** One rerun record at one executor slot of the Cli boundary. */
+const rerunRecord = (
+  executorIndex: number,
+  passed: boolean,
+  vacuous = false
+): { code: string; boundary: string; executorIndex: number; passed: boolean; vacuous: boolean } => ({
+  code: 'TEST-R.add-item',
+  boundary: 'Cli',
+  executorIndex,
+  passed,
+  vacuous
+})
+
+/** Fake deps whose rerun shows the given records, slot by slot. */
+const depsWithRerun = (records: ReadonlyArray<ReturnType<typeof rerunRecord>>): HealDeps => ({
+  runClaims: async () => records
+})
+
+// ---------------------------------------------------------------------------
 // Fake deps
 // ---------------------------------------------------------------------------
 
@@ -279,7 +361,11 @@ const capture = (): void => {
   })
 }
 
-const run = async (args: ReadonlyArray<string>, cwd: string, deps = makeFakeDeps('pass')): Promise<number> => {
+const run = async (
+  args: ReadonlyArray<string>,
+  cwd: string,
+  deps: HealDeps = makeFakeDeps('pass')
+): Promise<number> => {
   capture()
   const heal = makeHeal(deps)
   return heal.cmd.main([...args], cwd)
