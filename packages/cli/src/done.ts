@@ -70,6 +70,21 @@ export interface Verdict {
   readonly ruleOverrides: ReadonlyArray<{ readonly rule: string; readonly reason: string }>
 }
 
+/** One executor slot as the labeler sees it: a registration or a not-run slot key. */
+type Slot = { readonly boundary: string; readonly executorIndex?: number | undefined }
+
+/** Display name for a slot: `Cli[1]` when the boundary name occurs more than once among these slots, bare `Cli` otherwise. */
+const label = (slots: ReadonlyArray<Slot>, slot: Slot): string =>
+  slots.filter((other) => other.boundary === slot.boundary).length > 1
+    ? `${slot.boundary}[${slot.executorIndex ?? 0}]`
+    : slot.boundary
+
+/** A notRun entry is a normalized slot key (`Cli#1`): its boundary and index label it like a registration. */
+const slotParts = (slot: string): Slot => ({
+  boundary: slot.slice(0, slot.indexOf('#')),
+  executorIndex: Number(slot.slice(slot.indexOf('#') + 1))
+})
+
 const where = (claim: AuditableClaim): string => (claim.dir === '' ? claim.package : claim.dir)
 
 const registration = (records: ReadonlyArray<Evidence>): Registration => {
@@ -123,14 +138,15 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
     }
     // A pass must not overstate what was verified: an executor that did not run is named, not skipped.
     if (notRun.length > 0) {
-      // The slot's bare boundary part keeps the reason readable; position labels come later.
-      const boundaries = notRun.map((slot) => slot.slice(0, slot.indexOf('#')))
-      reasons.push(`${claim.id} (${where(claim)}) was not run at ${boundaries.join(', ')} in this run`)
+      // A not-run slot is labeled against the union of the claim's registrations and not-run slots.
+      const union = [...registrations, ...notRun.map(slotParts)]
+      const named = notRun.map((slot) => label(union, slotParts(slot)))
+      reasons.push(`${claim.id} (${where(claim)}) was not run at ${named.join(', ')} in this run`)
     }
-    for (const { boundary, status } of registrations) {
-      if (status === 'failed') reasons.push(`${claim.id} (${where(claim)}) fails at ${boundary}`)
-      if (status === 'vacuous') {
-        reasons.push(`${claim.id} (${where(claim)}) still passes at ${boundary} when act does nothing`)
+    for (const r of registrations) {
+      if (r.status === 'failed') reasons.push(`${claim.id} (${where(claim)}) fails at ${label(registrations, r)}`)
+      if (r.status === 'vacuous') {
+        reasons.push(`${claim.id} (${where(claim)}) still passes at ${label(registrations, r)} when act does nothing`)
       }
       // todo boundaries are intentionally not run; they do not block done.
       // skipped boundaries are permanently excluded by design; they do not block done.
@@ -172,14 +188,15 @@ export const format = (verdict: Verdict): string => {
     const results = [
       ...registrations.map((r) =>
         r.status === 'passed'
-          ? good(`✓ ${r.boundary}`)
+          ? good(`✓ ${label(registrations, r)}`)
           : r.status === 'todo'
-            ? quiet(`○ ${r.boundary} (todo)`)
+            ? quiet(`○ ${label(registrations, r)} (todo)`)
             : r.status === 'skipped'
-              ? quiet(`— ${r.boundary} (skipped by design)`)
-              : bad(`✗ ${r.boundary}`)
+              ? quiet(`— ${label(registrations, r)} (skipped by design)`)
+              : bad(`✗ ${label(registrations, r)}`)
       ),
-      ...notRun.map((boundary) => quiet(`○ ${boundary}`))
+      // A not-run slot is labeled against the union of the claim's registrations and not-run slots.
+      ...notRun.map((slot) => quiet(`○ ${label([...registrations, ...notRun.map(slotParts)], slotParts(slot))}`))
     ]
     lines.push(results.length === 0 ? `    ${quiet('never run')}` : `    ${results.join('  ')}`)
   }

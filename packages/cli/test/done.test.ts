@@ -165,7 +165,7 @@ it.effect('a failing executor is not masked by a later passing one on the same b
       { boundary: 'Cli', executorIndex: 1, status: 'passed' }
     ])
     expect(v.done).toBe(false)
-    expect(v.reasons).toEqual([`${a.id} (packages/shop) fails at Cli`])
+    expect(v.reasons).toEqual([`${a.id} (packages/shop) fails at Cli[0]`])
   })
 )
 
@@ -224,7 +224,50 @@ it.effect('a slot that ran before but not this time is a notRun entry and one re
     const v = judge([a], evidence)
     expect(v.claims[0]?.notRun).toEqual(['Cli#1'])
     expect(v.done).toBe(false)
-    expect(v.reasons).toEqual([`${a.id} (packages/shop) was not run at Cli in this run`])
+    expect(v.reasons).toEqual([`${a.id} (packages/shop) was not run at Cli[1] in this run`])
+    expect(format(v)).toContain('○ Cli[1]')
+  })
+)
+
+// ---------------------------------------------------------------------------
+// position labels
+// ---------------------------------------------------------------------------
+
+it.effect('format labels two executors on one boundary by their position', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge([a], run([record(a.id, 'Cli', 'failed', false, 0), record(a.id, 'Cli', 'passed', false, 1)]))
+    const text = format(v)
+    expect(text).toContain('✗ Cli[0]')
+    expect(text).toContain('✓ Cli[1]')
+  })
+)
+
+it.effect('a claim with one executor per boundary keeps the bare boundary label', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const text = format(judge([a], run([record(a.id, 'Cli', 'passed'), record(a.id, 'api', 'passed')])))
+    expect(text).toContain('✓ Cli')
+    expect(text).toContain('✓ api')
+  })
+)
+
+it.effect('a vacuous slot is named by its position when the boundary repeats', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge(
+      [a],
+      run([
+        record(a.id, 'Cli', 'passed', false, 0),
+        record(a.id, 'Cli', 'failed', true, 0),
+        record(a.id, 'Cli', 'passed', false, 1)
+      ])
+    )
+    expect(registration(v, 'a')).toEqual([
+      { boundary: 'Cli', executorIndex: 0, status: 'vacuous' },
+      { boundary: 'Cli', executorIndex: 1, status: 'passed' }
+    ])
+    expect(v.reasons).toEqual([`${a.id} (packages/shop) still passes at Cli[0] when act does nothing`])
   })
 )
 
