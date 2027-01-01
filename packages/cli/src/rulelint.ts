@@ -103,7 +103,7 @@ export interface RuleLintResult {
   /** The violations already present at the baseline: kept on the record, never failing (A2). */
   readonly grandfathered: ReadonlyArray<Finding>
   readonly unverified: ReadonlyArray<UnverifiedFile>
-  /** Targets that name a folder alone, over files no other target of their rule matches; a note, never a finding. */
+  /** Targets that name a folder alone, over imports that resolve under them and match no other target of their rule; a note, never a finding. */
   readonly hints: ReadonlyArray<Hint>
   readonly coverage: ReadonlyArray<Coverage>
   readonly sources: ReadonlyArray<Source>
@@ -112,7 +112,7 @@ export interface RuleLintResult {
   readonly report: ''
 }
 
-/** A forbid target that cannot match the files under the folder it names, a Go file directly under it excepted. */
+/** A forbid target that cannot match the imports that resolve under the folder it names. */
 export interface Hint {
   /** The rule it belongs to, as a finding would name it. */
   readonly rule: string
@@ -559,13 +559,29 @@ const empty: RuleLintResult = {
 }
 
 /**
- * The forbid targets that name a folder, where the tree holds files under it
- * that neither the target nor any other target of the same rule matches. Such
- * a target matches only what resolves to that path (a Go or Python package, a
- * Java or Kotlin star import), never a file under the folder, so the rule is
- * silently kept for those files. A Go file directly under the folder is
- * matched by the folder itself: a Go import of that package resolves to the
- * folder.
+ * The language of a resolved import path: the file's language when the
+ * resolution names a file; otherwise the directory's package language — python
+ * through its `__init__.py`, go through a Go file under it — and undefined when
+ * krudo cannot name one (a JVM star import resolving to a directory).
+ */
+const resolvedLanguageOf = (path: string, facts: ReadonlyArray<FileFacts>): Language | undefined => {
+  const file = languageOf(path)
+  if (file !== undefined) return file
+  if (facts.some((fact) => fact.path === `${path}/__init__.py`)) return 'python'
+  if (facts.some((fact) => fact.language === 'go' && fact.path.startsWith(`${path}/`))) return 'go'
+  return undefined
+}
+
+/**
+ * The forbid targets that name a folder, where an import resolves to a path
+ * under the folder that neither the target nor any other target of the same
+ * rule matches. Such a target matches only what resolves to that path (a Go or
+ * Python package, a Java or Kotlin star import), never a file or a package
+ * under the folder, so those imports are silently kept. Coverage is judged on
+ * the imports that resolve under the folder, not on the files that sit under
+ * it: a folder with no imports resolving under it gets no hint, and a bare
+ * `__init__.py` no ordinary import resolves to neither — the hint is about
+ * imports silently missed, not files that could be missed later.
  */
 const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: string): ReadonlyArray<Hint> => {
   const hints: Array<Hint> = []
@@ -574,17 +590,35 @@ const folderTargetHints = (rules: Rules, facts: ReadonlyArray<FileFacts>, root: 
     for (const forbid of layer.forbidImport) {
       for (const target of forbid.targets) {
         if (target.includes('*')) continue
-        const under = facts.filter((fact) => fact.path.startsWith(`${target}/`))
-        // The targets of the rule are taken together: a file is covered when any other target matches it.
-        const uncovered = under.filter(
-          (fact) =>
-            fact.language !== 'go' &&
-            !forbid.targets.some((other) => other !== target && matchGlobPath(other, fact.path))
+        const resolved = new Set<string>()
+        for (const fact of facts) {
+          for (const entry of fact.imports) {
+            if (entry.resolution.kind === 'path' && entry.resolution.path.startsWith(`${target}/`))
+              resolved.add(entry.resolution.path)
+          }
+        }
+        // The targets of the rule are taken together: a resolved path is covered when any other target matches it.
+        // No Go exemption is needed: a Go package import resolves to the folder itself, never starting with
+        // `${target}/`, and a Go file is never a resolution target — so a path resolved under the folder is
+        // one the folder target really misses.
+        const uncovered = [...resolved].filter(
+          (path) => !forbid.targets.some((other) => other !== target && matchGlobPath(other, path))
         )
         if (uncovered.length === 0) continue
         const folder = statSync(join(root, target), { throwIfNoEntry: false })
         if (folder === undefined || !folder.isDirectory()) continue
-        const languages = [...new Set(uncovered.map((fact) => fact.language))].sort()
+        const languages = [
+          ...new Set(
+            uncovered
+              .map((path) => resolvedLanguageOf(path, facts))
+              .filter((lang): lang is Language => lang !== undefined)
+          )
+        ].sort()
+        // A resolved path of a language krudo cannot name (a JVM star import
+        // resolving to a directory with no __init__.py and no Go file) leaves
+        // the list empty, and the hint's sentence names the languages — a hint
+        // that names none has no sense, so it is skipped.
+        if (languages.length === 0) continue
         const rule = ruleId(layer.name, target)
         if (seen.has(rule)) continue
         seen.add(rule)
@@ -913,9 +947,9 @@ and a Java or Kotlin type import the class file, a star import the package
 directory. Name a directory and what is under it with dir/**; the bare form
 still matches only the directory itself. A full import path that names the
 bare directory is matched by the bare form, not dir/**. In a lint of the
-whole tree, a target that names a folder alone, over files that neither it
-nor another target of its rule matches, comes back as a hint with the form
-to add: a note, never a finding.
+whole tree, a target that names a folder alone, over imports that resolve
+under the folder and match no other target of its rule, comes back as a
+hint with the form to add: a note, never a finding.
 
 designs.languages in krudo.config.ts narrows the lint to the languages a
 repository counts; a file of another language is out of scope. Test files

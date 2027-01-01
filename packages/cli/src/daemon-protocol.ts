@@ -15,8 +15,10 @@ export interface Request {
   /** The working directory of the caller. */
   readonly cwd: string
   /**
-   * The caller's context, as far as the door knows it. Undefined when the
-   * call comes from a plain CLI invocation.
+   * The caller's context, as far as the door knows it. Undefined is taken for
+   * an agent's call: the session cannot verify that an undeclared caller is
+   * human, so a terminal caller must send `{ channel: 'terminal' }`
+   * explicitly (the honest CLI does, via daemonContext).
    *
    * The session never puts a question to the user, so it does not take a
    * context that carries `agreedBy` on its word: such a call runs as an

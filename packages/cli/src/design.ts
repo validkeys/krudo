@@ -1025,6 +1025,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         openedAt: now,
         baseCommit: revision,
         source: 'import',
+        // The tasks keep their ticks through the import, but the design itself always comes back proposed: the user agrees it again.
         state: 'proposed',
         summary: summaryOf(proposal!),
         decisions: [],
@@ -1336,6 +1337,7 @@ const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => 
     assignee?: string
     dependsOn?: Array<string>
     claims?: Array<string>
+    done?: boolean
   }
   const phases: Array<{ name: string; goal: string; tasks: Array<PlannerPhase['tasks'][number]> }> = []
   let count = 0
@@ -1364,11 +1366,11 @@ const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => 
       }
       continue
     }
-    const item = /^- \[[ xX]\] (.*)$/.exec(line)
+    const item = /^- \[(?<tick>[ xX])\] (?<rest>.*)$/.exec(line)
     if (item === null) continue
     count += 1
     current = undefined
-    const rest = item[1]!.trim()
+    const rest = item.groups!['rest']!.trim()
     const first = rest.split(/\s+/)[0]!
     const id = /^\d+(\.\d+)*[.)]?$/.test(first) ? first.replace(/[.)]$/, '') : `T${count}`
     const paths = citedPathsOf(rest, root).map((path) => ({ path, new: !existsSync(join(root, path)) }))
@@ -1379,10 +1381,12 @@ const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => 
       .replace(/\s{2,}/g, ' ')
       .trim()
     if (phases.length === 0) phases.push({ name: 'Tasks', goal: '', tasks: [] })
+    const ticked = item.groups!['tick'] === 'x' || item.groups!['tick'] === 'X'
     const task: ImportedTask = {
       id,
       title,
       paths,
+      ...(ticked ? { done: true } : {}),
       ...(tail === null ? {} : { assignee: tail[1]! })
     }
 

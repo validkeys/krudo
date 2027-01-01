@@ -54,7 +54,7 @@ import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { loadRules, numberItems, openItems, type AskFn } from './designgates.js'
-import { readDesign, tickTasks, type Design, type PassOver } from './designstore.js'
+import { readDesign, tickTasks, type Design, type PassOver, deliveredTasksOf } from './designstore.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { gh, type GhPort } from './github.js'
 import { canonical, changedLines, codeRoot, diffByFile, revParse } from './gitrev.js'
@@ -352,6 +352,15 @@ const strayDelivers = (parsed: Parsed): string | undefined =>
   parsed.delivers === undefined
     ? undefined
     : '--delivers belongs to krudo change open: it records the tasks a change delivers, when the change is opened'
+
+/** `--design`/`--brief` on a verb other than open: the links are made once, when the change is opened (D1). */
+const strayLinks = (parsed: Parsed): string | undefined => {
+  if (parsed.design !== undefined)
+    return '--design belongs to krudo change open: it links the change to a design when the change is opened'
+  if (parsed.brief !== undefined)
+    return '--brief belongs to krudo change open: it links the change to a brief when the change is opened'
+  return undefined
+}
 
 const usage = <R>(empty: R, message: string): VerbResult<R> => ({
   exit: 2,
@@ -727,7 +736,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyList, messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyList, text: listHelp, diagnostics: [] }
-      const strays = strayDelivers(parsed)
+      const strays = strayDelivers(parsed) ?? strayLinks(parsed)
       if (strays !== undefined) return usage(emptyList, strays)
       if (parsed.positionals.length > 0) return usage(emptyList, 'change list takes no argument')
       const listed = listChanges(canonical(codeRoot(canonical(cwd), parsed.root)))
@@ -752,7 +761,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyGates(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyGates(), text: lintHelp, diagnostics: [] }
-      const lintStrays = strayDelivers(parsed)
+      const lintStrays = strayDelivers(parsed) ?? strayLinks(parsed)
       if (lintStrays !== undefined) return usage(emptyGates(), lintStrays)
       if (parsed.positionals.length !== 1) return usage(emptyGates(), 'change lint takes one change id')
       const loaded = await load(cwd, parsed, parsed.positionals[0]!)
@@ -778,7 +787,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyReview(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyReview(), text: reviewHelp, diagnostics: [] }
-      const reviewStrays = strayDelivers(parsed)
+      const reviewStrays = strayDelivers(parsed) ?? strayLinks(parsed)
       if (reviewStrays !== undefined) return usage(emptyReview(), reviewStrays)
       if (parsed.positionals.length !== 1) return usage(emptyReview(), 'change review takes one change id')
       const loaded = await load(cwd, parsed, parsed.positionals[0]!)
@@ -817,11 +826,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       // it does not name is work another change will do, and its interfaces are
       // not this change's to answer for: an interface belongs to a delivered
       // task when its file is among that task's paths, as the gates read it.
-      const wanted = change.delivers
-      const delivered =
-        design === undefined || wanted === undefined
-          ? undefined
-          : design.phases.flatMap((phase) => phase.tasks.filter((task) => wanted.includes(task.id)))
+      const delivered = deliveredTasksOf(design, change.delivers)
       const reviewerInput: ReviewerInput = {
         target: summarizerInput.target,
         ...(summarizerInput.title === undefined ? {} : { title: summarizerInput.title }),
@@ -997,7 +1002,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyAsk(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyAsk(), text: askHelp, diagnostics: [] }
-      const askStrays = strayDelivers(parsed)
+      const askStrays = strayDelivers(parsed) ?? strayLinks(parsed)
       if (askStrays !== undefined) return usage(emptyAsk(), askStrays)
       const [id, question, ...rest] = parsed.positionals
       if (id === undefined || question === undefined || rest.length > 0) {
@@ -1042,6 +1047,11 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         )
       }
       const quote = lines.slice(from - 1, to).join('\n')
+      // D1: what the change delivers is the contract the Explainer answers within. An
+      // interface belongs to a delivered task when its file is among that task's paths,
+      // as the gates read it. A task id in delivers absent from the design phases is
+      // silently excluded — the same silence the Reviewer accepts.
+      const delivered = deliveredTasksOf(design, change.delivers)
       const input: ExplainerInput = {
         target: target.given,
         question,
@@ -1054,7 +1064,12 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
                 design: {
                   goal: design.goal,
                   summary: design.summary,
-                  interfaces: design.interfaces.map((iface) => ({
+                  interfaces: (delivered === undefined
+                    ? design.interfaces
+                    : design.interfaces.filter((iface) =>
+                        delivered.some((task) => task.paths.some((p) => p.path === iface.path))
+                      )
+                  ).map((iface) => ({
                     name: iface.name,
                     signature: iface.signature,
                     path: iface.path
@@ -1126,7 +1141,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyAgree(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyAgree(), text: agreeHelp, diagnostics: [] }
-      const agreeStrays = strayDelivers(parsed)
+      const agreeStrays = strayDelivers(parsed) ?? strayLinks(parsed)
       if (agreeStrays !== undefined) return usage(emptyAgree(), agreeStrays)
       if (parsed.positionals.length !== 1) return usage(emptyAgree(), 'change agree takes one change id')
       if (parsed.pass.length > 0 && parsed.reason.length === 0 && parsed.reasonFile === undefined) {
@@ -1318,7 +1333,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyReject(), messageOf(e))
       }
       if (parsed.help) return { exit: 0, result: emptyReject(), text: rejectHelp, diagnostics: [] }
-      const rejectStrays = strayDelivers(parsed)
+      const rejectStrays = strayDelivers(parsed) ?? strayLinks(parsed)
       if (rejectStrays !== undefined) return usage(emptyReject(), rejectStrays)
       if (parsed.positionals.length !== 1) return usage(emptyReject(), 'change reject takes one change id')
       if (parsed.reasonFile !== undefined)

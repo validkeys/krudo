@@ -19,7 +19,16 @@ import { makeDesign, designVerbs } from '../src/design.js'
 import { briefOf } from '../src/prepared.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 import { type AskFn } from '../src/designgates.js'
-import { decisionsOf, designDir, designDir as dirOf, readDesign, readGateRun, tickTasks } from '../src/designstore.js'
+import {
+  decisionsOf,
+  designDir,
+  designDir as dirOf,
+  readDesign,
+  readGateRun,
+  renderTasksMd,
+  tickTasks,
+  type Design
+} from '../src/designstore.js'
 import { inboxVerb } from '../src/inbox.js'
 import { recallSearchVerb, type RecallResult } from '../src/recall.js'
 
@@ -1398,6 +1407,120 @@ describe('krudo feature import', () => {
     const answer = await bring.run(['--json', '--root', root, scratch()], root)
     expect(answer.exit).toBe(2)
     expect(answer.diagnostics.join('\\n')).toContain('proposal.md')
+  })
+
+  it('imports a ticked checklist line with the task done, tolerant of an uppercase X', async () => {
+    const root = repo()
+    const change = scratch()
+    write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
+    write(
+      change,
+      'design.md',
+      '# Design\n\n## The port\n\nIn `internal/domain/order.go` the domain declares:\n\n```ts\nsave(key: string): Promise<void>\n```\n'
+    )
+    write(
+      change,
+      'tasks.md',
+      [
+        '## Phase 1',
+        '',
+        '- [x] T1 Declare the port in `internal/domain/order.go`',
+        '- [X] T2 Write the test in `internal/domain/port_test.go`',
+        '- [ ] T3 Review the port in `internal/domain/review.md`',
+        ''
+      ].join('\n')
+    )
+    const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await bring.run(['--json', '--root', root, change], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(1)
+    const read = readDesign(root, answer.result.design)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      expect(read.design.phases[0]!.tasks).toEqual([
+        {
+          id: 'T1',
+          title: 'Declare the port in internal/domain/order.go',
+          paths: [{ path: 'internal/domain/order.go', new: false }],
+          done: true
+        },
+        {
+          id: 'T2',
+          title: 'Write the test in internal/domain/port_test.go',
+          paths: [{ path: 'internal/domain/port_test.go', new: true }],
+          done: true
+        },
+        {
+          id: 'T3',
+          title: 'Review the port in internal/domain/review.md',
+          paths: [{ path: 'internal/domain/review.md', new: true }]
+        }
+      ])
+    }
+  })
+
+  it('a ticked task survives a render and import round-trip', async () => {
+    const root = repo()
+    const change = scratch()
+    // Empty phase goals: the import cannot recover a goal from tasks.md, so a non-empty one would mask the round-trip.
+    const design: Design = {
+      id: 'd-test',
+      goal: 'Add a save port',
+      openedAt: new Date().toISOString(),
+      baseCommit: 'none',
+      source: 'import',
+      state: 'agreed',
+      summary: 'A design with a ticked task.',
+      decisions: [],
+      interfaces: [],
+      phases: [
+        {
+          name: 'Phase 1',
+          goal: '',
+          tasks: [
+            {
+              id: 'T1',
+              title: 'Declare the port',
+              paths: [{ path: 'internal/domain/order.go', new: false }],
+              assignee: 'shipper',
+              done: true
+            },
+            { id: 'T2', title: 'Write the test', paths: [{ path: 'internal/domain/port_test.go', new: true }] }
+          ]
+        }
+      ]
+    }
+    write(change, 'proposal.md', '# Add a save port\n\nThe domain saves through a port.\n')
+    write(
+      change,
+      'design.md',
+      '# Design\n\n## The port\n\nIn `internal/domain/order.go` the domain declares:\n\n```ts\nsave(key: string): Promise<void>\n```\n'
+    )
+    write(change, 'tasks.md', renderTasksMd(design))
+    const { import: bring } = makeDesign({ runRole, modelPort: failing, ask: serving() })
+    const answer = await bring.run(['--json', '--root', root, change], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(1)
+    const read = readDesign(root, answer.result.design)
+    expect(read.ok).toBe(true)
+    if (read.ok) {
+      // The exported body's '# Tasks' heading imports as a leading empty phase; the real phase is phases[1].
+      expect(read.design.phases).toEqual([
+        { name: 'Tasks', goal: '', tasks: [] },
+        {
+          name: 'Phase 1',
+          goal: '',
+          tasks: [
+            {
+              id: 'T1',
+              title: 'Declare the port',
+              paths: [{ path: 'internal/domain/order.go', new: false }],
+              assignee: 'shipper',
+              done: true
+            },
+            { id: 'T2', title: 'Write the test', paths: [{ path: 'internal/domain/port_test.go', new: true }] }
+          ]
+        }
+      ])
+    }
   })
 })
 

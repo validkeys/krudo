@@ -13,7 +13,7 @@ import { fouls as computeFouls, type FoulsInput, type Foul } from './guard.js'
 import { drift, type DriftInput, type DriftFact } from './drift.js'
 import { reportCard, byHost, formatReportCard, formatByHost, type ReportCard, type HostRow } from './reportcard.js'
 import { linkedDecisions } from './inbox.js'
-import { readClaimSource } from './source.js'
+import { readClaimSource, type ClaimFileSource } from './source.js'
 import { readLock } from './lock.js'
 import { claimFiles, relativeTo } from './workspace.js'
 import { roleContext } from './rolecontext.js'
@@ -56,6 +56,8 @@ export interface ReviewResult {
   readonly fouls: ReadonlyArray<Foul>
   /** Guard rails from the Referee. */
   readonly rails: ReadonlyArray<ReviewRail>
+  /** When set, the Referee was not asked and this field says why. */
+  readonly refereeSkipped?: string | undefined
   /** Drift facts. */
   readonly facts: ReadonlyArray<DriftFact>
   /** The report card for this brief. */
@@ -188,7 +190,7 @@ Example:
     const pkgFiles = await Effect.runPromise(claimFiles(pkgPath).pipe(Effect.mapError((e) => new Error(e.message))))
 
     // Build fouls input from the claim files.
-    const sources: Map<string, import('./source.js').ClaimSource | undefined> = new Map()
+    const sources: Map<string, ClaimFileSource> = new Map()
     const texts: Map<string, { text: string; mtimeMs: number }> = new Map()
     const claimList: Array<FoulsInput['claims'][0]> = []
 
@@ -208,17 +210,22 @@ Example:
       })()
       texts.set(claimFile, { text, mtimeMs: stat?.mtimeMs ?? Date.now() })
       const sourceResult = readClaimSource(claimFile, text)
-      if (!('error' in sourceResult) && sourceResult.claims.length > 0) {
-        const src = sourceResult.claims[0]!
-        sources.set(claimFile, src)
-        claimList.push({
-          id: src.export,
-          code: undefined,
-          name: src.name,
-          givens: src.givens,
-          executors: src.executors.map((e) => e.tag),
-          file: relativeTo(workspace.root, claimFile)
-        })
+      if (!('error' in sourceResult)) {
+        sources.set(claimFile, sourceResult)
+        // Review judges one brief's goalpost, so one claim per file is the scope:
+        // a file's later requirements belong to other briefs and must not
+        // widen the fouls this review reports.
+        const src = sourceResult.claims[0]
+        if (src !== undefined) {
+          claimList.push({
+            id: src.export,
+            code: undefined,
+            name: src.name,
+            givens: src.givens,
+            executors: src.executors.map((e) => e.tag),
+            file: relativeTo(workspace.root, claimFile)
+          })
+        }
       }
     }
 
@@ -300,6 +307,7 @@ Example:
 
     // Ask the Referee when something changed or there are facts.
     let rails: Array<ReviewRail> = []
+    let refereeSkipped: string | undefined
     const needsReferee = changedFiles.length > 0 || driftFacts.length > 0
     let onCourse = foulsResult.fouls.length === 0
 
@@ -328,6 +336,8 @@ Example:
         err(
           `krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`
         )
+        refereeSkipped =
+          'no model configured for the Referee — run `krudo setup config ai:register <provider>` to enable guard rails'
       } else {
         const refereeInput: RefereeInput = {
           driftFacts: driftFacts.map((f) => ({ id: f.id, kind: f.kind, sentence: f.sentence })),
@@ -373,6 +383,7 @@ Example:
           err(
             `krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`
           )
+          refereeSkipped = 'the Referee ran but produced no valid output'
         }
       }
     } else {
@@ -427,6 +438,10 @@ Example:
       for (const r of rails) textLines.push(`  [${r.fact}] ${r.advice} — ${r.reason}`)
       textLines.push('')
     }
+    if (refereeSkipped !== undefined) {
+      textLines.push(`Guard rails: not checked — ${refereeSkipped}`)
+      textLines.push('')
+    }
     textLines.push(formatReportCard({ ...card, agentHost: 'unknown' }))
     if (hostTable.length > 0) {
       textLines.push('')
@@ -440,6 +455,7 @@ Example:
         onCourse: isOnCourse,
         fouls: foulsResult.fouls,
         rails,
+        refereeSkipped,
         facts: driftFacts,
         reportCard: card,
         byHost: hostTable,

@@ -12,7 +12,7 @@ import {
   type Target
 } from './changestore.js'
 import type { Coverage, Source } from './codefacts.js'
-import { type Design, nextOf as designNext } from './designstore.js'
+import { type Design, nextOf as designNext, deliveredTasksOf } from './designstore.js'
 import { loadRules, type AskFn } from './designgates.js'
 import { verdictOf } from './done.js'
 import { fouls, type FoulsInput } from './guard.js'
@@ -21,7 +21,7 @@ import { gh, type GhPort } from './github.js'
 import { parseLock, type LockFile } from './lock.js'
 import { isKrudoOwn, isTestFile, lint, treeAt, type Tree } from './rulelint.js'
 import { reportCard } from './reportcard.js'
-import { readClaimSource, type ClaimSource } from './source.js'
+import { readClaimSource, type ClaimFileSource } from './source.js'
 import type { ConfiguredSource } from './sources.js'
 import { type Language } from './syntax.js'
 import { resolveWorkspace } from './workspace.js'
@@ -489,7 +489,7 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   } else {
     const texts: FoulsInput['texts'] = new Map()
     const claims: Array<FoulsInput['claims'][number]> = []
-    const claimSources = new Map<string, ClaimSource>()
+    const claimSources = new Map<string, ClaimFileSource>()
     for (const path of present) {
       const text = tree.read(path)
       if (text === undefined) continue
@@ -499,8 +499,8 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
       if (!isKrudoOwn(path) && !isTestFile(path) && claim === undefined) continue
       texts.set(join(root, path), { text, mtimeMs: 0 })
       if (claim === undefined) continue
+      claimSources.set(join(root, path), claim)
       for (const src of claim.claims) {
-        claimSources.set(join(root, path), src)
         claims.push({
           id: src.export,
           code: undefined,
@@ -570,14 +570,8 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   // and the interfaces it builds are not this change's contract. An interface
   // belongs to a delivered task when its file is among that task's paths.
   const wanted = facts.delivers
-  const delivered =
-    design === undefined || wanted === undefined
-      ? undefined
-      : new Set(
-          design.phases
-            .flatMap((phase) => phase.tasks.filter((task) => wanted.includes(task.id)))
-            .flatMap((task) => task.paths.map((p) => p.path))
-        )
+  const tasks = deliveredTasksOf(design, wanted)
+  const delivered = tasks === undefined ? undefined : new Set(tasks.flatMap((task) => task.paths.map((p) => p.path)))
   if (design !== undefined && tree === undefined) {
     // The files of the diff are unknown, so whether each is in scope cannot be said.
     unreadable('scope')

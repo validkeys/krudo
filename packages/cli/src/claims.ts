@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { Context, Effect } from 'effect'
+import { Effect } from 'effect'
 import {
   DomainTypeId,
   FeatureTypeId,
@@ -11,7 +11,6 @@ import {
   type Feature,
   type Requirement,
   type System,
-  type Given,
   requirementPath
 } from '@krudo/core'
 import { type Command, parse, runEffect, UsageError } from './command.js'
@@ -26,6 +25,7 @@ import {
   type WorkspacePackage,
   type WorkspaceError
 } from './workspace.js'
+import { readClaimSource, type ClaimFileSource } from './source.js'
 
 /** A claim: one exported requirement. */
 export interface Claim {
@@ -57,7 +57,11 @@ export interface Claim {
   readonly package: string
   /** The package's directory, relative to the krudo root. Empty: the krudo root is the one unit. */
   readonly dir: string
-  /** The givens by the names they are exported under; null for one exported from nowhere. */
+  /**
+   * The givens by the identifier names at the `requirement(...)` call site, in
+   * argument order; null when an argument is not a plain identifier (an inline
+   * `given(...)` call or a spread). An aliased import is named by its local alias.
+   */
   readonly givens: ReadonlyArray<string | null>
   /** How many executors are piped onto the requirement where it is exported. */
   readonly registrationCount: number
@@ -225,23 +229,11 @@ export type Loader = (file: string) => Promise<unknown>
 
 const load: Loader = (file) => import(pathToFileURL(file).href)
 
-/**
- * Returns true when the file at `absPath` contains a declaration of `exportName`.
- * A declaration is an `export const <name> = ` statement. A re-export, such as
- * `export { <name> } from '...'`, is not a declaration.
- * Returns false when the file cannot be read.
- */
-const declaresExport = (absPath: string, exportName: string): boolean => {
-  let src: string
-  try {
-    src = readFileSync(absPath, 'utf8')
-  } catch {
-    return false
-  }
+/** True when the text declares `export const <name> = `. A re-export is not a declaration. */
+const declaresExportFromText = (text: string, exportName: string): boolean =>
   // Simple regex: looks for `export const <name>` or `export function <name>` etc.
   // This is intentionally loose — the same approach claimFiles uses to detect constructors.
-  return new RegExp(`\\bexport\\s+const\\s+${exportName}\\b`).test(src)
-}
+  new RegExp(`\\bexport\\s+const\\s+${exportName}\\b`).test(text)
 
 /** Returns true when value is a Feature node exported from @krudo/core. */
 export const isFeature = (value: unknown): value is Feature =>
@@ -256,8 +248,6 @@ const isSystem = (value: unknown): value is System =>
 
 const isDomain = (value: unknown): value is Domain =>
   typeof value === 'object' && value !== null && DomainTypeId in value
-
-const isGiven = (value: unknown): value is Given.Any => Context.isKey(value) && 'effect' in value
 
 // The same segments a requirement's id is built from, so a feature and its claims can be matched.
 const featurePath = (feature: Feature): string =>
@@ -301,14 +291,22 @@ const indexPackage = (
   Effect.gen(function* () {
     const files = yield* claimFiles(pkg.path)
     const loaded = yield* loadAll(files, loader)
-    // A given is named by the export it is found under, in any feature file of its package.
-    const givenNames = new Map<Given.Any, string>()
+    // Read each loaded file's text once and parse it once; bestFile and the
+    // given lookup below share both caches. A file whose exports failed to load
+    // is skipped (its error is already reported), and a file that cannot be
+    // read counts as not declaring anything.
+    const texts = new Map<string, string>()
+    const sources = new Map<string, ClaimFileSource>()
     for (const entry of loaded) {
-      if ('exports' in entry) {
-        for (const [name, value] of entry.exports) {
-          if (isGiven(value)) givenNames.set(value, name)
-        }
+      if ('error' in entry) continue
+      let text: string
+      try {
+        text = readFileSync(entry.file, 'utf8')
+      } catch {
+        continue
       }
+      texts.set(entry.file, text)
+      sources.set(entry.file, readClaimSource(entry.file, text))
     }
     const claims: Array<Claim> = []
     const features: Array<FeatureExport> = []
@@ -349,17 +347,36 @@ const indexPackage = (
       }
     }
 
+    // loadAll completes in any order under concurrency 4; the sort makes
+    // bestFile's first-declared win, and its single-candidate fallback,
+    // deterministic.
+    const byFile = (a: Candidate, b: Candidate): number => (a.absFile < b.absFile ? -1 : a.absFile > b.absFile ? 1 : 0)
+    for (const candidates of reqCandidates.values()) candidates.sort(byFile)
+    for (const candidates of featCandidates.values()) candidates.sort(byFile)
+    for (const candidates of sysCandidates.values()) candidates.sort(byFile)
+    for (const candidates of domCandidates.values()) candidates.sort(byFile)
+
     // Given a list of candidates for a node, return the first that declares the node
     // (has `export const <name> = ...`), or the first overall when none declares it.
     const bestFile = (candidates: ReadonlyArray<Candidate>): Candidate => {
       for (const c of candidates) {
-        if (declaresExport(c.absFile, c.exportName)) return c
+        const text = texts.get(c.absFile)
+        if (text !== undefined && declaresExportFromText(text, c.exportName)) return c
       }
       return candidates[0]!
     }
 
     for (const [value, candidates] of reqCandidates) {
-      const { relFile: file, exportName } = bestFile(candidates)
+      const best = bestFile(candidates)
+      const { relFile: file, exportName } = best
+      // The givens by the identifier names at the requirement(...) call site in
+      // the declaring file's source. When the parsed claim cannot be matched —
+      // the export was built by a helper, or a spread reordered the arguments —
+      // every position stays unnamed rather than misaligned.
+      const source = sources.get(best.absFile)
+      const parsed = source && 'claims' in source ? source.claims.find((s) => s.export === exportName) : undefined
+      const givens =
+        parsed && parsed.givens.length === value.givens.length ? parsed.givens : value.givens.map((): null => null)
       claims.push({
         id: requirementPath(value),
         code: value.meta.code,
@@ -374,7 +391,7 @@ const indexPackage = (
         file,
         package: pkg.name,
         dir: pkg.dir,
-        givens: value.givens.map((g) => givenNames.get(g) ?? null),
+        givens,
         registrationCount: value.registrations.length,
         // The tag key of each executor, in order, for use by shim generation.
         executors: value.registrations.map((r) => r.tag.key as string),

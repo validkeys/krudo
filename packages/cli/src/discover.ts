@@ -405,7 +405,7 @@ export const discover = async (claimCode: string, pkgPath: string, wsRoot: strin
       if ('claims' in parsed && parsed.claims.length > 0) {
         const first = parsed.claims[0]!
         requirementName = first.name
-        givenNames = first.givens
+        givenNames = first.givens.filter((g): g is string => g !== null)
         // Find the first browser executor (one whose act contains 'page.' calls).
         const browserExecutor = first.executors.find((e) => e.act.includes('page.'))
         actSource = browserExecutor?.act ?? ''

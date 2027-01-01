@@ -135,7 +135,7 @@ const makeInput = (dir: string, claimText: string, lock: LockFile | undefined, e
       executors: s.executors.map((e) => e.tag),
       file: 'krudo/r.ts'
     })),
-    sources: new Map([[claimFile, sources[0]!]]),
+    sources: new Map([[claimFile, { claims: sources }]]),
     lock,
     texts: new Map([[claimFile, { text: claimText, mtimeMs: stat.mtimeMs }]]),
     agentsText: undefined,
@@ -217,22 +217,26 @@ describe('fouls', () => {
         [
           join(dir, 'krudo', 'r.ts'),
           {
-            export: 'r',
-            name: 'I can do it',
-            feature: 'F',
-            givens: [],
-            executors: [
+            claims: [
               {
-                tag: 'App',
-                act: 'Effect.void',
-                observe: '(result) => Effect.gen(function* () { yield* assert.deepEqual(result, { ok: true }) })',
-                actRange: { start: 0, end: 11 },
-                observeRange: { start: 12, end: 90 }
+                export: 'r',
+                name: 'I can do it',
+                feature: 'F',
+                givens: [],
+                executors: [
+                  {
+                    tag: 'App',
+                    act: 'Effect.void',
+                    observe: '(result) => Effect.gen(function* () { yield* assert.deepEqual(result, { ok: true }) })',
+                    actRange: { start: 0, end: 11 },
+                    observeRange: { start: 12, end: 90 }
+                  }
+                ]
               }
             ]
           }
         ],
-        [join(dir, 'krudo', 'r2.ts'), secondSource]
+        [join(dir, 'krudo', 'r2.ts'), { claims: [secondSource] }]
       ]),
       lock,
       texts: new Map([[join(dir, 'krudo', 'r.ts'), { text: CLAIM_TEXT, mtimeMs: Date.now() }]]),
@@ -297,13 +301,33 @@ describe('fouls', () => {
     }
     const result = fouls({
       claims: [{ id: 'r', code: undefined, name: 'I can do it', givens: [], executors: ['App'], file: 'krudo/r.ts' }],
-      sources: new Map([[file, source]]),
+      sources: new Map([[file, { claims: [source] }]]),
       lock,
       texts: new Map(),
       agentsText: undefined,
       evidenceAt: undefined
     })
     expect(result.fouls.filter((f) => f.rule === 'observe-asserts-nothing')).toEqual([])
+  })
+
+  it('one claim file with two exported requirements contributes both to the observe scan', () => {
+    // Second requirement in the same file, well-formed: a renamed copy of the asserting fixture.
+    const secondText = CLAIM_TEXT.replace('export const r', 'export const r2')
+    const firstResult = readClaimSource('krudo/r.ts', CLAIM_TEXT_NOTHING_CHECKED)
+    const secondResult = readClaimSource('krudo/r2.ts', secondText)
+    if ('error' in firstResult || 'error' in secondResult) throw new Error('parse error')
+    const result = fouls({
+      claims: [
+        { id: 'r', code: undefined, name: 'I can do it', givens: [], executors: ['App'], file: 'krudo/r.ts' },
+        { id: 'r2', code: undefined, name: 'I can do it', givens: [], executors: ['App'], file: 'krudo/r.ts' }
+      ],
+      sources: new Map([['krudo/r.ts', { claims: [firstResult.claims[0]!, secondResult.claims[0]!] }]]),
+      lock: undefined,
+      texts: new Map(),
+      agentsText: undefined,
+      evidenceAt: undefined
+    })
+    expect(result.fouls.filter((f) => f.rule === 'observe-asserts-nothing')).toHaveLength(1)
   })
 
   it('an it.skip in an executor file gives skipped-test with its line', () => {
@@ -695,7 +719,7 @@ describe('fouls with not-proven', () => {
     }
     const input: FoulsInput = {
       claims: [noExecClaim],
-      sources: new Map([[join(lock.claims['r']!.file), noExecSource]]),
+      sources: new Map([[join(lock.claims['r']!.file), { claims: [noExecSource] }]]),
       lock,
       texts: new Map(),
       agentsText: undefined,
@@ -727,7 +751,7 @@ describe('fouls with not-proven', () => {
     }
     const input: FoulsInput = {
       claims: [noExecClaim],
-      sources: new Map([[join(dir, 'krudo', 'r.ts'), noExecSource]]),
+      sources: new Map([[join(dir, 'krudo', 'r.ts'), { claims: [noExecSource] }]]),
       lock,
       texts: new Map(),
       agentsText: undefined,
@@ -829,7 +853,7 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
           file: 'krudo/r2.ts'
         }
       ],
-      sources: new Map([[r2FilePath, r2ChangedSrc]]),
+      sources: new Map([[r2FilePath, { claims: [r2ChangedSrc] }]]),
       lock: updatedLock,
       texts: new Map([[r2FilePath, { text: changedR2, mtimeMs: stat.mtimeMs }]]),
       agentsText: undefined,

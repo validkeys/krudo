@@ -437,7 +437,7 @@ Example:
     }
 
     const healerInput: HealerInput = {
-      claim: { name: claimSrc.name, givens: claimSrc.givens },
+      claim: { name: claimSrc.name, givens: claimSrc.givens.filter((g): g is string => g !== null) },
       executor: { key: executorSrc.tag, handle: executorSrc.tag },
       failure,
       currentAct: executorSrc.act,
