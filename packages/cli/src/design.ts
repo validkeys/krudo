@@ -415,7 +415,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
     return [...seen.values()].slice(0, 8)
   }
 
-  /** The Planner's prompt (decision 48): the role with its skill, the project rules, the code map, the architecture and the lint, and the brief. */
+  /** The Planner's prompt (decision 48): the role with its skill, the project rules and their plan rules, the code map, the architecture and the lint, and the brief. */
   const plannerPrompt = async (
     prepared: Prepared,
     input: Parameters<typeof renderPlannerInput>[0],
@@ -426,7 +426,11 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   ): Promise<string> => {
     const { root, config } = prepared
     const agentsMd = join(root, 'krudo', 'AGENTS.md')
-    const projectRules = existsSync(agentsMd) ? readFileSync(agentsMd, 'utf8').trim() || undefined : undefined
+    // The `## Plan Rules` section is pulled out of the rules so the Planner reads it once,
+    // as its own file in `given`, instead of finding it again inside the project rules.
+    const agentsText = existsSync(agentsMd) ? readFileSync(agentsMd, 'utf8').trim() : ''
+    const { rules: strippedRules, planRules } = planRulesOf(agentsText)
+    const projectRules = strippedRules === '' ? undefined : strippedRules
     const skill = boundSkill(config?.skills, 'planner', root)
     let code: string | undefined
     if (config?.codeMap !== false) {
@@ -442,6 +446,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       { path: `krudo rule lint at ${short(input.lint.revision)}`, text: lintText },
       { path: `the source files of the krudo root (${files.length})`, text: files.join('\n') }
     ]
+    if (planRules !== undefined) given.push({ path: 'krudo/AGENTS.md ## Plan Rules', text: planRules })
     if (input.recall.length > 0) given.push({ path: 'what was decided before', text: input.recall.join('\n') })
     const layers: ContextLayers = {
       role: skill === undefined ? planner.instructions : withSkill(planner.instructions, skill),
@@ -1327,6 +1332,30 @@ const interfacesOf = (designMd: string, root: string): ReadonlyArray<PlannerInte
     since.push(line)
   }
   return interfaces
+}
+
+/**
+ * Splits the project's agent file into its rules and its `## Plan Rules`
+ * section, so the Planner is told the section once, as its own file, instead
+ * of finding it twice inside the rules. The section runs from the first
+ * `## Plan Rules` heading to the next `## ` heading (exclusive) or to the end;
+ * a second occurrence is left in place — dedup is not this helper's job.
+ */
+export const planRulesOf = (projectRules: string): { rules: string; planRules: string | undefined } => {
+  const lines = projectRules.split('\n')
+  const start = lines.findIndex((line) => /^## Plan Rules/.test(line))
+  if (start === -1) return { rules: projectRules, planRules: undefined }
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^## /.test(lines[i]!)) {
+      end = i
+      break
+    }
+  }
+  // Only the ends are trimmed; the blank runs a file keeps inside itself stay as they are.
+  const planRules = lines.slice(start, end).join('\n').trim()
+  const rules = [...lines.slice(0, start), ...lines.slice(end)].join('\n').trim()
+  return { rules, planRules }
 }
 
 /** The tasks of a `tasks.md`: every checklist item under its heading; a cited path that is not in the tree is new. */

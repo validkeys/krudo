@@ -15,7 +15,7 @@ import { Effect } from 'effect'
 import { runRole, type ModelPort, type ModelRequest, type PlannerOutput } from '@krudo/agents'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Evidence, Row } from '../src/evidencefacts.js'
-import { makeDesign, designVerbs } from '../src/design.js'
+import { makeDesign, designVerbs, planRulesOf } from '../src/design.js'
 import { briefOf } from '../src/prepared.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 import { type AskFn } from '../src/designgates.js'
@@ -197,6 +197,48 @@ const verbs = (answers: ReadonlyArray<unknown> = [PROPOSAL], ask = scriptedAsk()
 const idOf = (root: string): string => readdirSync(join(root, 'krudo', 'designs'))[0]!
 
 // ---------------------------------------------------------------------------
+// planRulesOf
+// ---------------------------------------------------------------------------
+
+describe('planRulesOf', () => {
+  it('a file with no ## Plan Rules heading: the rules come back unchanged and there is no section', () => {
+    const text = '# How we work\n\nKeep ports small.\n'
+    expect(planRulesOf(text)).toEqual({ rules: text, planRules: undefined })
+  })
+
+  it('a heading on the first line: everything after it is the section', () => {
+    expect(planRulesOf('## Plan Rules\n\nEvery task targets 30-150 minutes.\n')).toEqual({
+      rules: '',
+      planRules: '## Plan Rules\n\nEvery task targets 30-150 minutes.'
+    })
+  })
+
+  it('a heading mid-file: the rules keep the text before and after the section', () => {
+    const text = '# How we work\n\nKeep ports small.\n\n## Plan Rules\n\n30-150 minutes per task.\n\n## After\n\nThe tail.\n'
+    expect(planRulesOf(text)).toEqual({
+      rules: '# How we work\n\nKeep ports small.\n\n## After\n\nThe tail.',
+      planRules: '## Plan Rules\n\n30-150 minutes per task.'
+    })
+  })
+
+  it('a ### sub-heading inside the section stays in the section', () => {
+    const text = '# How we work\n\n## Plan Rules\n\n### Sizing\n\n30-150 minutes per task.\n'
+    expect(planRulesOf(text)).toEqual({
+      rules: '# How we work',
+      planRules: '## Plan Rules\n\n### Sizing\n\n30-150 minutes per task.'
+    })
+  })
+
+  it('a later ## heading ends the section', () => {
+    const text = '## Plan Rules\n\n30-150 minutes per task.\n## Tail\n\nThe tail.\n'
+    expect(planRulesOf(text)).toEqual({
+      rules: '## Tail\n\nThe tail.',
+      planRules: '## Plan Rules\n\n30-150 minutes per task.'
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
 // design open
 // ---------------------------------------------------------------------------
 
@@ -319,6 +361,30 @@ describe('krudo feature plan', () => {
       expect(prompt, word).toContain(word)
     }
     expect(model.prompts).toHaveLength(1)
+  })
+
+  it('a ## Plan Rules section of krudo/AGENTS.md reaches the prompt once, as its own file, and out of the project rules', async () => {
+    const root = repo({
+      'krudo/AGENTS.md':
+        '# How we work\n\nKeep ports small.\n\n## Plan Rules\n\nEvery task targets 30-150 minutes.\nPLAN_RULES_MARKER_7\n\n## After the rules\n\nThe tail of the file.\n'
+    })
+    const model = port([PROPOSAL])
+    const { open } = makeDesign({ runRole, modelPort: model, ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    const prompt = model.prompts[0]!
+    // The section reaches the prompt exactly once: no second copy inside the project rules.
+    expect(prompt.split('PLAN_RULES_MARKER_7')).toHaveLength(2)
+    // It arrives as its own named context file among the given files.
+    const files = prompt.slice(prompt.indexOf('<!-- DATA: files -->'), prompt.indexOf('<!-- /DATA: files -->'))
+    expect(files).toContain('krudo/AGENTS.md ## Plan Rules')
+    expect(files).toContain('PLAN_RULES_MARKER_7')
+    // The rest of the file is still the project rules, minus the section.
+    const rulesBlock = prompt.slice(prompt.indexOf('### Project rules'), prompt.indexOf('<!-- DATA: files -->'))
+    expect(rulesBlock).not.toContain('PLAN_RULES_MARKER_7')
+    expect(rulesBlock).not.toContain('## Plan Rules')
+    expect(rulesBlock).toContain('Keep ports small.')
+    expect(rulesBlock).toContain('The tail of the file.')
   })
 
   it('with no source the blast-radius gate is unverified, the exit is 1, and the design is still written', async () => {
