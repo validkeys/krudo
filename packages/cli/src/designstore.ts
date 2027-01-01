@@ -451,7 +451,10 @@ export const tickAndRecord = (
   ids: ReadonlyArray<string>,
   decision: DesignDecision
 ): { readonly ok: true; readonly ticked: ReadonlyArray<string> } | { readonly ok: false; readonly message: string } => {
-  return { ok: false, message: 'not implemented' }
+  const result = tickTasks(root, id, ids)
+  if (!result.ok) return result
+  record(root, id, decision)
+  return result
 }
 
 /** The last gate run of a design; undefined when there is none or it does not read. */
