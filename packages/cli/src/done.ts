@@ -165,6 +165,18 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
   }
 }
 
+/**
+ * Whether one claim is proven, by the rule of `krudo done`: it ran at
+ * least one boundary, every registration that is neither todo nor
+ * skipped passed, and no boundary that ran before is missing this
+ * time. A todo boundary is claimed but intentionally not run; a
+ * skipped one is permanently excluded by design; neither blocks.
+ */
+export const isProven = (cv: Pick<ClaimVerdict, 'registrations' | 'notRun'>): boolean =>
+  cv.registrations.length > 0 &&
+  cv.registrations.filter((r) => r.status !== 'todo' && r.status !== 'skipped').every((r) => r.status === 'passed') &&
+  cv.notRun.length === 0
+
 /** The verdict as text. */
 export const format = (verdict: Verdict): string => {
   const lines = [
@@ -174,13 +186,11 @@ export const format = (verdict: Verdict): string => {
   ]
   for (const { claim, registrations, notRun } of verdict.claims) {
     const prefix = [claim.system, claim.domain].filter((s): s is string => s !== undefined).join(' › ')
-    // A claim is proven when all non-todo, non-skipped registrations pass and none are missing.
-    const nonTodo = registrations.filter((r) => r.status !== 'todo' && r.status !== 'skipped')
-    const proven =
-      registrations.length > 0 &&
-      nonTodo.every((r) => r.status === 'passed') &&
-      notRun.length === 0 &&
-      (nonTodo.length > 0 || registrations.every((r) => r.status === 'todo' || r.status === 'skipped'))
+    // The fourth clause of the old inline rule (nonTodo.length > 0 ||
+    // every registration todo/skipped) was a tautology given clause 1:
+    // nonTodo is empty only when every registration is todo or skipped. It
+    // is dropped; do not restore it.
+    const proven = isProven({ registrations, notRun })
     const claimLine = `${proven ? good('✓') : bad('✗')} ${prefix ? prefix + '  ' : ''}${quiet(claim.feature)}  ${proven ? head(claim.name) : claim.name}`
     lines.push('', claimLine)
     // The claim's known slots: the ones that ran now, plus the ones that did not.
@@ -453,7 +463,8 @@ Joins the claims with the evidence of the last "krudo run". A claim is done
 when it passes at every executor that ran it and none of them is vacuous: a
 vacuous claim still passes with act replaced by a no-op. A claim that no
 executor ran is not done, and so is one an executor did not run this time
-although it had before. No model is called.
+although it had before. A boundary that is todo (intentionally not run) or
+skipped (excluded by design) does not block done. No model is called.
 
 A foul found by krudo claim guard also keeps done false. Run "krudo claim guard" to see
 what it found.

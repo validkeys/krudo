@@ -6,7 +6,7 @@ import { Effect } from 'effect'
 import { afterEach, describe, vi } from 'vitest'
 import type { Evidence } from '@krudo/core'
 import { type Claim } from '../src/claims.js'
-import { doneVerb, format, judge, toJson, toObject, type Verdict } from '../src/done.js'
+import { doneVerb, format, isProven, judge, toJson, toObject, type Verdict } from '../src/done.js'
 import { type EvidenceFile, knownKey } from '../src/evidence.js'
 import { type Foul } from '../src/guard.js'
 import { main } from '../src/index.js'
@@ -324,6 +324,100 @@ it.effect('a failed boundary is not treated as skipped even when other browser r
     expect(v.done).toBe(false)
   })
 )
+
+// ---------------------------------------------------------------------------
+// isProven
+// ---------------------------------------------------------------------------
+
+describe('isProven', () => {
+  it.effect('passed + skipped is proven', () =>
+    Effect.sync(() => {
+      const a = claim('a')
+      expect(
+        isProven({
+          registrations: [record(a.id, 'api', 'passed'), record(a.id, 'web', 'skipped')],
+          notRun: []
+        })
+      ).toBe(true)
+    })
+  )
+
+  it.effect('all-skipped is proven', () =>
+    Effect.sync(() => {
+      const a = claim('a')
+      expect(isProven({ registrations: [record(a.id, 'browser', 'skipped')], notRun: [] })).toBe(true)
+    })
+  )
+
+  it.effect('all-todo is proven', () =>
+    Effect.sync(() => {
+      const a = claim('a')
+      expect(isProven({ registrations: [record(a.id, 'browser', 'todo')], notRun: [] })).toBe(true)
+    })
+  )
+
+  it.effect('passed + todo is proven', () =>
+    Effect.sync(() => {
+      const a = claim('a')
+      expect(
+        isProven({
+          registrations: [record(a.id, 'api', 'passed'), record(a.id, 'browser', 'todo')],
+          notRun: []
+        })
+      ).toBe(true)
+    })
+  )
+
+  it.effect('todo + skipped mixed is proven', () =>
+    Effect.sync(() => {
+      const a = claim('a')
+      expect(
+        isProven({
+          registrations: [record(a.id, 'api', 'todo'), record(a.id, 'web', 'skipped')],
+          notRun: []
+        })
+      ).toBe(true)
+    })
+  )
+
+  it.effect('failed + skipped is not proven', () =>
+    Effect.sync(() => {
+      const a = claim('a')
+      expect(
+        isProven({
+          registrations: [record(a.id, 'api', 'failed'), record(a.id, 'web', 'skipped')],
+          notRun: []
+        })
+      ).toBe(false)
+    })
+  )
+
+  it.effect('vacuous + skipped is not proven', () =>
+    Effect.sync(() => {
+      const a = claim('a')
+      // Evidence never records 'vacuous' — judge derives it — so this registration is written literally.
+      expect(
+        isProven({
+          registrations: [{ boundary: 'api', status: 'vacuous' }, record(a.id, 'web', 'skipped')],
+          notRun: []
+        })
+      ).toBe(false)
+    })
+  )
+
+  it.effect('all passed but a boundary known before did not run is not proven', () =>
+    Effect.sync(() => {
+      const a = claim('a')
+      expect(isProven({ registrations: [record(a.id, 'api', 'passed')], notRun: ['browser'] })).toBe(false)
+    })
+  )
+
+  it.effect('no registrations is not proven', () =>
+    Effect.sync(() => {
+      expect(isProven({ registrations: [], notRun: [] })).toBe(false)
+    })
+  )
+})
 
 it.effect('text shows each claim with its executors, then why it is not done', () =>
   Effect.sync(() => {
