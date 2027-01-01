@@ -91,13 +91,12 @@ The full suite: `Test Files 1 failed | 88 passed | 1 skipped (90)` — the one f
 
 ## Known gaps
 
-1. **One pre-existing, unrelated failure in `pnpm check`.** `packages/cli/test/change.test.ts`
-   ("C13: the blocking gates run with no model…") asserts `openedAt: expect.stringMatching(/^2026-/)` and a
-   `pullRequest: undefined` key. The machine clock has rolled into 2027, so the year assertion fails, and the
-   received change record lacks the `pullRequest` key. Both diffs reproduce **identically on the clean tree**
-   (verified by `git stash` twice, before and after the feature commits). The file is outside this feature's
-   set, so per instructions it is reported, not patched. Suggested one-line follow-ups: make the year-agnostic
-   (`/^20\d\d-/`) and reconcile the `pullRequest` expectation with `readChange`.
+1. **Pre-existing, unrelated failure in `pnpm check` — FIXED after review.** `packages/cli/test/change.test.ts`
+   ("C13: the blocking gates run with no model…") asserted `openedAt: expect.stringMatching(/^2026-/)`; the machine
+   clock rolled into 2027, so the year assertion failed (reproducing identically on the clean tree, verified by
+   `git stash` twice — unrelated to this feature). Fixed post-acceptance in commit `400dcb6`
+   ("test: openedAt matches the shape of a timestamp, not the year 2026"): the matcher is now
+   `/^\d{4}-\d{2}-\d{2}T/`, the file's own suite passes (45/45), and a full `pnpm check` after it is green.
 2. **Test-only PATH scoping.** This machine has real `gopls` (`~/go/bin`) and `codebase-memory-mcp`
    (`~/.local/bin`) on `PATH`. The auto tests therefore scope `PATH` to the scratch root's own `.bin`
    (`resolveInRoot`/`inRootPath` in sources.test.ts, `withRootBin` in evidencesource.test.ts) so detection is
@@ -114,5 +113,32 @@ The full suite: `Test Files 1 failed | 88 passed | 1 skipped (90)` — the one f
 
 ## Verdict
 
-**Accept.** Every acceptance criterion of issue 113 is implemented and proven by a named test; the only red in
-`pnpm check` is the pre-existing date-rollover failure in `change.test.ts`, outside this feature's files.
+**Accept.** Every acceptance criterion of issue 113 is implemented and proven by a named test, and `pnpm check`
+is green across the worktree after the year-agnostic `openedAt` fix.
+
+## Code review (inline, standards + spec) — outcome
+
+Reviewed 2027-01-01 as `git diff --merge-base main` (10 files, +503/−21) against the issue body, the triage
+solution comment, and the repo conventions in `AGENTS.md`/`CONTRIBUTING.md`.
+
+**Standards — hard violations: none.**
+- Package boundaries respected: core holds the type widening only; all behaviour lives in the CLI package.
+- Every relative import ends in `.js`; every export added (`DesignSources`, `SourcesOfAnswer`,
+  `resolveAutoSources`, `clearAutoSourcesCache`) carries full-sentence JSDoc; inline comments say why.
+- The stderr diagnostic follows the `[krudo]` one-line house style; `SourcesAllowed` itself stays a two-branch
+  union as the solution required; no subprocess is spawned anywhere; no new dependencies.
+- Minimal-change check: the only out-of-feature file touched is `change.test.ts`, a one-line year-bomb fix in a
+  separate commit, forced by `pnpm check` and unrelated to the feature (proven on the clean tree).
+
+**Spec (issue body + solution comment) — findings: none.** All ten acceptance criteria of the solution comment
+are met, including the polyglot single-`agentLsp` args form, the stderr diagnostic on nothing-detected, the
+per-root promise cache with a test-only clear, both call sites, and `SOURCE_HINT` leading with `sources: 'auto'`.
+
+**Judgement-call smells (noted, not remediated — none rise to a violation):**
+1. `fakeBin`/`withRootBin` test helpers are duplicated across `sources.test.ts` and `evidencesource.test.ts`;
+   consistent with the repo's existing file-local helper style (`scratch` vs `scratch2`).
+2. The unverified-evidence hints inside `change.ts` still name only the explicit source forms; the solution
+   scoped hint changes to `SOURCE_HINT` alone, so they were left alone.
+3. The `prepareRoot` import in `sources.test.ts` sits one slot off alphabetical order; lint is clean.
+
+**Result: review passed — no hard violations, no spec gaps; the smells above are recorded as accepted.**
