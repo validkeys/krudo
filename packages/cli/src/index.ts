@@ -62,6 +62,7 @@ import {
 import { skillList, skillLint, skillListVerb, skillShow, skillShowVerb, skillLintVerb } from './skill.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
+import { restart } from './restart.js'
 
 export { type DiscoveryReport, discover } from './discover.js'
 
@@ -227,6 +228,7 @@ export const commands: ReadonlyArray<Command> = [
   // daemon group
   { ...up, name: 'daemon up' },
   { ...mcpCmd, name: 'daemon mcp' },
+  { ...restart, name: 'daemon restart' },
   // rule group
   { ...ruleLint, name: 'rule lint' },
   // skill group
@@ -326,6 +328,9 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   // daemon group
   map.set('daemon up', { verb: 'up', cmd: up })
   map.set('daemon mcp', { verb: 'mcp', cmd: mcpCmd })
+  // 'restart' is deliberately absent from the verbs{} registry: the command
+  // manages the daemon itself, so it must run in process, like 'up' and 'mcp'.
+  map.set('daemon restart', { verb: 'restart', cmd: restart })
 
   // rule group
   map.set('rule lint', { verb: 'rule_lint', cmd: ruleLint })
@@ -431,6 +436,7 @@ krudo setup — once per project
 krudo daemon — infrastructure
   krudo daemon up             run the daemon in the foreground
   krudo daemon mcp            start the MCP server over stdio for a harness
+  krudo daemon restart        stop the daemon and start a fresh one
 
 krudo rule — the architecture
   krudo rule lint             evaluate imports against the architecture rules;
@@ -532,7 +538,8 @@ const groupHelp: Readonly<Record<string, string>> = {
   daemon: `krudo daemon — infrastructure
 
   krudo daemon up             run the daemon in the foreground
-  krudo daemon mcp            start the MCP server over stdio for a harness`,
+  krudo daemon mcp            start the MCP server over stdio for a harness
+  krudo daemon restart        stop the daemon and start a fresh one`,
 
   rule: `krudo rule — the architecture
 
