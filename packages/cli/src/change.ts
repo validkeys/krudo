@@ -1889,7 +1889,7 @@ Options:
   --reason-file <file> One reason per line, paired with the items of --pass
                        in order; replaces --reason
   --post               Post the approval to the pull request
-  --agent              take the call for an agent's (R9 blocks it)
+  --agent              Take the call for an agent's (R9 blocks it)
   --root <dir>         The krudo root
   --json               Print JSON instead of text
   -h, --help           Show what this command does
