@@ -36,9 +36,11 @@ import {
   newDesignId,
   nextOf,
   readDesign,
+  readDesignRules,
   readGateRun,
   record,
   saveDesign,
+  saveDesignRules,
   saveGateRun,
   type Design,
   type DesignDecision,
@@ -83,8 +85,8 @@ export interface DesignDeps {
   readonly ask: AskFn
 }
 
-/** The part of a design a `design agree` agrees. */
-export type DesignPart = 'shape' | 'tasks'
+/** The part of a design a `design agree` agrees. `rules` is the optional rules file: agreeing it moves no state. */
+export type DesignPart = 'shape' | 'tasks' | 'rules'
 
 /** What `design open`, `design lint` and `design import` answer: the design and what the gates said. */
 export interface DesignGatesResult {
@@ -582,7 +584,12 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         interfaces: proposal.output!.interfaces,
         phases: proposal.output!.phases
       }
-      return establish(design, prepared, 'opened', howSent(context))
+      const opened = await establish(design, prepared, 'opened', howSent(context))
+      // The Planner's drafted rules ride along: saved when the draft names any.
+      if (proposal.output!.rules !== undefined && proposal.output!.rules.length > 0) {
+        saveDesignRules(prepared.root, design.id, proposal.output!.rules)
+      }
+      return opened
     }
   }
 
@@ -664,9 +671,9 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (parsed.help) return { exit: 0, result: emptyAgree(), text: agreeHelp, diagnostics: [] }
       const [id, part, ...rest] = parsed.positionals
       if (id === undefined || part === undefined || rest.length > 0)
-        return usage(emptyAgree(), 'design agree takes a design id and a part: shape or tasks')
-      if (part !== 'shape' && part !== 'tasks')
-        return usage(emptyAgree(), `"${part}" is not a part of a design: shape or tasks`)
+        return usage(emptyAgree(), 'design agree takes a design id and a part: shape, tasks, or rules')
+      if (part !== 'shape' && part !== 'tasks' && part !== 'rules')
+        return usage(emptyAgree(), `"${part}" is not a part of a design: shape, tasks, or rules`)
       if (parsed.pass.length > 0 && parsed.reason.length === 0 && parsed.reasonFile === undefined) {
         return usage(emptyAgree(), '--pass <n>[,<n>...] and a --reason go together')
       }
@@ -682,6 +689,18 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (!read.ok) return usage(emptyAgree(), read.message)
       const rules = loadRules(prepared.root)
       if (!rules.ok) return usage(emptyAgree(), rules.message)
+      // The rules part has one precondition of its own: the file must be there
+      // to be agreed. A file that does not read is its message; an absent one is
+      // a clean nothing-to-agree. Either way nothing is written.
+      if (part === 'rules') {
+        const drafted = readDesignRules(prepared.root, read.design.id)
+        if (!drafted.ok) return usage(emptyAgree(), drafted.message)
+        if (!('rules' in drafted))
+          return usage(
+            emptyAgree(),
+            `design ${read.design.id} has no rules.yaml: nothing to agree (the Planner drafts it in krudo feature plan, or write krudo/designs/${read.design.id}/rules.yaml)`
+          )
+      }
       // The ledger is read before the gates: agreeing a part that is already agreed
       // is a read and an answer, not a gate run, and the door must not put a
       // question to the user about it.
@@ -783,14 +802,18 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         return { exit: 1, result, text: agreeText(result), diagnostics: [] }
       }
 
+      // Rules are optional: agreeing them records the ledger line and moves no
+      // state, so a design without rules reaches agreed exactly as before.
       const next: DesignState =
-        part === 'shape'
-          ? agreedAlready('tasks')
-            ? 'agreed'
-            : 'shape-agreed'
-          : agreedAlready('shape')
-            ? 'agreed'
-            : 'tasks-agreed'
+        part === 'rules'
+          ? read.design.state
+          : part === 'shape'
+            ? agreedAlready('tasks')
+              ? 'agreed'
+              : 'shape-agreed'
+            : agreedAlready('shape')
+              ? 'agreed'
+              : 'tasks-agreed'
       const updated: Design = { ...read.design, state: next }
       saveDesign(prepared.root, updated)
       agree(updated, `${part} agreed`)
@@ -1629,26 +1652,29 @@ Example:
 
   next: krudo feature agree d_1a2b3c4d5e6f shape`
 
-const agreeHelp = `krudo feature agree: the user agrees the shape, or the tasks
+const agreeHelp = `krudo feature agree: the user agrees the shape, the tasks, or the rules
 
 Only the user agrees. The code gates run first (no model is called), and the
 agreement is refused, and recorded as refused, while any item is open or any
 check could not run, unless you pass it over with --pass <n> --reason "<why>".
 Agreeing the shape accepts the summary, the interfaces and the phases;
 agreeing the tasks accepts the task list. A design is agreed when both are.
+Agreeing the rules accepts the non-deterministic rules the Planner drafted;
+the design's state does not move, because rules are optional.
 Every decision is appended to krudo/designs/<id>/decisions.jsonl with the
 time, who, through which channel, and why. Never run it for the user.
 
 ${ROOT_LINE}
 
 Usage:
-  krudo feature agree <design> shape|tasks [--pass <n>[,<n>...] --reason "<why>"] [--root <dir>] [--json]
+  krudo feature agree <design> shape|tasks|rules [--pass <n>[,<n>...] --reason "<why>"] [--root <dir>] [--json]
   krudo feature agree --help
 
 Arguments:
   design   The design's id
-  part     What to agree: shape (the summary, the interfaces, the phases)
-           or tasks
+  part     What to agree: shape (the summary, the interfaces, the phases),
+           tasks (the phases and tasks), or rules (the non-deterministic
+           rules the Planner drafted)
 
 Options:
   --pass <n>[,<n>...]  Pass one or more items over, as krudo feature lint

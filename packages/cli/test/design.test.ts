@@ -24,8 +24,10 @@ import {
   designDir,
   designDir as dirOf,
   readDesign,
+  readDesignRules,
   readGateRun,
   renderTasksMd,
+  saveDesignRules,
   tickTasks,
   type Design
 } from '../src/designstore.js'
@@ -1019,6 +1021,96 @@ describe('krudo feature agree', () => {
     expect(again.exit).toBe(2)
     expect(again.diagnostics.join('\\n')).toContain('already agreed')
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'passed over', 'shape agreed'])
+  })
+
+  // -------------------------------------------------------------------------
+  // the rules part: the user agrees what the Planner drafted
+  // -------------------------------------------------------------------------
+
+  const DRAFTED: PlannerOutput = {
+    ...PROPOSAL,
+    rules: [
+      { id: 'R1', text: 'The cart total is rounded half-up.' },
+      { id: 'R2', text: 'A removed item stays in the session for one retry.' }
+    ]
+  }
+
+  it('agreeing rules with rules.yaml present records rules agreed, keeps the state, and answers agreed', async () => {
+    const { root, id } = await opened()
+    saveDesignRules(root, id, DRAFTED.rules!)
+    const { agree } = agreeing()
+    const answer = await agree.run(
+      ['--json', '--root', root, id, 'rules', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
+    expect(answer.exit, JSON.stringify(answer.diagnostics)).toBe(0)
+    expect(answer.result).toMatchObject({ design: id, part: 'rules', agreed: true, state: 'proposed' })
+    expect(answer.result.next).toBe(`krudo feature agree ${id} shape`)
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.targets])).toEqual([
+      ['opened', ['Keep the domain clean']],
+      ['passed over', ['blast-radius:Save:unverified']],
+      ['rules agreed', ['rules']]
+    ])
+    expect(readDesign(root, id)).toMatchObject({ ok: true, design: { state: 'proposed' } })
+  })
+
+  it('agreeing rules twice is refused with the already-agreed message', async () => {
+    const { root, id } = await opened()
+    saveDesignRules(root, id, DRAFTED.rules!)
+    const { agree } = agreeing()
+    const first = await agree.run(['--json', '--root', root, id, 'rules', '--pass', '1', '--reason', 'r'], root)
+    expect(first.exit).toBe(0)
+    const second = await agree.run(['--json', '--root', root, id, 'rules'], root)
+    expect(second.exit).toBe(2)
+    expect(second.diagnostics.join('\n')).toContain(`the rules of design ${id} is already agreed`)
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'rules agreed')).toHaveLength(1)
+  })
+
+  it('agreeing rules with no rules.yaml answers the clean usage error, and nothing is written', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    const answer = await agree.run(['--json', '--root', root, id, 'rules'], root)
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics.join('\n')).toContain(
+      `design ${id} has no rules.yaml: nothing to agree (the Planner drafts it in krudo feature plan, or write krudo/designs/${id}/rules.yaml)`
+    )
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+    expect(existsSync(join(root, 'krudo', 'designs', id, 'rules.yaml'))).toBe(false)
+  })
+
+  it('agreeing rules with an empty rules list records rules agreed', async () => {
+    const { root, id } = await opened()
+    saveDesignRules(root, id, [])
+    const { agree } = agreeing()
+    const answer = await agree.run(['--json', '--root', root, id, 'rules', '--pass', '1', '--reason', 'r'], root)
+    expect(answer.exit, JSON.stringify(answer.diagnostics)).toBe(0)
+    expect(answer.result).toMatchObject({ agreed: true, part: 'rules', state: 'proposed' })
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'passed over', 'rules agreed'])
+  })
+
+  it('through an agent channel the rules agree is blocked like every part (R9)', async () => {
+    const { root, id } = await opened()
+    saveDesignRules(root, id, DRAFTED.rules!)
+    const { agree } = agreeing()
+    const agent = await agree.run(['--json', '--root', root, id, 'rules', '--pass', '1', '--reason', 'r'], root, {
+      channel: 'agent'
+    })
+    expect(agent.exit).toBe(1)
+    expect(agent.result).toMatchObject({ blocked: true })
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+  })
+
+  it('the plan verb writes the rules the scripted planner drafted; a plan without rules writes none', async () => {
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([DRAFTED]), ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    expect(answer.exit).toBe(0)
+    expect(readDesignRules(root, answer.result.design)).toEqual({ ok: true, rules: DRAFTED.rules })
+    const bareRoot = repo()
+    const bare = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
+    const without = await bare.open.run(['--json', '--root', bareRoot, 'Keep the domain clean'], bareRoot)
+    expect(without.exit).toBe(0)
+    expect(existsSync(join(bareRoot, 'krudo', 'designs', without.result.design, 'rules.yaml'))).toBe(false)
   })
 })
 
