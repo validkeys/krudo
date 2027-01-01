@@ -1,4 +1,5 @@
 import { expect, it } from '@effect/vitest'
+import { Schema } from 'effect'
 import {
   designReviewer,
   planner,
@@ -80,6 +81,63 @@ const proposal = (change: Partial<PlannerOutput>): PlannerOutput => ({
 const withTasks = (tasks: PlannerOutput['phases'][number]['tasks']): PlannerOutput => ({
   ...good,
   phases: [{ ...good.phases[0]!, tasks }]
+})
+
+// ---------------------------------------------------------------------------
+// The schema (decode)
+// ---------------------------------------------------------------------------
+
+it('the schema decodes the minimal proposal and one whose tasks carry every rich field', () => {
+  // The Role interface widens the schema's services to unknown; the cast is
+  // the one role.ts itself uses to decode through a role.
+  const decode = Schema.decodeUnknownSync(planner.schema as any)
+  expect(decode(good)).toEqual(good)
+  const rich = proposal({
+    phases: [
+      {
+        name: 'Remove',
+        goal: 'A shopper can take an item out.',
+        id: 'm0',
+        deliverables: ['The endpoint takes a cart line out.'],
+        tasks: [
+          {
+            id: 'T1',
+            title: 'Add the endpoint',
+            paths: [
+              { path: 'internal/app/cart.ts', new: false },
+              { path: 'internal/app/cart.test.ts', new: true }
+            ],
+            estimated_minutes: 45,
+            style_anchors: [{ path: 'internal/app/cart.ts', lines: '42-62', note: 'the handler style to follow' }],
+            instructions: '1. Open the file.\n2. Add the endpoint.',
+            tdd_checklist: ['Run: pnpm test', 'Verify: the new test is green.'],
+            acceptance_criteria: ['A shopper can remove an item over HTTP.'],
+            drift_policy: 'Stop if a file outside the paths is required.'
+          }
+        ]
+      },
+      {
+        name: 'Review & acceptance',
+        goal: 'Verify the work is complete and clean.',
+        id: 'm1',
+        deliverables: ['A clean pnpm check.'],
+        dependencies: ['m0'],
+        acceptance: true,
+        tasks: [
+          {
+            id: 'T2',
+            title: 'Run the checks',
+            paths: [{ path: 'internal/app/cart.ts', new: false }],
+            estimated_minutes: 60,
+            tdd_checklist: ['Run: pnpm check', 'Verify: exit 0.'],
+            acceptance_criteria: ['pnpm check is clean.'],
+            drift_policy: 'Stop on any drift.'
+          }
+        ]
+      }
+    ]
+  })
+  expect(decode(rich)).toEqual(rich)
 })
 
 // ---------------------------------------------------------------------------

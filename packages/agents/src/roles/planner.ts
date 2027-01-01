@@ -45,11 +45,34 @@ export const PlannerPath = Schema.Struct({
 })
 export type PlannerPath = typeof PlannerPath.Type
 
+/**
+ * One style anchor of a task: the file, the lines and the note. The anchor is
+ * copied from the user's plan rules, never invented by the model.
+ */
+export const PlannerStyleAnchor = Schema.Struct({
+  path: Schema.NonEmptyString,
+  lines: Schema.String,
+  note: Schema.String
+})
+export type PlannerStyleAnchor = typeof PlannerStyleAnchor.Type
+
 /** One task: what to do, and the paths it touches. */
 export const PlannerTask = Schema.Struct({
   id: Schema.NonEmptyString,
   title: Schema.NonEmptyString,
-  paths: Schema.Array(PlannerPath)
+  paths: Schema.Array(PlannerPath),
+  /** The minutes the task should take; the target is 30-150. */
+  estimated_minutes: Schema.optional(Schema.Number),
+  /** The style anchors the task follows, copied from the user's plan rules. */
+  style_anchors: Schema.optional(Schema.Array(PlannerStyleAnchor)),
+  /** The step-by-step directions for the task. */
+  instructions: Schema.optional(Schema.String),
+  /** How the task is driven test-first; at least one entry starts with "Run:". */
+  tdd_checklist: Schema.optional(Schema.Array(Schema.String)),
+  /** What is true when the task is done, each in one checkable sentence. */
+  acceptance_criteria: Schema.optional(Schema.Array(Schema.String)),
+  /** What to do when the work drifts outside the task's paths. */
+  drift_policy: Schema.optional(Schema.String)
 })
 export type PlannerTask = typeof PlannerTask.Type
 
@@ -57,7 +80,15 @@ export type PlannerTask = typeof PlannerTask.Type
 export const PlannerPhase = Schema.Struct({
   name: Schema.NonEmptyString,
   goal: Schema.NonEmptyString,
-  tasks: Schema.Array(PlannerTask)
+  tasks: Schema.Array(PlannerTask),
+  /** The milestone id of the phase, e.g. m0, m1. */
+  id: Schema.optional(Schema.String),
+  /** What the phase delivers, in business terms. */
+  deliverables: Schema.optional(Schema.Array(Schema.String)),
+  /** The ids of the phases this one waits for. */
+  dependencies: Schema.optional(Schema.Array(Schema.String)),
+  /** True on the one dedicated review/acceptance phase. */
+  acceptance: Schema.optional(Schema.Boolean)
 })
 export type PlannerPhase = typeof PlannerPhase.Type
 
