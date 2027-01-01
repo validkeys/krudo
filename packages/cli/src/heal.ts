@@ -8,7 +8,7 @@ import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
 import { read as readBrief, save as saveBrief, archivedNote } from './briefstore.js'
 import type { Brief } from './briefstore.js'
-import { readLatest } from './evidence.js'
+import { readLatest, slotKey } from './evidence.js'
 import { runTests, type RunRecord } from './prove.js'
 import type { DiscoveryReport } from './discover.js'
 import { readClaimSource, replaceRange, readGivenSources } from './source.js'
@@ -305,7 +305,25 @@ Example:
     // When --boundary is given it takes precedence; when --executor is given it is tried
     // first as a tag match, then as a boundary name fallback.
     const targetBoundary = boundaryFilter ?? failedRecords[0]?.boundary ?? ''
-    const failedRecord = failedRecords.find((r) => r.boundary === targetBoundary) ?? failedRecords[0]!
+
+    // Resolve the executor slot to heal. Two executors may share a boundary name and
+    // each keeps its own records; without a filter the first failed record decides.
+    let targetExecutorIndex = failedRecords[0]?.executorIndex ?? 0
+    if (boundaryFilter !== undefined) {
+      const matching = failedRecords.filter((r) => r.boundary === targetBoundary)
+      const slots = [...new Set(matching.map((r) => slotKey(r.boundary, r.executorIndex)))]
+      if (slots.length >= 2) {
+        targetExecutorIndex = matching[0]?.executorIndex ?? 0
+        err(
+          `krudo: ${claimTarget} has ${slots.length} executors at ${targetBoundary}; healing the first failed one (index ${targetExecutorIndex}) — use --executor <tag> to choose`
+        )
+      } else if (slots.length === 1) {
+        targetExecutorIndex = matching[0]?.executorIndex ?? 0
+      }
+    }
+    const failedRecord =
+      failedRecords.find((r) => r.boundary === targetBoundary && (r.executorIndex ?? 0) === targetExecutorIndex) ??
+      failedRecords[0]!
     const failure = failedRecord.error ?? 'The test failed'
 
     // Find the claim file.
@@ -360,14 +378,24 @@ Example:
           const asBoundary = executorKey.toLowerCase()
           const boundaryOrder: Array<string> = []
           for (const r of records.filter((r) => !r.vacuous)) {
-            if (!boundaryOrder.includes(r.boundary)) boundaryOrder.push(r.boundary)
+            const slot = slotKey(r.boundary, r.executorIndex)
+            if (!boundaryOrder.includes(slot)) boundaryOrder.push(slot)
           }
-          const boundaryIdx = boundaryOrder.findIndex((b) => b.toLowerCase() === asBoundary)
+          const boundaryIdx = boundaryOrder.findIndex(
+            (slot) => slot.slice(0, slot.indexOf('#')).toLowerCase() === asBoundary
+          )
           if (boundaryIdx !== -1 && boundaryIdx < claimSrc.executors.length) {
             executorSrc = claimSrc.executors[boundaryIdx]!
+            // The slot at this position is the one being healed: adopt its index.
+            const resolvedSlot = boundaryOrder[boundaryIdx]!
+            const resolvedIndex = Number(resolvedSlot.slice(resolvedSlot.indexOf('#') + 1))
+            if (resolvedIndex !== targetExecutorIndex) targetExecutorIndex = resolvedIndex
           } else {
             const validTags = claimSrc.executors.map((e) => e.tag).join(', ')
-            const validBoundaries = boundaryOrder.length > 0 ? boundaryOrder.join(', ') : 'none in evidence'
+            const validBoundaries =
+              boundaryOrder.length > 0
+                ? [...new Set(boundaryOrder.map((s) => s.slice(0, s.indexOf('#'))))].join(', ')
+                : 'none in evidence'
             const msg = `krudo: "${executorKey}" not found in source of "${claimTarget}". Valid executor tags: ${validTags}. Valid boundary names: ${validBoundaries}`
             return errResult(1, msg, briefId, claimTarget, executorKey)
           }
@@ -375,15 +403,20 @@ Example:
       }
     } else if (targetBoundary) {
       // Derive executor by boundary position.
-      // Collect the unique boundary names that appear in the evidence for this claim,
+      // Collect the executor slots that appear in the evidence for this claim,
       // in the order they first appear (which matches executor registration order).
       const boundaryOrder: Array<string> = []
       for (const r of records.filter((r) => !r.vacuous)) {
-        if (!boundaryOrder.includes(r.boundary)) boundaryOrder.push(r.boundary)
+        const slot = slotKey(r.boundary, r.executorIndex)
+        if (!boundaryOrder.includes(slot)) boundaryOrder.push(slot)
       }
-      const boundaryIdx = boundaryOrder.indexOf(targetBoundary)
+      const boundaryIdx = boundaryOrder.findIndex((slot) => slot.slice(0, slot.indexOf('#')) === targetBoundary)
       if (boundaryIdx !== -1 && boundaryIdx < claimSrc.executors.length) {
         executorSrc = claimSrc.executors[boundaryIdx]!
+        // The slot at this position is the one being healed: adopt its index.
+        const resolvedSlot = boundaryOrder[boundaryIdx]!
+        const resolvedIndex = Number(resolvedSlot.slice(resolvedSlot.indexOf('#') + 1))
+        if (resolvedIndex !== targetExecutorIndex) targetExecutorIndex = resolvedIndex
       }
       // If the index approach didn't work, leave executorSrc as executors[0].
     }
@@ -596,7 +629,9 @@ Example:
     // observe passed even when act does nothing (BAD = vacuous).
     // "vacuous: true, passed: false" means the vacuity check ran and the observe
     // did NOT pass with no-op act (GOOD = not vacuous).
-    const targetRecords = runResult.filter((r) => r.boundary === targetBoundary)
+    const targetRecords = runResult.filter(
+      (r) => r.boundary === targetBoundary && (r.executorIndex ?? 0) === targetExecutorIndex
+    )
     if (targetRecords.length === 0) {
       // Nothing ran, so nothing was shown either way. Put the file back and say
       // that, rather than that the test still fails.

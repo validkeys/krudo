@@ -64,6 +64,7 @@ const makePackage = (name = '@test/pkg'): string => {
  */
 const CLAIM_OLD_ACT = `page.getByRole('button', { name: 'Add to basket' }).click()`
 const CLAIM_NEW_ACT = `page.getByRole('button', { name: 'Add to cart' }).click()`
+const CLAIM_SECOND_ACT = `page.getByRole('button', { name: 'Pay now' }).click()`
 const CLAIM_OBSERVE = `assert.text(page.getByRole('status'), 'Added to cart')`
 
 const makeClaimFile = (pkg: string, act = CLAIM_OLD_ACT): string => {
@@ -78,6 +79,33 @@ import { Cart } from './features.js'
 export const addItem = requirement('A shopper can add an item', Cart).pipe(
   executor(Web, {
     act: ${act},
+    observe: ${CLAIM_OBSERVE}
+  })
+)
+`
+  )
+  return claimPath
+}
+
+/**
+ * A minimal claim file with two executors on the same Web boundary — the shape
+ * that made heal guess which executor to fix.
+ */
+const makeTwoExecutorClaimFile = (pkg: string): string => {
+  const claimPath = join(pkg, 'krudo', 'TEST-R.add-item.ts')
+  writeFileSync(
+    claimPath,
+    `import { requirement, executor } from '@krudo/core'
+import { Web } from '../executors/web.js'
+import { Cart } from './features.js'
+
+export const addItem = requirement('A shopper can add an item', Cart).pipe(
+  executor(Web, {
+    act: ${CLAIM_OLD_ACT},
+    observe: ${CLAIM_OBSERVE}
+  }),
+  executor(Web, {
+    act: ${CLAIM_SECOND_ACT},
     observe: ${CLAIM_OBSERVE}
   })
 )
@@ -152,6 +180,38 @@ const makePassedEvidence = (root: string, code = 'TEST-R.add-item'): void => {
         boundary: 'Web',
         vacuous: true,
         status: 'passed'
+      }
+    ],
+    known: { 'test-pkg.a-shopper-can-add-an-item': ['Web'] }
+  }
+  writeFileSync(join(evidenceDir, 'latest.json'), JSON.stringify(latest, null, 2) + '\n')
+}
+
+/** Evidence showing two failed runs at the Web boundary, one per executor slot. */
+const makeTwoSlotFailedEvidence = (root: string, code = 'TEST-R.add-item'): void => {
+  const evidenceDir = join(root, 'krudo', 'evidence')
+  mkdirSync(evidenceDir, { recursive: true })
+  const latest = {
+    at: new Date().toISOString(),
+    root,
+    records: [
+      {
+        id: 'test-pkg.a-shopper-can-add-an-item',
+        code,
+        boundary: 'Web',
+        executorIndex: 0,
+        vacuous: false,
+        status: 'failed',
+        error: "Expected button with name 'Add to basket' but got timeout"
+      },
+      {
+        id: 'test-pkg.a-shopper-can-add-an-item',
+        code,
+        boundary: 'Web',
+        executorIndex: 1,
+        vacuous: false,
+        status: 'failed',
+        error: 'Slot 1 failure'
       }
     ],
     known: { 'test-pkg.a-shopper-can-add-an-item': ['Web'] }
@@ -440,5 +500,87 @@ describe('krudo heal', () => {
 
     // The result names the approve command.
     expect(stderr + stdout).toContain(`krudo brief agree ${brief.id} change 1`)
+  })
+
+  // ---------------------------------------------------------------------------
+  // Same-boundary executors
+  // ---------------------------------------------------------------------------
+
+  it('with two executors on one boundary, each slot is healed by its own position: the first failed slot acts, the second is untouched', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    makeTwoSlotFailedEvidence(pkg)
+    makeTwoExecutorClaimFile(pkg)
+
+    writeReplay(pkg, [{ kind: 'change', act: CLAIM_NEW_ACT, reason: 'The button label changed' }])
+
+    const exit = await run([brief.id, 'TEST-R.add-item', '--json'], pkg)
+    expect(exit).toBe(0)
+    const result = JSON.parse(stdout) as HealResult
+    expect(result.accepted).toBe(true)
+    // Slot 0's act was replaced; slot 1's act is untouched.
+    const content = readFileSync(join(pkg, 'krudo', 'TEST-R.add-item.ts'), 'utf8')
+    expect(content).toContain(CLAIM_NEW_ACT)
+    expect(content).toContain(CLAIM_SECOND_ACT)
+    expect(content).not.toContain(CLAIM_OLD_ACT)
+  })
+
+  it('the confirmation counts only the healed slot: a pass at the other slot does not leak in', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    makeTwoSlotFailedEvidence(pkg)
+    makeTwoExecutorClaimFile(pkg)
+
+    writeReplay(pkg, [{ kind: 'change', act: CLAIM_NEW_ACT, reason: 'The button label changed' }])
+
+    // After the heal slot 0 still fails and slot 1 passes; a boundary-only
+    // confirmation would read the slot 1 pass as success.
+    const deps = {
+      runClaims: async () => [
+        { code: 'TEST-R.add-item', boundary: 'Web', executorIndex: 0, passed: false, vacuous: false },
+        { code: 'TEST-R.add-item', boundary: 'Web', executorIndex: 1, passed: true, vacuous: false }
+      ]
+    }
+    const exit = await run([brief.id, 'TEST-R.add-item', '--json'], pkg, deps)
+    expect(exit).toBe(1)
+    const result = JSON.parse(stdout) as HealResult
+    expect(result.accepted).toBe(false)
+    expect(result.reason).toContain('still fails at Web')
+    // The file is restored.
+    expect(readFileSync(join(pkg, 'krudo', 'TEST-R.add-item.ts'), 'utf8')).toContain(CLAIM_OLD_ACT)
+  })
+
+  it('--boundary with two failed executors on one boundary warns on stderr and heals the first failed slot', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    makeTwoSlotFailedEvidence(pkg)
+    makeTwoExecutorClaimFile(pkg)
+
+    writeReplay(pkg, [{ kind: 'change', act: CLAIM_NEW_ACT, reason: 'The button label changed' }])
+
+    const exit = await run([brief.id, 'TEST-R.add-item', '--boundary', 'Web', '--json'], pkg)
+    expect(exit).toBe(0)
+    expect(stderr).toContain('has 2 executors at Web')
+    expect(stderr).toContain('healing the first failed one (index 0)')
+    expect(stderr).toContain('use --executor <tag> to choose')
+    const result = JSON.parse(stdout) as HealResult
+    expect(result.accepted).toBe(true)
+    expect(result.executor).toBe('Web')
+  })
+
+  it('a single-boundary claim heals with --boundary exactly as before, with no slot warning', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    makeFailedEvidence(pkg)
+    makeClaimFile(pkg)
+
+    writeReplay(pkg, [{ kind: 'change', act: CLAIM_NEW_ACT, reason: 'The button label changed' }])
+
+    const exit = await run([brief.id, 'TEST-R.add-item', '--boundary', 'Web', '--json'], pkg)
+    expect(exit).toBe(0)
+    expect(stderr).not.toContain('executors at Web')
+    const result = JSON.parse(stdout) as HealResult
+    expect(result.accepted).toBe(true)
+    expect(readFileSync(join(pkg, 'krudo', 'TEST-R.add-item.ts'), 'utf8')).toContain(CLAIM_NEW_ACT)
   })
 })
