@@ -81,7 +81,7 @@ const SOURCE_CONFIG =
   "Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
   "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph"
 // The zero-config option leads (issue 113): a user need not know the adapter, command or args to have a source.
-const SOURCE_HINT = `Set designs.sources: 'auto' in krudo.config.ts to detect a source from the project; or configure one explicitly: ${SOURCE_CONFIG}; with both, the language server wins a disagreement.`
+const SOURCE_HINT = `Set designs.sources: 'auto' in krudo.config.ts to detect a source from the project; or configure one explicitly: ${SOURCE_CONFIG}; with both, the language server wins a disagreement. A workspace on TypeScript 7 has no tsserver.js, so typescript-language-server needs a TS 6 tsserver-path — see CONTRIBUTING.md.`
 
 const basis = (): Basis => ({
   found: false,

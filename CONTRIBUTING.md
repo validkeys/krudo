@@ -9,7 +9,10 @@ pnpm check
 
 `pnpm check` typechecks, lints, checks formatting and runs every test. Node 26
 (see `.nvmrc`) and pnpm 9 are expected. The example needs Postgres and Chromium;
-see [its setup](examples/cart/README.md#setup).
+see [its setup](examples/cart/README.md#setup). It also needs one one-time
+install, `npm install --prefix examples/cart/krudo/ts6 typescript@6`:
+TypeScript 7 has no tsserver.js, and the example's agent-lsp config points at
+`examples/cart/krudo/ts6/node_modules/typescript/lib/tsserver.js`.
 
 ## Layout
 

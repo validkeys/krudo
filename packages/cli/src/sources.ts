@@ -1,5 +1,6 @@
-import { constants, realpathSync } from 'node:fs'
+import { constants, readFileSync, realpathSync } from 'node:fs'
 import { access, readdir, readFile, stat } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { delimiter, join } from 'node:path'
 import {
   type CallToolResult,
@@ -11,7 +12,7 @@ import {
   UnauthorizedError
 } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { type EvidenceSource, type EvidenceSourceName, type KrudoConfig } from '@krudo/core'
 import { headSha } from './gitrev.js'
 import { type Language } from './syntax.js'
@@ -824,14 +825,58 @@ const primerSourceFiles = async (root: string): Promise<ReadonlyArray<string>> =
 }
 
 /**
+ * The major version of the TypeScript a krudo root resolves, when one does:
+ * `createRequire` from the root follows the workspace's hoisting, where a
+ * plain `node_modules/typescript` lookup may not. A root that resolves no
+ * TypeScript at all (a pure JavaScript project) is `undefined`, and a caller
+ * that cannot tell a version stays silent.
+ */
+const typescriptMajorOf = (root: string): number | undefined => {
+  try {
+    const resolved = createRequire(pathToFileURL(join(root, 'index.js'))).resolve('typescript/package.json')
+    const pkg = JSON.parse(readFileSync(resolved, 'utf8')) as { version?: unknown }
+    return Number(String(pkg.version).split('.')[0])
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The one caution when the config points typescript-language-server at a
+ * TypeScript 7 workspace: TS 7 ships no `tsserver.js`, so the server exits at
+ * startup and every question would fail with no reason on offer. A `--config`
+ * arg means the user already names the tsserver in JSON, another language
+ * server is untouched, and a TypeScript 6 workspace has nothing to explain.
+ */
+const warnNoTsserver = (configured: ConfiguredSource, root: string, warn: (msg: string) => void): void => {
+  const args = configured.source.args
+  if (!Array.isArray(args)) return
+  const wantsTsserver = args.some((arg) => arg.includes('typescript-language-server'))
+  const hasConfig = args.some((arg) => arg.includes('--config'))
+  if (!wantsTsserver || hasConfig) return
+  if (typescriptMajorOf(root) !== 7) return
+  warn(
+    'This workspace resolves TypeScript 7, which ships no tsserver.js, so typescript-language-server exits at startup; point agentLsp at a TS 6 tsserver-path — see CONTRIBUTING.md.'
+  )
+}
+
+/**
  * Points an open source at the krudo root. agent-lsp that krudo started is
  * told the root with `start_lsp`; one krudo expects running may serve other
  * clients, so its workspace folders are listed and the root is only added
  * when it is not among them (`start_lsp` would shut its language server
  * down). codebase-memory is given the root to index, and the call waits for
- * the index.
+ * the index. A caution the pointing can give — a TypeScript 7 workspace with
+ * no tsserver — goes through `warn`, one line on stderr by default.
  */
-export const pointAt = async (configured: ConfiguredSource, link: SourceLink, root: string): Promise<void> => {
+export const pointAt = async (
+  configured: ConfiguredSource,
+  link: SourceLink,
+  root: string,
+  warn: (msg: string) => void = (msg): void => {
+    process.stderr.write(`krudo: ${msg}\n`)
+  }
+): Promise<void> => {
   if (configured.kind === 'codebaseMemory') {
     debug(`indexing ${root} for codebase-memory`)
     const started = Date.now()
@@ -843,6 +888,7 @@ export const pointAt = async (configured: ConfiguredSource, link: SourceLink, ro
     }
     return
   }
+  warnNoTsserver(configured, root, warn)
   // typescript-language-server indexes asynchronously after the first document
   // is opened: workspace/symbol queries return nothing until it is ready.
   // Open one file from each tsconfig include path to prime all projects, then
@@ -864,6 +910,7 @@ export const pointAt = async (configured: ConfiguredSource, link: SourceLink, ro
     }
   }
   if (configured.source.command !== undefined) {
+    // When @typescript/native-preview is stable, switch agentLsp to it and remove the TS 6 tsserver-path workaround.
     await link.call('start_lsp', { root_dir: root })
     await prime()
     return

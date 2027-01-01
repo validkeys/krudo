@@ -11,6 +11,7 @@ import {
   closeAllSessionSources,
   openSource,
   payloadOf,
+  pointAt,
   type ConfiguredSource,
   resolveAutoSources,
   sourceFor,
@@ -25,6 +26,7 @@ import {
   bearerFile,
   callsOf,
   codebaseMemoryAnswers,
+  fixtures,
   headersOf,
   processesOf,
   rmdirs,
@@ -100,6 +102,12 @@ const resolveInRoot = (root: string): Promise<SourcesAllowed> => inRootPath(root
 
 /** The configured source of most tests: one stdio stub answering agent-lsp's tools from `file`. */
 const lspSource = (file: string): ConfiguredSource => ({ kind: 'agentLsp', source: stdioCommand('agent-lsp', file) })
+
+/** The configured source of the TS 7 tests: the same stub, with the language server's args riding along, since it reads only argv[2..3]. */
+const tsStubSource = (file: string, extra: ReadonlyArray<string>): ConfiguredSource => ({
+  kind: 'agentLsp',
+  source: { command: process.execPath, args: [join(fixtures, 'stdio.mjs'), 'agent-lsp', file, ...extra] }
+})
 
 /** The configured source of the graph tests: one stdio stub answering codebase-memory's tools from `file`. */
 const graphSource = (file: string): ConfiguredSource => ({
@@ -944,5 +952,85 @@ describe('sourceFor in a session (issue 25)', () => {
     expect(pointed).toEqual([true, true])
     const indexed = callsOf(file).filter((call) => call.name === 'index_repository')
     expect(indexed).toHaveLength(2)
+  })
+})
+
+describe('pointAt warns when the workspace TypeScript has no tsserver', () => {
+  it('TypeScript 7 with typescript-language-server and no --config warns once, naming TypeScript 7, tsserver.js and CONTRIBUTING', async () => {
+    const root = scratch()
+    write(root, 'node_modules/typescript/package.json', JSON.stringify({ version: '7.0.2' }))
+    const file = answersFile(agentLspAnswers())
+    const configured = tsStubSource(file, ['typescript:typescript-language-server,--stdio'])
+    const link = await openSource(configured, root)
+    const warned: Array<string> = []
+    const warn = (msg: string): void => {
+      warned.push(msg)
+    }
+    try {
+      await pointAt(configured, link, root, warn)
+    } finally {
+      await link.close()
+    }
+    expect(warned).toHaveLength(1)
+    expect(warned[0]).toContain('TypeScript 7')
+    expect(warned[0]).toContain('tsserver.js')
+    expect(warned[0]).toContain('CONTRIBUTING')
+  })
+
+  it('a --config in the args means the tsserver is already addressed in JSON: no warning', async () => {
+    const root = scratch()
+    write(root, 'node_modules/typescript/package.json', JSON.stringify({ version: '7.0.2' }))
+    const file = answersFile(agentLspAnswers())
+    const configured = tsStubSource(file, [
+      '--config',
+      'krudo/agent-lsp.json',
+      'typescript:typescript-language-server,--stdio'
+    ])
+    const link = await openSource(configured, root)
+    const warned: Array<string> = []
+    const warn = (msg: string): void => {
+      warned.push(msg)
+    }
+    try {
+      await pointAt(configured, link, root, warn)
+    } finally {
+      await link.close()
+    }
+    expect(warned).toEqual([])
+  })
+
+  it('gopls-only args on a root with no resolvable TypeScript: no warning', async () => {
+    const root = scratch()
+    const file = answersFile(agentLspAnswers())
+    const configured = tsStubSource(file, ['go:gopls'])
+    const link = await openSource(configured, root)
+    const warned: Array<string> = []
+    const warn = (msg: string): void => {
+      warned.push(msg)
+    }
+    try {
+      await pointAt(configured, link, root, warn)
+    } finally {
+      await link.close()
+    }
+    expect(warned).toEqual([])
+  })
+
+  it('a TypeScript 6 workspace still has its tsserver.js: no warning', async () => {
+    const root = scratch()
+    write(root, 'node_modules/typescript/package.json', JSON.stringify({ version: '6.9.3' }))
+    const file = answersFile(agentLspAnswers())
+    const configured = tsStubSource(file, ['typescript:typescript-language-server,--stdio'])
+    const link = await openSource(configured, root)
+    const warned: Array<string> = []
+    const warn = (msg: string): void => {
+      warned.push(msg)
+    }
+    try {
+      await pointAt(configured, link, root, warn)
+    } finally {
+      await link.close()
+    }
+    expect(warned).toEqual([])
   })
 })

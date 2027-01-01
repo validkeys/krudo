@@ -6,7 +6,7 @@
       "command": ["typescript-language-server", "--stdio"],
       "initialization_options": {
         "tsserver": {
-          "path": "/Users/kydavis/.local/share/ts-server/node_modules/typescript/lib/tsserver.js"
+          "path": "./krudo/ts6/node_modules/typescript/lib/tsserver.js"
         }
       }
     }

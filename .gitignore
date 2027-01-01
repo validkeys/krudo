@@ -17,6 +17,8 @@ playwright-report/
 **/krudo/proposals/
 .krudo-proposals/
 .krudo/
+# local TS 6 install for the tsserver-path (see CONTRIBUTING.md)
+examples/cart/krudo/ts6/
 
 # Agent-generated notes
 .tmp-docs/
