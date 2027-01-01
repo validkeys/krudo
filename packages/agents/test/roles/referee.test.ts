@@ -24,6 +24,7 @@ const makeInput = (overrides?: Partial<RefereeInput>): RefereeInput => ({
   agreedRequirements: ['A shopper can add an item'],
   changedFiles: [],
   foulsAsText: [],
+  protectedFiles: [],
   ...overrides
 })
 
@@ -146,6 +147,83 @@ it('outside work that names a changed file is accepted with onCourse false', () 
   expect(reasons).toHaveLength(0)
 })
 
+it('outside work naming a locked-or-placed file is refused even when the file is in the changed list', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [],
+    outsideWork: [
+      { path: 'krudo/claims/add-an-item.ts', advice: 'remove it', reason: 'not related to any agreed claim' }
+    ]
+  }
+  const reasons = referee.gate(
+    output,
+    makeInput({
+      changedFiles: ['krudo/claims/add-an-item.ts'],
+      protectedFiles: ['krudo/claims/add-an-item.ts']
+    })
+  )
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('krudo/claims/add-an-item.ts')
+  expect(reasons.join(' ')).toMatch(/locked or placed/i)
+})
+
+it('outside work naming a locked-or-placed file is refused even when the file is not in the changed list', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [],
+    outsideWork: [{ path: 'krudo/claims/add-an-item.ts', advice: 'remove it', reason: 'some reason' }]
+  }
+  const reasons = referee.gate(
+    output,
+    makeInput({
+      changedFiles: [],
+      protectedFiles: ['krudo/claims/add-an-item.ts']
+    })
+  )
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('krudo/claims/add-an-item.ts')
+})
+
+it('outside work naming a changed file still passes when the locked-or-placed list is empty', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [],
+    outsideWork: [
+      { path: 'src/known.ts', advice: 'looks outside the brief', reason: 'this file is not part of the agreed claims' }
+    ]
+  }
+  const reasons = referee.gate(
+    output,
+    makeInput({
+      changedFiles: ['src/known.ts'],
+      protectedFiles: []
+    })
+  )
+  expect(reasons).toHaveLength(0)
+})
+
+it('a rail is not refused merely because its reason names a locked-or-placed file', () => {
+  const output: RefereeOutput = {
+    onCourse: false,
+    rails: [
+      {
+        factId: 'd1',
+        advice: 'leave krudo/claims/add-an-item.ts alone',
+        reason: 'krudo/claims/add-an-item.ts has nothing to remove'
+      }
+    ],
+    outsideWork: []
+  }
+  const reasons = referee.gate(
+    output,
+    makeInput({
+      driftFacts: [{ id: 'd1', kind: 'changed', sentence: 'stuff changed' }],
+      protectedFiles: ['krudo/claims/add-an-item.ts']
+    })
+  )
+  expect(reasons).toHaveLength(0)
+})
+
 it('onCourse true beside any outside work is refused', () => {
   const output: RefereeOutput = {
     onCourse: true,
@@ -226,4 +304,40 @@ it('renderRefereeInput says (none) for empty sections', () => {
   expect(text).toContain('<!-- DATA: drift facts -->\n(none)')
   expect(text).toContain('<!-- DATA: changed files since the brief was opened -->\n(none)')
   expect(text).toContain('<!-- DATA: fouls found by the kernel -->\n(none)')
+})
+
+it('renderRefereeInput renders the locked-or-placed block after the fouls block', () => {
+  const text = renderRefereeInput(
+    makeInput({ protectedFiles: ['krudo/claims/add-an-item.ts', 'krudo/claims/remove-an-item.ts'] })
+  )
+  expect(text).toContain('<!-- DATA: files locked or placed by a brief -->')
+  expect(text).toContain(
+    "a file listed here is locked or placed by a brief — never advise removing or deferring it; drift from the agreement is already reported by the kernel's fouls"
+  )
+  expect(text).toContain('krudo/claims/add-an-item.ts')
+  expect(text).toContain('krudo/claims/remove-an-item.ts')
+  expect(text).toContain('<!-- /DATA -->')
+})
+
+it('renderRefereeInput says (none) for an empty locked-or-placed list', () => {
+  const text = renderRefereeInput(makeInput({ protectedFiles: [] }))
+  expect(text).toContain(
+    "<!-- DATA: files locked or placed by a brief -->\na file listed here is locked or placed by a brief — never advise removing or deferring it; drift from the agreement is already reported by the kernel's fouls\n(none)"
+  )
+})
+
+it('renderRefereeInput keeps all four DATA blocks in order', () => {
+  const text = renderRefereeInput(makeInput({ protectedFiles: ['krudo/claims/a.ts'] }))
+  const blocks = [
+    '<!-- DATA: drift facts -->',
+    '<!-- DATA: changed files since the brief was opened -->',
+    '<!-- DATA: fouls found by the kernel -->',
+    '<!-- DATA: files locked or placed by a brief -->'
+  ]
+  let at = -1
+  for (const block of blocks) {
+    const next = text.indexOf(block, at + 1)
+    expect(next).toBeGreaterThan(at)
+    at = next
+  }
 })

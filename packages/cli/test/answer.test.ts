@@ -587,3 +587,23 @@ it('answering a brief that is past requirements is refused: the state stays and 
   expect(proposals.find((p) => p.n === 1)?.status).toBe('pending')
   expect(proposals.find((p) => p.n === 2)?.status).toBe('agreed')
 })
+
+// ---------------------------------------------------------------------------
+// Refactor briefs take no answers
+// ---------------------------------------------------------------------------
+
+it('answering a refactor brief exits 1 with a diagnostic naming generate, in any state', async () => {
+  const pkg = makePackage()
+  const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+  let brief = openBrief(pkg, 'Rename the cart helper', new Date())
+  brief = { ...brief, kind: 'refactor' as const, state: 'agreed' as const, requirements: [] }
+  saveBrief(pkg, brief)
+
+  const exit = await runAnswer([brief.id, 'some words'], pkg)
+  // The guard fires before the state guard: a refactor brief has no questions
+  // in any state, and no model is ever called for it.
+  expect(exit).toBe(1)
+  expect(stdout).toBe('')
+  expect(stderr).toContain('krudo: a refactor brief takes no answers')
+  expect(stderr).toContain(`Run: krudo brief generate ${brief.id}`)
+})

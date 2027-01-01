@@ -124,7 +124,10 @@ const briefId = z
 const krudo_claims: Tool = {
   name: 'krudo_claims',
   title: 'What the product claims',
-  description: 'List what the product claims, each with whether it is proven.',
+  description:
+    'List what the product claims, each with whether it is proven. ' +
+    'A claim that is proven can still carry todo or skipped boundaries: ' +
+    'they do not block proven.',
   inputSchema: z.object({
     package: packageArg('A package name or a path relative to the working directory.')
   }),
@@ -548,7 +551,8 @@ const krudo_done: Tool = {
   name: 'krudo_done',
   title: 'Am I done?',
   description:
-    'Check whether every claim passes at every boundary it is registered for, and no claim is vacuous. ' +
+    'Check whether every claim passes at every boundary it is registered for, and no claim is vacuous; ' +
+    'a boundary that is todo (intentionally not run) or skipped (excluded by design) does not block done. ' +
     'When done is false, run krudo claim next — it picks the highest-priority failing claim and prints its full brief with goalposts. Do not interpret the claims list yourself.',
   inputSchema: z.object({
     package: packageArg('A package name or a path relative to the working directory.')

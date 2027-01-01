@@ -300,4 +300,41 @@ describe('krudo briefs', () => {
     expect(stdout).toContain('[gap-check] Remove an item from the cart')
     expect(stdout).toMatch(/next: krudo brief agree b_[0-9a-f]{12} proposals --pass <n,n>/)
   })
+
+  it('a refactor brief shows its kind beside the state, in text and JSON, and points at generate', async () => {
+    const pkg = makePackage()
+    let refactor = openBrief(pkg, 'Rename the cart helper', new Date('2026-12-16T12:00:00.000Z'))
+    refactor = { ...refactor, state: 'agreed', kind: 'refactor' }
+
+    capture()
+    const briefs = makeBriefs({ list: () => [refactor] })
+
+    let exit = await briefs.cmd.main(['--json'], pkg)
+    expect(exit).toBe(0)
+    const out = result()
+    expect(out.briefs[0]!.kind).toBe('refactor')
+    expect(out.briefs[0]!.next).toBe(`krudo brief generate ${refactor.id}`)
+
+    exit = await briefs.cmd.main([], pkg)
+    expect(exit).toBe(0)
+    expect(stdout).toContain('[agreed, refactor] Rename the cart helper')
+  })
+
+  it('a brief without a kind shows no kind word: the listing reads exactly as before', async () => {
+    const pkg = makePackage()
+    let plain = openBrief(pkg, 'Ordinary work', new Date('2026-12-16T12:00:00.000Z'))
+    plain = { ...plain, state: 'agreed' }
+
+    capture()
+    const briefs = makeBriefs({ list: () => [plain] })
+
+    let exit = await briefs.cmd.main(['--json'], pkg)
+    expect(exit).toBe(0)
+    expect(result().briefs[0]!.kind).toBeUndefined()
+
+    exit = await briefs.cmd.main([], pkg)
+    expect(exit).toBe(0)
+    expect(stdout).toContain(`[agreed] ${plain.text}`)
+    expect(stdout).not.toContain('refactor')
+  })
 })

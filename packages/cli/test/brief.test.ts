@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { briefCmd } from '../src/brief.js'
 import type { BriefResult } from '../src/brief.js'
-import { read as readBrief } from '../src/briefstore.js'
+import { read as readBrief, briefsDir } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -481,6 +481,164 @@ it('ask: when the Analyst asks nothing, the questions are the decider’s missin
   expect(stdout).toContain(
     'krudo cannot write requirements yet. It needs to know:\n  q1: What would you like this work to achieve?'
   )
+})
+
+// ---------------------------------------------------------------------------
+// The --kind flag
+// ---------------------------------------------------------------------------
+
+it('--kind refactor opens the brief agreed with no requirements and no model call', async () => {
+  // No KRUDO_MODEL_REPLAY is set on purpose: any model call below this line
+  // would fail the test, so passing proves the refactor path never calls one.
+  const pkg = makePackage()
+
+  const exit = await run(['Rename the cart helper', '--kind', 'refactor', '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(0)
+
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.brief).toMatch(/^b_[0-9a-f]{12}$/)
+  expect(result.state).toBe('agreed')
+  expect(result.requirements).toEqual([])
+  expect(result.openQuestions).toEqual([])
+  expect(result.overlapping).toEqual([])
+  expect(result.filesRead).toEqual([])
+  expect(result.ruleOverrides).toEqual([])
+  expect(result.report).toBe(`krudo/briefs/${result.brief}.json`)
+
+  const brief = readBrief(pkg, result.brief)
+  expect(brief?.kind).toBe('refactor')
+  expect(brief?.state).toBe('agreed')
+  expect(brief?.requirements).toEqual([])
+})
+
+it('--kind rules is refused with the setup-rules diagnostic and no brief is saved', async () => {
+  const pkg = makePackage()
+
+  const exit = await run(['A brief', '--kind', 'rules', '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(1)
+  expect(stderr).toContain('krudo: rules briefs come only from krudo setup ai setup-rules')
+  expect(existsSync(briefsDir(pkg))).toBe(false)
+})
+
+it('--kind banana is a usage error naming the flag', async () => {
+  const pkg = makePackage()
+
+  const exit = await run(['A brief', '--kind', 'banana', '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(2)
+  expect(stderr).toContain('unknown --kind "banana"')
+})
+
+// ---------------------------------------------------------------------------
+// The Verifier's questions
+// ---------------------------------------------------------------------------
+
+/**
+ * An Analyst answer whose two requirements both say they overlap with the
+ * cart's one claim, so the Verifier is asked about the feature.
+ */
+const twoCoveringRequirements = {
+  requirements: [
+    {
+      name: 'A shopper can remove an item from the cart',
+      outcome: 'The item is no longer in the cart',
+      givens: [],
+      placement: { feature: 'Shopping cart', existing: true, reason: 'The product already has a shopping cart' },
+      behaviour: 'new',
+      covers: ['shopping-cart.i-can-add-a-product-to-my-cart']
+    },
+    {
+      name: 'A guest can remove an item from the cart',
+      outcome: 'The item is no longer in the cart for anyone',
+      givens: [],
+      placement: { feature: 'Shopping cart', existing: true, reason: 'The product already has a shopping cart' },
+      behaviour: 'new',
+      covers: ['shopping-cart.i-can-add-a-product-to-my-cart']
+    }
+  ],
+  openQuestions: [],
+  overlapping: []
+}
+
+it('two Verifier findings that share a verdict and reason ask once, naming both requirements', async () => {
+  const pkg = makePackageWithCart()
+  const replay = scratch()
+  // The first answer is the Analyst's; the second is the Verifier's, with two
+  // findings that say the same thing about two different requirements.
+  writeReplay(replay, [
+    twoCoveringRequirements,
+    {
+      findings: [
+        {
+          requirementName: 'A shopper can remove an item from the cart',
+          verdict: 'partial',
+          matchingClaims: ['shopping-cart.i-can-add-a-product-to-my-cart'],
+          reason: 'The existing claim only adds an item; removal is not covered.'
+        },
+        {
+          requirementName: 'A guest can remove an item from the cart',
+          verdict: 'partial',
+          matchingClaims: ['shopping-cart.i-can-add-a-product-to-my-cart'],
+          reason: 'The existing claim only adds an item; removal is not covered.'
+        }
+      ]
+    }
+  ])
+
+  const exit = await run(['A brief', '--root', pkg, '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(0)
+
+  const result = JSON.parse(stdout) as BriefResult
+  // The requirements are held back until the question is answered.
+  expect(result.requirements).toEqual([])
+  expect(result.openQuestions).toHaveLength(1)
+  expect(result.openQuestions[0]!.id).toBe('v1')
+  expect(result.openQuestions[0]!.text).toContain('Part of this may already exist')
+  // The why names every requirement the one concern covers.
+  expect(result.openQuestions[0]!.why).toContain('"A shopper can remove an item from the cart"')
+  expect(result.openQuestions[0]!.why).toContain('"A guest can remove an item from the cart"')
+  expect(result.openQuestions[0]!.why).toContain('feature "Shopping cart"')
+})
+
+it('two Verifier findings with different reasons ask twice, and the covered options stay', async () => {
+  const pkg = makePackageWithCart()
+  const replay = scratch()
+  writeReplay(replay, [
+    twoCoveringRequirements,
+    {
+      findings: [
+        {
+          requirementName: 'A shopper can remove an item from the cart',
+          verdict: 'covered',
+          matchingClaims: ['shopping-cart.i-can-add-a-product-to-my-cart'],
+          reason: 'The claim checks the same outcome.'
+        },
+        {
+          requirementName: 'A guest can remove an item from the cart',
+          verdict: 'covered',
+          matchingClaims: ['shopping-cart.i-can-add-a-product-to-my-cart'],
+          reason: 'A different wording of the same outcome.'
+        }
+      ]
+    }
+  ])
+
+  const exit = await run(['A brief', '--root', pkg, '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(0)
+
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.openQuestions).toHaveLength(2)
+  expect(result.openQuestions.map((q) => q.id)).toEqual(['v1', 'v2'])
+  // BriefResult types openQuestions narrowly; the JSON carries the covered
+  // options and the recommendation, so read them through the fuller shape.
+  const questions = result.openQuestions as ReadonlyArray<{
+    id: string
+    options?: ReadonlyArray<{ label: string }>
+    recommended?: string
+  }>
+  for (const question of questions) {
+    expect(question.options?.map((o) => o.label)).toEqual(['Yes, that covers it', 'No, I need something different'])
+    expect(question.recommended).toBe('Yes, that covers it')
+  }
 })
 
 // ---------------------------------------------------------------------------

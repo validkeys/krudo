@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { healDeps, makeHeal, type HealResult } from '../src/heal.js'
+import { healDeps, makeHeal, type HealDeps, type HealResult } from '../src/heal.js'
 import { open as openBrief, save as saveBrief, read as readBrief } from '../src/briefstore.js'
 import type { Brief } from '../src/briefstore.js'
 
@@ -160,6 +160,96 @@ const makePassedEvidence = (root: string, code = 'TEST-R.add-item'): void => {
 }
 
 // ---------------------------------------------------------------------------
+// Two executors at one boundary
+//
+// Two registrations sharing the boundary `Cli` (two classes, one key). The acts
+// differ, so which act the healer replaces tells which slot it targeted.
+// ---------------------------------------------------------------------------
+
+const ACT_A = `panel('first').press()`
+const ACT_B = `panel('second').press()`
+const NEW_ACT = `panel('new').press()`
+const OBS = `check('the panel shows the receipt')`
+
+const makeTwoCliClaimFile = (pkg: string): string => {
+  const claimDir = join(pkg, 'krudo')
+  const claimPath = join(claimDir, 'TEST-R.add-item.ts')
+  writeFileSync(
+    claimPath,
+    `import { Context, Effect } from 'effect'
+import { executor, feature, requirement } from '@krudo/core'
+
+class Cli extends Context.Service<Cli, { readonly out: string }>()('Cli') {}
+class CliTwo extends Context.Service<CliTwo, { readonly out: string }>()('Cli') {}
+
+export const Cart = feature('Cart')
+
+export const addItem = requirement('A shopper can add an item', Cart).pipe(
+  executor(Cli, {
+    act: ${ACT_A},
+    observe: ${OBS}
+  }),
+  executor(CliTwo, {
+    act: ${ACT_B},
+    observe: ${OBS}
+  })
+)
+`
+  )
+  return claimPath
+}
+
+/** Hand-writes the latest evidence: one record per executor slot at the Cli boundary. */
+const makeTwoSlotEvidence = (root: string, slot0: 'passed' | 'failed', slot1: 'passed' | 'failed'): void => {
+  const evidenceDir = join(root, 'krudo', 'evidence')
+  mkdirSync(evidenceDir, { recursive: true })
+  const record = (executorIndex: number, status: 'passed' | 'failed') => ({
+    id: 'test-pkg.a-shopper-can-add-an-item',
+    code: 'TEST-R.add-item',
+    boundary: 'Cli',
+    executorIndex,
+    vacuous: false,
+    status,
+    ...(status === 'failed'
+      ? { error: `Expected the panel to show the receipt but got timeout (slot ${executorIndex})` }
+      : {})
+  })
+  const latest = {
+    at: new Date().toISOString(),
+    root,
+    records: [record(0, slot0), record(1, slot1)],
+    known: { 'test-pkg.a-shopper-can-add-an-item': ['Cli#0', 'Cli#1'] }
+  }
+  writeFileSync(join(evidenceDir, 'latest.json'), JSON.stringify(latest, null, 2) + '\n')
+}
+
+/** One rerun record at one executor slot of the Cli boundary. */
+const rerunRecord = (
+  executorIndex: number,
+  passed: boolean,
+  vacuous = false
+): {
+  code: string
+  boundary: string
+  executorIndex: number
+  passed: boolean
+  vacuous: boolean
+  status: 'passed' | 'failed'
+} => ({
+  code: 'TEST-R.add-item',
+  boundary: 'Cli',
+  executorIndex,
+  passed,
+  vacuous,
+  status: passed ? 'passed' : 'failed'
+})
+
+/** Fake deps whose rerun shows the given records, slot by slot. */
+const depsWithRerun = (records: ReadonlyArray<ReturnType<typeof rerunRecord>>): HealDeps => ({
+  runClaims: async () => records
+})
+
+// ---------------------------------------------------------------------------
 // Fake deps
 // ---------------------------------------------------------------------------
 
@@ -178,22 +268,23 @@ const makeFakeDeps = (rerunBehaviour: 'pass' | 'fail' | 'vacuous', rerunCallCoun
       boundary: string
       passed: boolean
       vacuous: boolean
+      status: 'passed' | 'failed'
     }>
   > => {
     if (rerunCallCount) rerunCallCount.count++
     const code = codes[0] ?? 'TEST-R.add-item'
     if (rerunBehaviour === 'pass') {
       return [
-        { code, boundary: 'Web', passed: true, vacuous: false },
-        { code, boundary: 'Web', passed: true, vacuous: true }
+        { code, boundary: 'Web', passed: true, vacuous: false, status: 'passed' as const },
+        { code, boundary: 'Web', passed: true, vacuous: true, status: 'passed' as const }
       ]
     } else if (rerunBehaviour === 'fail') {
-      return [{ code, boundary: 'Web', passed: false, vacuous: false }]
+      return [{ code, boundary: 'Web', passed: false, vacuous: false, status: 'failed' as const }]
     } else {
       // vacuous: main passes, vacuity run fails (the check says it IS vacuous)
       return [
-        { code, boundary: 'Web', passed: true, vacuous: false },
-        { code, boundary: 'Web', passed: false, vacuous: true }
+        { code, boundary: 'Web', passed: true, vacuous: false, status: 'passed' as const },
+        { code, boundary: 'Web', passed: false, vacuous: true, status: 'failed' as const }
       ]
     }
   }
@@ -219,7 +310,11 @@ const capture = (): void => {
   })
 }
 
-const run = async (args: ReadonlyArray<string>, cwd: string, deps = makeFakeDeps('pass')): Promise<number> => {
+const run = async (
+  args: ReadonlyArray<string>,
+  cwd: string,
+  deps: HealDeps = makeFakeDeps('pass')
+): Promise<number> => {
   capture()
   const heal = makeHeal(deps)
   return heal.cmd.main([...args], cwd)
@@ -440,5 +535,137 @@ describe('krudo heal', () => {
 
     // The result names the approve command.
     expect(stderr + stdout).toContain(`krudo brief agree ${brief.id} change 1`)
+  })
+
+  // -------------------------------------------------------------------------
+  // Two executors at one boundary: slot-aware heal
+  // -------------------------------------------------------------------------
+
+  it('two Cli executors both failed and no --executor: the first failed slot is healed, with a warning naming the slot on stderr', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    makeTwoSlotEvidence(pkg, 'failed', 'failed')
+    makeTwoCliClaimFile(pkg)
+
+    writeReplay(pkg, [
+      {
+        kind: 'change',
+        act: NEW_ACT,
+        reason: 'The first panel label changed'
+      }
+    ])
+
+    // The rerun shows slot 0 passing; slot 1 still fails and must not matter.
+    const deps = depsWithRerun([rerunRecord(0, true), rerunRecord(0, true, true), rerunRecord(1, false)])
+    const exit = await run([brief.id, 'TEST-R.add-item', '--json'], pkg, deps)
+    expect(exit).toBe(0)
+
+    // The ambiguity warning goes to stderr (diagnostics), never into the JSON on stdout.
+    expect(stderr).toContain('share boundary "Cli"')
+    expect(stderr).toContain('slot 0')
+    expect(stderr).toContain('--executor')
+
+    const result = JSON.parse(stdout) as HealResult
+    expect(result.accepted).toBe(true)
+
+    // The first executor's act was replaced; the second's is untouched.
+    const content = readFileSync(join(pkg, 'krudo', 'TEST-R.add-item.ts'), 'utf8')
+    expect(content).toContain(NEW_ACT)
+    expect(content).toContain(ACT_B)
+    expect(content.indexOf(NEW_ACT)).toBeLessThan(content.indexOf(ACT_B))
+  })
+
+  it('a rerun where the healed slot still fails is refused, even though the other executor passes', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    makeTwoSlotEvidence(pkg, 'failed', 'failed')
+    makeTwoCliClaimFile(pkg)
+
+    writeReplay(pkg, [
+      {
+        kind: 'change',
+        act: NEW_ACT,
+        reason: 'Tried the new label'
+      }
+    ])
+
+    // Slot 0 (the healed slot) still fails; slot 1 passes. The other executor's
+    // record must not satisfy the pass verdict.
+    const deps = depsWithRerun([rerunRecord(0, false), rerunRecord(1, true)])
+    const exit = await run([brief.id, 'TEST-R.add-item', '--json'], pkg, deps)
+    expect(exit).toBe(1)
+
+    const result = JSON.parse(stdout) as HealResult
+    expect(result.accepted).toBe(false)
+
+    // File is restored.
+    const content = readFileSync(join(pkg, 'krudo', 'TEST-R.add-item.ts'), 'utf8')
+    expect(content).toContain(ACT_A)
+    expect(content).not.toContain(NEW_ACT)
+  })
+
+  it('--executor still resolves by tag for the second executor, and the confirmation judges that slot', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    makeTwoSlotEvidence(pkg, 'passed', 'failed')
+    makeTwoCliClaimFile(pkg)
+
+    writeReplay(pkg, [
+      {
+        kind: 'change',
+        act: NEW_ACT,
+        reason: 'The second panel label changed'
+      }
+    ])
+
+    // Slot 1 (the targeted one) passes on the rerun; slot 0 fails and must not matter.
+    const deps = depsWithRerun([rerunRecord(0, false), rerunRecord(1, true), rerunRecord(1, true, true)])
+    const exit = await run([brief.id, 'TEST-R.add-item', '--executor', 'CliTwo', '--json'], pkg, deps)
+    expect(exit).toBe(0)
+
+    // One failed slot is no ambiguity: no warning.
+    expect(stderr).not.toContain('share boundary')
+
+    const result = JSON.parse(stdout) as HealResult
+    expect(result.accepted).toBe(true)
+
+    // The second executor's act was replaced; the first's is untouched.
+    const content = readFileSync(join(pkg, 'krudo', 'TEST-R.add-item.ts'), 'utf8')
+    expect(content).toContain(ACT_A)
+    expect(content).toContain(NEW_ACT)
+    expect(content.indexOf(ACT_A)).toBeLessThan(content.indexOf(NEW_ACT))
+  })
+
+  it('--executor on a claim with both slots failed heals the named slot and emits no ambiguity warning', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    makeTwoSlotEvidence(pkg, 'failed', 'failed')
+    makeTwoCliClaimFile(pkg)
+
+    writeReplay(pkg, [
+      {
+        kind: 'change',
+        act: NEW_ACT,
+        reason: 'The second panel label changed'
+      }
+    ])
+
+    // Slot 1 (the one --executor names) passes on the rerun; slot 0 still fails
+    // but must not matter — the user disambiguated.
+    const deps = depsWithRerun([rerunRecord(0, false), rerunRecord(1, true), rerunRecord(1, true, true)])
+    const exit = await run([brief.id, 'TEST-R.add-item', '--executor', 'CliTwo', '--json'], pkg, deps)
+    expect(exit).toBe(0)
+
+    // The user already disambiguated: the warning must not claim slot 0.
+    expect(stderr).not.toContain('share boundary')
+
+    const result = JSON.parse(stdout) as HealResult
+    expect(result.accepted).toBe(true)
+
+    // The second executor's act was replaced; the first's is untouched.
+    const content = readFileSync(join(pkg, 'krudo', 'TEST-R.add-item.ts'), 'utf8')
+    expect(content).toContain(ACT_A)
+    expect(content).toContain(NEW_ACT)
+    expect(content.indexOf(ACT_A)).toBeLessThan(content.indexOf(NEW_ACT))
   })
 })

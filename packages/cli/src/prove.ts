@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { Evidence } from '@krudo/core'
 import { type Index } from './claims.js'
 import { err } from './command.js'
 import { readLatest, type EvidenceFile } from './evidence.js'
@@ -18,10 +19,23 @@ export interface RunRecord {
   /** The claim's code, or its dot-path id when it has no code. */
   readonly code: string
   readonly boundary: string
+  /**
+   * The executor slot the record came from: its position among the claim's
+   * registrations. Absent in records from deps written before slots existed;
+   * readers fall back to 0.
+   */
+  readonly executorIndex?: number | undefined
   /** Whether the real run passed. */
   readonly passed: boolean
   /** True for the run with act replaced by a no-op. */
   readonly vacuous: boolean
+  /**
+   * The runner's own verdict for the record, as the evidence wrote it:
+   * `todo` and `skipped` are intentional non-runs the project agreed to, not
+   * failures. Kept so the refactor green gate can follow `krudo done` and not
+   * block on them. A record is never `vacuous`: that rides the boolean.
+   */
+  readonly status: Evidence['status']
 }
 
 /** The lint of the claims as lines: what must be fixed, and what is worth a look. */
@@ -47,8 +61,10 @@ export const shownBy = (evidence: EvidenceFile): ReadonlyArray<RunRecord> =>
     id: record.id,
     code: record.code ?? record.id,
     boundary: record.boundary,
+    executorIndex: record.executorIndex,
     passed: record.status === 'passed',
-    vacuous: record.vacuous
+    vacuous: record.vacuous,
+    status: record.status
   }))
 
 /**

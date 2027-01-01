@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
+import type { Evidence } from '@krudo/core'
 import { parseSync } from 'oxc-parser'
 import { readClaimSource, replaceRange } from './source.js'
 import {
@@ -59,6 +60,19 @@ export interface ClaimEvidence {
   readonly boundary: string
   readonly passed: boolean
   readonly vacuous?: boolean | undefined
+  /**
+   * What the runner called the record: `todo` and `skipped` are intentional
+   * non-runs the project agreed to, and the green gate follows `krudo done`
+   * in not blocking on them. Absent in older producers, which only carry
+   * `passed`; the gate then judges on `passed` alone. A record is never
+   * `vacuous`: that rides the boolean.
+   */
+  readonly status?: Evidence['status'] | undefined
+  /**
+   * The executor slot the record came from, counting from 0. Absent in older
+   * producers — treated as slot 0.
+   */
+  readonly executorIndex?: number | undefined
 }
 
 /** The lint report from lintOf. */
@@ -406,6 +420,127 @@ export const typecheckNoteFor = (errors: ReadonlyArray<string>): string =>
   errors.map((e) => `- ${withExplanation(e)}`).join('\n')
 
 /**
+ * Builds the Author input for one batch of requirements.
+ *
+ * This owns three decisions the per-batch loop used to inline:
+ * - Narrowing the base rewrites to this batch: only files whose existing
+ *   claim name matches a requirement in this batch.
+ * - Widening the rewrites with the batch's own earlier output: paths this
+ *   run already placed for one of this batch's requirement numbers, plus
+ *   previous-attempt files whose claim name matches a batch requirement.
+ *   Without the widening, the owning batch saw its own required path in
+ *   existingClaimFiles with no rewrite allowance and refused identically on
+ *   every attempt — the retry could only fail (issue #142).
+ * - Carrying the ownership and provenance the Author gate reads (issue
+ *   #142): `pathOwner` names the requirement that owns a requirement-file
+ *   path, so a foreign batch's file there is refused by name and the owning
+ *   batch can still write it; `runWrittenFiles` carries the paths this run
+ *   placed, so the gate can tell a this-run path apart from a pre-existing
+ *   one or one a previous refused call left behind (that one is visible in
+ *   `previousFiles`) and refuse each with its own satisfiable wording.
+ *
+ * Pure: no fs, no IO. A previous file's claim name is read with
+ * readClaimSource; a file that does not parse or has no claims widens
+ * nothing.
+ */
+export const buildBatchInput = (parts: {
+  readonly batch: ReadonlyArray<Brief['requirements'][number]>
+  readonly inScope: ReadonlyArray<Brief['requirements'][number]>
+  readonly importOnly: ReadonlyArray<string>
+  readonly written: ReadonlySet<string>
+  readonly baseRewriteFiles: ReadonlyArray<string>
+  readonly nameByPath: ReadonlyMap<string, string>
+  readonly writtenByNumber: ReadonlyMap<number, ReadonlySet<string>>
+  readonly previousFiles: ReadonlyArray<{ readonly path: string; readonly source: string }>
+  readonly boundaries: ReadonlyArray<string>
+  readonly patterns: AuthorInput['patterns']
+  readonly featureFileExports: ReadonlyMap<string, ReadonlyArray<{ readonly name: string; readonly isClass: boolean }>>
+}): AuthorInput => {
+  const batchNames = new Set(parts.batch.map((r) => r.name))
+  const nByName = new Map(parts.inScope.map((r) => [r.name, r.n]))
+
+  // Start from today's narrowing, then widen. pathOwner carries every
+  // writtenByNumber entry — the gate refuses a foreign batch by name — while
+  // the rewrite widening takes only this batch's own numbers.
+  const rewriteFiles = new Set(
+    parts.baseRewriteFiles.filter((f) => parts.batch.some((r) => parts.nameByPath.get(f) === r.name))
+  )
+  const pathOwner = new Map<string, number>()
+  for (const [n, paths] of parts.writtenByNumber) {
+    for (const f of paths) pathOwner.set(f, n)
+  }
+  for (const r of parts.batch) {
+    const owned = parts.writtenByNumber.get(r.n)
+    if (owned === undefined) continue
+    for (const f of owned) rewriteFiles.add(f)
+  }
+  for (const f of parts.previousFiles) {
+    let name: string | undefined
+    try {
+      const parsed = readClaimSource(f.path, f.source)
+      if (!('error' in parsed) && parsed.claims.length > 0) name = parsed.claims[0]!.name
+    } catch {
+      name = undefined
+    }
+    if (name === undefined) continue
+    if (batchNames.has(name)) rewriteFiles.add(f.path)
+    const owner = nByName.get(name)
+    if (owner !== undefined) pathOwner.set(f.path, owner)
+  }
+
+  return {
+    requirements: parts.batch.map((r) => ({
+      n: r.n,
+      name: r.name,
+      outcome: r.outcome,
+      behaviour: r.behaviour,
+      placement: {
+        feature: r.placement.feature,
+        existing: r.placement.existing,
+        reason: r.placement.reason
+      }
+    })),
+    rewriteFiles: [...rewriteFiles],
+    requirementNumbers: parts.batch.map((r) => r.n),
+    boundaries: parts.boundaries,
+    patterns: parts.patterns,
+    previousFiles: parts.previousFiles,
+    existingClaimFiles: [...parts.importOnly, ...parts.written],
+    pathOwner,
+    runWrittenFiles: [...parts.written],
+    featureFileExports: parts.featureFileExports
+  }
+}
+
+/**
+ * Records the requirement-file paths of one batch output in the ownership
+ * map: requirement file path → the 1-based number of the requirement that
+ * wrote it. Feature and helper files own nothing. `untrack` removes the same
+ * paths again, which the per-batch typecheck retry calls after undoing its
+ * first attempt. The map is mutated in place; it is the batch loop's own
+ * state, and nothing else is touched (issue #142).
+ */
+export const trackOwnershipOf = (
+  files: ReadonlyArray<AuthorFile>,
+  writtenByNumber: Map<number, Set<string>>,
+  mode: 'track' | 'untrack' = 'track'
+): void => {
+  for (const file of files) {
+    if (file.what !== 'requirement' || file.requirementNumber === undefined) continue
+    if (mode === 'untrack') {
+      writtenByNumber.get(file.requirementNumber)?.delete(file.path)
+      continue
+    }
+    let owned = writtenByNumber.get(file.requirementNumber)
+    if (owned === undefined) {
+      owned = new Set<string>()
+      writtenByNumber.set(file.requirementNumber, owned)
+    }
+    owned.add(file.path)
+  }
+}
+
+/**
  * Runs the Author phase after the gap check passes.
  * Writes files to proposals dir, places them, records applied, moves to proposed.
  * If the Author is refused or the gate rejects the tests, any placed files are
@@ -586,8 +721,12 @@ const runAuthorPhase = async (
   // refused run leaves nothing behind.
   const applied: Array<AppliedEntry> = []
   // The relative paths on disk from this run: each later batch sees them as
-  // existing files to import from, never to write again.
+  // existing files to import from; its own requirement paths it may rewrite.
   const written = new Set<string>()
+  // Which requirement number owns each requirement-file path this run has
+  // placed. A batch gets its own numbers' paths back as rewrites, and a
+  // batch that re-emits a foreign path is refused by name (issue #142).
+  const writtenByNumber = new Map<number, Set<string>>()
   // Every file the batches produced, for the evidence gate.
   const authorFiles: Array<AuthorFile> = []
   const authorNotes: Array<string> = []
@@ -610,37 +749,34 @@ const runAuthorPhase = async (
   }
 
   const batches = chunk(inScope, AUTHOR_BATCH_SIZE)
+  // Loop-invariant: the executor boundary names the project has.
+  const boundaries = dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries))
+  // One shape for every call site, so they can never drift: the closure reads
+  // the mutable run state (written, writtenByNumber) fresh at each call.
+  const batchInputOf = (batch: ReadonlyArray<Brief['requirements'][number]>): AuthorInput =>
+    buildBatchInput({
+      batch,
+      inScope,
+      importOnly,
+      written,
+      baseRewriteFiles: rewriteFiles,
+      nameByPath,
+      writtenByNumber,
+      previousFiles,
+      boundaries,
+      patterns,
+      featureFileExports: featureExportsMeta
+    })
 
   for (const [bi, batch] of batches.entries()) {
     port.log(
       `krudo: writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`
     )
     port.onStageStart(batchStage(bi + 1, batches.length))
-    // Build the Author input for this batch.
-    const batchInput: AuthorInput = {
-      requirements: batch.map((r) => ({
-        n: r.n,
-        name: r.name,
-        outcome: r.outcome,
-        behaviour: r.behaviour,
-        placement: {
-          feature: r.placement.feature,
-          existing: r.placement.existing,
-          reason: r.placement.reason
-        }
-      })),
-      rewriteFiles: rewriteFiles.filter((f) =>
-        // Narrow to files whose existing requirement name matches a requirement
-        // in this specific batch — the Author only writes this batch's claims.
-        batch.some((r) => nameByPath.get(f) === r.name)
-      ),
-      requirementNumbers: batch.map((r) => r.n),
-      boundaries: dictionary.features.flatMap((f) => f.claims.flatMap((c) => c.boundaries)),
-      patterns,
-      previousFiles,
-      existingClaimFiles: [...importOnly, ...written],
-      featureFileExports: featureExportsMeta
-    }
+    // Build the Author input for this batch — fresh immediately before every
+    // runRole, so each attempt sees the placements and undos of the attempts
+    // before it (issue #142, and the stale-snapshot class from issue #118).
+    const batchInput = batchInputOf(batch)
 
     // Run the Author for this batch (up to 3 attempts). A gate refusal a
     // previous attempt left on the brief rides along, so the retry fixes the
@@ -689,7 +825,7 @@ const runAuthorPhase = async (
     // A file in `rewriteFiles` for this batch is an overwrite: the Author was
     // explicitly allowed to replace it, so we use 'overwrite' so the existing
     // content is recorded for undo and the file is written regardless.
-    const batchRewriteSet = new Set(rewriteFiles.filter((f) => batch.some((r) => nameByPath.get(f) === r.name)))
+    const batchRewriteSet = new Set(batchInput.rewriteFiles)
     const plan = authorOutput.files.map((f) => ({
       path: f.path,
       action: (batchRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
@@ -702,6 +838,7 @@ const runAuthorPhase = async (
     for (const entry of batchApplied) {
       written.add(entry.path)
     }
+    trackOwnershipOf(authorOutput.files, writtenByNumber)
     // Placed names are known post-placement only: the batch row's children.
     port.onBatchDone(
       bi + 1,
@@ -725,6 +862,9 @@ const runAuthorPhase = async (
         // typecheck errors injected as a refusal note, up to 2 extra attempts.
         undoFiles(pkgPath, batchApplied)
         for (const entry of batchApplied) written.delete(entry.path)
+        // The undone attempt's ownership goes with it, so the rebuilt input
+        // does not widen this batch's rewrites with paths no longer on disk.
+        trackOwnershipOf(authorOutput.files, writtenByNumber, 'untrack')
         // Remove batchApplied from the accumulated applied list and the author outputs.
         applied.splice(applied.length - batchApplied.length)
         authorFiles.splice(authorFiles.length - authorOutput.files.length)
@@ -732,11 +872,15 @@ const runAuthorPhase = async (
 
         const typecheckNote = typecheckNoteFor(batchTypecheckReport.errors)
 
+        // Rebuild the input from the post-undo state: reusing the snapshot
+        // would show the Author a rewrite allowance for files it no longer
+        // has, and would pin every later attempt to the pre-retry world.
+        const retryInput = batchInputOf(batch)
         const retryProposal = await Effect.runPromise(
           runRole(
             author,
-            batchInput,
-            `${authorCtx.context}\n\n${renderAuthorInput(batchInput, featureExportsRender)}${refusalNote}${typecheckNote}`,
+            retryInput,
+            `${authorCtx.context}\n\n${renderAuthorInput(retryInput, featureExportsRender)}${refusalNote}${typecheckNote}`,
             modelPort,
             { attempts: 3 }
           )
@@ -760,17 +904,19 @@ const runAuthorPhase = async (
           writeFileSync(dest, file.source, 'utf8')
         }
 
+        const retryRewriteSet = new Set(retryInput.rewriteFiles)
         const retryBatchApplied = applyFiles(
           pkgPath,
           retryOutput.files.map((f) => ({
             path: f.path,
-            action: (batchRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
+            action: (retryRewriteSet.has(f.path) ? 'overwrite' : 'create') as 'create' | 'overwrite',
             exportName: f.exportName,
             source: f.source
           }))
         )
         applied.push(...retryBatchApplied)
         for (const entry of retryBatchApplied) written.add(entry.path)
+        trackOwnershipOf(retryOutput.files, writtenByNumber)
         // The first attempt's files were undone: the batch row must show what
         // is actually placed now, not what the failed attempt placed.
         port.onBatchDone(
@@ -888,9 +1034,30 @@ const runAuthorPhase = async (
         (e) => e.code === reqCode || e.code === metaCode || e.code === dotPathId || e.id === dotPathId
       )
 
-      for (const boundary of reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => e.boundary))] : ['']) {
-        const realRun = reqEvidence.find((e) => e.boundary === boundary && !e.vacuous)
-        const vacuityRun = reqEvidence.find((e) => e.boundary === boundary && e.vacuous === true)
+      // One entry per executor slot, deduplicated by (boundary, executorIndex)
+      // in first-appearance order. Evidence without an executorIndex is slot 0.
+      const slots = new Map<string, { boundary: string; executorIndex: number }>()
+      for (const e of reqEvidence) {
+        const executorIndex = e.executorIndex ?? 0
+        const slotKey = `${e.boundary}#${executorIndex}`
+        if (!slots.has(slotKey)) slots.set(slotKey, { boundary: e.boundary, executorIndex })
+      }
+      // When a boundary holds more than one slot, errors name the slot position.
+      const slotsPerBoundary = new Map<string, number>()
+      for (const slot of slots.values()) {
+        slotsPerBoundary.set(slot.boundary, (slotsPerBoundary.get(slot.boundary) ?? 0) + 1)
+      }
+      const boundaryLabel = (boundary: string, executorIndex: number): string =>
+        (slotsPerBoundary.get(boundary) ?? 0) > 1 ? `${boundary}[${executorIndex}]` : boundary
+
+      for (const { boundary, executorIndex } of reqEvidence.length > 0
+        ? slots.values()
+        : [{ boundary: '', executorIndex: 0 }]) {
+        const slotKey = `${boundary}#${executorIndex}`
+        const realRun = reqEvidence.find((e) => `${e.boundary}#${e.executorIndex ?? 0}` === slotKey && !e.vacuous)
+        const vacuityRun = reqEvidence.find(
+          (e) => `${e.boundary}#${e.executorIndex ?? 0}` === slotKey && e.vacuous === true
+        )
 
         if (reqEvidence.length === 0) {
           runErrs.push(
@@ -900,27 +1067,33 @@ const runAuthorPhase = async (
         }
 
         if (!realRun) {
-          runErrs.push(`Claim "${req.name}" at boundary "${boundary}": no real run record.`)
+          runErrs.push(
+            `Claim "${req.name}" at boundary "${boundaryLabel(boundary, executorIndex)}": no real run record.`
+          )
           continue
         }
 
         if (req.behaviour === 'new') {
           if (realRun.passed) {
             runErrs.push(
-              `Claim "${req.name}" at "${boundary}": a new test must fail before the feature exists. This one already passes — today's product fails differently from the design (a missing endpoint answers 404, an unauthenticated page redirects), so an observe that accepts any failure passes by accident. Assert the outcome the design calls for: the new rejection reason or status, the new UI text — the thing that does not exist yet.`
+              `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": a new test must fail before the feature exists. This one already passes — today's product fails differently from the design (a missing endpoint answers 404, an unauthenticated page redirects), so an observe that accepts any failure passes by accident. Assert the outcome the design calls for: the new rejection reason or status, the new UI text — the thing that does not exist yet.`
             )
           }
         } else {
           if (!realRun.passed) {
-            runErrs.push(`Claim "${req.name}" at "${boundary}": existing-behaviour test failed. It must pass.`)
+            runErrs.push(
+              `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": existing-behaviour test failed. It must pass.`
+            )
           }
         }
 
         if (!vacuityRun) {
-          runErrs.push(`Claim "${req.name}" at "${boundary}": vacuity run record missing.`)
+          runErrs.push(
+            `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": vacuity run record missing.`
+          )
         } else if (!vacuityRun.passed) {
           runErrs.push(
-            `Claim "${req.name}" at "${boundary}": the test is vacuous. The observe still passes when act does nothing.`
+            `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": the test is vacuous. The observe still passes when act does nothing.`
           )
         }
       }
@@ -1557,6 +1730,146 @@ export const makeGenerate = (
       const msg = e instanceof Error ? e.message : String(e)
       p.finish([`krudo: ${msg}`])
       return errResult(1, `krudo: ${msg}`, briefId)
+    }
+
+    // -----------------------------------------------------------------------
+    // Kind: refactor → the green gate (no Critic, no Author, no model)
+    // -----------------------------------------------------------------------
+    // A refactor brief claims no new behaviour, so there is nothing for the
+    // Critic or the Author to do: its whole claim is that the existing suite
+    // stays green with typecheck and lint clean. The gate reuses the same
+    // deps machinery as the new-behaviour gate, in the same stage order, and
+    // writes no claim file — zero claims passes trivially.
+    if (brief.kind === 'refactor') {
+      const priorRefusal = brief.lastRefusal
+      const reasons: Array<string> = []
+
+      // Lint first, exactly like the new-behaviour gate.
+      p.onStageStart(progressStages.lint)
+      const lintReport = await deps.lintOf(idx)
+      p.onGateResult(
+        'lint',
+        lintReport.errors.length === 0,
+        lintReport.errors[0] ??
+          (lintReport.warnings.length > 0
+            ? `${lintReport.warnings.length} warning${lintReport.warnings.length === 1 ? '' : 's'}`
+            : undefined)
+      )
+      reasons.push(...lintReport.errors)
+
+      // Typecheck next; when no typechecker is wired, report the pass so the
+      // row does not hang — the same as the new-behaviour gate.
+      p.log(`krudo: typechecking…`)
+      p.onStageStart(progressStages.typecheck)
+      if (deps.typecheckOf !== undefined) {
+        const typecheckReport = await deps.typecheckOf(pkg.path)
+        p.onGateResult('typecheck', typecheckReport.errors.length === 0, typecheckReport.errors[0])
+        reasons.push(...typecheckReport.errors)
+      } else {
+        p.onGateResult('typecheck', true, undefined)
+      }
+
+      // Then the suite: every claim in the index must run and pass. A claim
+      // that did not run is red — this is "the suite stayed green", not a
+      // claim review, so there is no vacuity requirement and no rule that a
+      // new test must fail first. A boundary the project agreed not to run
+      // is not red either: todo and skipped records are intentional
+      // non-runs, and done.ts counts them as neither pass nor failure.
+      p.log(`krudo: running tests…`)
+      p.onStageStart(progressStages.tests)
+      const claimCodes = idx.claims.map((c) => c.code ?? c.id)
+      const evidence = await deps.runClaims(claimCodes, workspace.root)
+      const ran = new Set(evidence.map((e) => e.code))
+      const failedCodes = new Set<string>()
+      const runReasons: Array<string> = []
+      for (const code of claimCodes) {
+        if (!ran.has(code)) runReasons.push(`claim "${code}" did not run`)
+      }
+      for (const record of evidence) {
+        const intentionalNonRun = record.status === 'todo' || record.status === 'skipped'
+        if (record.passed !== true && !intentionalNonRun && !failedCodes.has(record.code)) {
+          failedCodes.add(record.code)
+          runReasons.push(`claim "${record.code}" did not pass`)
+        }
+      }
+      p.onGateResult(
+        'tests',
+        runReasons.length === 0,
+        `${claimCodes.length} claim${claimCodes.length === 1 ? '' : 's'} run`
+      )
+      reasons.push(...runReasons)
+
+      if (reasons.length > 0) {
+        // Red: the failure goes on the record and the brief stays at agreed —
+        // the state that re-enters this gate, not the Author. The brief on
+        // disk is re-read first: the suite may have run for a while, and
+        // saving this stale snapshot must not drag newer state backwards. No
+        // round is recorded on red, and no claim file is ever written here.
+        const fresh = readBrief(pkg.path, briefId) ?? brief
+        saveBrief(pkg.path, {
+          ...fresh,
+          state: 'agreed' as const,
+          lastRefusal: { stage: 'gate' as const, reasons, at: new Date().toISOString() },
+          generatingFrom: undefined
+        })
+        const message = `krudo: the green gate refused:\n${reasons.map((e) => `  - ${e}`).join('\n')}`
+        p.finish([message.split('\n')[0] ?? '', ...reasons.slice(0, 3)])
+        return errResult(
+          1,
+          `${message}\n\nFix the code and run krudo brief generate ${briefId} again; a refactor brief takes no answers.`,
+          briefId
+        )
+      }
+
+      // Green: the proof is the round on the brief and the run on record.
+      // They say exactly what was checked — the suite, lint and typecheck —
+      // and nothing more: no behavioural equivalence is claimed, because a
+      // refactor brief never names behaviour.
+      const gateRanAt = new Date().toISOString()
+      const roundText = `green gate passed: ${claimCodes.length} claim(s), typecheck and lint clean`
+      const rounds: Brief['rounds'] = [...brief.rounds, { at: gateRanAt, by: 'agent', text: roundText, afterMs: 0 }]
+      const updatedRuns: NonNullable<Brief['runs']> = [
+        ...(brief.runs ?? []),
+        { at: gateRanAt, showed: 'passed' as const }
+      ]
+      const frozenBrief: Brief = {
+        ...brief,
+        state: 'frozen' as const,
+        applied: [],
+        rounds,
+        runs: updatedRuns,
+        lastRefusal: undefined,
+        generatingFrom: undefined
+      }
+      const briefFilePath = saveBrief(pkg.path, frozenBrief)
+      const briefFileRelative = relative(workspace.root, briefFilePath)
+
+      return {
+        exit: 0,
+        result: {
+          brief: brief.id,
+          state: 'frozen',
+          proposals: [],
+          notes: [roundText],
+          ruleOverrides: [],
+          report: briefFileRelative,
+          next: 'krudo done'
+        },
+        text: [
+          head(`Brief ${brief.id}: green gate passed.`),
+          ...(priorRefusal !== undefined
+            ? [
+                '',
+                caution(`The previous attempt was refused at ${priorRefusal.stage}: ${priorRefusal.reasons.join('; ')}`)
+              ]
+            : []),
+          '',
+          `The suite stayed green (${claimCodes.length} claim${claimCodes.length === 1 ? '' : 's'}), lint and typecheck are clean. No behavioural claim was checked and no claim file was written.`,
+          '',
+          `${quiet('Next:')} ${runCmd('krudo done')}`
+        ].join('\n'),
+        diagnostics: []
+      }
     }
 
     const dictionary = toDictionary(idx, pkg.dir)

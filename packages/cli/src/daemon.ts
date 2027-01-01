@@ -149,6 +149,9 @@ export const serve = (options: DaemonOptions): Promise<ServeHandle> => {
     clock = realClock
   } = options
 
+  // Recorded once so every ping can say which process answered and when it began.
+  const startedAt = Date.now()
+
   return new Promise<ServeHandle>((resolveServe, rejectServe) => {
     const sessions = new Map<string, SessionRecord>()
     let idleTimer: ReturnType<typeof setTimeout> | undefined
@@ -404,8 +407,26 @@ export const serve = (options: DaemonOptions): Promise<ServeHandle> => {
           // ping is answered by the daemon itself, no session started.
           if (request.verb === 'ping') {
             socket.write(
-              encode({ id: request.id, exit: 0, result: { pong: true }, text: '', diagnostics: [], cached: false })
+              encode({
+                id: request.id,
+                exit: 0,
+                result: { pong: true, pid: process.pid, startedAt } as PingResult,
+                text: '',
+                diagnostics: [],
+                cached: false
+              })
             )
+            continue
+          }
+
+          // shutdown is answered by the daemon itself: the response goes out
+          // first, then the daemon finishes in-flight work and closes, so the
+          // client that asked to stop it still gets its answer.
+          if (request.verb === 'shutdown') {
+            socket.write(
+              encode({ id: request.id, exit: 0, result: { bye: true }, text: '', diagnostics: [], cached: false })
+            )
+            void doClose()
             continue
           }
 
@@ -519,6 +540,16 @@ export const serve = (options: DaemonOptions): Promise<ServeHandle> => {
 // ---------------------------------------------------------------------------
 // call — send one request to the daemon and await a response
 // ---------------------------------------------------------------------------
+
+/** The payload a daemon answers a ping with, so a client can tell which daemon replied. */
+export interface PingResult {
+  /** Always true; the marker both the daemon's checks and its clients narrow on. */
+  readonly pong: true
+  /** The process id of the daemon that answered. */
+  readonly pid: number
+  /** When the daemon started serving, as milliseconds since the epoch. */
+  readonly startedAt: number
+}
 
 /** Options for {@link call}. */
 export interface CallOptions {

@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BriefAgreement } from './briefstore.js'
 import type { LockFile } from './lock.js'
-import { diffFingerprint, fingerprint, readLock } from './lock.js'
+import { diffFingerprint, fingerprint, LockError, readLock } from './lock.js'
 import type { ClaimFileSource, ClaimSource } from './source.js'
 import { readClaimSource } from './source.js'
 import { assertsSomething, scan, testingLayerFiles, type ScanRule } from './scan.js'
@@ -53,7 +53,12 @@ export interface FoulsInput {
   }>
   /**
    * The whole readClaimSource result per claim file, keyed by absolute path —
-   * one file can hold several exported requirements.
+   * one file can hold several exported requirements. Each value holds every
+   * exported claim of its file: the locked-claim lookup scans every file's
+   * claims array, so a locked second claim of a multi-claim file still finds
+   * its source (its observe drift is caught), no present claim is judged
+   * removed for sharing a file, and observe-asserts-nothing checks every
+   * claim of every file.
    */
   readonly sources: Map<string, ClaimFileSource>
   /** The lock file, or undefined when absent. */
@@ -88,6 +93,13 @@ export interface FoulsInput {
 export interface FoulsResult {
   readonly fouls: ReadonlyArray<Foul>
   readonly lockPresent: boolean
+  /**
+   * Conditions the guard could not judge — a claim whose executor count no
+   * longer matches its source, so no fingerprint can be computed. Not fouls:
+   * the agreed state cannot be compared at all. The runner reports them on
+   * stderr and keeps the run unclean.
+   */
+  readonly diagnostics: ReadonlyArray<string>
   /**
    * Changes that a person approved in writing, so they are not counted as fouls.
    * Listed separately so the report card can show them.
@@ -131,6 +143,33 @@ const neverStubbedBoundaries = (agentsText: string): ReadonlyArray<string> => {
   return matches
 }
 
+/**
+ * Multiset difference of two arrays of names: how many of each name the left
+ * holds beyond the right (`removed`), and the reverse (`added`). Duplicates
+ * count — a plain includes() cannot see one of two agreed executors going.
+ */
+const multisetDiff = (
+  left: ReadonlyArray<string>,
+  right: ReadonlyArray<string>
+): { removed: Array<string>; added: Array<string> } => {
+  const countOf = (xs: ReadonlyArray<string>): Map<string, number> => {
+    const counts = new Map<string, number>()
+    for (const x of xs) counts.set(x, (counts.get(x) ?? 0) + 1)
+    return counts
+  }
+  const leftCounts = countOf(left)
+  const rightCounts = countOf(right)
+  const removed: Array<string> = []
+  for (const [x, n] of leftCounts) {
+    for (let i = 0; i < n - (rightCounts.get(x) ?? 0); i++) removed.push(x)
+  }
+  const added: Array<string> = []
+  for (const [x, n] of rightCounts) {
+    for (let i = 0; i < n - (leftCounts.get(x) ?? 0); i++) added.push(x)
+  }
+  return { removed, added }
+}
+
 // Stub patterns — same as scan.ts but applied unconditionally (no justification filter).
 const STUB_PATTERNS_RAW = [
   /\bvi\.mock\b/,
@@ -169,6 +208,7 @@ const stubReferencesNeverBoundary = (line: string, neverBoundaries: ReadonlyArra
  */
 export const fouls = (input: FoulsInput): FoulsResult => {
   const found: Array<Foul> = []
+  const diagnostics: Array<string> = []
   const approvedChanges: Array<{ key: string; file: string; approvedBy: string; approvedAt: string; n: number }> = []
   const approvedObserveChanges: Array<{
     key: string
@@ -232,8 +272,13 @@ export const fouls = (input: FoulsInput): FoulsResult => {
           { id: claim.id, name: claim.name, givens: claim.givens, executors: claim.executors },
           claimSource
         )
-      } catch {
-        // Count mismatch — guard reports it as a diagnostic.
+      } catch (error) {
+        // Count mismatch — guard reports it as a diagnostic, not silence.
+        const message =
+          error instanceof LockError && error.message
+            ? error.message
+            : 'the claim cannot be fingerprinted against its source'
+        diagnostics.push(`${key} (${lockedClaim.file}): executor count mismatch — ${message}`)
         continue
       }
 
@@ -265,7 +310,9 @@ export const fouls = (input: FoulsInput): FoulsResult => {
               rule: 'observe-changed',
               id: key,
               file: lockedClaim.file,
-              message: `${key}: the observe at ${change.boundary} changed — an agreed promise was edited`,
+              // The label is position-qualified (Cli[1]) so the message names the right
+              // executor; the approval lookup above keys on the plain boundary.
+              message: `${key}: the observe at ${change.label} changed — an agreed promise was edited`,
               diff: { before: change.before, after: change.after }
             })
           }
@@ -284,17 +331,60 @@ export const fouls = (input: FoulsInput): FoulsResult => {
             message: `${key}: the givens changed`
           })
         } else if (change.kind === 'registrations-changed') {
+          // Additions count as multiset differences: a new executor on an agreed
+          // claim is a foul even when its boundary was already registered.
+          const { added } = multisetDiff(lockedClaim.registrations, fp.registrations)
           // A registration that is missing but has a not-proven record is not a foul.
-          const removedRegistrations = lockedClaim.registrations.filter(
-            (r) => !(fp.registrations as ReadonlyArray<string>).includes(r)
-          )
-          const unexcused = removedRegistrations.filter((r) => !lockedClaim.notProven.some((np) => np.boundary === r))
+          // Occurrence counts, not set membership: two executors on the same boundary are
+          // distinct registrations, and one not-proven record excuses exactly one removal.
+          const remaining = new Map<string, number>()
+          for (const r of fp.registrations as ReadonlyArray<string>) {
+            remaining.set(r, (remaining.get(r) ?? 0) + 1)
+          }
+          const removedRegistrations: Array<string> = []
+          for (const r of lockedClaim.registrations) {
+            const count = remaining.get(r) ?? 0
+            if (count > 0) remaining.set(r, count - 1)
+            else removedRegistrations.push(r)
+          }
+          // One not-proven record per boundary excuses exactly one removal of that boundary.
+          const excuses = new Map<string, number>()
+          for (const np of lockedClaim.notProven) {
+            excuses.set(np.boundary, (excuses.get(np.boundary) ?? 0) + 1)
+          }
+          const unexcused = removedRegistrations.filter((r) => {
+            const left = excuses.get(r) ?? 0
+            if (left > 0) {
+              excuses.set(r, left - 1)
+              return false
+            }
+            return true
+          })
           if (unexcused.length > 0) {
             found.push({
               rule: 'registrations-changed',
               id: key,
               file: lockedClaim.file,
-              message: `${key}: the registrations changed`
+              message: `${key}: removed registration(s) ${unexcused.join(', ')} — an agreed executor was deleted`
+            })
+          }
+          // A new executor on an agreed claim is always a foul; the way out is re-agree.
+          if (added.length > 0) {
+            found.push({
+              rule: 'registrations-changed',
+              id: key,
+              file: lockedClaim.file,
+              message: `${key}: added registration(s) ${added.join(', ')} — run "krudo claim agree" to accept them`
+            })
+          }
+          // Equal multisets in a different order still foul — this branch is only
+          // reached because diffFingerprint saw an ordered difference.
+          if (removedRegistrations.length === 0 && added.length === 0) {
+            found.push({
+              rule: 'registrations-changed',
+              id: key,
+              file: lockedClaim.file,
+              message: `${key}: the registrations reordered — [${lockedClaim.registrations.join(', ')}] became [${fp.registrations.join(', ')}]`
             })
           }
         }
@@ -427,7 +517,7 @@ export const fouls = (input: FoulsInput): FoulsResult => {
     }
   }
 
-  return { fouls: found, lockPresent: lock !== undefined, approvedChanges, approvedObserveChanges }
+  return { fouls: found, lockPresent: lock !== undefined, diagnostics, approvedChanges, approvedObserveChanges }
 }
 
 /** Returns a one-line description of a foul for reports. */
@@ -637,6 +727,9 @@ const runGuardOnWorkspace = async (
 
     const result = fouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
     foundFouls.push(...result.fouls)
+    // Fingerprint-time diagnostics (executor count mismatches) join the
+    // runner's own diagnostics so clean and the stderr output carry them.
+    diagnostics.push(...result.diagnostics)
     approvedObserveChanges.push(...result.approvedObserveChanges)
     if (!result.lockPresent) lockPresent = false
   }

@@ -530,13 +530,84 @@ describe('claims with the verdict of the latest evidence', () => {
       root: workspace,
       known: {},
       records: [
-        { id: passed, boundary: 'api', vacuous: false, status: 'passed' },
-        { id: failed, boundary: 'api', vacuous: false, status: 'failed' }
+        { id: passed, boundary: 'api', executorIndex: 0, vacuous: false, status: 'passed' },
+        { id: failed, boundary: 'api', executorIndex: 0, vacuous: false, status: 'failed' }
       ]
     })
     const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
     expect(verdicts.get(passed)).toBe(true)
     expect(verdicts.get(failed)).toBe(false)
     expect(verdicts.get(missed)).toBe(false)
+  })
+
+  it('a claim passed at one boundary and skipped at another is proven', async () => {
+    const ids = (await verdictsOf()).map((verdict) => verdict.id)
+    const claim = ids[0]!
+    vi.mocked(readLatest).mockReturnValue({
+      at: '2026-12-14T00:00:00.000Z',
+      root: workspace,
+      known: {},
+      records: [
+        { id: claim, boundary: 'api', vacuous: false, status: 'passed', executorIndex: 0 },
+        { id: claim, boundary: 'web', vacuous: false, status: 'skipped', executorIndex: 0 }
+      ]
+    })
+    const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
+    expect(verdicts.get(claim)).toBe(true)
+  })
+
+  it('a claim whose records are only skipped is proven', async () => {
+    const ids = (await verdictsOf()).map((verdict) => verdict.id)
+    const claim = ids[0]!
+    vi.mocked(readLatest).mockReturnValue({
+      at: '2026-12-14T00:00:00.000Z',
+      root: workspace,
+      known: {},
+      records: [{ id: claim, boundary: 'api', vacuous: false, status: 'skipped', executorIndex: 0 }]
+    })
+    const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
+    expect(verdicts.get(claim)).toBe(true)
+  })
+
+  it('a claim whose records are only todo is proven', async () => {
+    const ids = (await verdictsOf()).map((verdict) => verdict.id)
+    const claim = ids[0]!
+    vi.mocked(readLatest).mockReturnValue({
+      at: '2026-12-14T00:00:00.000Z',
+      root: workspace,
+      known: {},
+      records: [{ id: claim, boundary: 'api', vacuous: false, status: 'todo', executorIndex: 0 }]
+    })
+    const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
+    expect(verdicts.get(claim)).toBe(true)
+  })
+
+  it('a claim with passed and todo records is proven', async () => {
+    const ids = (await verdictsOf()).map((verdict) => verdict.id)
+    const claim = ids[0]!
+    vi.mocked(readLatest).mockReturnValue({
+      at: '2026-12-14T00:00:00.000Z',
+      root: workspace,
+      known: {},
+      records: [
+        { id: claim, boundary: 'api', vacuous: false, status: 'passed', executorIndex: 0 },
+        { id: claim, boundary: 'web', vacuous: false, status: 'todo', executorIndex: 0 }
+      ]
+    })
+    const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
+    expect(verdicts.get(claim)).toBe(true)
+  })
+
+  it('a claim with a failed non-skipped record is not proven', async () => {
+    const ids = (await verdictsOf()).map((verdict) => verdict.id)
+    const claim = ids[0]!
+    vi.mocked(readLatest).mockReturnValue({
+      at: '2026-12-14T00:00:00.000Z',
+      root: workspace,
+      known: {},
+      records: [{ id: claim, boundary: 'api', vacuous: false, status: 'failed', executorIndex: 0 }]
+    })
+    const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
+    expect(verdicts.get(claim)).toBe(false)
   })
 })
