@@ -12,7 +12,7 @@ import {
   type Target
 } from './changestore.js'
 import type { Coverage, Source } from './codefacts.js'
-import { type Design, nextOf as designNext } from './designstore.js'
+import { type Design, nextOf as designNext, deliveredTasksOf } from './designstore.js'
 import { loadRules, type AskFn } from './designgates.js'
 import { verdictOf } from './done.js'
 import { fouls, type FoulsInput } from './guard.js'
@@ -570,14 +570,9 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   // and the interfaces it builds are not this change's contract. An interface
   // belongs to a delivered task when its file is among that task's paths.
   const wanted = facts.delivers
+  const tasks = deliveredTasksOf(design, wanted)
   const delivered =
-    design === undefined || wanted === undefined
-      ? undefined
-      : new Set(
-          design.phases
-            .flatMap((phase) => phase.tasks.filter((task) => wanted.includes(task.id)))
-            .flatMap((task) => task.paths.map((p) => p.path))
-        )
+    tasks === undefined ? undefined : new Set(tasks.flatMap((task) => task.paths.map((p) => p.path)))
   if (design !== undefined && tree === undefined) {
     // The files of the diff are unknown, so whether each is in scope cannot be said.
     unreadable('scope')
