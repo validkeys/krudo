@@ -78,6 +78,14 @@ export interface ReportCard {
   readonly questions: QuestionsReport
   /** Fouls on this brief. */
   readonly fouls: ReadonlyArray<Foul>
+  /** Observe changes approved in writing per boundary (auto clears and user approvals). */
+  readonly approvedObserveChanges: ReadonlyArray<{
+    readonly key: string
+    readonly boundary: string
+    readonly by: string
+    readonly at: string
+    readonly auto: boolean
+  }>
   /** Approvals: how many, and where each came from. */
   readonly approvals: ApprovalsReport
   /** Whether a passing krudo done was recorded for the brief. */
@@ -128,7 +136,14 @@ const CHANGE_APPROVAL_DECISIONS: ReadonlySet<ChangeDecisionKind> = new Set([
 export const reportCard = (
   brief: Brief,
   fouls: ReadonlyArray<Foul>,
-  linked: ReadonlyArray<LinkedDecisions> = []
+  linked: ReadonlyArray<LinkedDecisions> = [],
+  approvedObserveChanges: ReadonlyArray<{
+    key: string
+    boundary: string
+    by: string
+    at: string
+    auto: boolean
+  }> = []
 ): ReportCard => {
   // Claims before code: the first run shows.
   const runs = brief.runs
@@ -216,6 +231,7 @@ export const reportCard = (
     claimsBeforeCode,
     questions,
     fouls,
+    approvedObserveChanges,
     approvals,
     stoppedAtDone
   }
@@ -257,6 +273,17 @@ export const formatReportCard = (card: ReportCard): string => {
     `  Claims before code: ${card.claimsBeforeCode}`,
     `  Questions asked: ${card.questions.asked}, rounds: ${card.questions.rounds}, signalled: ${card.questions.signalled}`,
     `  Fouls: ${card.fouls.length}${card.fouls.length > 0 ? ' — ' + card.fouls.map((f) => f.rule).join(', ') : ''}`,
+    // Approved observe changes are not fouls — shown only when there are any,
+    // so an empty list changes no card. Cards written before the field existed
+    // read back without it; they have nothing to show.
+    ...((card.approvedObserveChanges ?? []).length > 0
+      ? [
+          `  Approved observe changes: ${card.approvedObserveChanges.length}`,
+          ...card.approvedObserveChanges.map(
+            (a) => `    ${a.key} at ${a.boundary} — by ${a.by}${a.auto ? ' (auto)' : ''}`
+          )
+        ]
+      : []),
     `  Approvals: ${card.approvals.total}${card.approvals.entries.some((e) => e.signalled) ? ` (${card.approvals.entries.filter((e) => e.signalled).length} signalled)` : ''}`,
     `  Stopped at done: ${card.stoppedAtDone}`
   ]
