@@ -325,9 +325,19 @@ export const reviserStage = (claimName: string, attempt: number, max: number): s
 export type ProgressEvent =
   | { readonly type: 'stage-start'; readonly stage: string }
   | { readonly type: 'stage-done'; readonly stage: string; readonly detail?: string; readonly failed?: boolean }
-  | { readonly type: 'batch-done'; readonly index: number; readonly total: number; readonly placedNames: ReadonlyArray<string> }
+  | {
+      readonly type: 'batch-done'
+      readonly index: number
+      readonly total: number
+      readonly placedNames: ReadonlyArray<string>
+    }
   | { readonly type: 'reviser-attempt'; readonly claimName: string; readonly attempt: number; readonly max: number }
-  | { readonly type: 'gate-result'; readonly kind: 'lint' | 'typecheck' | 'tests'; readonly passed: boolean; readonly detail?: string }
+  | {
+      readonly type: 'gate-result'
+      readonly kind: 'lint' | 'typecheck' | 'tests'
+      readonly passed: boolean
+      readonly detail?: string
+    }
 
 /**
  * The rows the checklist starts with. A run resumed past the gap check
@@ -466,7 +476,7 @@ export const GenerateProgress: React.FC<GenerateProgressProps> = ({ briefId, sta
       ))}
       {summary !== undefined && summary.length > 0 && (
         <>
-          <Text>{' '}</Text>
+          <Text> </Text>
           <Text>{head(summary[0] ?? '')}</Text>
           {summary.slice(1).map((line, i) => (
             <Text key={i}>{quiet(line)}</Text>

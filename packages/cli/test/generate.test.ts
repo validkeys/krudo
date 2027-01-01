@@ -1813,7 +1813,11 @@ describe('krudo generate — Author phase progress', () => {
     writeReplay(pkg, [
       criticNoGaps,
       authorTwoFiles,
-      { kind: 'change', act: 'act: () => Effect.succeed(undefined) // repaired', reason: 'The act now asserts the real outcome' }
+      {
+        kind: 'change',
+        act: 'act: () => Effect.succeed(undefined) // repaired',
+        reason: 'The act now asserts the real outcome'
+      }
     ])
     const briefId = makeAgreedBrief(pkg)
 
@@ -1846,12 +1850,22 @@ describe('krudo generate — Author phase progress', () => {
 
     capture()
     const exitPromise = generate.cmd.main([briefId, '--json'], pkg)
-    await vi.waitFor(() => {
-      expect(stageAtReRun).toBeDefined()
-    }, { timeout: 3000 }).catch(() => undefined)
-    await vi.waitFor(() => {
-      expect(stageAtReRun).toBeDefined()
-    }, { timeout: 3000 }).catch(() => undefined)
+    await vi
+      .waitFor(
+        () => {
+          expect(stageAtReRun).toBeDefined()
+        },
+        { timeout: 3000 }
+      )
+      .catch(() => undefined)
+    await vi
+      .waitFor(
+        () => {
+          expect(stageAtReRun).toBeDefined()
+        },
+        { timeout: 3000 }
+      )
+      .catch(() => undefined)
     // The Reviser row's semantics show in the log: attempt 1 of 2, claim name.
     expect(stderr).toContain('Reviser attempt 1/2 for claim "A shopper can add an item 1"')
     // Mid-run the sidecar names the stage the re-run gate is on.

@@ -671,7 +671,11 @@ const runAuthorPhase = async (
       written.add(entry.path)
     }
     // Placed names are known post-placement only: the batch row's children.
-    port.onBatchDone(bi + 1, batches.length, batchApplied.map((e) => e.path))
+    port.onBatchDone(
+      bi + 1,
+      batches.length,
+      batchApplied.map((e) => e.path)
+    )
 
     authorFiles.push(...authorOutput.files)
     authorNotes.push(...authorOutput.notes)
@@ -779,7 +783,9 @@ const runAuthorPhase = async (
   port.onGateResult(
     'lint',
     true,
-    lintReport.warnings.length > 0 ? `${lintReport.warnings.length} warning${lintReport.warnings.length === 1 ? '' : 's'}` : undefined
+    lintReport.warnings.length > 0
+      ? `${lintReport.warnings.length} warning${lintReport.warnings.length === 1 ? '' : 's'}`
+      : undefined
   )
 
   // Run: check each new claim's evidence.
@@ -879,7 +885,11 @@ const runAuthorPhase = async (
       }
     }
 
-    port.onGateResult('tests', runErrs.length === 0, `${newClaimCodes.length} claim${newClaimCodes.length === 1 ? '' : 's'} run`)
+    port.onGateResult(
+      'tests',
+      runErrs.length === 0,
+      `${newClaimCodes.length} claim${newClaimCodes.length === 1 ? '' : 's'} run`
+    )
     return { typecheckErrors: [], runErrors: runErrs, lastEvidence: ev }
   }
 
@@ -1174,8 +1184,7 @@ export interface BriefStage {
 }
 
 /** The stage sidecar file for a brief, beside its lock file. */
-export const briefStageFile = (pkgPath: string, id: string): string =>
-  join(pkgPath, 'krudo', 'briefs', `${id}.stage`)
+export const briefStageFile = (pkgPath: string, id: string): string => join(pkgPath, 'krudo', 'briefs', `${id}.stage`)
 
 /**
  * Records the stage a running generate is at, beside its lock file. Best
@@ -1642,10 +1651,7 @@ export const makeGenerate = (
           }
           pendingProposals = proposals.filter((p) => !autoSet.has(p.n))
         }
-        p.onStageDone(
-          progressStages.settle,
-          `${autoProposals.length} auto-agreed, ${pendingProposals.length} pending`
-        )
+        p.onStageDone(progressStages.settle, `${autoProposals.length} auto-agreed, ${pendingProposals.length} pending`)
 
         // Turn auto-approved proposals into agreed requirements immediately.
         let currentRequirements = [...brief.requirements]

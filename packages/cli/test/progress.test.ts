@@ -132,11 +132,7 @@ describe('applyProgress — gate-result', () => {
     rows = applyProgress(rows, { type: 'gate-result', kind: 'typecheck', passed: true, detail: 'clean' })
     rows = applyProgress(rows, { type: 'gate-result', kind: 'tests', passed: false, detail: '1 failing' })
 
-    expect(rows.map((r) => r.name)).toEqual([
-      progressStages.lint,
-      progressStages.typecheck,
-      progressStages.tests
-    ])
+    expect(rows.map((r) => r.name)).toEqual([progressStages.lint, progressStages.typecheck, progressStages.tests])
     expect(rows[0]).toMatchObject({ status: 'done' })
     expect(rows[1]).toMatchObject({ status: 'done', detail: 'clean' })
     expect(rows[2]).toMatchObject({ status: 'failed', detail: '1 failing' })
