@@ -1,15 +1,17 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { chmodSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { KrudoConfig } from '@krudo/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { designConfig, languagesOf } from '../src/rulelint.js'
 import {
   canonicalKey,
+  clearAutoSourcesCache,
   closeAllSessionSources,
   openSource,
   payloadOf,
   type ConfiguredSource,
+  resolveAutoSources,
   sourceFor,
   SourceFailure,
   sourcesOf
@@ -37,6 +39,7 @@ import {
 // ---------------------------------------------------------------------------
 
 afterEach(() => rmdirs())
+afterEach(() => clearAutoSourcesCache())
 
 /** A project whose sources answer from a file of canned results. */
 const project = (): { root: string; file: string } => {
@@ -100,6 +103,25 @@ const refused = async (sources: unknown, ...words: Array<string>): Promise<void>
   expect(message).toContain('designs.sources')
   for (const word of words) expect(message, word).toContain(word)
 }
+
+/** An executable file with no shebang: X_OK reads the permission bits alone. */
+const executable = (root: string, path: string): void => {
+  write(root, path, '')
+  chmodSync(join(root, path), 0o755)
+}
+
+/** The whole PATH as one directory of the test's own, holding exactly these commands: nothing the machine has installed is found, only what the test put there. */
+const onlyPath = (commands: ReadonlyArray<string> = []): { restore: () => void } => {
+  const bin = scratch('krudo-bin-')
+  for (const command of commands) executable(bin, command)
+  const saved = process.env['PATH']
+  process.env['PATH'] = bin
+  return { restore: () => (process.env['PATH'] = saved) }
+}
+
+/** The lines a console.error spy was given, as one string. */
+const errorLines = (spy: { readonly mock: { readonly calls: ReadonlyArray<ReadonlyArray<unknown>> } }): string =>
+  spy.mock.calls.map((call) => call.map(String).join(' ')).join('\n')
 
 describe('designs.sources in krudo.config.ts', () => {
   it('reads the sources in the order of precedence: agent-lsp before codebase-memory', () => {
@@ -214,6 +236,113 @@ describe('designs.sources in krudo.config.ts', () => {
     const broken = await designConfig(elsewhere)
     expect(broken.ok).toBe(false)
     expect(!broken.ok && broken.message).toContain('krudo.config.ts could not be loaded')
+  })
+})
+
+describe('resolveAutoSources', () => {
+  it('tsconfig.json with typescript-language-server in node_modules/.bin is an agentLsp for it', async () => {
+    const root = scratch()
+    write(root, 'tsconfig.json', '{}\n')
+    executable(root, join('node_modules', '.bin', 'typescript-language-server'))
+    const { restore } = onlyPath()
+    try {
+      expect(await resolveAutoSources(root)).toEqual({
+        ok: true,
+        sources: [{ kind: 'agentLsp', source: { command: 'typescript-language-server', args: ['--stdio'] } }]
+      })
+    } finally {
+      restore()
+    }
+  })
+
+  it('go.mod with gopls in a directory of PATH is an agentLsp configured for gopls', async () => {
+    const root = scratch()
+    write(root, 'go.mod', 'module example.com/cart\n')
+    const { restore } = onlyPath(['gopls'])
+    try {
+      expect(await resolveAutoSources(root)).toEqual({
+        ok: true,
+        sources: [{ kind: 'agentLsp', source: { command: 'gopls' } }]
+      })
+    } finally {
+      restore()
+    }
+  })
+
+  it('a polyglot tree with both servers is ONE agent-lsp naming both languages', async () => {
+    const root = scratch()
+    write(root, 'tsconfig.json', '{}\n')
+    write(root, 'go.mod', 'module example.com/cart\n')
+    executable(root, join('node_modules', '.bin', 'typescript-language-server'))
+    const { restore } = onlyPath(['gopls'])
+    try {
+      expect(await resolveAutoSources(root)).toEqual({
+        ok: true,
+        sources: [
+          {
+            kind: 'agentLsp',
+            source: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] }
+          }
+        ]
+      })
+    } finally {
+      restore()
+    }
+  })
+
+  it('nothing detected answers no source, and says once on stderr what was checked', async () => {
+    const root = scratch()
+    const { restore } = onlyPath()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await resolveAutoSources(root)).toEqual({ ok: true, sources: [] })
+      expect(errorSpy).toHaveBeenCalledTimes(1)
+      const line = errorLines(errorSpy)
+      expect(line).toContain('[krudo]')
+      expect(line).toContain('tsconfig.json')
+      expect(line).toContain('go.mod')
+      expect(line).toContain('codebase-memory-mcp')
+    } finally {
+      restore()
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('the same root answers from the cache until clearAutoSourcesCache empties it', async () => {
+    const root = scratch()
+    const { restore } = onlyPath()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const first = await resolveAutoSources(root)
+      // The tree changes under the cache: the cached answer is handed out all the same.
+      write(root, 'tsconfig.json', '{}\n')
+      expect(await resolveAutoSources(root)).toBe(first)
+      clearAutoSourcesCache()
+      executable(root, join('node_modules', '.bin', 'typescript-language-server'))
+      const second = await resolveAutoSources(root)
+      expect(second).not.toBe(first)
+      expect(second).toEqual({
+        ok: true,
+        sources: [{ kind: 'agentLsp', source: { command: 'typescript-language-server', args: ['--stdio'] } }]
+      })
+    } finally {
+      restore()
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('a detected language whose server is missing contributes no source, and the diagnostic names it', async () => {
+    const root = scratch()
+    write(root, 'tsconfig.json', '{}\n')
+    const { restore } = onlyPath()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await resolveAutoSources(root)).toEqual({ ok: true, sources: [] })
+      expect(errorLines(errorSpy)).toContain('typescript-language-server')
+    } finally {
+      restore()
+      errorSpy.mockRestore()
+    }
   })
 })
 

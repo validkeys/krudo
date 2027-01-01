@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { access, constants, readdir, readFile, stat } from 'node:fs/promises'
+import { delimiter, join } from 'node:path'
 import {
   type CallToolResult,
   Client,
@@ -129,6 +129,96 @@ export const sourcesOf = (config: KrudoConfig | undefined): SourcesOf => {
   // The table's order is the precedence, whatever order the config lists them in.
   sources.sort((a, b) => Object.keys(kindName).indexOf(a.kind) - Object.keys(kindName).indexOf(b.kind))
   return { ok: true, sources }
+}
+
+// ---------------------------------------------------------------------------
+// The sources 'auto' detects (issue 113)
+// ---------------------------------------------------------------------------
+
+/** The command of the graph source, served with no marker file: any tree can be indexed. */
+const autoGraph = 'codebase-memory-mcp'
+
+/** Whether a command would run: an executable file in the root's `node_modules/.bin` or any directory of PATH. Probed with `fs.access` X_OK alone — no process is started. */
+const availableOnPath = async (command: string, root: string): Promise<boolean> => {
+  const directories = [join(root, 'node_modules', '.bin'), ...(process.env['PATH'] ?? '').split(delimiter)]
+  for (const directory of directories) {
+    if (directory === '') continue
+    try {
+      await access(join(directory, command), constants.X_OK)
+      return true
+    } catch {
+      // Not here: try the next directory.
+    }
+  }
+  return false
+}
+
+/** Whether a file is there: the marker a language is detected by. */
+const fileThere = async (path: string): Promise<boolean> =>
+  stat(path).then(
+    () => true,
+    () => false
+  )
+
+/** The auto-detected answer per root, kept for the process lifetime: a daemon asks per question, and the tree does not change under it. */
+const autoSourcesCache = new Map<string, SourcesAllowed>()
+
+/** Empties the per-root cache of `resolveAutoSources`. */
+export const clearAutoSourcesCache = (): void => {
+  autoSourcesCache.clear()
+}
+
+/**
+ * Builds the sources the `'auto'` sentinel stands for: what the repository is
+ * (a `tsconfig.json`, a `go.mod`) and what is installed to serve it
+ * (`typescript-language-server`, `gopls`, `codebase-memory-mcp`), probed with
+ * `fs.access` X_OK alone — no process is started. A polyglot tree is ONE
+ * agent-lsp naming both languages, go first as agent-lsp's config entry
+ * reads; the language server comes before the graph (F3). A detected language
+ * whose server is missing contributes no source. When nothing usable was
+ * found — or a detected language lost its server — one unconditional line on
+ * stderr names everything that was checked: unlike `debug`, this is not
+ * behind KRUDO_DEBUG, since the user asked for auto and is owed why it found
+ * nothing. Cached per root for the process lifetime;
+ * `clearAutoSourcesCache` empties it.
+ */
+export const resolveAutoSources = async (root: string): Promise<SourcesAllowed> => {
+  const cached = autoSourcesCache.get(root)
+  if (cached !== undefined) return cached
+  const tsDetected = await fileThere(join(root, 'tsconfig.json'))
+  const tsAvailable = tsDetected ? await availableOnPath('typescript-language-server', root) : false
+  const goDetected = await fileThere(join(root, 'go.mod'))
+  const goAvailable = goDetected ? await availableOnPath('gopls', root) : false
+  const graph = await availableOnPath(autoGraph, root)
+
+  const sources: Array<ConfiguredSource> = []
+  if (tsDetected && tsAvailable && goDetected && goAvailable) {
+    sources.push({
+      kind: 'agentLsp',
+      source: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] }
+    })
+  } else if (tsDetected && tsAvailable) {
+    sources.push({ kind: 'agentLsp', source: { command: 'typescript-language-server', args: ['--stdio'] } })
+  } else if (goDetected && goAvailable) {
+    sources.push({ kind: 'agentLsp', source: { command: 'gopls' } })
+  }
+  if (graph) sources.push({ kind: 'codebaseMemory', source: { command: autoGraph } })
+
+  if (sources.length === 0 || (tsDetected && !tsAvailable) || (goDetected && !goAvailable)) {
+    const checked = [
+      tsDetected
+        ? tsAvailable
+          ? 'tsconfig.json with typescript-language-server'
+          : 'tsconfig.json without typescript-language-server'
+        : 'no tsconfig.json',
+      goDetected ? (goAvailable ? 'go.mod with gopls' : 'go.mod without gopls') : 'no go.mod',
+      graph ? `${autoGraph} found` : `${autoGraph} not found`
+    ]
+    console.error(`[krudo] designs.sources 'auto' in ${root}: ${checked.join('; ')}`)
+  }
+  const answer: SourcesAllowed = { ok: true, sources }
+  autoSourcesCache.set(root, answer)
+  return answer
 }
 
 // ---------------------------------------------------------------------------
