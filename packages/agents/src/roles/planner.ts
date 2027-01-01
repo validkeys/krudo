@@ -84,9 +84,18 @@ export const PlannerDecision = Schema.Struct({
 })
 export type PlannerDecision = typeof PlannerDecision.Type
 
+/** One non-deterministic rule the work must keep, drafted for the user to agree. */
+export const PlannerRule = Schema.Struct({
+  id: Schema.NonEmptyString,
+  text: Schema.NonEmptyString
+})
+export type PlannerRule = typeof PlannerRule.Type
+
 /** The Planner's proposal (D1). */
 export const PlannerOutput = Schema.Struct({
   summary: Schema.NonEmptyString,
+  // Optional: an empty draft is the common case — most rules are redundant with the code gates.
+  rules: Schema.optional(Schema.Array(PlannerRule)),
   interfaces: Schema.Array(PlannerInterface),
   phases: Schema.Array(PlannerPhase),
   decisions: Schema.Array(PlannerDecision)
@@ -132,6 +141,10 @@ propose, and only the user agrees it.
 
 Rules:
 - Write a summary in business terms: what will be different when this is done.
+- Draft the few rules no gate checks, in rules: one rule per item, with ids
+  R1, R2, …; omit any rule a gate already checks (layer imports, task scope,
+  interface contracts, claim coverage); an empty rules list is the honest
+  answer for most work.
 - Name every interface the work adds or changes: its name, its signature as
   TypeScript, the file it lives in (or will: new: true), how many call sites
   it has at the head, and the rules it is held to, each as layer/target.
@@ -150,6 +163,7 @@ Rules:
 Respond with valid JSON:
 {
   "summary": "<what will be different>",
+  "rules": [ { "id": "R1", "text": "<a rule no gate checks>" } ],
   "interfaces": [
     { "name": "<name>", "signature": "<TypeScript signature>", "path": "<file>",
       "new": false, "callers": 2, "rules": ["<layer>/<target>"] }
@@ -210,6 +224,14 @@ Respond with valid JSON:
     for (const decision of output.decisions) {
       if (!decision.question.trim()) reasons.push('A decision has no question.')
       if (!decision.recommendation.trim()) reasons.push(`The decision "${decision.question}" has no recommendation.`)
+    }
+
+    // The rules draft.
+    const ruleIds = new Set<string>()
+    for (const rule of output.rules ?? []) {
+      if (ruleIds.has(rule.id)) reasons.push(`rule id "${rule.id}" is used twice`)
+      ruleIds.add(rule.id)
+      if (!rule.text.trim()) reasons.push(`rule "${rule.id}" has no text`)
     }
 
     return reasons

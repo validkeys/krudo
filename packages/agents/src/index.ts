@@ -72,6 +72,7 @@ export type {
   PlannerPhase,
   PlannerInterface,
   PlannerDecision,
+  PlannerRule,
   PlannerOutput,
   DesignReviewInput,
   ReviewFinding,
