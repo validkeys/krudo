@@ -257,7 +257,7 @@ describe('krudo evidence callers: the answer', () => {
       'Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: ' +
         "'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
         "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph; with both, the language " +
-        'server wins a disagreement.'
+        'server wins a disagreement. A workspace on TypeScript 7 has no tsserver.js, so typescript-language-server needs a TS 6 tsserver-path — see CONTRIBUTING.md.'
     )
     expect(answer.text.split('\n')[0]).toBe('callers of total: nothing could verify it')
     expect(answer.text).toContain('unverified: no source is configured. To verify: add designs.sources')

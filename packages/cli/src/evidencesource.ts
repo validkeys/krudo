@@ -80,7 +80,7 @@ export interface SearchResult extends Basis {
 const SOURCE_CONFIG =
   "Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
   "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph"
-const SOURCE_HINT = `${SOURCE_CONFIG}; with both, the language server wins a disagreement.`
+const SOURCE_HINT = `${SOURCE_CONFIG}; with both, the language server wins a disagreement. A workspace on TypeScript 7 has no tsserver.js, so typescript-language-server needs a TS 6 tsserver-path — see CONTRIBUTING.md.`
 
 const basis = (): Basis => ({
   found: false,
