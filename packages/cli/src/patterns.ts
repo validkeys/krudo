@@ -139,19 +139,21 @@ const resolveExtends = (specifier: string, configDir: string): string | undefine
 }
 
 /**
- * Records the curated flags one config's `compilerOptions` decides.
- * Child-wins: a flag a nearer config already decided is left alone, and a
- * flag counts only when a config in the chain sets it exactly `true`.
+ * Records the curated flags one config's `compilerOptions` decides. Callers
+ * decide configs in precedence order, lowest first, so the last decision for
+ * a flag is the nearest config's and the earliest `extends` entry's — the
+ * order TypeScript merges them. A flag counts only when some config sets it
+ * exactly `true`.
  */
 const decideFlags = (compilerOptions: unknown, decided: Set<string>, trueFlags: Set<string>): void => {
   if (compilerOptions === null || typeof compilerOptions !== 'object') return
   const options = compilerOptions as Record<string, unknown>
   for (const flag of CURATED_FLAGS) {
-    if (decided.has(flag)) continue
     const value = options[flag]
     if (value === undefined) continue
     decided.add(flag)
     if (value === true) trueFlags.add(flag)
+    else trueFlags.delete(flag)
   }
 }
 
@@ -164,35 +166,39 @@ const extendsSpecifiers = (value: unknown): ReadonlyArray<string> => {
 
 /**
  * The curated compiler strictness flags a package turns on, read from its
- * tsconfig inheritance chain: the package's own `tsconfig.json` and every
- * config it `extends`, merged child-wins — the nearest config wins. A flag
- * counts only when a config in the chain sets it exactly `true` under
- * `compilerOptions`. A visited set stops an `extends` cycle. Missing or
- * unreadable configs degrade silently — a flag is simply absent, never an
- * error. Returns the names of the true flags, sorted, or undefined when
- * none is true, so prompts stay byte-identical for packages without extra
+ * tsconfig inheritance: the package's own `tsconfig.json` and every config
+ * it `extends` — each entry of an array `extends` too, since TypeScript
+ * merges them all. Precedence is TypeScript's: the nearest config wins, and
+ * among an `extends` array the earliest entry beats the later ones. A flag
+ * counts only when a config sets it exactly `true` under `compilerOptions`.
+ * A visited set stops an `extends` cycle, and missing or unreadable configs
+ * degrade silently — that config simply contributes nothing, never an error.
+ * Returns the names of the true flags, sorted, or undefined when none is
+ * true, so prompts stay byte-identical for packages without extra
  * strictness.
  */
 export const strictnessOf = (pkgPath: string): ReadonlyArray<string> | undefined => {
   const decided = new Set<string>()
   const trueFlags = new Set<string>()
   const visited = new Set<string>()
-  let current: string | undefined = join(pkgPath, 'tsconfig.json')
-  while (current !== undefined && !visited.has(current)) {
-    visited.add(current)
-    const config = readConfig(current)
-    if (config === undefined) break
-    decideFlags(config['compilerOptions'], decided, trueFlags)
-    const configDir = dirname(current)
-    current = undefined
-    for (const specifier of extendsSpecifiers(config['extends'])) {
-      const resolved = resolveExtends(specifier, configDir)
-      if (resolved !== undefined) {
-        current = resolved
-        break
-      }
+
+  // Depth-first from the package's own config, every parent decided before
+  // the config that extends it and an extends array last-to-first, so the
+  // last decision recorded is the highest-precedence one.
+  const visit = (file: string): void => {
+    if (visited.has(file)) return
+    visited.add(file)
+    const config = readConfig(file)
+    if (config === undefined) return
+    const configDir = dirname(file)
+    const specifiers = extendsSpecifiers(config['extends'])
+    for (let i = specifiers.length - 1; i >= 0; i--) {
+      const resolved = resolveExtends(specifiers[i]!, configDir)
+      if (resolved !== undefined) visit(resolved)
     }
+    decideFlags(config['compilerOptions'], decided, trueFlags)
   }
+  visit(join(pkgPath, 'tsconfig.json'))
   return trueFlags.size > 0 ? [...trueFlags].sort() : undefined
 }
 
@@ -202,7 +208,7 @@ export const strictnessOf = (pkgPath: string): ReadonlyArray<string> | undefined
  */
 const HOUSE_RULES: Readonly<Record<string, string>> = {
   noUncheckedIndexedAccess:
-    'under noUncheckedIndexedAccess an index access is `T | undefined`: assert length or use a non-null assertion exactly as the example claim does (`parsed.transactions[0]!`)',
+    'under noUncheckedIndexedAccess an index access is `T | undefined`: assert length or use a non-null assertion exactly as the example claim does (`parsed.errors[0]!`)',
   exactOptionalPropertyTypes:
     'under exactOptionalPropertyTypes optional properties do not accept an explicit `undefined`'
 }

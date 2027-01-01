@@ -276,7 +276,7 @@ export const makeAiCheckVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
     const strictness = strictnessOf(resolved.pkgPath)
     const indexingHint =
       strictness !== undefined && strictness.includes('noUncheckedIndexedAccess')
-        ? `Your tsconfig sets noUncheckedIndexedAccess: record the project's indexing pattern (length assertion, then a non-null assertion like parsed.items[0]!) in the House rules section of ${resolved.pageRelative} so the Author follows it.`
+        ? `Your tsconfig sets noUncheckedIndexedAccess: record the project's indexing pattern (length assertion, then a non-null assertion like parsed.errors[0]!) in the House rules section of ${resolved.pageRelative} so the Author follows it.`
         : undefined
     if (gaps.length === 0) {
       return {
