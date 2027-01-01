@@ -36,6 +36,8 @@ export {
 } from './roles/rules.js'
 export type { HealerInput, HealerChange, HealerRefusal, HealerOutput } from './roles/healer.js'
 export { healer, renderHealerInput } from './roles/healer.js'
+export type { ObserveClassifierInput, ObserveClassifierOutput } from './roles/observeclassifier.js'
+export { observeClassifier, renderObserveClassifierInput } from './roles/observeclassifier.js'
 export type {
   ReviserInput,
   ReviserOutput,

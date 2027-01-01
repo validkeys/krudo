@@ -21,6 +21,7 @@ export type RoleName =
   | 'summarizer'
   | 'reviewer'
   | 'explainer'
+  | 'observeClassifier'
   | 'orchestrator'
 
 /**

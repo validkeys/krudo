@@ -287,4 +287,32 @@ describe('reportCard', () => {
     expect(reportCard(brief, []).approvals.total).toBe(0)
     expect(reportCard(brief, [], []).approvals.total).toBe(0)
   })
+
+  it('an approvedObserveChanges list given to reportCard is carried on the card', () => {
+    const brief = makeBrief()
+    const approved = [
+      { key: 'CART-R.add', boundary: 'App', by: 'krudo (classifier)', at: '2027-01-01T00:00:00.000Z', auto: true },
+      { key: 'CART-R.add', boundary: 'Api', by: 'alice', at: '2027-01-02T00:00:00.000Z', auto: false }
+    ]
+    const card = reportCard(brief, [], [], approved)
+    expect(card.approvedObserveChanges).toEqual(approved)
+  })
+
+  it('formatReportCard prints a count and one detail line per approved observe change, and nothing extra when the list is empty', () => {
+    const brief = makeBrief()
+    const card = reportCard(
+      brief,
+      [],
+      [],
+      [{ key: 'CART-R.add', boundary: 'App', by: 'krudo (classifier)', at: '2027-01-01T00:00:00.000Z', auto: true }]
+    )
+    const text = formatReportCard({ ...card, agentHost: 'claude-code' })
+    expect(text).toContain('  Approved observe changes: 1')
+    expect(text).toContain('    CART-R.add at App — by krudo (classifier) (auto)')
+
+    // The empty list adds no output at all.
+    const plain = reportCard(brief, [])
+    const plainText = formatReportCard({ ...plain, agentHost: 'claude-code' })
+    expect(plainText).not.toContain('Approved observe changes')
+  })
 })

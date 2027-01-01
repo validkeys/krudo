@@ -89,6 +89,7 @@ const errResult = (exit: 1 | 2, message: string, brief: string): VerbResult<Revi
       claimsBeforeCode: 'unknown',
       questions: { asked: 0, rounds: 0, signalled: 0 },
       fouls: [],
+      approvedObserveChanges: [],
       approvals: { total: 0, entries: [] },
       stoppedAtDone: 'unknown'
     },
@@ -392,7 +393,13 @@ Example:
     }
 
     // Compute the report card, with the decisions of the linked designs and changes (L2).
-    const card = reportCard(brief, foulsResult.fouls, linkedDecisions(workspace.root, brief.id))
+    // The approved observe changes come straight from the guard result.
+    const card = reportCard(
+      brief,
+      foulsResult.fouls,
+      linkedDecisions(workspace.root, brief.id),
+      foulsResult.approvedObserveChanges.map(({ key, boundary, by, at, auto }) => ({ key, boundary, by, at, auto }))
+    )
 
     // Compute byHost. Use dynamic import — require() is not available in ESM.
     const allBriefs = await (async () => {

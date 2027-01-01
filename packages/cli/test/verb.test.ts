@@ -185,6 +185,7 @@ describe('verbs registry', () => {
       'generate',
       'gaps',
       'heal',
+      'analyse',
       'review',
       'ai_check',
       'ai_setup_rules',

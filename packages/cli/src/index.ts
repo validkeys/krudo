@@ -18,6 +18,7 @@ import { answerCmd, answerVerb } from './answer.js'
 import { briefsVerb, makeBriefs } from './briefs.js'
 import { generateDeps, generateVerb, makeGenerate } from './generate.js'
 import { gaps, gapsVerb } from './gaps.js'
+import { analyseDeps, analyseVerb, makeAnalyse } from './analyse.js'
 import { healDeps, healVerb, makeHeal } from './heal.js'
 import { claimBriefCmd, claimBriefVerb } from './claimbrief.js'
 import { claimNextCmd, claimNextVerb } from './claimnext.js'
@@ -68,6 +69,7 @@ export { type DiscoveryReport, discover } from './discover.js'
 // proves a test the same way the daemon and the MCP door do.
 
 const generateCmd: Command = makeGenerate(generateDeps).cmd
+const analyseCmd: Command = makeAnalyse(analyseDeps).cmd
 const healCmd: Command = makeHeal(healDeps).cmd
 const briefsCmd: Command = makeBriefs().cmd
 const { cmd: aiCmd, checkVerb: aiCheckVerb, setupRulesVerb: aiSetupRulesVerb } = makeAi()
@@ -95,6 +97,7 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
   [generateVerb.name]: generateVerb,
   [gapsVerb.name]: gapsVerb,
   [healVerb.name]: healVerb,
+  [analyseVerb.name]: analyseVerb,
   [reviewVerb.name]: reviewVerb,
   [aiCheckVerb.name]: aiCheckVerb as Verb<unknown>,
   [aiSetupRulesVerb.name]: aiSetupRulesVerb as Verb<unknown>,
@@ -206,6 +209,7 @@ export const commands: ReadonlyArray<Command> = [
   { ...guard, name: 'claim guard' },
   { ...gaps, name: 'claim gaps' },
   { ...healCmd, name: 'claim heal' },
+  { ...analyseCmd, name: 'claim analyse' },
   { ...claimBriefCmd, name: 'claim brief' },
   { ...claimNextCmd, name: 'claim next' },
   { ...codes, name: 'claim codes' },
@@ -301,6 +305,7 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   map.set('claim guard', { verb: 'guard', cmd: guard })
   map.set('claim gaps', { verb: 'gaps', cmd: gaps })
   map.set('claim heal', { verb: 'heal', cmd: healCmd })
+  map.set('claim analyse', { verb: 'analyse', cmd: analyseCmd })
   map.set('claim brief', { verb: 'claim-brief', cmd: claimBriefCmd })
   map.set('claim next', { verb: 'claim_next', cmd: claimNextCmd })
   map.set('claim codes', { verb: 'codes', cmd: codes })
@@ -407,6 +412,7 @@ krudo claim — the goalposts
   krudo claim guard           check the agreed state; scan for cheating
   krudo claim gaps            list the business situations not claimed yet
   krudo claim heal <b> <c>    change act in one failing test
+  krudo claim analyse <code>  classify changed observes and clear the improvements
   krudo claim codes           assign frozen codes to features and requirements
   krudo claim agree           freeze the agreed state for all claims in scope
 
@@ -505,6 +511,7 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo claim guard           check the agreed state; scan for cheating
   krudo claim gaps            list unclaimed business situations
   krudo claim heal <b> <c>    change act in one failing test
+  krudo claim analyse <code>  classify changed observes and clear the improvements
   krudo claim codes           assign frozen codes
   krudo claim agree           freeze the agreed state for all claims`,
 

@@ -167,6 +167,7 @@ describe('the vocabulary parity suite covers the whole registry beside parity.te
       'generate',
       'gaps',
       'heal',
+      'analyse',
       'review',
       'from-code',
       'ai_check',

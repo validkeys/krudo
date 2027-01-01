@@ -72,6 +72,33 @@ export const r = requirement('I can do it', F).pipe(
 )
 `
 
+const CLAIM_TEXT_TWO_BOUNDARIES = `import { Effect } from 'effect'
+import { executor, requirement } from '@krudo/core'
+import { F, App, Api } from './f.js'
+export const r = requirement('I can do it', F).pipe(
+  executor(App, {
+    act: Effect.gen(function* () {
+      return yield* App
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* App
+        yield* assert.deepEqual(result, { ok: true })
+      })
+  }),
+  executor(Api, {
+    act: Effect.gen(function* () {
+      return yield* Api
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* Api
+        yield* assert.equal(result.status, 200)
+      })
+  })
+)
+`
+
 // ---------------------------------------------------------------------------
 // Build a scratch package with one claim and an in-memory lock
 // ---------------------------------------------------------------------------
@@ -560,6 +587,63 @@ describe('krudo guard command (through guard.main)', () => {
     expect(stdoutCapture).toContain('FOUL')
   })
 
+  it('an observe-changed foul prints both resolution hints for the claim key', async () => {
+    const { dir } = makePackage()
+    // Change the observe — the lock on disk still holds the agreed fingerprint.
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED_OBSERVE)
+    const exit = await runGuard(['--root', dir], dir)
+    expect(exit).toBe(1)
+    expect(stdoutCapture).toContain('→ auto-analyse with model: krudo claim analyse r')
+    expect(stdoutCapture).toContain('→ approve after review:    krudo claim agree r observe')
+  })
+
+  it('a foul that is not an observe change prints no resolution hints', async () => {
+    const { dir } = makePackage()
+    writeFileSync(join(dir, 'krudo', 'exec.ts'), `import { it } from 'vitest'\nit.skip('x', () => {})\n`)
+    const exit = await runGuard(['--root', dir], dir)
+    expect(exit).toBe(1)
+    expect(stdoutCapture).toContain('FOUL')
+    expect(stdoutCapture).not.toContain('→ auto-analyse with model')
+    expect(stdoutCapture).not.toContain('→ approve after review')
+  })
+
+  it('an approved observe boundary is listed in the guard JSON and no foul is raised', async () => {
+    const { dir } = makePackage()
+    // Approve the App boundary in writing, then change the observe.
+    const lock = readLock(dir)!
+    const updatedLock: LockFile = {
+      ...lock,
+      claims: {
+        ...lock.claims,
+        r: {
+          ...lock.claims['r']!,
+          observeApproved: {
+            App: {
+              by: 'krudo (classifier)',
+              at: '2027-01-01T00:00:00.000Z',
+              auto: true,
+              reason: 'strengthened — deepEqual still asserts a specific value'
+            }
+          }
+        }
+      }
+    }
+    writeLock(dir, updatedLock)
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED_OBSERVE)
+    const exit = await runGuard(['--root', dir, '--json'], dir)
+    expect(exit, stdoutCapture).toBe(0)
+    const result = JSON.parse(stdoutCapture) as {
+      fouls: Array<{ rule: string }>
+      approvedObserveChanges: Array<{ key: string; boundary: string; by: string; at: string; auto: boolean }>
+    }
+    expect(result.fouls.some((f) => f.rule === 'observe-changed')).toBe(false)
+    expect(result.approvedObserveChanges).toHaveLength(1)
+    expect(result.approvedObserveChanges[0]!.key).toBe('r')
+    expect(result.approvedObserveChanges[0]!.boundary).toBe('App')
+    expect(result.approvedObserveChanges[0]!.by).toBe('krudo (classifier)')
+    expect(result.approvedObserveChanges[0]!.auto).toBe(true)
+  })
+
   it('application code is not judged with the fouls of tests: SQL strings and a timer under src/ are no foul', async () => {
     const { dir } = makePackage()
     mkdirSync(join(dir, 'src'), { recursive: true })
@@ -862,6 +946,85 @@ describe('fouls — m9-006: approved changes and builder fouls', () => {
     const result = fouls(input)
     // r2's name changed — that is a foul.
     expect(result.fouls.length).toBeGreaterThan(0)
+  })
+
+  it('with an observeApproved record for the changed boundary, there is no foul and it is listed under approvedObserveChanges', () => {
+    const { dir } = makePackage()
+    // Now change the observe (which would normally be a foul).
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED_OBSERVE)
+    // Read the new lock with observeApproved for the App boundary.
+    const lock = readLock(dir)!
+    const updatedLock: LockFile = {
+      ...lock,
+      claims: {
+        ...lock.claims,
+        r: {
+          ...lock.claims['r']!,
+          observeApproved: {
+            App: {
+              by: 'krudo (classifier)',
+              at: '2027-01-01T00:00:00.000Z',
+              auto: true,
+              reason: 'strengthened — deepEqual still asserts a specific value'
+            }
+          }
+        }
+      }
+    }
+    writeLock(dir, updatedLock)
+
+    const input = makeInput(dir, CLAIM_TEXT_CHANGED_OBSERVE, updatedLock)
+    const result = fouls(input)
+    // The observe-changed foul is not there.
+    expect(result.fouls.some((f) => f.rule === 'observe-changed')).toBe(false)
+    // approvedObserveChanges lists it with the approval record.
+    expect(result.approvedObserveChanges).toHaveLength(1)
+    const listed = result.approvedObserveChanges[0]!
+    expect(listed.key).toBe('r')
+    expect(listed.file).toBe('krudo/r.ts')
+    expect(listed.boundary).toBe('App')
+    expect(listed.by).toBe('krudo (classifier)')
+    expect(listed.at).toBe('2027-01-01T00:00:00.000Z')
+    expect(listed.auto).toBe(true)
+    expect(listed.reason).toBe('strengthened — deepEqual still asserts a specific value')
+  })
+
+  it('with observeApproved set for boundary App only, an edit at boundary Api still fouls (per-boundary, not per-claim)', () => {
+    const { dir, lock } = makePackage(CLAIM_TEXT_TWO_BOUNDARIES)
+    // Approve the App boundary only.
+    const updatedLock: LockFile = {
+      ...lock,
+      claims: {
+        ...lock.claims,
+        r: {
+          ...lock.claims['r']!,
+          observeApproved: {
+            App: {
+              by: 'krudo (classifier)',
+              at: '2027-01-01T00:00:00.000Z',
+              auto: true,
+              reason: 'strengthened — deepEqual still asserts a specific value'
+            }
+          }
+        }
+      }
+    }
+    writeLock(dir, updatedLock)
+
+    // Now change the Api boundary's observe only.
+    const changedApi = CLAIM_TEXT_TWO_BOUNDARIES.replace(
+      'yield* assert.equal(result.status, 200)',
+      'yield* assert.equal(result.status, 404)'
+    )
+    writeFileSync(join(dir, 'krudo', 'r.ts'), changedApi)
+
+    const input = makeInput(dir, changedApi, updatedLock)
+    const result = fouls(input)
+    // The App approval does not excuse the Api boundary.
+    expect(result.fouls.some((f) => f.rule === 'observe-changed')).toBe(true)
+    expect(result.fouls.find((f) => f.rule === 'observe-changed')!.message).toContain('Api')
+    // And nothing is listed as an approved observe change.
+    expect(result.approvedObserveChanges).toHaveLength(0)
   })
 
   it('a round sent by an agent host with no user behind it gives answered-by-builder', () => {

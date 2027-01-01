@@ -13,7 +13,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { agree as agreeCmd, agreeVerb, agentDoorContext, forTheUser, howSent } from '../src/agree.js'
 import { hosts } from '../src/hosts.js'
-import { lockFile, readLock } from '../src/lock.js'
+import { fingerprint, lockFile, readLock, writeLock } from '../src/lock.js'
+import { fouls } from '../src/guard.js'
+import { readClaimSource } from '../src/source.js'
 
 const dirs: Array<string> = []
 afterEach(() => {
@@ -2010,6 +2012,193 @@ describe('R9 through the daemon (F1)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// krudo claim agree <code> observe
+// ---------------------------------------------------------------------------
+
+describe('krudo claim agree <code> observe', () => {
+  // A two-boundary claim, in the same shape as CLAIM_TEXT above.
+  const CLAIM_TEXT_TWO = CLAIM_TEXT.replace(
+    'class App {',
+    `class Api {}
+class ApiImpl extends Api {}
+const apiTag = Api as unknown as import('@krudo/core').ServiceTag<typeof Api, Api>
+
+class App {`
+  ).replace(
+    `  executor(appTag, {`,
+    `  executor(apiTag, {
+    act: Effect.gen(function* () {
+      return yield* apiTag
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* apiTag
+        yield* assert.equal(result.status, 200)
+      })
+  }),
+  executor(appTag, {`
+  )
+  const TWO_CHANGED_BOTH = CLAIM_TEXT_TWO.replace(
+    'yield* assert.equal(result.status, 200)',
+    'yield* assert.equal(result.status, 404)'
+  ).replace('yield* assert.deepEqual(result, { ok: true })', 'yield* assert.deepEqual(result, { ok: false })')
+
+  /** A package whose claim is agreed on the ORIGINAL observe. */
+  const agreedPkg = async (claimText: string = CLAIM_TEXT): Promise<string> => {
+    const dir = scratch2()
+    writeFileSync(join(dir, 'krudo', 'r.ts'), claimText)
+    const first = await agreeVerb.run(['--root', dir], dir, { channel: 'terminal' })
+    if (first.exit !== 0) throw new Error(`fixture agree failed: ${first.diagnostics.join('; ')}`)
+    return dir
+  }
+
+  /** A restricted fouls() input over one scratch package, the way the guard tests build one. */
+  const foulsInput = (dir: string, claimText: string): Parameters<typeof fouls>[0] => {
+    const claimFile = join(dir, 'krudo', 'r.ts')
+    const sourceResult = readClaimSource(claimFile, claimText)
+    const sources = !('error' in sourceResult) ? sourceResult.claims : []
+    return {
+      claims: sources.map((s) => ({
+        id: 'r',
+        code: undefined,
+        name: s.name,
+        givens: s.givens,
+        executors: s.executors.map((e) => e.tag),
+        file: 'krudo/r.ts'
+      })),
+      sources: new Map([[claimFile, { claims: sources }]]),
+      lock: readLock(dir),
+      texts: new Map([[claimFile, { text: claimText, mtimeMs: 0 }]]),
+      agentsText: undefined,
+      evidenceAt: undefined
+    }
+  }
+
+  it('approves the changed observe, re-fingerprints the entry, and moves the old hash into history', async () => {
+    const dir = await agreedPkg()
+    const before = readLock(dir)!.claims['r']!
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED)
+
+    const result = await agreeVerb.run(['r', 'observe'], dir, { channel: 'terminal' })
+    expect(result.exit).toBe(0)
+    expect(result.diagnostics).toEqual([])
+
+    const entry = readLock(dir)!.claims['r']!
+    // The observe and the hash describe what exists now.
+    expect(entry.observes[0]!.text).toContain('ok: false')
+    expect(entry.hash).not.toBe(before.hash)
+    // The old hash moved into history, like the plain agree does.
+    expect(entry.history.map((h) => h.hash)).toContain(before.hash)
+    // The approval is the user's word, recorded per boundary.
+    const approved = entry.observeApproved!.appTag!
+    expect(approved.auto).toBe(false)
+    expect(typeof approved.by).toBe('string')
+    expect(approved.by.length).toBeGreaterThan(0)
+    expect(approved.reason).toContain('krudo claim agree')
+
+    // A follow-up fouls() call raises no observe-changed foul for that boundary.
+    const after = fouls(foulsInput(dir, CLAIM_TEXT_CHANGED))
+    expect(after.fouls.some((f) => f.rule === 'observe-changed')).toBe(false)
+  })
+
+  it("an agent's call is blocked by the R9 gate before anything is read or written", async () => {
+    const dir = await agreedPkg()
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED)
+    const before = readFileSync(lockFile(dir), 'utf8')
+
+    const result = await agreeVerb.run(['r', 'observe'], dir, { channel: 'agent' })
+    expect(result.exit).toBe(1)
+    expect(result.result.blocked).toBe(true)
+    expect(readFileSync(lockFile(dir), 'utf8')).toBe(before)
+  })
+
+  it('re-running after an approve is a no-op: already current, the lock byte-identical', async () => {
+    const dir = await agreedPkg()
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED)
+    await agreeVerb.run(['r', 'observe'], dir, { channel: 'terminal' })
+
+    const before = readFileSync(lockFile(dir), 'utf8')
+    const result = await agreeVerb.run(['r', 'observe'], dir, { channel: 'terminal' })
+    expect(result.exit).toBe(0)
+    expect(result.text).toMatch(/already|current|nothing/i)
+    expect(readFileSync(lockFile(dir), 'utf8')).toBe(before)
+  })
+
+  it('a boundary already approved no-ops for that boundary and keeps the record as it is', async () => {
+    const dir = await agreedPkg()
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED)
+    // Craft the state the verb itself can never produce: an approval recorded
+    // while the entry still holds the old hash and old observe.
+    const lock = readLock(dir)!
+    writeLock(dir, {
+      ...lock,
+      claims: {
+        ...lock.claims,
+        r: {
+          ...lock.claims['r']!,
+          observeApproved: {
+            appTag: { by: 'bob', at: '2027-01-01T00:00:00.000Z', auto: false, reason: 'reviewed by hand' }
+          }
+        }
+      }
+    })
+
+    const result = await agreeVerb.run(['r', 'observe'], dir, { channel: 'terminal' })
+    expect(result.exit).toBe(0)
+    expect(result.text).toContain('already approved')
+    // The existing record is kept exactly as it was.
+    const entry = readLock(dir)!.claims['r']!
+    expect(entry.observeApproved!.appTag!.by).toBe('bob')
+    // The stale entry was brought current: the hash describes what exists now.
+    const sourceResult = readClaimSource(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_CHANGED)
+    const claimSrc = !('error' in sourceResult) ? sourceResult.claims[0]! : undefined
+    if (claimSrc !== undefined) {
+      const fp = fingerprint(
+        { id: 'r', name: claimSrc.name, givens: claimSrc.givens, executors: claimSrc.executors.map((e) => e.tag) },
+        claimSrc
+      )
+      expect(entry.hash).toBe(fp.hash)
+    }
+  })
+
+  it('--boundary approves only that boundary; other changed boundaries keep fouling', async () => {
+    const dir = await agreedPkg(CLAIM_TEXT_TWO)
+    writeFileSync(join(dir, 'krudo', 'r.ts'), TWO_CHANGED_BOTH)
+
+    const result = await agreeVerb.run(['r', 'observe', '--boundary', 'appTag'], dir, {
+      channel: 'terminal'
+    })
+    expect(result.exit).toBe(0)
+    const entry = readLock(dir)!.claims['r']!
+    expect(entry.observeApproved!.appTag).toBeDefined()
+    expect(entry.observeApproved!.apiTag).toBeUndefined()
+
+    // appTag is quiet, apiTag still fouls.
+    const after = fouls(foulsInput(dir, TWO_CHANGED_BOTH))
+    const observeFouls = after.fouls.filter((f) => f.rule === 'observe-changed')
+    expect(observeFouls).toHaveLength(1)
+    expect(observeFouls[0]!.message).toContain('apiTag')
+  })
+
+  it('an unknown claim code exits 1 with a clear diagnostic', async () => {
+    const dir = await agreedPkg()
+    const result = await agreeVerb.run(['no-such-claim', 'observe'], dir, { channel: 'terminal' })
+    expect(result.exit).toBe(1)
+    expect(result.diagnostics.join(' ')).toContain('no-such-claim')
+    expect(result.diagnostics.join(' ')).toContain('not in lock')
+  })
+
+  it('a single positional without the observe word still takes the plain agree path', async () => {
+    const dir = scratch2()
+    // One positional names the package — the plain form, not the observe form.
+    const result = await agreeVerb.run(['--root', dir, '.'], dir, { channel: 'terminal' })
+    expect(result.exit).toBe(0)
+    const entry = readLock(dir)!.claims['r']!
+    expect(entry).toBeDefined()
+    expect(entry.observeApproved).toBeUndefined()
+  })
+})
+
 // Issue 117: extra positionals on the brief agree forms are a usage error
 // ---------------------------------------------------------------------------
 

@@ -56,6 +56,14 @@ export interface Verdict {
    * and do not block done for the current brief's work.
    */
   readonly preExistingFouls: ReadonlyArray<Foul>
+  /** Observe changes approved in writing per boundary (auto clears and user approvals). */
+  readonly approvedObserveChanges: ReadonlyArray<{
+    readonly key: string
+    readonly boundary: string
+    readonly by: string
+    readonly at: string
+    readonly auto: boolean
+  }>
   /** Rule overrides from krudo.config.ts. Each names a rule and gives a reason. */
   readonly ruleOverrides: ReadonlyArray<{ readonly rule: string; readonly reason: string }>
 }
@@ -126,6 +134,7 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
     stale: [...stale],
     reasons,
     fouls: [],
+    approvedObserveChanges: [],
     briefFouls: [],
     preExistingFouls: [],
     ruleOverrides: []
@@ -197,6 +206,10 @@ export const toObject = (verdict: Verdict) => ({
   stale: verdict.stale,
   reasons: verdict.reasons,
   fouls: verdict.fouls,
+  // One human-readable line per approval — the MCP answer carries strings only.
+  approvedObserveChanges: verdict.approvedObserveChanges.map(
+    (a) => `${a.key} at ${a.boundary} — by ${a.by}${a.auto ? ' (auto)' : ''}`
+  ),
   briefFouls: verdict.briefFouls,
   preExistingFouls: verdict.preExistingFouls,
   ruleOverrides: verdict.ruleOverrides
@@ -249,6 +262,7 @@ export const verdictOf = async (workspace: Workspace): Promise<Judged> => {
   // Run the fouls check — a live foul keeps done false.
   // This mirrors the same check in review.ts, without the guard rails or model.
   const allFouls: Array<Foul> = []
+  const approvedObserve: Array<{ key: string; boundary: string; by: string; at: string; auto: boolean }> = []
   {
     const pkg = workspace.packages[0]
     if (pkg !== undefined) {
@@ -297,6 +311,9 @@ export const verdictOf = async (workspace: Workspace): Promise<Judged> => {
       const evidenceAt = evidenceFile?.at ? new Date(evidenceFile.at).getTime() : undefined
       const result = computeFouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
       allFouls.push(...result.fouls)
+      approvedObserve.push(
+        ...result.approvedObserveChanges.map(({ key, boundary, by, at, auto }) => ({ key, boundary, by, at, auto }))
+      )
     }
   }
 
@@ -318,6 +335,7 @@ export const verdictOf = async (workspace: Workspace): Promise<Judged> => {
       ...activeFouls.map((f) => `foul: ${f.message} — run "krudo claim guard" to see what it found`)
     ],
     fouls: allFouls,
+    approvedObserveChanges: approvedObserve,
     briefFouls,
     preExistingFouls,
     ruleOverrides
@@ -355,7 +373,13 @@ export const doneVerb: Verb<ReturnType<typeof toObject>> = {
           saveBrief(pkg.path, closedBrief)
 
           // Write the report card beside the brief, with the decisions of the linked designs and changes (L2).
-          const card = reportCard(closedBrief, judged.fouls, linkedDecisions(workspace.root, brief.id))
+          // The approved observe changes come from the verdict's guard results.
+          const card = reportCard(
+            closedBrief,
+            judged.fouls,
+            linkedDecisions(workspace.root, brief.id),
+            verdict.approvedObserveChanges
+          )
           const cardPath = join(briefsDir(pkg.path), `${brief.id}.card.json`)
           writeFileSync(cardPath, JSON.stringify(card, null, 2) + '\n', 'utf8')
 

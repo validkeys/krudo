@@ -221,6 +221,8 @@ export interface DoneAnswer {
    * the goalposts were intentionally corrected.
    */
   preExistingFouls?: ReadonlyArray<string>
+  /** Observe changes approved in writing (auto clears and user approvals), one line each. */
+  approvedObserveChanges?: ReadonlyArray<string>
 }
 
 export interface ReviewAnswer {
@@ -577,6 +579,11 @@ export const doneAnswer = (answer: VerbAnswer): DoneAnswer | ToolError => {
   const preExistingFouls = arrayFrom(answer.result, 'preExistingFouls')
     .map((f) => stringField(f, 'message'))
     .filter(Boolean)
+  // Approvals are not fouls: the done verb pre-formats them as one-line
+  // strings, so the answer carries them through unchanged.
+  const approvedObserveChanges = arrayFrom(answer.result, 'approvedObserveChanges').filter(
+    (s): s is string => typeof s === 'string'
+  )
 
   // Determine the next instruction. Pre-existing fouls always need the user to
   // run `krudo claim agree`; surface that alongside the normal next step.
@@ -597,7 +604,8 @@ export const doneAnswer = (answer: VerbAnswer): DoneAnswer | ToolError => {
     done,
     notDone: reasons,
     ...(fouls.length > 0 ? { fouls } : {}),
-    ...(preExistingFouls.length > 0 ? { preExistingFouls } : {})
+    ...(preExistingFouls.length > 0 ? { preExistingFouls } : {}),
+    ...(approvedObserveChanges.length > 0 ? { approvedObserveChanges } : {})
   }
   if (evidenceAt) result.evidenceAt = evidenceAt
   return result
