@@ -1,4 +1,4 @@
-import { Context, Effect } from 'effect'
+import { Effect } from 'effect'
 import { executor, meta, requirement } from '@krudo/core'
 import { Checkout, Cli } from './checkout.feature.js'
 
