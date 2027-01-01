@@ -87,6 +87,11 @@ export interface FoulsInput {
 /** What fouls() returns. */
 export interface FoulsResult {
   readonly fouls: ReadonlyArray<Foul>
+  /**
+   * Non-foul problems noticed while checking: a claim whose executor count no
+   * longer matches its source cannot be fingerprinted.
+   */
+  readonly diagnostics: ReadonlyArray<string>
   readonly lockPresent: boolean
   /**
    * Changes that a person approved in writing, so they are not counted as fouls.
@@ -169,6 +174,7 @@ const stubReferencesNeverBoundary = (line: string, neverBoundaries: ReadonlyArra
  */
 export const fouls = (input: FoulsInput): FoulsResult => {
   const found: Array<Foul> = []
+  const diagnostics: Array<string> = []
   const approvedChanges: Array<{ key: string; file: string; approvedBy: string; approvedAt: string; n: number }> = []
   const approvedObserveChanges: Array<{
     key: string
@@ -232,8 +238,10 @@ export const fouls = (input: FoulsInput): FoulsResult => {
           { id: claim.id, name: claim.name, givens: claim.givens, executors: claim.executors },
           claimSource
         )
-      } catch {
-        // Count mismatch — guard reports it as a diagnostic.
+      } catch (e) {
+        // The agreed executor list cannot be checked against the source (the counts
+        // differ): say so instead of silently skipping the claim.
+        diagnostics.push(`krudo: ${lockedClaim.file}: ${e instanceof Error ? e.message : String(e)}`)
         continue
       }
 
@@ -427,7 +435,7 @@ export const fouls = (input: FoulsInput): FoulsResult => {
     }
   }
 
-  return { fouls: found, lockPresent: lock !== undefined, approvedChanges, approvedObserveChanges }
+  return { fouls: found, diagnostics, lockPresent: lock !== undefined, approvedChanges, approvedObserveChanges }
 }
 
 /** Returns a one-line description of a foul for reports. */
@@ -637,6 +645,7 @@ const runGuardOnWorkspace = async (
 
     const result = fouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
     foundFouls.push(...result.fouls)
+    diagnostics.push(...result.diagnostics)
     approvedObserveChanges.push(...result.approvedObserveChanges)
     if (!result.lockPresent) lockPresent = false
   }

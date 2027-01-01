@@ -209,6 +209,48 @@ describe('fouls', () => {
     expect(result.fouls.some((f) => f.rule === 'claim-removed')).toBe(true)
   })
 
+  it('a claim whose executor count no longer matches its source cannot be fingerprinted: a diagnostic names the file, and no foul', () => {
+    const { dir, lock } = makePackage(CLAIM_TEXT)
+    const input = makeInput(dir, CLAIM_TEXT, lock)
+    // The dictionary says two executors; the source declares one.
+    const mismatched: FoulsInput = {
+      ...input,
+      claims: [{ ...input.claims[0]!, executors: ['App', 'Api'] }]
+    }
+    const result = fouls(mismatched)
+    expect(result.fouls).toHaveLength(0)
+    expect(result.diagnostics).toHaveLength(1)
+    expect(result.diagnostics[0]).toContain('krudo/r.ts')
+    expect(result.diagnostics[0]).toContain('executor(s)')
+  })
+
+  it('the reverse mismatch — fewer executors declared than the source has — yields the diagnostic too', () => {
+    const { dir, lock } = makePackage(CLAIM_TEXT)
+    writeFileSync(join(dir, 'krudo', 'r.ts'), CLAIM_TEXT_TWO_BOUNDARIES)
+    const claimFile = join(dir, 'krudo', 'r.ts')
+    const sourceResult = readClaimSource(claimFile, CLAIM_TEXT_TWO_BOUNDARIES)
+    const input: FoulsInput = {
+      claims: [{ id: 'r', code: undefined, name: 'I can do it', givens: [], executors: ['App'], file: 'krudo/r.ts' }],
+      sources: new Map([[claimFile, { claims: !('error' in sourceResult) ? sourceResult.claims : [] }]]),
+      lock,
+      texts: new Map([[claimFile, { text: CLAIM_TEXT_TWO_BOUNDARIES, mtimeMs: Date.now() }]]),
+      agentsText: undefined,
+      evidenceAt: undefined
+    }
+    const result = fouls(input)
+    expect(result.fouls).toHaveLength(0)
+    expect(result.diagnostics).toHaveLength(1)
+    expect(result.diagnostics[0]).toContain('krudo/r.ts')
+    expect(result.diagnostics[0]).toContain('executor(s)')
+  })
+
+  it('matching executor counts produce no diagnostics', () => {
+    const { dir, lock } = makePackage()
+    const input = makeInput(dir, CLAIM_TEXT, lock)
+    const result = fouls(input)
+    expect(result.diagnostics).toHaveLength(0)
+  })
+
   it('a second claim added after the lock gives unagreed-claim', () => {
     const { dir, lock } = makePackage()
     // Build a second claim that is not in the lock.

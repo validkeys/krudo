@@ -289,6 +289,7 @@ export const verdictOf = async (workspace: Workspace): Promise<Judged> => {
   // Run the fouls check — a live foul keeps done false.
   // This mirrors the same check in review.ts, without the guard rails or model.
   const allFouls: Array<Foul> = []
+  const allDiagnostics: Array<string> = []
   const approvedObserve: Array<{ key: string; boundary: string; by: string; at: string; auto: boolean }> = []
   {
     const pkg = workspace.packages[0]
@@ -338,6 +339,7 @@ export const verdictOf = async (workspace: Workspace): Promise<Judged> => {
       const evidenceAt = evidenceFile?.at ? new Date(evidenceFile.at).getTime() : undefined
       const result = computeFouls({ claims: claimList, sources, lock, texts, agentsText, evidenceAt })
       allFouls.push(...result.fouls)
+      allDiagnostics.push(...result.diagnostics)
       approvedObserve.push(
         ...result.approvedObserveChanges.map(({ key, boundary, by, at, auto }) => ({ key, boundary, by, at, auto }))
       )
@@ -367,9 +369,13 @@ export const verdictOf = async (workspace: Workspace): Promise<Judged> => {
     preExistingFouls,
     ruleOverrides
   }
-  // Load failures always go to stderr, in both text and json mode.
-  // (In json mode this is a new addition; krudo claims already behaved this way.)
-  const diagnostics = indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`)
+  // Load failures always go to stderr, in both text and json mode, followed by
+  // the guard's non-foul diagnostics (e.g. a claim whose executor count no
+  // longer matches its source).
+  const diagnostics = [
+    ...indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`),
+    ...allDiagnostics
+  ]
   return { verdict, diagnostics, judged }
 }
 

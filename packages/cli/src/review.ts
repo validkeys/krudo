@@ -470,7 +470,7 @@ Example:
         report: `krudo/briefs/${brief.id}.json`
       },
       text: textLines.join('\n'),
-      diagnostics: []
+      diagnostics: foulsResult.diagnostics
     }
   }
 
