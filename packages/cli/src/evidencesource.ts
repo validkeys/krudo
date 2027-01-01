@@ -16,7 +16,7 @@ import {
 import { codeRoot, revParse, throwIfNotRevision } from './gitrev.js'
 import { designConfig, krudoConfigFile, languagesOf, workingTree } from './rulelint.js'
 import type { Caller, Implementation, Located, SymbolHit } from './sourceadapters.js'
-import { type ConfiguredSource, resolveAutoSources, sourcesOf, type SourceName } from './sources.js'
+import { type ConfiguredSource, resolveSourcesOf, type SourceName } from './sources.js'
 import { type Language, languageOf, sourceFiles, unsupportedNoteOf } from './syntax.js'
 import { buildSymbolTable, SYMBOLS_SHOWN } from './symbols.js'
 import { caution, head, quiet } from './style.js'
@@ -503,14 +503,9 @@ const prepare = async (
   if (!design.ok) return { ok: false, message: design.message }
   const languages = languagesOf(design.config)
   if (!languages.ok) return { ok: false, message: languages.message }
-  const sources = sourcesOf(design.config)
-  let configured: ReadonlyArray<ConfiguredSource>
-  if (sources.ok === 'auto') {
-    const resolved = await resolveAutoSources(root)
-    if (!resolved.ok) return { ok: false, message: resolved.message }
-    configured = resolved.sources
-  } else if (!sources.ok) return { ok: false, message: sources.message }
-  else configured = sources.sources
+  const sources = await resolveSourcesOf(design.config, root)
+  if (!sources.ok) return { ok: false, message: sources.message }
+  const configured = sources.sources
 
   const tree = workingTree(root)
   // A language allowlist that names no language of the tree leaves nothing a source could be asked about.

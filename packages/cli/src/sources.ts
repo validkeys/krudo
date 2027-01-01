@@ -221,6 +221,17 @@ export const resolveAutoSources = async (root: string): Promise<SourcesAllowed> 
   return answer
 }
 
+/**
+ * Reads `designs.sources` of a loaded config and resolves the `'auto'`
+ * sentinel against the krudo root, so every caller sees one two-branch
+ * `SourcesAllowed` answer and the sentinel cannot leak past it.
+ */
+export const resolveSourcesOf = async (config: KrudoConfig | undefined, root: string): Promise<SourcesAllowed> => {
+  const sources = sourcesOf(config)
+  if (sources.ok !== 'auto') return sources
+  return resolveAutoSources(root)
+}
+
 // ---------------------------------------------------------------------------
 // Reading an answer (decision 40)
 // ---------------------------------------------------------------------------
