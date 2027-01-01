@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   makeGenerate,
+  buildBatchInput,
   inFlightRegistry,
   acquireBriefLock,
   briefLockFile,
@@ -11,10 +12,11 @@ import {
   readStageSidecar,
   releaseBriefLock,
   writeStageSidecar,
+  trackOwnershipOf,
   type GenerateResult
 } from '../src/generate.js'
 import { progressStages, batchStage } from '../src/ui.js'
-import { open as openBrief, save as saveBrief, read as readBrief } from '../src/briefstore.js'
+import { open as openBrief, save as saveBrief, read as readBrief, type Requirement } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -495,6 +497,142 @@ describe('krudo generate — gap check', () => {
 })
 
 // ---------------------------------------------------------------------------
+// buildBatchInput — the pure per-batch Author input builder (issue #142)
+// ---------------------------------------------------------------------------
+
+describe('buildBatchInput', () => {
+  const req = (n: number): Requirement => ({
+    n,
+    name: `A shopper can add an item ${n}`,
+    outcome: 'Item appears in the cart',
+    givens: [],
+    placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+    behaviour: 'new',
+    covers: [],
+    agreed: true
+  })
+
+  /** A requirement file source claiming `name`, parseable by readClaimSource. */
+  const claimSourceFor = (name: string): string =>
+    `import { requirement } from '@krudo/core'\nimport { ShoppingCart } from './SHOP-F.shopping-cart.feature.js'\nexport const addItem = requirement('${name}', ShoppingCart)\n`
+
+  const makeParts = (
+    overrides: Partial<Parameters<typeof buildBatchInput>[0]> = {}
+  ): Parameters<typeof buildBatchInput>[0] => ({
+    batch: [req(1)],
+    inScope: [req(1), req(2)],
+    importOnly: [],
+    written: new Set<string>(),
+    baseRewriteFiles: [],
+    nameByPath: new Map<string, string>(),
+    writtenByNumber: new Map<number, ReadonlySet<string>>(),
+    previousFiles: [],
+    boundaries: ['Api'],
+    patterns: { handles: undefined, factories: undefined, exampleClaim: undefined, config: undefined },
+    featureFileExports: new Map<string, ReadonlyArray<{ readonly name: string; readonly isClass: boolean }>>(),
+    ...overrides
+  })
+
+  it('narrows the base rewrites to this batch: a batch 1 file is in, a batch 2 file is out', () => {
+    const input = buildBatchInput(
+      makeParts({
+        batch: [req(1)],
+        baseRewriteFiles: ['krudo/SHOP-R.add-item-1.ts', 'krudo/SHOP-R.add-item-2.ts'],
+        nameByPath: new Map([
+          ['krudo/SHOP-R.add-item-1.ts', 'A shopper can add an item 1'],
+          ['krudo/SHOP-R.add-item-2.ts', 'A shopper can add an item 2']
+        ])
+      })
+    )
+    expect(input.rewriteFiles).toEqual(['krudo/SHOP-R.add-item-1.ts'])
+    expect(input.requirementNumbers).toEqual([1])
+  })
+
+  it('widens the rewrites with paths this run wrote for the batch’s own numbers, not another number’s', () => {
+    const writtenByNumber = new Map([[2, new Set(['krudo/SHOP-R.add-item-2.ts'])]])
+    const own = buildBatchInput(makeParts({ batch: [req(2)], writtenByNumber }))
+    expect(own.rewriteFiles).toContain('krudo/SHOP-R.add-item-2.ts')
+
+    const foreign = buildBatchInput(makeParts({ batch: [req(1)], writtenByNumber }))
+    expect(foreign.rewriteFiles).not.toContain('krudo/SHOP-R.add-item-2.ts')
+  })
+
+  it('widens the rewrites with previous files whose claim name matches this batch; unparseable ones stay out', () => {
+    const input = buildBatchInput(
+      makeParts({
+        batch: [req(2)],
+        writtenByNumber: new Map([[2, new Set(['krudo/SHOP-R.add-item-2.ts'])]]),
+        previousFiles: [
+          { path: 'krudo/SHOP-R.add-item-2.ts', source: claimSourceFor('A shopper can add an item 2') },
+          { path: 'krudo/SHOP-R.broken.ts', source: 'export const broken = (\n' }
+        ]
+      })
+    )
+    expect(input.rewriteFiles).toContain('krudo/SHOP-R.add-item-2.ts')
+    // The same path arriving from both widening sources is deduplicated.
+    expect(input.rewriteFiles.filter((f) => f === 'krudo/SHOP-R.add-item-2.ts')).toHaveLength(1)
+    expect(input.rewriteFiles).not.toContain('krudo/SHOP-R.broken.ts')
+  })
+
+  it('runWrittenFiles is the run’s written paths only; previous-call paths travel in previousFiles', () => {
+    const input = buildBatchInput(
+      makeParts({
+        importOnly: ['krudo/SHOP-R.unrelated.ts'],
+        written: new Set(['krudo/SHOP-R.add-item-1.ts']),
+        previousFiles: [{ path: 'krudo/SHOP-R.add-item-2.ts', source: claimSourceFor('A shopper can add an item 2') }]
+      })
+    )
+    expect(input.runWrittenFiles).toEqual(['krudo/SHOP-R.add-item-1.ts'])
+    // The gate reads previous-call provenance from previousFiles, not from
+    // runWrittenFiles — a path left by an earlier refused call must not be
+    // called "written by an earlier attempt of this run".
+    expect(input.previousFiles).toHaveLength(1)
+    // Existing claim files stay untouched by the widening: import-only paths
+    // then written paths.
+    expect(input.existingClaimFiles).toEqual(['krudo/SHOP-R.unrelated.ts', 'krudo/SHOP-R.add-item-1.ts'])
+  })
+
+  it('trackOwnershipOf records requirement-file paths by their number and untrack removes them', () => {
+    const map = new Map<number, Set<string>>()
+    const authorFileOf = (n: number, path: string, what: 'feature' | 'requirement' = 'requirement') => ({
+      path,
+      exportName: `thing${n}`,
+      what,
+      requirementNumber: what === 'requirement' ? n : undefined,
+      source: '...'
+    })
+    const featureFile = authorFileOf(1, 'krudo/SHOP-F.shopping-cart.feature.ts', 'feature')
+    const req1 = authorFileOf(1, 'krudo/SHOP-R.add-item-1.ts')
+    const req2 = authorFileOf(2, 'krudo/SHOP-R.add-item-2.ts')
+    trackOwnershipOf([featureFile, req1, req2], map)
+    expect(map.get(1)).toEqual(new Set(['krudo/SHOP-R.add-item-1.ts']))
+    expect(map.get(2)).toEqual(new Set(['krudo/SHOP-R.add-item-2.ts']))
+    // Feature files own nothing; a requirement file without a number owns nothing.
+    trackOwnershipOf([{ ...featureFile, path: 'krudo/SHOP-F.other.feature.ts' }], map)
+    trackOwnershipOf([{ ...req1, requirementNumber: undefined }], map)
+    expect(map.get(1)).toEqual(new Set(['krudo/SHOP-R.add-item-1.ts']))
+    // The typecheck-retry undo removes the undone attempt's paths.
+    trackOwnershipOf([req1], map, 'untrack')
+    expect(map.get(1)).toEqual(new Set())
+    // Re-tracking after the undo records the retry output.
+    trackOwnershipOf([req1], map)
+    expect(map.get(1)).toEqual(new Set(['krudo/SHOP-R.add-item-1.ts']))
+  })
+
+  it('pathOwner carries the writtenByNumber entries and the name-matched previous files', () => {
+    const input = buildBatchInput(
+      makeParts({
+        batch: [req(2)],
+        writtenByNumber: new Map([[1, new Set(['krudo/SHOP-R.add-item-1.ts'])]]),
+        previousFiles: [{ path: 'krudo/SHOP-R.add-item-2.ts', source: claimSourceFor('A shopper can add an item 2') }]
+      })
+    )
+    expect(input.pathOwner?.get('krudo/SHOP-R.add-item-1.ts')).toBe(1)
+    expect(input.pathOwner?.get('krudo/SHOP-R.add-item-2.ts')).toBe(2)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // m8-007: Author writes files and places them
 // ---------------------------------------------------------------------------
 
@@ -854,6 +992,274 @@ describe('krudo generate — Author phase', () => {
     expect(brief!.state).toBe('gap-check')
     expect(brief!.lastRefusal!.stage).toBe('author')
     expect(existsSync(pathJoin(pkg, 'krudo', 'proposals', briefId))).toBe(false)
+  })
+
+  it('a previous call’s refused output at the required path is rewritten via overwrite, not skipped (issue #142)', async () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg)
+    // A pre-existing claim file with a broken source: claimFiles lists it
+    // (it imports requirement from @krudo/core), resolveConflicts files it
+    // under importOnly and nameByPath misses it, so no rewrite allowance
+    // comes from the disk copy — the unbindable-name corner the issue names.
+    const brokenSource = `import { requirement } from '@krudo/core'\nexport const broken = (\n`
+    writeFileSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'), brokenSource, 'utf8')
+    // A previous refused call left the valid requirement file in the proposals
+    // dir: its claim name matches the brief requirement.
+    const revisedSource = requirementSource.replaceAll('an item', 'an item 1').replaceAll('addItem', 'addItem1')
+    mkdirSync(join(pkg, '.krudo-proposals', briefId, 'krudo'), { recursive: true })
+    writeFileSync(join(pkg, '.krudo-proposals', briefId, 'krudo', 'SHOP-R.add-item.ts'), revisedSource, 'utf8')
+
+    // The Author re-emits that exact path (plus the new feature file).
+    const authorOutput = {
+      files: [
+        {
+          path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+          exportName: 'ShoppingCart',
+          what: 'feature',
+          source: featureSource
+        },
+        {
+          path: 'krudo/SHOP-R.add-item.ts',
+          exportName: 'addItem1',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: revisedSource
+        }
+      ],
+      notes: []
+    }
+    writeReplay(pkg, [criticNoGaps, authorOutput])
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    // The overwrite placed the revised content: the broken marker is gone.
+    const placed = readFileSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'), 'utf8')
+    expect(placed).not.toBe(brokenSource)
+    expect(placed).toContain('addItem1')
+    expect((JSON.parse(stdout) as GenerateResult).state).toBe('proposed')
+  })
+
+  it('a refusal after an overwrite undoes it byte for byte: the pre-existing content is restored exactly (issue #142)', async () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg, 6)
+    const brokenSource = `import { requirement } from '@krudo/core'\nexport const broken = (\n`
+    writeFileSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'), brokenSource, 'utf8')
+    // A previous refused call left the valid requirement file in the proposals
+    // dir; batch 1 re-emits it and it places as an overwrite.
+    const revisedSource = requirementSource.replaceAll('an item', 'an item 1').replaceAll('addItem', 'addItem1')
+    mkdirSync(join(pkg, '.krudo-proposals', briefId, 'krudo'), { recursive: true })
+    writeFileSync(join(pkg, '.krudo-proposals', briefId, 'krudo', 'SHOP-R.add-item.ts'), revisedSource, 'utf8')
+
+    const batch1 = {
+      files: [
+        {
+          path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+          exportName: 'ShoppingCart',
+          what: 'feature',
+          source: featureSource
+        },
+        {
+          path: 'krudo/SHOP-R.add-item.ts',
+          exportName: 'addItem1',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: revisedSource
+        }
+      ],
+      notes: []
+    }
+    // Batch 2 has no executor in its requirement file: the gate refuses every
+    // attempt, which refuses the whole run and undoes batch 1's placements.
+    const badBatch2 = {
+      files: [
+        {
+          path: 'krudo/SHOP-R.add-item-6.ts',
+          exportName: 'addItem6',
+          what: 'requirement',
+          requirementNumber: 6,
+          source: `import { requirement } from '@krudo/core'\nexport const addItem6 = requirement('A shopper can add an item 6')\n`
+        }
+      ],
+      notes: []
+    }
+    writeReplay(pkg, [criticNoGaps, batch1, badBatch2, badBatch2, badBatch2])
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(1)
+
+    // The overwrite's undo is byte-exact: the broken original is back, not a
+    // truncated or partially written file.
+    expect(readFileSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'), 'utf8')).toBe(brokenSource)
+    expect(readBrief(pkg, briefId)!.state).toBe('gap-check')
+  })
+
+  it('a batch-1 answer proposing requirement 6’s file is refused with the owner named, and the file is not adopted', async () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg, 6)
+    // A previous refused call left a valid file for requirement 6 in the
+    // proposals dir: batch 2 owns that path, batch 1 must not adopt it.
+    mkdirSync(join(pkg, '.krudo-proposals', briefId, 'krudo'), { recursive: true })
+    writeFileSync(
+      join(pkg, '.krudo-proposals', briefId, 'krudo', 'SHOP-R.add-item-6.ts'),
+      requirementSource.replaceAll('an item', 'an item 6').replaceAll('addItem', 'addItem6'),
+      'utf8'
+    )
+
+    // Batch 1 wrongly proposes that path numbered requirement 1 — every attempt.
+    const adoptAnswer = {
+      files: [
+        {
+          path: 'krudo/SHOP-R.add-item-6.ts',
+          exportName: 'addItem6',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: requirementSource.replaceAll('an item', 'an item 6').replaceAll('addItem', 'addItem6')
+        }
+      ],
+      notes: []
+    }
+    writeReplay(pkg, [criticNoGaps, adoptAnswer, adoptAnswer, adoptAnswer, adoptAnswer])
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(1)
+
+    expect(stderr + stdout).toContain('belongs to requirement 6')
+    // Adoption blocked: nothing landed at the foreign path…
+    expect(existsSync(join(pkg, 'krudo', 'SHOP-R.add-item-6.ts'))).toBe(false)
+    // …and nothing else landed either: the refusal undoes the run.
+    expect(existsSync(join(pkg, 'krudo', 'SHOP-R.add-item-1.ts'))).toBe(false)
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('gap-check')
+    expect(brief!.lastRefusal!.stage).toBe('author')
+  })
+
+  it('a dropped foreign file lets the run converge: the owning batch writes the path from scratch', async () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg, 6)
+    mkdirSync(join(pkg, '.krudo-proposals', briefId, 'krudo'), { recursive: true })
+    writeFileSync(
+      join(pkg, '.krudo-proposals', briefId, 'krudo', 'SHOP-R.add-item-6.ts'),
+      requirementSource.replaceAll('an item', 'an item 6').replaceAll('addItem', 'addItem6'),
+      'utf8'
+    )
+
+    /** An Author output for one batch: the feature once, then the requirement files. */
+    const authorBatchFor = (numbers: ReadonlyArray<number>, withFeature: boolean) => ({
+      files: [
+        ...(withFeature
+          ? [
+              {
+                path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+                exportName: 'ShoppingCart',
+                what: 'feature',
+                source: featureSource
+              }
+            ]
+          : []),
+        ...numbers.map((n) => ({
+          path: `krudo/SHOP-R.add-item-${n}.ts`,
+          exportName: `addItem${n}`,
+          what: 'requirement',
+          requirementNumber: n,
+          source: requirementSource.replaceAll('addItem', `addItem${n}`)
+        }))
+      ],
+      notes: []
+    })
+    const adoptAnswer = {
+      files: [
+        {
+          path: 'krudo/SHOP-R.add-item-6.ts',
+          exportName: 'addItem6',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: requirementSource.replaceAll('an item', 'an item 6').replaceAll('addItem', 'addItem6')
+        }
+      ],
+      notes: []
+    }
+    // Batch 2's own file for requirement 6 carries a marker, so the test can
+    // tell the owner's copy from the refused adopting one.
+    const batch2 = {
+      files: [
+        {
+          path: 'krudo/SHOP-R.add-item-6.ts',
+          exportName: 'addItem6',
+          what: 'requirement',
+          requirementNumber: 6,
+          source: `${requirementSource.replaceAll('addItem', 'addItem6')}\n// from batch 2\n`
+        }
+      ],
+      notes: []
+    }
+
+    writeReplay(pkg, [criticNoGaps, adoptAnswer, authorBatchFor([1, 2, 3, 4, 5], true), batch2])
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    // The adopted path exists only from batch 2: its content is batch 2's source.
+    const placed6 = readFileSync(join(pkg, 'krudo', 'SHOP-R.add-item-6.ts'), 'utf8')
+    expect(placed6).toContain('// from batch 2')
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      expect(existsSync(join(pkg, 'krudo', `SHOP-R.add-item-${n}.ts`))).toBe(true)
+    }
+    expect(existsSync(join(pkg, 'krudo', 'SHOP-F.shopping-cart.feature.ts'))).toBe(true)
+    expect((JSON.parse(stdout) as GenerateResult).state).toBe('proposed')
+  })
+
+  it('a per-batch typecheck retry rebuilds its input and places the retry’s output', async () => {
+    const pkg = makePackage()
+    // Attempt 1 writes marker A, the retry writes marker B at the same path:
+    // the rebuilt input accepted the re-emission and placed it.
+    const authorAttempt = (marker: string) => ({
+      files: [
+        {
+          path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+          exportName: 'ShoppingCart',
+          what: 'feature',
+          source: featureSource
+        },
+        {
+          path: 'krudo/SHOP-R.add-item.ts',
+          exportName: 'addItem',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: `${requirementSource}\n// ${marker}\n`
+        }
+      ],
+      notes: []
+    })
+    writeReplay(pkg, [criticNoGaps, authorAttempt('attempt one'), authorAttempt('attempt two')])
+    const briefId = makeAgreedBrief(pkg)
+
+    // The per-batch typecheck fails once, then passes at the final gate.
+    let typecheckCalls = 0
+    const deps = {
+      runClaims: async (codes: ReadonlyArray<string>) =>
+        codes.flatMap((code) => [
+          { code, boundary: 'Api', passed: false, vacuous: false },
+          { code, boundary: 'Api', passed: true, vacuous: true }
+        ]),
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] }),
+      typecheckOf: async () => {
+        typecheckCalls++
+        if (typecheckCalls === 1) {
+          return { errors: ['krudo/SHOP-R.add-item.ts: error TS2304: Cannot find name Api'], warnings: [] as string[] }
+        }
+        return { errors: [] as string[], warnings: [] as string[] }
+      }
+    }
+
+    capture()
+    const exit = await makeGenerate(deps).cmd.main([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+    expect(typecheckCalls).toBe(2)
+
+    const placed = readFileSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'), 'utf8')
+    expect(placed).toContain('// attempt two')
+    expect(placed).not.toContain('// attempt one')
+    expect((JSON.parse(stdout) as GenerateResult).state).toBe('proposed')
   })
 
   it('a pending gap that was never agreed is marked passed-over after the Author runs', async () => {
