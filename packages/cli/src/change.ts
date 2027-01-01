@@ -54,11 +54,20 @@ import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { loadRules, numberItems, openItems, type AskFn } from './designgates.js'
-import { readDesign, tickAndRecord, type Design, type PassOver, deliveredTasksOf } from './designstore.js'
+import {
+  readDesign,
+  tickAndRecord,
+  type Design,
+  type DesignRule,
+  type PassOver,
+  deliveredTasksOf,
+  decisionsOf,
+  readDesignRules
+} from './designstore.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { gh, type GhPort } from './github.js'
 import { canonical, changedLines, codeRoot, diffByFile, revParse } from './gitrev.js'
-import { pairPass, readReasonFile } from './pass.js'
+import { pairPass, readReasonFile, vacuousReason } from './pass.js'
 import { modelPort as realPort } from './roleport.js'
 import { treeAt } from './rulelint.js'
 import { boundSkill, withSkill } from './skillfiles.js'
@@ -232,6 +241,8 @@ interface Parsed {
   readonly reasonFile: string | undefined
   readonly at: string | undefined
   readonly post: boolean
+  /** An explicit --agent: the caller disqualifying itself under R9. */
+  readonly agent: boolean
   readonly positionals: ReadonlyArray<string>
   readonly help: boolean
 }
@@ -252,6 +263,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
         'reason-file': { type: 'string' },
         at: { type: 'string' },
         post: { type: 'boolean' },
+        agent: { type: 'boolean' },
         json: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }
       }
@@ -266,6 +278,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       reasonFile: values['reason-file'],
       at: values.at,
       post: values.post ?? false,
+      agent: values.agent ?? false,
       positionals,
       help: values.help ?? false
     }
@@ -827,6 +840,15 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       // not this change's to answer for: an interface belongs to a delivered
       // task when its file is among that task's paths, as the gates read it.
       const delivered = deliveredTasksOf(design, change.delivers)
+      // A4: the rules the user agreed for the linked design go before the
+      // Reviewer, and only when the ledger records the agreement and the file
+      // reads: a never-agreed, deleted or unreadable rules.yaml binds nobody.
+      const rules = ((): ReadonlyArray<DesignRule> | undefined => {
+        if (design === undefined) return undefined
+        if (!decisionsOf(root, design.id).some((decision) => decision.decision === 'rules agreed')) return undefined
+        const read = readDesignRules(root, design.id)
+        return read.ok && 'rules' in read && read.rules.length > 0 ? read.rules : undefined
+      })()
       const reviewerInput: ReviewerInput = {
         target: summarizerInput.target,
         ...(summarizerInput.title === undefined ? {} : { title: summarizerInput.title }),
@@ -859,6 +881,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
                       }))
               }
             }),
+        ...(rules === undefined ? {} : { rules }),
         ...(summarizerInput.brief === undefined ? {} : { brief: summarizerInput.brief }),
         items: gateRun.items.map((item) => `${item.n}  ${item.kind}  ${item.gate}  ${item.text}`),
         gateAnchors: gateRun.items
@@ -950,13 +973,17 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         )
       }
 
+      // A4: the verdicts join the review, so the gates can hold the change to
+      // every agreed rule; findings.json keeps its shape when none were agreed.
+      const verdicts = second.proposal.output!.ruleVerdicts ?? []
       const review: ChangeReview = {
         at: new Date().toISOString(),
         revision: gateRun.revision,
         summary: first.proposal.output!.summary,
         digest: first.proposal.output!.files,
         findings: second.proposal.output!.findings,
-        effort: { summarizer: effortOf(first), reviewer: effortOf(second) }
+        effort: { summarizer: effortOf(first), reviewer: effortOf(second) },
+        ...(verdicts.length > 0 ? { ruleVerdicts: verdicts } : {})
       }
       writeRun(root, change.id, review.at, gateRun, gateRun.items, gateRun.passedOver, review)
       saveSummary(root, change.id, change, review)
@@ -1162,7 +1189,8 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         return usage(emptyAgree(), `--post needs a pull request: the target is ${change.target.given}`)
       // R9: only the user agrees. An agent's call is refused once its arguments and its record are
       // checked, and before anything is written: an id that is not there is a usage error to anyone.
-      if (!forTheUser(context)) {
+      // An explicit --agent is the caller disqualifying itself, host marker or not.
+      if (!forTheUser(context, parsed.agent)) {
         return {
           exit: 1,
           result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
@@ -1201,6 +1229,11 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
         if (pairing.items.length === 0) return usage(emptyAgree(), `--pass requires at least one item number`)
         const batchPassed: Array<{ n: number; reason: string }> = []
         for (const { n, reason } of pairing.items) {
+          if (vacuousReason(reason))
+            return usage(
+              emptyAgree(),
+              `"${reason}" says nothing: give a full sentence for why item ${n} may be passed over`
+            )
           const item = items.find((i) => i.n === n)
           if (item === undefined || !Number.isInteger(n))
             return usage(emptyAgree(), `there is no item ${n} in this gate run`)
@@ -1754,7 +1787,9 @@ Summarizer says what the change does, with one digest per file of the diff
 (its gate: exactly the files of the diff, and no path outside it cited),
 and the Reviewer names every risk, missing test and drift it can see, each
 anchored at a line the diff changed and none where a blocking check already
-found one. The summary is written to krudo/changes/<id>/summary.md and the
+found one. When the linked design's rules were agreed, the Reviewer answers
+each with a verdict, and krudo change agree refuses while any rule is not
+kept, uncited or unanswered. The summary is written to krudo/changes/<id>/summary.md and the
 review to findings.json, at the head it ran against. Both say what each role
 took: attempts, and seconds. A review that does not finish replaces nothing.
 When the Reviewer gives no judged answer, the last review stays, and the
@@ -1854,6 +1889,7 @@ Options:
   --reason-file <file> One reason per line, paired with the items of --pass
                        in order; replaces --reason
   --post               Post the approval to the pull request
+  --agent              Take the call for an agent's (R9 blocks it)
   --root <dir>         The krudo root
   --json               Print JSON instead of text
   -h, --help           Show what this command does

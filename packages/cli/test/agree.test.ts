@@ -2008,3 +2008,109 @@ describe('R9 through the daemon (F1)', () => {
     }
   }, 30_000)
 })
+
+// ---------------------------------------------------------------------------
+// Issue 117: extra positionals on the brief agree forms are a usage error
+// ---------------------------------------------------------------------------
+
+describe('brief agree: extra positionals are a usage error (issue 117)', () => {
+  const makePackageForBrief = (): string => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    return dir
+  }
+
+  /** Creates a brief in gap-check state with three pending proposals. */
+  const makeGapCheckBrief = async (pkg: string): Promise<string> => {
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = {
+      ...brief,
+      state: 'gap-check' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item appears in the cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ],
+      proposals: [
+        { n: 1, sentence: 'Gap one', kind: 'other', feature: 'Shopping cart', why: 'Why one', status: 'pending' },
+        { n: 2, sentence: 'Gap two', kind: 'other', feature: 'Shopping cart', why: 'Why two', status: 'pending' },
+        { n: 3, sentence: 'Gap three', kind: 'other', feature: 'Shopping cart', why: 'Why three', status: 'pending' }
+      ]
+    }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  it('proposals 4 5 6 exits 2 with the comma-joined hint and leaves the brief unchanged', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+    const before = readBriefFn(pkg, briefId)
+
+    const exit = await run([briefId, 'proposals', '4', '5', '6'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/4,5,6/)
+    expect(readBriefFn(pkg, briefId)).toEqual(before)
+  })
+
+  it('proposal 1 2 exits 2 with the comma-joined hint and leaves the brief unchanged', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+    const before = readBriefFn(pkg, briefId)
+
+    const exit = await run([briefId, 'proposal', '1', '2'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/1,2/)
+    expect(readBriefFn(pkg, briefId)).toEqual(before)
+  })
+
+  it('pass 1 2 exits 2 with the comma-joined hint and leaves the brief unchanged', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+    const before = readBriefFn(pkg, briefId)
+
+    const exit = await run([briefId, 'pass', '1', '2'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/1,2/)
+    expect(readBriefFn(pkg, briefId)).toEqual(before)
+  })
+
+  it('proposals 4 5 6 exits 2 even when no brief is on disk', async () => {
+    const pkg = makePackageForBrief()
+
+    const exit = await run(['b_000000000000', 'proposals', '4', '5', '6'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/4,5,6/)
+    // The guard must fire before any brief I/O: not the exit-1 "no brief here" answer.
+    expect(stderr + _stdout).not.toContain('no brief')
+  })
+
+  it('proposal 1 2 exits 2 even when no brief is on disk', async () => {
+    const pkg = makePackageForBrief()
+
+    const exit = await run(['b_000000000000', 'proposal', '1', '2'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/1,2/)
+    expect(stderr + _stdout).not.toContain('no brief')
+  })
+
+  it('pass 1 2 exits 2 even when no brief is on disk', async () => {
+    const pkg = makePackageForBrief()
+
+    const exit = await run(['b_000000000000', 'pass', '1', '2'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/1,2/)
+    expect(stderr + _stdout).not.toContain('no brief')
+  })
+})

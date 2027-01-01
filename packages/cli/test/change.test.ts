@@ -26,8 +26,15 @@ import {
   write
 } from './changefixture.js'
 import { decisionsOf, changeDir, readChange, readRun } from '../src/changestore.js'
-import { decisionsOf as designDecisionsOf, readDesign, saveDesign } from '../src/designstore.js'
+import {
+  decisionsOf as designDecisionsOf,
+  readDesign,
+  record as recordDesign,
+  saveDesign,
+  saveDesignRules
+} from '../src/designstore.js'
 import { changeVerbs, makeChange } from '../src/change.js'
+import { AGENT_AGREE_NEXT } from '../src/agree.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 
 // Every verb resolves the target again and reads the tree at its head through git, so a scenario is a dozen git calls.
@@ -369,6 +376,7 @@ describe('krudo change lint and krudo change list', () => {
       ['guard', 'clean'],
       ['scope', 'not-linked'],
       ['contract', 'not-linked'],
+      ['rules-verdict', 'not-linked'],
       ['claims', 'not-linked'],
       ['review', 'unverified']
     ])
@@ -503,6 +511,77 @@ describe('krudo change review', () => {
     }
     // The summary says what the change delivers.
     expect(readFileSync(join(changeDir(root, id), 'summary.md'), 'utf8')).toContain('Delivers: T1')
+  })
+
+  const agreeRules = (root: string, options: { rules?: boolean } = {}): void => {
+    if (options.rules !== false) {
+      saveDesignRules(root, 'd_0123456789ab', [
+        { id: 'R1', text: 'Save rejects an empty key.' },
+        { id: 'R2', text: 'Errors carry a code.' }
+      ])
+    }
+    recordDesign(root, 'd_0123456789ab', {
+      at: '2026-12-23T10:30:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'rules agreed',
+      targets: []
+    })
+  }
+
+  it('with the linked design\u2019s rules agreed, the Reviewer is asked to answer each, and the verdicts are kept in the review', async () => {
+    const { root, id } = await opened()
+    agreeRules(root)
+    const verdicts = [
+      { id: 'R1', kept: true, evidence: 'internal/domain/order.go:4 the change keeps the rule' },
+      { id: 'R2', kept: true, evidence: 'internal/domain/order.go:3 the change keeps the rule' }
+    ]
+    const model = port([SUMMARY, { findings: [], ruleVerdicts: verdicts }])
+    const { review } = made({ modelPort: model })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    // The prompt carries the agreed rules, each with its id and text.
+    expect(model.prompts[1]).toContain('## Rules to verify')
+    expect(model.prompts[1]).toContain('- R1: Save rejects an empty key.')
+    expect(model.prompts[1]).toContain('- R2: Errors carry a code.')
+    // The review keeps what the Reviewer answered about each.
+    expect(readRun(root, id)?.review).toMatchObject({ ruleVerdicts: verdicts })
+  })
+
+  it('with the design linked but its rules never agreed, the prompt has no rules section and the review carries no verdicts', async () => {
+    const { root, id } = await opened()
+    const model = port([SUMMARY, REVIEW])
+    const { review } = made({ modelPort: model })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(0)
+    expect(model.prompts[1]).not.toContain('## Rules to verify')
+    const saved = readRun(root, id)?.review
+    expect(saved !== undefined && 'ruleVerdicts' in saved).toBe(false)
+  })
+
+  it('with the rules agreed but rules.yaml absent, the Reviewer sees no rules: the file holds none', async () => {
+    const { root, id } = await opened()
+    agreeRules(root, { rules: false })
+    const model = port([SUMMARY, REVIEW])
+    const { review } = made({ modelPort: model })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(0)
+    expect(model.prompts[1]).not.toContain('## Rules to verify')
+    const saved = readRun(root, id)?.review
+    expect(saved !== undefined && 'ruleVerdicts' in saved).toBe(false)
+  })
+
+  it('a Reviewer that answers no rule while rules were agreed is refused: the review ends refused with its reasons', async () => {
+    const { root, id } = await opened()
+    agreeRules(root)
+    const { review } = made({ modelPort: port([SUMMARY, REVIEW, REVIEW, REVIEW]) })
+    const answer = await review.run(['--json', '--root', root, id], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.diagnostics[0]).toMatch(/^krudo: the review was refused \(3 attempts\): the Reviewer\n  - /)
+    expect(answer.diagnostics.join('\n')).toContain('no verdict for rule "R1"')
+    expect(answer.diagnostics.join('\n')).toContain('no verdict for rule "R2"')
+    expect(readRun(root, id)?.review).toBeUndefined()
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
   })
 
   it('a finding off the diff refuses the review: exit 1, the reasons named, the last review stays', async () => {
@@ -928,6 +1007,77 @@ describe('krudo change agree and krudo change reject', () => {
     expect(later.result.items[0]!.passed).toMatchObject({ reason: 'No source on this machine', by: 'Kay' })
   })
 
+  it('a rule the review answers not kept is a rules-verdict finding, and the agreement refuses while it is open', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    saveDesignRules(root, 'd_0123456789ab', [{ id: 'R1', text: 'Save rejects an empty key.' }])
+    recordDesign(root, 'd_0123456789ab', {
+      at: '2026-12-23T10:30:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'rules agreed',
+      targets: []
+    })
+    const { open } = made()
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    // The review answers the rule and keeps it not, citing a changed line: the Reviewer's gate takes the
+    // verdict, and the rules-verdict gate turns it into the finding the agreement refuses over.
+    const verdicts = [{ id: 'R1', kept: false, evidence: 'internal/domain/order.go:3 the change drops the rule' }]
+    const { review, agree, lint } = made({ modelPort: port([SUMMARY, { findings: [], ruleVerdicts: verdicts }]) })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const refused = await agree.run(['--json', '--root', root, id], root)
+    expect(refused.exit).toBe(1)
+    expect(refused.result).toMatchObject({ change: id, agreed: false, state: 'opened' })
+    expect(refused.result.items.map((item) => [item.n, item.gate, item.kind, item.key])).toEqual([
+      [1, 'rules-verdict', 'finding', 'rules-verdict:R1']
+    ])
+    expect(refused.result.items[0]!.text).toBe('rule R1 is not kept: Save rejects an empty key.')
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed', 'agree refused'])
+    const passed = await agree.run(
+      ['--json', '--root', root, id, '--pass', '1', '--reason', 'The rule is obsolete: Save takes no key anymore'],
+      root
+    )
+    expect(passed.exit).toBe(0)
+    expect(passed.result).toMatchObject({ agreed: true, state: 'agreed' })
+    const after = await lint.run(['--json', '--root', root, id], root)
+    expect(after.exit).toBe(0)
+    expect(after.result.items[0]!.passed).toMatchObject({
+      reason: 'The rule is obsolete: Save takes no key anymore',
+      by: 'Kay'
+    })
+  })
+
+  it('a rule the review keeps without citing a changed line is unverified, and the agreement refuses naming it', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveTheDesign(root)
+    saveDesignRules(root, 'd_0123456789ab', [{ id: 'R1', text: 'Save rejects an empty key.' }])
+    recordDesign(root, 'd_0123456789ab', {
+      at: '2026-12-23T10:30:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'rules agreed',
+      targets: []
+    })
+    const { open } = made()
+    const id = (await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab'], root)).result
+      .change
+    // A kept:true verdict wants no citation at the Reviewer's gate; the rules-verdict gate does: uncited, it is unverified.
+    const verdicts = [{ id: 'R1', kept: true, evidence: 'the change plainly keeps the rule' }]
+    const { review, agree } = made({ modelPort: port([SUMMARY, { findings: [], ruleVerdicts: verdicts }]) })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const refused = await agree.run(['--json', '--root', root, id], root)
+    expect(refused.exit).toBe(1)
+    expect(refused.result).toMatchObject({ change: id, agreed: false, state: 'opened' })
+    expect(refused.result.items.map((item) => [item.n, item.gate, item.kind, item.key])).toEqual([
+      [1, 'rules-verdict', 'unverified', 'rules-verdict:R1:uncited']
+    ])
+    expect(refused.result.items[0]!.verifiedBy).toBe(`krudo change review ${id}`)
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'reviewed', 'agree refused'])
+  })
+
   it('two --pass/--reason pairs in one call: one reason per item, two ledger lines, one gate run', async () => {
     const { root } = repo()
     change(root, { 'internal/domain/order.go': SAVES })
@@ -998,20 +1148,20 @@ describe('krudo change agree and krudo change reject', () => {
       .change
 
     const reasonsPath = join(root, 'reasons.txt')
-    writeFileSync(reasonsPath, 'One\nTwo\n')
+    writeFileSync(reasonsPath, 'No source on this machine\nReview is stale\n')
 
     const { agree } = made({ ask: source.ask })
     const passed = await agree.run(['--json', '--root', root, id, '--pass', '1,2', '--reason-file', reasonsPath], root)
     expect(passed.exit, JSON.stringify(passed.diagnostics)).toBe(0)
     expect(passed.result.passed).toEqual([
-      { n: 1, reason: 'One' },
-      { n: 2, reason: 'Two' }
+      { n: 1, reason: 'No source on this machine' },
+      { n: 2, reason: 'Review is stale' }
     ])
     expect(
       decisionsOf(root, id)
         .filter((d) => d.decision === 'passed over')
         .map((d) => d.reason)
-    ).toEqual(['One', 'Two'])
+    ).toEqual(['No source on this machine', 'Review is stale'])
   })
 
   it('an item already passed over keeps its first reason, and agreeing again stays refused', async () => {
@@ -1025,18 +1175,21 @@ describe('krudo change agree and krudo change reject', () => {
     const { agree } = made({ ask: source.ask })
 
     // Item 1 passes, but item 2 (the review check) is still open: not agreed.
-    const first = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'First reason'], root)
+    const first = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'First real reason'], root)
     expect(first.exit).toBe(1)
-    expect(first.result.passed).toEqual([{ n: 1, reason: 'First reason' }])
+    expect(first.result.passed).toEqual([{ n: 1, reason: 'First real reason' }])
     // Naming item 1 again leaves its first reason standing and writes no second line.
-    const second = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'Second try'], root)
+    const second = await agree.run(
+      ['--json', '--root', root, id, '--pass', '1', '--reason', 'Second real reason'],
+      root
+    )
     expect(second.exit).toBe(1)
-    expect(second.result.items[0]!.passed?.reason).toBe('First reason')
+    expect(second.result.items[0]!.passed?.reason).toBe('First real reason')
     expect(
       decisionsOf(root, id)
         .filter((d) => d.decision === 'passed over')
         .map((d) => d.reason)
-    ).toEqual(['First reason'])
+    ).toEqual(['First real reason'])
     // Once every item is passed the change agrees; any further agree stays refused as before.
     const final = await agree.run(
       [
@@ -1047,7 +1200,7 @@ describe('krudo change agree and krudo change reject', () => {
         '--pass',
         '1',
         '--reason',
-        'First reason',
+        'First real reason',
         '--pass',
         '2',
         '--reason',
@@ -1063,7 +1216,21 @@ describe('krudo change agree and krudo change reject', () => {
       decisionsOf(root, id)
         .filter((d) => d.decision === 'passed over')
         .map((d) => d.reason)
-    ).toEqual(['First reason', 'Review is stale'])
+    ).toEqual(['First real reason', 'Review is stale'])
+  })
+
+  it('a vacuous pass-over reason is refused as usage, and nothing is recorded', async () => {
+    const { root, id } = await opened()
+    const { agree } = deciding()
+    const said = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'ok'], root)
+    expect(said.exit).toBe(2)
+    expect(said.diagnostics.join('\n')).toContain('"ok" says nothing')
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toEqual([])
+    // A three-word reason is a sentence: the batch goes through, and the batch is all or nothing.
+    const sentence = await agree.run(['--json', '--root', root, id, '--pass', '1', '--reason', 'Review is stale'], root)
+    expect(sentence.exit, JSON.stringify(sentence.diagnostics)).toBe(0)
+    expect(sentence.result.passed).toEqual([{ n: 1, reason: 'Review is stale' }])
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toHaveLength(1)
   })
 
   it('usage, each exit 2: a pass with no reason, a reason with no pass, both reason forms, a missing reason file', async () => {
@@ -1162,10 +1329,12 @@ describe('krudo change agree and krudo change reject', () => {
 
   it('a delivered task the design no longer has is reported, and the agreement stands (exit 0, the record agreed)', async () => {
     const { root } = repo({ 'internal/domain/t2.go': SAVES }, { claims: false })
+    // The diff holds krudo's own records alone, which are never drift, and none of the
+    // linked design's own record files: those the scope gate names as tampered (B1), so
+    // the records are written after the commit and never staged. Taking the delivered
+    // task out of the design cannot block the agreement itself.
+    change(root, { 'krudo/evidence/latest.json': '{}\n' })
     saveNineTaskDesign(root)
-    // The diff holds krudo's own records alone, which are never drift: taking the
-    // delivered task out of the design cannot block the agreement itself.
-    change(root, {})
     const answers = scriptedAsk({ 'implementations Next2': located('internal/domain/t2.go', 3) })
     const { open } = made({ ask: answers.ask })
     const opened = await open.run(
@@ -1181,11 +1350,8 @@ describe('krudo change agree and krudo change reject', () => {
       ['claims', 'not-linked']
     ])
     const recordSummary = {
-      summary: 'The design records move.',
-      files: ['design.md', 'interfaces.md', 'tasks.md'].map((file) => ({
-        path: `krudo/designs/d_0123456789ab/${file}`,
-        digest: 'Design record.'
-      }))
+      summary: 'The records the diff holds move.',
+      files: [{ path: 'krudo/evidence/latest.json', digest: 'The records the diff holds.' }]
     }
     const { review, agree } = made({ modelPort: port([recordSummary, REVIEW]), ask: answers.ask })
     expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(1)
@@ -1271,6 +1437,23 @@ describe('krudo change agree and krudo change reject', () => {
       expect(agent.result).not.toMatchObject({ blocked: true })
     }
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+  })
+
+  it('--agent disqualifies the caller under R9 from a clean context, and nothing is recorded; without it the same call is only the usual refusal', async () => {
+    const { root, id } = await opened()
+    const { agree } = deciding()
+    const agent = await agree.run(['--json', '--root', root, id, '--agent'], root)
+    expect(agent.exit).toBe(1)
+    expect(agent.result).toMatchObject({ blocked: true, next: AGENT_AGREE_NEXT })
+    expect(agent.result.next).toContain('--agent')
+    expect(agent.diagnostics.join('\n')).toContain('--agent')
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+    // The same target without --agent from the same clean context is not blocked: it is refused by the gates.
+    const user = await agree.run(['--json', '--root', root, id], root)
+    expect(user.exit).toBe(1)
+    expect(user.result).toMatchObject({ agreed: false, state: 'opened' })
+    expect(user.result.blocked).toBeUndefined()
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'agree refused'])
   })
 
   it('change reject needs a reason, records it, and a rejected change can be agreed once its author addressed it', async () => {
@@ -1404,7 +1587,10 @@ describe('krudo change agree and krudo change reject', () => {
     const { root, id } = await reviewed()
     const { agree, reject } = deciding()
     expect((await agree.run(['--json', '--root', root, 'c_000000000000'], root)).exit).toBe(2)
-    expect((await agree.run(['--json', '--root', root, id, '--pass', '9', '--reason', 'r'], root)).exit).toBe(2)
+    expect(
+      (await agree.run(['--json', '--root', root, id, '--pass', '9', '--reason', 'No source on this machine'], root))
+        .exit
+    ).toBe(2)
     expect((await reject.run(['--json', '--root', root, 'nope', '--reason', 'r'], root)).exit).toBe(2)
     expect((await reject.run(['--json', '--root', root, id, 'extra', '--reason', 'r'], root)).exit).toBe(2)
   })

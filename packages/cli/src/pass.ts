@@ -100,6 +100,18 @@ export const pairPass = (
 }
 
 /**
+ * A reason that says nothing: one word of assent, or fewer than three words.
+ * A pass-over is the user taking responsibility for an open item, so the
+ * reason must be a sentence.
+ */
+export const vacuousReason = (reason: string): boolean =>
+  /^(ok|fine|minor|acknowledged|noted|yes|done)\.?$/i.test(reason.trim()) ||
+  reason
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word !== '').length < 3
+
+/**
  * Reads a --reason-file: the trimmed non-empty lines of `path`, in order,
  * or why the file could not be read.
  */
