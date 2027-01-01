@@ -2,11 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { RuleVerdict } from '@krudo/agents'
 import {
   CHANGE_FILES,
   CHANGE_ID,
   changeDir,
   changeFile,
+  changeGateNames,
   changesDir,
   decisionsOf,
   listChanges,
@@ -189,6 +191,22 @@ describe('krudo change store', () => {
     expect(readRun(root, 'c_ffffffffffff')).toBeUndefined()
     writeFileSync(join(changeDir(root, 'c_0123456789ab'), 'findings.json'), '[]')
     expect(readRun(root, 'c_0123456789ab')).toBeUndefined()
+  })
+
+  it('rules-verdict is a gate, listed between contract and claims', () => {
+    expect(changeGateNames).toEqual(['rules', 'guard', 'scope', 'contract', 'rules-verdict', 'claims', 'review'])
+  })
+
+  it('a review with ruleVerdicts saves and reads back through findings.json unchanged', () => {
+    const root = scratch()
+    saveTarget(root, change())
+    const verdicts: ReadonlyArray<RuleVerdict> = [
+      { id: 'R1', kept: true, evidence: 'internal/domain/order.go:4 keeps it' },
+      { id: 'R2', kept: false, evidence: 'internal/domain/order.go:3 drops it' }
+    ]
+    const run = reviewed({ ruleVerdicts: verdicts })
+    saveRun(root, 'c_0123456789ab', run)
+    expect(readRun(root, 'c_0123456789ab')).toEqual(run)
   })
 
   it('decisions.jsonl only appends: a second process reopening the folder finds the first line before the second', () => {

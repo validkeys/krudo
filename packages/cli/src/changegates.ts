@@ -690,7 +690,11 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   const names: ReadonlyArray<ChangeGateName> = facts.withReview
     ? changeGateNames
     : changeGateNames.filter((gate) => gate !== 'review')
-  const gates = names.map((gate) => ({ gate, status: statusOf(gate) }))
+  // The rules-verdict gate is named but not yet computed by any check (A5), so
+  // until the gates read the review's verdicts it shows nowhere: a gate that
+  // cannot run is never a pass.
+  const shown: ReadonlyArray<ChangeGateName> = names.filter((gate) => gate !== 'rules-verdict')
+  const gates = shown.map((gate) => ({ gate, status: statusOf(gate) }))
 
   return { ok: true, revision: target.head, gates, items, contract, claims, coverage, sources }
 }
