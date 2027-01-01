@@ -309,6 +309,11 @@ Example:
     }
     const driftFacts = drift(driftInput)
 
+    // Files the Referee must never dismiss: everything the lock agrees by
+    // any brief, plus everything this brief placed. One set, since a file
+    // can be both.
+    const protectedFiles = [...new Set([...lockedFiles, ...appliedRootRelative])]
+
     // Load ruleOverrides.
     let ruleOverrides: Array<{ rule: string; reason: string }> = []
     try {
@@ -374,7 +379,7 @@ Example:
           agreedRequirements: brief.requirements.filter((r) => r.agreed).map((r) => r.name),
           changedFiles: [...changedFiles],
           foulsAsText: foulsResult.fouls.map((f) => f.message),
-          protectedFiles: [] // wired in m3
+          protectedFiles
         }
         const proposal = await Effect.runPromise(
           roleRunner(referee, refereeInput, `${ctx.context}\n\n${renderRefereeInput(refereeInput)}`, modelPort)
@@ -384,14 +389,23 @@ Example:
           const output = proposal.output
           onCourse = output.onCourse
 
-          // Rails from facts.
+          // Rails from facts, then from outside work, filtered as one list.
+          const refereeRails: Array<ReviewRail> = []
           for (const rail of output.rails) {
-            rails.push({ fact: rail.factId, advice: rail.advice, reason: rail.reason })
+            refereeRails.push({ fact: rail.factId, advice: rail.advice, reason: rail.reason })
           }
-          // Rails from outside work.
           for (const work of output.outsideWork) {
-            rails.push({ fact: work.path, advice: work.advice, reason: work.reason })
+            refereeRails.push({ fact: work.path, advice: work.advice, reason: work.reason })
           }
+          // Post-filter rather than gate-refusing the whole output: refusing
+          // burns retries and, on exhaustion, loses all rails, so a
+          // confabulated rail naming an agreed file is dropped here instead.
+          // Placed rails never pass through this filter.
+          rails.push(
+            ...refereeRails.filter(
+              (r) => !protectedFiles.some((p) => r.advice.includes(p) || r.reason.includes(p))
+            )
+          )
 
           // Approval requests become pending change requests.
           if (output.approvalRequest) {
@@ -409,8 +423,16 @@ Example:
             const updatedBrief: Brief = { ...brief, changeRequests }
             saveBrief(pkgPath, updatedBrief)
           }
+        } else if (proposal.cause === 'gate' || proposal.cause === 'answer') {
+          // The role refused its own answer: surface its reasons. This is
+          // not a missing model, so the ai:register line would be a lie here.
+          for (const reason of proposal.reasons) {
+            err(`krudo: the Referee was refused: ${reason}`)
+          }
+          const n = proposal.reasons.length
+          refereeSkipped = `the Referee was refused by its gate (${n} ${n === 1 ? 'reason' : 'reasons'})`
         } else {
-          // No model available.
+          // No model available, or nothing came back the role could read.
           err(
             `krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`
           )

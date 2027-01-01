@@ -591,4 +591,131 @@ describe('krudo review', () => {
     expect(result.rails.map((r) => r.fact)).toContain(placed[0]!.id)
     expect(result.rails.some((r) => r.advice === 'the src change is routine')).toBe(true)
   })
+
+  it('the Referee prompt lists the locked and placed files in one DATA block', async () => {
+    const pkg = makePackage()
+    writeFileSync(join(pkg, 'krudo', 's.ts'), OTHER_CLAIM_TEXT)
+    const brief = makeFrozenBriefWithApplied(pkg, ['krudo/r.ts'])
+    // The lock agrees s.ts, the brief placed r.ts: both must reach the prompt.
+    agreeOneClaim(pkg, OTHER_CLAIM_TEXT, 's', 's.ts')
+    makePassedEvidence(pkg)
+
+    let capturedPrompt = ''
+    const scriptedRunRole: typeof runRole = (_role, _input, prompt) => {
+      capturedPrompt = prompt
+      return Effect.succeed({
+        status: 'proposed' as const,
+        output: { onCourse: true, rails: [], outsideWork: [], approvalRequest: undefined },
+        reasons: [],
+        attempts: 1
+      } as any)
+    }
+
+    await run([brief.id, '--json'], pkg, {
+      runRole: scriptedRunRole,
+      gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>
+    })
+
+    expect(capturedPrompt).toContain('<!-- DATA: files locked or placed by a brief -->')
+    expect(capturedPrompt).toContain('krudo/s.ts')
+    expect(capturedPrompt).toContain('krudo/r.ts')
+  })
+
+  it('a gate-refused run surfaces the gate reasons and never the no-model message', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    agreeClaimFile(pkg)
+
+    const reason =
+      'outsideWork names "krudo/r.ts" which is locked or placed by a brief — never advise removing or deferring it.'
+    const deps = {
+      gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>,
+      runRole: ((_role: unknown, _input: unknown, _prompt: string) =>
+        Effect.succeed({
+          status: 'refused' as const,
+          output: undefined,
+          reasons: [reason],
+          attempts: 1,
+          cause: 'gate'
+        } as any)) as unknown as typeof runRole
+    }
+
+    await run([brief.id, '--json'], pkg, deps)
+
+    expect(stderr).toContain(reason)
+    expect(stderr).not.toContain('no model set')
+    const result = JSON.parse(stdout) as ReviewResult
+    expect(result.refereeSkipped).toBeDefined()
+    expect(result.refereeSkipped).not.toContain('no model')
+  })
+
+  it('a Referee rail that names a locked path is dropped, and its siblings survive', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    agreeClaimFile(pkg)
+    makePassedEvidence(pkg)
+
+    const scriptedRunRole: typeof runRole = (_role, _input, _prompt) =>
+      Effect.succeed({
+        status: 'proposed' as const,
+        output: {
+          onCourse: true,
+          rails: [
+            { factId: 'd1', advice: 'krudo/r.ts looks fine — keep it', reason: 'the model likes it' },
+            { factId: 'd1', advice: 'the src change is routine', reason: 'no agreed claim touched' }
+          ],
+          outsideWork: [],
+          approvalRequest: undefined
+        },
+        reasons: [],
+        attempts: 1
+      } as any)
+
+    const deps = {
+      runRole: scriptedRunRole,
+      gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>
+    }
+
+    const exit = await run([brief.id, '--json'], pkg, deps)
+    expect(exit).toBe(0)
+
+    const result = JSON.parse(stdout) as ReviewResult
+    // Only the ordinary rail survives; the one naming the locked file is gone.
+    expect(result.rails).toHaveLength(1)
+    expect(result.rails[0]!.advice).toBe('the src change is routine')
+
+    // The dropped rail's text appears nowhere in the text output either.
+    await run([brief.id], pkg, deps)
+    expect(stdout).not.toContain('looks fine — keep it')
+  })
+
+  it('an outsideWork rail naming a locked path is dropped by the post-filter', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    agreeClaimFile(pkg)
+    makePassedEvidence(pkg)
+
+    // The gate would refuse this in production; the post-filter is the backstop.
+    const scriptedRunRole: typeof runRole = (_role, _input, _prompt) =>
+      Effect.succeed({
+        status: 'proposed' as const,
+        output: {
+          onCourse: true,
+          rails: [],
+          outsideWork: [{ path: 'krudo/r.ts', advice: 'remove krudo/r.ts', reason: 'not needed' }],
+          approvalRequest: undefined
+        },
+        reasons: [],
+        attempts: 1
+      } as any)
+
+    await run([brief.id, '--json'], pkg, {
+      runRole: scriptedRunRole,
+      gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>
+    })
+
+    const result = JSON.parse(stdout) as ReviewResult
+    expect(result.rails).toHaveLength(0)
+    expect(stdout).not.toContain('remove krudo/r.ts')
+  })
 })
