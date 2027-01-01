@@ -356,6 +356,17 @@ Respond with valid JSON matching the AuthorOutput schema:
         visitNode(parsed.program)
       }
 
+      // A requirement file at a path another requirement owns would be
+      // overwritten by that requirement's own batch. Refused here, the
+      // earlier batch drops the file instead of livelocking the owner's
+      // batch; re-emitting the owning number's own path is fine.
+      if (file.what === 'requirement' && file.requirementNumber !== undefined) {
+        const owner = input.pathOwner?.get(file.path)
+        if (owner !== undefined && owner !== file.requirementNumber) {
+          reasons.push(`Path "${file.path}" belongs to requirement ${owner} — leave it out; its own batch writes it.`)
+        }
+      }
+
       // An existing claim file (not in rewriteFiles) must not be proposed.
       // A path this run wrote itself is a different refusal: the version
       // shown above is the Author's own earlier output, so it is told to

@@ -254,6 +254,48 @@ it('runWrittenFiles absent behaves exactly as today', () => {
   expect(reasons.join(' ')).toContain('already exists as a claim file')
 })
 
+it('a requirement file at a path owned by another requirement is refused with the owner named', () => {
+  const input = makeInput({
+    pathOwner: new Map([['krudo/SHOP-R.add-item-6.ts', 6]])
+  })
+  const output: AuthorOutput = {
+    files: [{ ...goodOutput.files[1]!, path: 'krudo/SHOP-R.add-item-6.ts' }],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('belongs to requirement 6')
+})
+
+it('a requirement file at a path its own number owns is not ownership-refused', () => {
+  const input = makeInput({
+    pathOwner: new Map([['krudo/SHOP-R.add-item-6.ts', 6]])
+  })
+  const output: AuthorOutput = {
+    files: [{ ...goodOutput.files[1]!, path: 'krudo/SHOP-R.add-item-6.ts', requirementNumber: 6 }],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.join(' ')).not.toMatch(/belongs to requirement/)
+})
+
+it('a feature file at a mapped path is never ownership-checked', () => {
+  const input = makeInput({
+    pathOwner: new Map([['krudo/SHOP-F.shopping-cart.feature.ts', 6]])
+  })
+  const output: AuthorOutput = {
+    files: [goodOutput.files[0]!],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.join(' ')).not.toMatch(/belongs to requirement/)
+})
+
+it('pathOwner absent means no ownership refusals', () => {
+  const reasons = author.gate(goodOutput, makeInput())
+  expect(reasons.join(' ')).not.toMatch(/belongs to requirement/)
+})
+
 // ---------------------------------------------------------------------------
 // renderAuthorInput — the patterns must reach the prompt
 // ---------------------------------------------------------------------------
