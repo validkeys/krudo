@@ -1158,6 +1158,18 @@ const runBriefPass = async (
     }
   })()
 
+  // Space-separated numbers never reach any parser below; reject them
+  // here so nothing is passed over by accident.
+  if (parsed.positionals.length > 1) {
+    const allInts = parsed.positionals.every((p) => /^[1-9]\d*$/.test(p))
+    const hint = allInts
+      ? `pass takes one number — to pass multiple over at once: proposals --pass ${parsed.positionals.join(',')}`
+      : `pass takes one number`
+    throw new UsageError({
+      message: `${hint}\n\nForm: krudo brief agree ${briefId} pass 4`
+    })
+  }
+
   // The first positional is the number.
   const nStr = parsed.positionals[0]
   const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
