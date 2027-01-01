@@ -1391,11 +1391,11 @@ const interfacesOf = (designMd: string, root: string): ReadonlyArray<PlannerInte
  */
 export const planRulesOf = (projectRules: string): { rules: string; planRules: string | undefined } => {
   const lines = projectRules.split('\n')
-  const start = lines.findIndex((line) => /^## Plan Rules/.test(line))
+  const start = lines.findIndex((line) => line.startsWith('## Plan Rules'))
   if (start === -1) return { rules: projectRules, planRules: undefined }
   let end = lines.length
   for (let i = start + 1; i < lines.length; i += 1) {
-    if (/^## /.test(lines[i]!)) {
+    if (lines[i]!.startsWith('## ')) {
       end = i
       break
     }
