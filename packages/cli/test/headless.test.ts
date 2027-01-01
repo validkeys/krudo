@@ -232,7 +232,8 @@ const askTheReferee = async (pkg: string) => {
   return Effect.runPromise(
     runRole(
       referee,
-      // wired in m3
+      // No lock is in scope in this headless fixture, so the protected list
+      // stays empty and the gate's protected-path backstop never fires here.
       { driftFacts: [], agreedRequirements: [], changedFiles: [], foulsAsText: [], protectedFiles: [] },
       context,
       modelPort

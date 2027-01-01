@@ -689,6 +689,47 @@ describe('krudo review', () => {
     expect(stdout).not.toContain('looks fine — keep it')
   })
 
+  it('an outsideWork rail is dropped even when only its fact field names the locked path', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBrief(pkg)
+    agreeClaimFile(pkg)
+    makePassedEvidence(pkg)
+
+    // The gate refuses outsideWork naming a protected path, but a rail that
+    // slips past with the path ONLY in its fact field — advice and reason
+    // silent about it — must still be dropped: the fact field is where an
+    // outsideWork-derived rail carries the path.
+    const scriptedRunRole: typeof runRole = (_role, _input, _prompt) =>
+      Effect.succeed({
+        status: 'proposed' as const,
+        output: {
+          onCourse: true,
+          rails: [],
+          outsideWork: [
+            { path: 'krudo/r.ts', advice: 'this work is outside the brief', reason: 'no agreed claim matches' }
+          ],
+          approvalRequest: undefined
+        },
+        reasons: [],
+        attempts: 1
+      } as any)
+
+    const deps = {
+      runRole: scriptedRunRole,
+      gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>
+    }
+
+    const exit = await run([brief.id, '--json'], pkg, deps)
+
+    const result = JSON.parse(stdout) as ReviewResult
+    // The outsideWork rail is gone entirely — its fact field is the locked path.
+    expect(result.rails).toHaveLength(0)
+    // And it appears nowhere in the text output.
+    await run([brief.id], pkg, deps)
+    expect(stdout).not.toContain('outside the brief')
+    expect(exit).toBe(0)
+  })
+
   it('an outsideWork rail naming a locked path is dropped by the post-filter', async () => {
     const pkg = makePackage()
     const brief = makeFrozenBrief(pkg)

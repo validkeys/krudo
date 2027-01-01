@@ -428,9 +428,14 @@ Example:
           // Post-filter rather than gate-refusing the whole output: refusing
           // burns retries and, on exhaustion, loses all rails, so a
           // confabulated rail naming an agreed file is dropped here instead.
-          // Placed rails never pass through this filter.
+          // The rail's fact field is checked too — an outsideWork-derived
+          // rail carries the path itself there, and the gate backstop can
+          // only catch what still matches exactly at the gate. Placed rails
+          // never pass through this filter.
           rails.push(
-            ...refereeRails.filter((r) => !protectedFiles.some((p) => r.advice.includes(p) || r.reason.includes(p)))
+            ...refereeRails.filter(
+              (r) => !protectedFiles.some((p) => r.advice.includes(p) || r.reason.includes(p) || r.fact.includes(p))
+            )
           )
 
           // Approval requests become pending change requests.
