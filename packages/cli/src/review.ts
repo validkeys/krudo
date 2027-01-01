@@ -256,16 +256,11 @@ Example:
     // Compute drift facts.
     const changedFiles = deps.gitChanged(workspace.root, brief.baseCommit)
 
-    // Build agreed claims with status from evidence.
+    // Build agreed claims with status from evidence. The lock already knows
+    // each claim's file, so no file rides along here.
     const agreedClaims = brief.requirements
       .filter((r) => r.agreed)
       .map((r) => {
-        const claimFile =
-          pkgFiles.find((f) =>
-            readClaimSource(f, readFileSync(f, 'utf8') || '')
-              .toString()
-              .includes(r.name)
-          ) ?? ''
         const records = (evidenceFile?.records ?? []).filter(
           (rec) => rec.id === r.name || rec.id.endsWith(`.${r.name}`)
         )
@@ -281,7 +276,6 @@ Example:
               : 'never-run'
         return {
           name: r.name,
-          claimFile: relativeTo(workspace.root, claimFile),
           status
         }
       })
@@ -290,6 +284,8 @@ Example:
       changedFiles,
       packageDir: pkgPath,
       claimFiles: pkgFiles.map((f) => relativeTo(workspace.root, f)),
+      // filled in m0-002
+      lockedFiles: [],
       agreedClaims,
       brief
     }

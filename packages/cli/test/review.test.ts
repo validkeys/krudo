@@ -296,7 +296,9 @@ describe('krudo review', () => {
     expect(capturedPrompt).toContain('<!-- DATA: changed files since the brief was opened -->')
     expect(capturedPrompt).toContain('<!-- DATA: fouls found by the kernel -->')
     expect(capturedPrompt).toContain('<!-- DATA: drift facts -->')
-    expect(capturedPrompt).toContain('d1 [changed]: 1 file changed since the brief opened: src/app.ts')
+    expect(capturedPrompt).toContain(
+      'd1 [changed]: 1 file changed since this brief opened: src/app.ts; of these, 0 are claim files whose agreement is recorded in the lock'
+    )
     expect(capturedPrompt).not.toContain('I can do it')
   })
 
