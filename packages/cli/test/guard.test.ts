@@ -19,6 +19,7 @@ import {
   readLock,
   recordNotProven,
   type LockFile,
+  type LockedClaim,
   type NotProvenRecord,
   LOCK_VERSION,
   writeLock
@@ -639,7 +640,10 @@ const makeMultiPackage = (
   if ('error' in sourceResult) throw new Error(`parse error: ${sourceResult.error}`)
   if (sourceResult.claims.length !== 2) throw new Error(`expected two claims, parsed ${sourceResult.claims.length}`)
 
-  const lock: LockFile = { version: LOCK_VERSION, claims: {} }
+  // LockFile.claims is a Readonly record, so the full claims object is
+  // assembled in a plain local first and handed to writeLock whole — the lock
+  // is never mutated in place.
+  const claims: Record<string, LockedClaim> = {}
   for (const id of lockedIds) {
     const src = sourceResult.claims.find((c) => c.export === id)
     if (src === undefined) throw new Error(`no source for ${id}`)
@@ -647,7 +651,7 @@ const makeMultiPackage = (
       { id, name: src.name, givens: src.givens, executors: src.executors.map((e) => e.tag) },
       src
     )
-    lock.claims[id] = {
+    claims[id] = {
       id,
       file: 'krudo/r.ts',
       hash: fp.hash,
@@ -660,6 +664,7 @@ const makeMultiPackage = (
       notProven: []
     }
   }
+  const lock: LockFile = { version: LOCK_VERSION, claims }
   writeLock(dir, lock)
 
   return { dir, lock }
