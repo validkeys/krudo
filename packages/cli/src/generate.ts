@@ -44,7 +44,7 @@ import { applyFiles, undoFiles, type AppliedEntry } from './apply.js'
 import { head, quiet, caution, cmd as runCmd } from './style.js'
 import { lintLines, runTests } from './prove.js'
 import { dedupeGaps } from './gapdedupe.js'
-import { progressStages } from './ui.js'
+import { progressStages, batchStage, reviserStage } from './ui.js'
 
 // ---------------------------------------------------------------------------
 // GenerateDeps — the seam tests inject into
@@ -422,7 +422,7 @@ const runAuthorPhase = async (
     reasons: ReadonlyArray<string>,
     message: string
   ): VerbResult<GenerateResult> => {
-    port.finish([message.split('\n')[0] ?? ''])
+    port.finish([message.split('\n')[0] ?? '', ...reasons.slice(0, 3)])
     const fresh = readBrief(pkgPath, brief.id) ?? brief
     const retryable = fresh.state === 'generating' || fresh.state === 'gap-check' || fresh.state === 'agreed'
     saveBrief(pkgPath, {
@@ -527,7 +527,7 @@ const runAuthorPhase = async (
   }
 
   // Build the Author's prompt via roleContext (uses the author role).
-  err(quiet(`krudo: preparing context…`))
+  // Commentary only: the Critic branch owns the Prepare-context row.
   port.log(`krudo: preparing context…`)
   let authorCtx: Awaited<ReturnType<typeof roleContext>>
   try {
@@ -580,14 +580,10 @@ const runAuthorPhase = async (
   const batches = chunk(inScope, AUTHOR_BATCH_SIZE)
 
   for (const [bi, batch] of batches.entries()) {
-    err(
-      quiet(
-        `krudo: writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`
-      )
-    )
     port.log(
       `krudo: writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`
     )
+    port.onStageStart(batchStage(bi + 1, batches.length))
     // Build the Author input for this batch.
     const batchInput: AuthorInput = {
       requirements: batch.map((r) => ({
@@ -674,6 +670,8 @@ const runAuthorPhase = async (
     for (const entry of batchApplied) {
       written.add(entry.path)
     }
+    // Placed names are known post-placement only: the batch row's children.
+    port.onBatchDone(bi + 1, batches.length, batchApplied.map((e) => e.path))
 
     authorFiles.push(...authorOutput.files)
     authorNotes.push(...authorOutput.notes)
@@ -683,10 +681,10 @@ const runAuthorPhase = async (
     // gate refusal on the next attempt rather than surfacing at the final gate
     // stage where only the Reviser is in scope (and it cannot fix imports).
     if (deps.typecheckOf !== undefined) {
-      err(quiet(`krudo: typechecking batch ${bi + 1}…`))
       port.log(`krudo: typechecking batch ${bi + 1}…`)
       const batchTypecheckReport = await deps.typecheckOf(pkgPath)
       if (batchTypecheckReport.errors.length > 0) {
+        port.onGateResult('typecheck', false, `batch ${bi + 1} — retrying with the Author`)
         // Undo this batch's placed files and re-run the Author with the
         // typecheck errors injected as a refusal note, up to 2 extra attempts.
         undoFiles(pkgPath, batchApplied)
@@ -766,8 +764,10 @@ const runAuthorPhase = async (
   // -------------------------------------------------------------------------
 
   // Lint: a lint error undoes the run and is refused.
+  port.onStageStart(progressStages.lint)
   const lintReport = await deps.lintOf(idx)
   if (lintReport.errors.length > 0) {
+    port.onGateResult('lint', false, lintReport.errors[0])
     // Undo everything placed.
     undoFiles(pkgPath, applied)
     return refused(
@@ -776,6 +776,11 @@ const runAuthorPhase = async (
       `krudo: lint errors after placing the tests:\n${lintReport.errors.map((e) => `  - ${e}`).join('\n')}`
     )
   }
+  port.onGateResult(
+    'lint',
+    true,
+    lintReport.warnings.length > 0 ? `${lintReport.warnings.length} warning${lintReport.warnings.length === 1 ? '' : 's'}` : undefined
+  )
 
   // Run: check each new claim's evidence.
   // Derive the meta code from the file path basename (e.g. krudo/CART-R.foo.ts → CART-R.foo).
@@ -791,6 +796,8 @@ const runAuthorPhase = async (
   /**
    * Runs the typecheck and test-run gate on the placed files.
    * Returns the gate errors found and the raw evidence from the last run.
+   * The stage events live here, so the first gate and every Reviser re-run
+   * report the same way.
    */
   const runGate = async (): Promise<{
     typecheckErrors: ReadonlyArray<string>
@@ -798,14 +805,22 @@ const runAuthorPhase = async (
     lastEvidence: ReadonlyArray<ClaimEvidence>
   }> => {
     // Typecheck first.
+    port.log(`krudo: typechecking…`)
+    port.onStageStart(progressStages.typecheck)
     if (deps.typecheckOf !== undefined) {
       const typecheckReport = await deps.typecheckOf(pkgPath)
+      port.onGateResult('typecheck', typecheckReport.errors.length === 0, typecheckReport.errors[0])
       if (typecheckReport.errors.length > 0) {
         return { typecheckErrors: typecheckReport.errors, runErrors: [], lastEvidence: [] }
       }
+    } else {
+      // No typechecker wired: report the pass so the row does not hang running.
+      port.onGateResult('typecheck', true, undefined)
     }
 
     // Run.
+    port.log(`krudo: running tests…`)
+    port.onStageStart(progressStages.tests)
     const ev = await deps.runClaims(newClaimCodes, wsRoot)
     const runErrs: Array<string> = []
     const slugify = (s: string): string =>
@@ -864,6 +879,7 @@ const runAuthorPhase = async (
       }
     }
 
+    port.onGateResult('tests', runErrs.length === 0, `${newClaimCodes.length} claim${newClaimCodes.length === 1 ? '' : 's'} run`)
     return { typecheckErrors: [], runErrors: runErrs, lastEvidence: ev }
   }
 
@@ -900,11 +916,8 @@ const runAuthorPhase = async (
     return undefined
   }
 
-  // Run the gate for the first time.
-  err(quiet(`krudo: typechecking…`))
-  port.log(`krudo: typechecking…`)
-  err(quiet(`krudo: running tests…`))
-  port.log(`krudo: running tests…`)
+  // Run the gate for the first time. Its stage announcements live inside
+  // runGate, so the first gate and every re-run report the same way.
   const firstGateResult = await runGate()
   let firstTypecheckErrors = firstGateResult.typecheckErrors
   let firstRunErrors = firstGateResult.runErrors
@@ -973,12 +986,10 @@ const runAuthorPhase = async (
         const executor = claim.executors.find((ex) => ex.act && ex.observe && !ex.todo && !ex.skip)
         if (!executor) continue
 
-        err(
-          quiet(
-            `krudo: Tier 2 — Reviser attempt ${revAttempt}/${REVISER_MAX_ATTEMPTS} for claim "${req.name}" (${gateFailure.kind})…`
-          )
+        port.log(
+          `krudo: Tier 2 — Reviser attempt ${revAttempt}/${REVISER_MAX_ATTEMPTS} for claim "${req.name}" (${gateFailure.kind})…`
         )
-        port.log(`krudo: Reviser attempt ${revAttempt}/${REVISER_MAX_ATTEMPTS}…`)
+        port.onReviserAttempt(revAttempt, REVISER_MAX_ATTEMPTS, req.name)
 
         const reviserInput = {
           observe: executor.observe,
@@ -993,6 +1004,7 @@ const runAuthorPhase = async (
         if (reviserProposal.status === 'refused') {
           // Reviser itself was refused (schema/gate failure) — log and continue.
           err(quiet(`krudo: Tier 2 — Reviser refused for claim "${req.name}": ${reviserProposal.reasons.join('; ')}`))
+          port.onStageDone(reviserStage(req.name, revAttempt, REVISER_MAX_ATTEMPTS), 'refused')
           continue
         }
 
@@ -1005,6 +1017,7 @@ const runAuthorPhase = async (
               `krudo: Tier 2 — Reviser cannot-fix for claim "${req.name}" (${gateFailure.kind}): ${revOutput.reason}`
             )
           )
+          port.onStageDone(reviserStage(req.name, revAttempt, REVISER_MAX_ATTEMPTS), 'cannot-fix')
           undoFiles(pkgPath, applied)
           return refused(
             'gate',
@@ -1023,12 +1036,12 @@ const runAuthorPhase = async (
             `krudo: Tier 2 — Reviser changed act for claim "${req.name}" (${gateFailure.kind}): ${revOutput.reason}`
           )
         )
+        port.onStageDone(reviserStage(req.name, revAttempt, REVISER_MAX_ATTEMPTS), revOutput.reason)
       }
 
       if (!anyRepaired) break
 
       // Re-run the gate after repairs.
-      err(quiet(`krudo: re-running gate after Tier 2 repair…`))
       port.log(`krudo: re-running gate after repair…`)
       const { typecheckErrors: reTypecheckErrors, runErrors: reRunErrors, lastEvidence: reEvidence } = await runGate()
       firstTypecheckErrors = reTypecheckErrors
@@ -1056,6 +1069,7 @@ const runAuthorPhase = async (
   // Gate passed: record the brief run time. The proposal dir has served its
   // purpose: every file is placed, so the next brief starts clean.
   rmSync(propDir, { recursive: true, force: true })
+  port.onStageStart(progressStages.proposed)
   const gateNotesAll: Array<string> = [
     ...gateNotes,
     ...(batches.length > 1
@@ -1119,6 +1133,7 @@ const runAuthorPhase = async (
     ].join('\n'),
     diagnostics: []
   }
+  port.onStageDone(progressStages.proposed, `${appliedPaths.length} file${appliedPaths.length === 1 ? '' : 's'} placed`)
   // No finish here: run() ends the view with the result's headline and next
   // command, in the one place every exit flows through.
   return finalResult
@@ -1897,9 +1912,12 @@ The gate checks every test: lint must be clean, a new test must fail before
 the feature exists, and an existing one must pass and must not be vacuous.
 No test is shown to you until the gate says it is ready.
 
-Only one generate runs at a time for a brief. While one is running, another
-call — from a retry after a timeout, or another terminal — says so and asks
-you to run it again for the result, instead of starting a second run.
+Only one generate runs at a time for a brief. At a terminal the running
+generate shows a live progress checklist — one row per stage, ticking off
+as the run walks them. Another call — from a retry after a timeout, or
+another terminal — does not start a second run: it reports where the
+running generate is (the current stage) and asks you to run it again for
+the result.
 
 Freeze the tests with \`krudo brief agree <brief> tests\`. To start over, answer
 \`krudo brief answer <brief> "<what is wrong>"\`.
