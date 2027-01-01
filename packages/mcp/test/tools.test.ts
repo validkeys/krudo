@@ -103,6 +103,23 @@ describe('the tools', () => {
     ).toBe(true)
   })
 
+  it('krudo_agree and krudo_brief_agree take amend with reason for tests, and refuse amend without it', () => {
+    for (const name of ['krudo_agree', 'krudo_brief_agree']) {
+      const schema = tools.find((candidate) => candidate.name === name)!.inputSchema
+      // The re-agree: tests with amend carries the reason it happened.
+      expect(
+        schema.safeParse({ brief: 'b_111111111111', what: 'tests', amend: true, reason: 'fixed helpers' }).success,
+        name
+      ).toBe(true)
+      // amend without reason is refused: the why is the point.
+      expect(schema.safeParse({ brief: 'b_111111111111', what: 'tests', amend: true }).success, name).toBe(false)
+      // tests without amend still takes no reason: freezing is not re-agreeing.
+      expect(schema.safeParse({ brief: 'b_111111111111', what: 'tests', reason: 'fixed helpers' }).success, name).toBe(
+        false
+      )
+    }
+  })
+
   it('krudo_agree toArgs spells each form as the command line takes it', () => {
     const agree = tools.find((t) => t.name === 'krudo_agree')!
     // requirements form
@@ -123,6 +140,21 @@ describe('the tools', () => {
     ])
     // change form
     expect(agree.toArgs({ brief: 'b_abc', what: 'change 1' })).toEqual(['b_abc', 'change', '1'])
+  })
+
+  it('krudo_agree and krudo_brief_agree pass --amend and --reason through for the tests form', () => {
+    for (const name of ['krudo_agree', 'krudo_brief_agree']) {
+      const args = tools
+        .find((candidate) => candidate.name === name)!
+        .toArgs({
+          brief: 'b_111111111111',
+          what: 'tests',
+          amend: true,
+          reason: 'why'
+        })
+      expect(args, name).toContain('--amend')
+      expect(args, name).toContain('--reason')
+    }
   })
 
   it('krudo_gaps takes a brief or a feature, at most one of them; neither judges the whole product', () => {
