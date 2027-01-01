@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   makeGenerate,
   explainTypecheckError,
+  typecheckNoteFor,
   inFlightRegistry,
   acquireBriefLock,
   briefLockFile,
@@ -209,6 +210,31 @@ describe('explainTypecheckError', () => {
 
   it('a line with no error code returns undefined', () => {
     expect(explainTypecheckError('krudo: something went wrong')).toBeUndefined()
+  })
+})
+
+describe('typecheckNoteFor — the note the Author retries with', () => {
+  it('every error line is listed and a bare index access names the flag beside the compiler message', () => {
+    const note = typecheckNoteFor([
+      `krudo/SHOP-R.add-item.ts(53,33): error TS2532: Object is possibly 'undefined'.`,
+      `krudo/SHOP-R.add-item.ts(60,5): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.`
+    ])
+    // The Author sees the compiler's own lines, untouched.
+    expect(note).toContain(`- krudo/SHOP-R.add-item.ts(53,33): error TS2532: Object is possibly 'undefined'.`)
+    expect(note).toContain(`Object is possibly 'undefined'.`)
+    // The flag and the fix pattern ride on the line the Author must fix…
+    expect(note).toContain('noUncheckedIndexedAccess')
+    expect(note).toContain('non-null assertion')
+    // …and only there: an unexplained code carries no suffix.
+    const flagged = note.split('\n').filter((line) => line.includes('TS2345'))
+    expect(flagged).toHaveLength(1)
+    expect(flagged[0]).not.toContain('noUncheckedIndexedAccess')
+  })
+
+  it('a line the mapper cannot read passes through with no suffix', () => {
+    expect(typecheckNoteFor(['krudo: something went wrong'])).toBe(
+      `\n\nThe previous attempt had TypeScript errors. Fix them in this attempt:\n- krudo: something went wrong`
+    )
   })
 })
 

@@ -390,10 +390,20 @@ export const explainTypecheckError = (line: string): string | undefined => {
 }
 
 /** Appends the strictness explanation to one typecheck error line, when the line has one. */
-const withExplanation = (e: string): string => {
+export const withExplanation = (e: string): string => {
   const explanation = explainTypecheckError(e)
   return explanation === undefined ? e : `${e} (${explanation})`
 }
+
+/**
+ * The note sent back to the Author when its batch fails the per-batch
+ * typecheck: every compiler line as-is, each carrying the strictness
+ * explanation when one is known, so the retry fixes the named flag instead
+ * of re-rolling blind.
+ */
+export const typecheckNoteFor = (errors: ReadonlyArray<string>): string =>
+  `\n\nThe previous attempt had TypeScript errors. Fix them in this attempt:\n` +
+  errors.map((e) => `- ${withExplanation(e)}`).join('\n')
 
 /**
  * Runs the Author phase after the gap check passes.
@@ -720,9 +730,7 @@ const runAuthorPhase = async (
         authorFiles.splice(authorFiles.length - authorOutput.files.length)
         authorNotes.splice(authorNotes.length - authorOutput.notes.length)
 
-        const typecheckNote =
-          `\n\nThe previous attempt had TypeScript errors. Fix them in this attempt:\n` +
-          batchTypecheckReport.errors.map((e) => `- ${withExplanation(e)}`).join('\n')
+        const typecheckNote = typecheckNoteFor(batchTypecheckReport.errors)
 
         const retryProposal = await Effect.runPromise(
           runRole(
