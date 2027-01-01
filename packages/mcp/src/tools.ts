@@ -1852,7 +1852,7 @@ const krudo_agents_lint: Tool = vocabTool({
 // The change tools (C1–C13, P2, P3)
 // ---------------------------------------------------------------------------
 
-const changeGate = z.enum(['rules', 'guard', 'scope', 'contract', 'claims', 'review'])
+const changeGate = z.enum(['rules', 'guard', 'scope', 'contract', 'rules-verdict', 'claims', 'review'])
 const changeGateStatus = z.enum(['clean', 'finding', 'unverified', 'not-linked'])
 const changeState = z.enum(['opened', 'agreed', 'rejected'])
 const changeId = z

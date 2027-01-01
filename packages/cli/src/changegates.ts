@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { Effect } from 'effect'
+import { evidenceCited, type ChangedLines, type RuleVerdict } from '@krudo/agents'
 import type { Brief } from './briefstore.js'
 import {
   changeGateNames,
@@ -12,11 +13,18 @@ import {
   type Target
 } from './changestore.js'
 import type { Coverage, Source } from './codefacts.js'
-import { type Design, nextOf as designNext, deliveredTasksOf } from './designstore.js'
+import {
+  type Design,
+  type DesignRule,
+  nextOf as designNext,
+  deliveredTasksOf,
+  decisionsOf,
+  readDesignRules
+} from './designstore.js'
 import { loadRules, type AskFn } from './designgates.js'
 import { verdictOf } from './done.js'
 import { fouls, type FoulsInput } from './guard.js'
-import { REVISION_PATTERN, defaultBranch, diffNames, headSha, mergeBaseOf, revParse } from './gitrev.js'
+import { REVISION_PATTERN, changedLines, defaultBranch, diffNames, headSha, mergeBaseOf, revParse } from './gitrev.js'
 import { gh, type GhPort } from './github.js'
 import { parseLock, type LockFile } from './lock.js'
 import { isKrudoOwn, isTestFile, lint, treeAt, type Tree } from './rulelint.js'
@@ -677,10 +685,76 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
     })
   }
 
+  // A5: the agreed rules of the linked design. The ledger decides: only
+  // 'rules agreed' makes the design's rules file binding, and an absent or
+  // unreadable file holds none — no verdicts are ever required of a review
+  // without them.
+  const agreedRules: ReadonlyArray<DesignRule> = (() => {
+    if (design === undefined) return []
+    if (!decisionsOf(root, design.id).some((decision) => decision.decision === 'rules agreed')) return []
+    const read = readDesignRules(root, design.id)
+    return read.ok && 'rules' in read ? read.rules : []
+  })()
+  // The review's answers become gate items: a rule the review dropped is a
+  // finding (the breach is the rule, not a line), and one it kept without
+  // citing a changed line of the diff — or never answered at the head — is
+  // unverified. The verdicts of a review at another revision count for
+  // nothing: only a review at the head answers for it. The items run where
+  // the review check runs (lint and agree), so a review in progress never
+  // reads its own missing answers as what the blocking checks found.
+  if (facts.withReview && agreedRules.length > 0) {
+    const answered = new Map<string, RuleVerdict>(
+      facts.review !== undefined && facts.review.revision === target.head
+        ? (facts.review.ruleVerdicts ?? []).map((verdict) => [verdict.id, verdict] as const)
+        : []
+    )
+    // The changed lines cost a git diff, so they are read only when a kept:true
+    // verdict exists to check a citation against.
+    let changedOf: ReadonlyArray<ChangedLines> | undefined
+    const changedAt = (): ReadonlyArray<ChangedLines> => {
+      changedOf ??= [...changedLines(root, target.base, target.head).entries()].map(([path, ranges]) => ({
+        path,
+        ranges
+      }))
+      return changedOf
+    }
+    for (const rule of agreedRules) {
+      const verdict = answered.get(rule.id)
+      if (verdict === undefined) {
+        items.push({
+          kind: 'unverified',
+          gate: 'rules-verdict',
+          key: `rules-verdict:${rule.id}:none`,
+          severity: 'error',
+          text: `rule ${rule.id} has no verdict at the head: the review has not answered it`,
+          verifiedBy: `krudo change review ${facts.changeId}`
+        })
+      } else if (!verdict.kept) {
+        items.push({
+          kind: 'finding',
+          gate: 'rules-verdict',
+          key: `rules-verdict:${rule.id}`,
+          severity: 'error',
+          text: `rule ${rule.id} is not kept: ${rule.text}`
+        })
+      } else if (!evidenceCited(verdict.evidence, target.files, changedAt())) {
+        items.push({
+          kind: 'unverified',
+          gate: 'rules-verdict',
+          key: `rules-verdict:${rule.id}:uncited`,
+          severity: 'error',
+          text: `the verdict for rule ${rule.id} cites no changed line of the diff`,
+          verifiedBy: `krudo change review ${facts.changeId}`
+        })
+      }
+    }
+  }
+
   const statusOf = (gate: ChangeGateName): ChangeGateStatus => {
     // A gate whose link is absent did not run; that is not a pass, and it is nothing to fix either.
     if (gate === 'scope' || gate === 'contract') return design === undefined ? 'not-linked' : statusOfItems(gate)
     if (gate === 'claims') return brief === undefined ? 'not-linked' : statusOfItems(gate)
+    if (gate === 'rules-verdict') return agreedRules.length === 0 ? 'not-linked' : statusOfItems(gate)
     return statusOfItems(gate)
   }
   const statusOfItems = (gate: ChangeGateName): ChangeGateStatus => {
@@ -689,12 +763,8 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   }
   const names: ReadonlyArray<ChangeGateName> = facts.withReview
     ? changeGateNames
-    : changeGateNames.filter((gate) => gate !== 'review')
-  // The rules-verdict gate is named but not yet computed by any check (A5), so
-  // until the gates read the review's verdicts it shows nowhere: a gate that
-  // cannot run is never a pass.
-  const shown: ReadonlyArray<ChangeGateName> = names.filter((gate) => gate !== 'rules-verdict')
-  const gates = shown.map((gate) => ({ gate, status: statusOf(gate) }))
+    : changeGateNames.filter((gate) => gate !== 'review' && gate !== 'rules-verdict')
+  const gates = names.map((gate) => ({ gate, status: statusOf(gate) }))
 
   return { ok: true, revision: target.head, gates, items, contract, claims, coverage, sources }
 }

@@ -369,6 +369,7 @@ describe('krudo change lint and krudo change list', () => {
       ['guard', 'clean'],
       ['scope', 'not-linked'],
       ['contract', 'not-linked'],
+      ['rules-verdict', 'not-linked'],
       ['claims', 'not-linked'],
       ['review', 'unverified']
     ])
