@@ -6,7 +6,14 @@ import { runRole, referee, type RefereeInput, renderRefereeInput } from '@krudo/
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
-import { read as readBrief, save as saveBrief, latest as latestBrief, archivedNote } from './briefstore.js'
+import {
+  read as readBrief,
+  save as saveBrief,
+  list as listBriefs,
+  mostRecentAgreed,
+  hasAgreedGoalposts,
+  archivedNote
+} from './briefstore.js'
 import type { Brief } from './briefstore.js'
 import { readLatest } from './evidence.js'
 import { fouls as computeFouls, type FoulsInput, type Foul } from './guard.js'
@@ -165,26 +172,47 @@ Example:
     }
     const pkgPath = pkg.path
 
-    // Find the brief.
+    // Find the brief. When none is named, the pick must have agreed
+    // goalposts — a never-agreed draft would judge the whole repo against
+    // nothing. The notice and the refusal ride diagnostics (stderr), so
+    // stdout stays the protocol channel for the daemon and the MCP door.
     let brief: Brief | undefined
+    const diagnostics: Array<string> = []
     if (briefId) {
       brief = readBrief(pkgPath, briefId)
       if (!brief) {
         const msg = `krudo: brief ${briefId} not found — start one with \`krudo brief "<text>"\``
         return errResult(1, msg, briefId)
       }
+      // An archived brief is kept for the record, but krudo never acts on it.
+      const archived = archivedNote(brief)
+      if (archived !== undefined) {
+        return errResult(1, `krudo: ${archived}`, brief.id)
+      }
+      // The caller named this brief deliberately, so a draft is warned
+      // about, not refused.
+      if (!hasAgreedGoalposts(brief)) {
+        diagnostics.push(
+          `krudo: brief ${brief.id} has no agreed goalposts (state ${brief.state}) — reviewing it anyway`
+        )
+      }
     } else {
-      brief = latestBrief(pkgPath)
-      if (!brief) {
-        const msg = `krudo: no open brief — start one with \`krudo brief "<text>"\``
+      const picked = mostRecentAgreed(pkgPath)
+      if (picked === undefined) {
+        const all = listBriefs(pkgPath)
+        if (all.length === 0) {
+          const msg = `krudo: no open brief — start one with \`krudo brief "<text>"\``
+          return errResult(1, msg, '')
+        }
+        const msg = `krudo: no brief with agreed goalposts to review — candidates: ${all
+          .map((b) => `${b.id} (${b.state})`)
+          .join(', ')} — name one, or agree a brief first`
         return errResult(1, msg, '')
       }
-    }
-
-    // An archived brief is kept for the record, but krudo never acts on it.
-    const archived = archivedNote(brief)
-    if (archived !== undefined) {
-      return errResult(1, `krudo: ${archived}`, brief.id)
+      brief = picked
+      diagnostics.push(
+        `krudo: no brief named — reviewing ${picked.id} (state ${picked.state}, the most recently agreed)`
+      )
     }
 
     // Load the index.
@@ -213,11 +241,12 @@ Example:
       const sourceResult = readClaimSource(claimFile, text)
       if (!('error' in sourceResult)) {
         sources.set(claimFile, sourceResult)
-        // Review judges one brief's goalpost, so one claim per file is the scope:
-        // a file's later requirements belong to other briefs and must not
-        // widen the fouls this review reports.
-        const src = sourceResult.claims[0]
-        if (src !== undefined) {
+        // Every parsed claim joins the list, like guard's runGuardOnWorkspace:
+        // one file can hold several exported requirements, and the lock may
+        // agree any of them. code stays undefined: production locks are keyed
+        // by id, and populating code would break lock lookup and guard's
+        // claimsByKey matching, producing false claim-removed fouls.
+        for (const src of sourceResult.claims) {
           claimList.push({
             id: src.export,
             code: undefined,
@@ -231,6 +260,19 @@ Example:
     }
 
     const lock = readLock(pkgPath)
+    // Claim files whose claim is agreed somewhere in the lock, by any brief —
+    // the dual lookup: production locks are keyed by id, and a code (when a
+    // claim ever carries one) is the immutable key. Drift scopes outside work
+    // by this list, not by the brief under review.
+    const lockedFiles = [
+      ...new Set(
+        claimList
+          .filter(
+            (c) => lock?.claims[c.id] !== undefined || (c.code !== undefined && lock?.claims[c.code] !== undefined)
+          )
+          .map((c) => c.file)
+      )
+    ]
     let agentsText: string | undefined
     try {
       agentsText = readFileSync(join(pkgPath, 'krudo', 'AGENTS.md'), 'utf8')
@@ -256,16 +298,11 @@ Example:
     // Compute drift facts.
     const changedFiles = deps.gitChanged(workspace.root, brief.baseCommit)
 
-    // Build agreed claims with status from evidence.
+    // Build agreed claims with status from evidence. The lock already knows
+    // each claim's file, so no file rides along here.
     const agreedClaims = brief.requirements
       .filter((r) => r.agreed)
       .map((r) => {
-        const claimFile =
-          pkgFiles.find((f) =>
-            readClaimSource(f, readFileSync(f, 'utf8') || '')
-              .toString()
-              .includes(r.name)
-          ) ?? ''
         const records = (evidenceFile?.records ?? []).filter(
           (rec) => rec.id === r.name || rec.id.endsWith(`.${r.name}`)
         )
@@ -281,19 +318,29 @@ Example:
               : 'never-run'
         return {
           name: r.name,
-          claimFile: relativeTo(workspace.root, claimFile),
           status
         }
       })
+
+    // brief.applied paths are package-root-relative; claimFiles and
+    // changedFiles are workspace-root-relative, so normalize them before
+    // drift compares the two. m3 wires the same list into the Referee input.
+    const appliedRootRelative = brief.applied.map((p) => relativeTo(workspace.root, join(pkgPath, p)))
 
     const driftInput: DriftInput = {
       changedFiles,
       packageDir: pkgPath,
       claimFiles: pkgFiles.map((f) => relativeTo(workspace.root, f)),
+      lockedFiles,
       agreedClaims,
-      brief
+      brief: { ...brief, applied: appliedRootRelative }
     }
     const driftFacts = drift(driftInput)
+
+    // Files the Referee must never dismiss: everything the lock agrees by
+    // any brief, plus everything this brief placed. One set, since a file
+    // can be both.
+    const protectedFiles = [...new Set([...lockedFiles, ...appliedRootRelative])]
 
     // Load ruleOverrides.
     let ruleOverrides: Array<{ rule: string; reason: string }> = []
@@ -306,10 +353,21 @@ Example:
       /* no config */
     }
 
-    // Ask the Referee when something changed or there are facts.
-    let rails: Array<ReviewRail> = []
+    // Placed facts become rails directly, with no model call: the kernel
+    // decides, a role proposes (role.ts). The count is kept separately so
+    // isOnCourse reads plainly.
+    const placedRails: Array<ReviewRail> = driftFacts
+      .filter((f) => f.kind === 'placed')
+      .map((f) => ({
+        fact: f.id,
+        advice: f.sentence,
+        reason: 'kernel rule: the brief placed this file (brief.applied) — no model decides this'
+      }))
+    const rails: Array<ReviewRail> = [...placedRails]
     let refereeSkipped: string | undefined
-    const needsReferee = changedFiles.length > 0 || driftFacts.length > 0
+    // Placed facts alone never wake the model: the rail above is the whole
+    // answer, so a clean tree with only placed facts still skips the Referee.
+    const needsReferee = changedFiles.length > 0 || driftFacts.some((f) => f.kind !== 'placed')
     let onCourse = foulsResult.fouls.length === 0
 
     if (needsReferee) {
@@ -341,10 +399,15 @@ Example:
           'no model configured for the Referee — run `krudo setup config ai:register <provider>` to enable guard rails'
       } else {
         const refereeInput: RefereeInput = {
-          driftFacts: driftFacts.map((f) => ({ id: f.id, kind: f.kind, sentence: f.sentence })),
+          // Placed facts never reach the model: needsReferee already
+          // excludes them, and this filter asserts that defensively.
+          driftFacts: driftFacts
+            .filter((f) => f.kind !== 'placed')
+            .map((f) => ({ id: f.id, kind: f.kind, sentence: f.sentence })),
           agreedRequirements: brief.requirements.filter((r) => r.agreed).map((r) => r.name),
           changedFiles: [...changedFiles],
-          foulsAsText: foulsResult.fouls.map((f) => f.message)
+          foulsAsText: foulsResult.fouls.map((f) => f.message),
+          protectedFiles
         }
         const proposal = await Effect.runPromise(
           roleRunner(referee, refereeInput, `${ctx.context}\n\n${renderRefereeInput(refereeInput)}`, modelPort)
@@ -354,14 +417,26 @@ Example:
           const output = proposal.output
           onCourse = output.onCourse
 
-          // Rails from facts.
+          // Rails from facts, then from outside work, filtered as one list.
+          const refereeRails: Array<ReviewRail> = []
           for (const rail of output.rails) {
-            rails.push({ fact: rail.factId, advice: rail.advice, reason: rail.reason })
+            refereeRails.push({ fact: rail.factId, advice: rail.advice, reason: rail.reason })
           }
-          // Rails from outside work.
           for (const work of output.outsideWork) {
-            rails.push({ fact: work.path, advice: work.advice, reason: work.reason })
+            refereeRails.push({ fact: work.path, advice: work.advice, reason: work.reason })
           }
+          // Post-filter rather than gate-refusing the whole output: refusing
+          // burns retries and, on exhaustion, loses all rails, so a
+          // confabulated rail naming an agreed file is dropped here instead.
+          // The rail's fact field is checked too — an outsideWork-derived
+          // rail carries the path itself there, and the gate backstop can
+          // only catch what still matches exactly at the gate. Placed rails
+          // never pass through this filter.
+          rails.push(
+            ...refereeRails.filter(
+              (r) => !protectedFiles.some((p) => r.advice.includes(p) || r.reason.includes(p) || r.fact.includes(p))
+            )
+          )
 
           // Approval requests become pending change requests.
           if (output.approvalRequest) {
@@ -379,8 +454,16 @@ Example:
             const updatedBrief: Brief = { ...brief, changeRequests }
             saveBrief(pkgPath, updatedBrief)
           }
+        } else if (proposal.cause === 'gate' || proposal.cause === 'answer') {
+          // The role refused its own answer: surface its reasons. This is
+          // not a missing model, so the ai:register line would be a lie here.
+          for (const reason of proposal.reasons) {
+            err(`krudo: the Referee was refused: ${reason}`)
+          }
+          const n = proposal.reasons.length
+          refereeSkipped = `the Referee was refused by its gate (${n} ${n === 1 ? 'reason' : 'reasons'})`
         } else {
-          // No model available.
+          // No model available, or nothing came back the role could read.
           err(
             `krudo: no model set for the Referee — run \`krudo setup config ai:register <provider>\` to enable guard rails`
           )
@@ -401,15 +484,8 @@ Example:
       foulsResult.approvedObserveChanges.map(({ key, boundary, by, at, auto }) => ({ key, boundary, by, at, auto }))
     )
 
-    // Compute byHost. Use dynamic import — require() is not available in ESM.
-    const allBriefs = await (async () => {
-      try {
-        const { list } = await import('./briefstore.js')
-        return list(pkgPath)
-      } catch {
-        return [brief]
-      }
-    })()
+    // Compute byHost.
+    const allBriefs = listBriefs(pkgPath)
     const allCards = allBriefs.map((b) => reportCard(b, [])) as Array<ReportCard & { agentHost: string }>
     const hostTable = byHost(allCards)
 
@@ -433,7 +509,9 @@ Example:
       }
     }
 
-    const isOnCourse = onCourse && foulsResult.fouls.length === 0
+    // A placed rail keeps the work off course even when the fouls and the
+    // Referee are clean: the brief's own placement still asks for agreement.
+    const isOnCourse = onCourse && foulsResult.fouls.length === 0 && placedRails.length === 0
     const textLines: Array<string> = [`Brief ${brief.id}: ${isOnCourse ? 'on course' : 'off course'}`, '']
     if (foulsResult.fouls.length > 0) {
       textLines.push('Fouls:')
@@ -470,7 +548,7 @@ Example:
         report: `krudo/briefs/${brief.id}.json`
       },
       text: textLines.join('\n'),
-      diagnostics: []
+      diagnostics
     }
   }
 

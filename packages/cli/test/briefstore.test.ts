@@ -3,7 +3,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execSync, spawnSync } from 'node:child_process'
 import { expect, it } from '@effect/vitest'
-import { briefsDir, latest, list, open, proposalsDir, read, save, type Brief } from '../src/briefstore.js'
+import {
+  briefsDir,
+  hasAgreedGoalposts,
+  latest,
+  list,
+  mostRecentAgreed,
+  open,
+  proposalsDir,
+  read,
+  save,
+  type Brief
+} from '../src/briefstore.js'
 
 /** Creates a fresh temporary package directory. */
 const tempPkg = (): string => {
@@ -83,6 +94,104 @@ it('list is newest first and latest skips a closed brief', () => {
 
   const l = latest(pkg)
   expect(l?.id).toBe(b2.id)
+})
+
+it('mostRecentAgreed picks the frozen brief over a newer never-agreed draft', () => {
+  const pkg = tempPkg()
+  // The draft opened last, so list() and latest() would name it first.
+  const draft = open(pkg, 'Draft', new Date('2026-01-03T00:00:00Z'))
+  save(pkg, draft)
+  const frozen: Brief = { ...open(pkg, 'Frozen', new Date('2026-01-01T00:00:00Z')), state: 'frozen' }
+  save(pkg, frozen)
+
+  expect(mostRecentAgreed(pkg)?.id).toBe(frozen.id)
+})
+
+it('mostRecentAgreed ranks by the last agreement, not by openedAt', () => {
+  const pkg = tempPkg()
+  // Opened earlier, agreed later: the winner by activity.
+  const laterAgreed: Brief = {
+    ...open(pkg, 'Opened first', new Date('2026-01-01T00:00:00Z')),
+    state: 'agreed',
+    agreements: [{ type: 'requirements', by: 'alice', at: '2026-03-01T00:00:00Z', through: 'terminal' }]
+  }
+  save(pkg, laterAgreed)
+  const earlierAgreed: Brief = {
+    ...open(pkg, 'Opened second', new Date('2026-02-01T00:00:00Z')),
+    state: 'agreed',
+    agreements: [{ type: 'requirements', by: 'alice', at: '2026-02-02T00:00:00Z', through: 'terminal' }]
+  }
+  save(pkg, earlierAgreed)
+
+  expect(mostRecentAgreed(pkg)?.id).toBe(laterAgreed.id)
+})
+
+it('mostRecentAgreed prefers a non-closed brief over a more recently active closed one', () => {
+  const pkg = tempPkg()
+  const closed: Brief = {
+    ...open(pkg, 'Closed', new Date('2026-01-01T00:00:00Z')),
+    state: 'closed',
+    closedAt: '2026-03-01T00:00:00Z',
+    agreements: [{ type: 'tests', by: 'alice', at: '2026-02-20T00:00:00Z', through: 'terminal' }]
+  }
+  save(pkg, closed)
+  const frozen: Brief = {
+    ...open(pkg, 'Frozen', new Date('2026-01-02T00:00:00Z')),
+    state: 'frozen',
+    agreements: [{ type: 'requirements', by: 'alice', at: '2026-01-15T00:00:00Z', through: 'terminal' }]
+  }
+  save(pkg, frozen)
+
+  expect(mostRecentAgreed(pkg)?.id).toBe(frozen.id)
+})
+
+it('mostRecentAgreed returns a closed brief when it is the only candidate', () => {
+  const pkg = tempPkg()
+  const draft = open(pkg, 'Draft', new Date('2026-01-03T00:00:00Z'))
+  save(pkg, draft)
+  const closed: Brief = {
+    ...open(pkg, 'Closed', new Date('2026-01-01T00:00:00Z')),
+    state: 'closed',
+    closedAt: '2026-02-01T00:00:00Z',
+    agreements: [{ type: 'tests', by: 'alice', at: '2026-01-20T00:00:00Z', through: 'terminal' }]
+  }
+  save(pkg, closed)
+
+  expect(mostRecentAgreed(pkg)?.id).toBe(closed.id)
+})
+
+it('mostRecentAgreed is undefined when only never-agreed drafts exist', () => {
+  const pkg = tempPkg()
+  const draft = open(pkg, 'Draft', new Date('2026-01-01T00:00:00Z'))
+  save(pkg, draft)
+  const emptyAgreements: Brief = {
+    ...open(pkg, 'Empty agreements', new Date('2026-01-02T00:00:00Z')),
+    state: 'proposed',
+    agreements: []
+  }
+  save(pkg, emptyAgreements)
+
+  expect(mostRecentAgreed(pkg)).toBeUndefined()
+})
+
+it('mostRecentAgreed is undefined when there are no briefs', () => {
+  expect(mostRecentAgreed(tempPkg())).toBeUndefined()
+})
+
+it('hasAgreedGoalposts counts a frozen brief or any recorded agreement as agreed', () => {
+  // A brief saved before the agreements field existed: the frozen state counts.
+  const frozen: Brief = { ...open(tempPkg(), 'Frozen', new Date()), state: 'frozen' }
+  expect(hasAgreedGoalposts(frozen)).toBe(true)
+  // Any state with a recorded agreement counts.
+  const agreed: Brief = {
+    ...open(tempPkg(), 'Agreed', new Date()),
+    state: 'agreed',
+    agreements: [{ type: 'requirements', by: 'alice', at: '2026-01-01T00:00:00Z', through: 'terminal' }]
+  }
+  expect(hasAgreedGoalposts(agreed)).toBe(true)
+  // A never-agreed draft counts as nothing.
+  const draft = open(tempPkg(), 'Draft', new Date())
+  expect(hasAgreedGoalposts(draft)).toBe(false)
 })
 
 it('a file that is not JSON reads as undefined', () => {

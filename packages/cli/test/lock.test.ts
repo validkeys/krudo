@@ -255,6 +255,33 @@ describe('diffFingerprint', () => {
     notProven: []
   })
 
+  // Issue #123: two executors registered on the same boundary ('Cli') must be compared
+  // independently — the old Map-by-boundary compare deduplicated them into one slot.
+  const cliExecutorOne = {
+    ...makeSource().executors[0]!,
+    tag: 'Cli',
+    observe: '() => Effect.gen(function* () { yield* assert.equal(r.exitCode, 0) })'
+  }
+  const cliExecutorTwo = {
+    ...makeSource().executors[0]!,
+    tag: 'Cli',
+    observe: '() => Effect.gen(function* () { yield* assert.notEqual(r.exitCode, 0) })'
+  }
+  const twoCliClaim = (): Claim => makeClaim({ executors: ['Cli', 'Cli'] })
+  const twoCliSource = (): ClaimSource => makeSource({ executors: [cliExecutorOne, cliExecutorTwo] })
+  const twoCliRecord = (): import('../src/lock.js').LockedClaim => ({
+    id: 'shop.add',
+    file: 'krudo/SHOP-R.add.ts',
+    hash: fingerprint(twoCliClaim(), twoCliSource()).hash,
+    name: squash(twoCliClaim().name),
+    givens: twoCliClaim().givens.map((g) => (g === null ? '' : squash(g))),
+    registrations: ['Cli', 'Cli'],
+    observes: fingerprint(twoCliClaim(), twoCliSource()).observes,
+    agreed: { by: 'alice', at: '2026-12-11T00:00:00.000Z', through: 'terminal' },
+    history: [],
+    notProven: []
+  })
+
   it('an unchanged fingerprint gives no changes', () => {
     const fp = fingerprint(makeClaim(), makeSource())
     const changes = diffFingerprint('shop.add', baseRecord(), fp)
@@ -276,6 +303,39 @@ describe('diffFingerprint', () => {
     expect(c.boundary).toBe('App')
     expect(c.before).toBeDefined()
     expect(c.after).toBeDefined()
+  })
+
+  it('two executors on one boundary: a changed observe labels its position, like Cli[1]', () => {
+    const claim = makeClaim({ executors: ['Cli', 'Cli'] })
+    const cliExec = (observe: string) => ({ ...makeSource().executors[0]!, tag: 'Cli', observe })
+    const lockedFp = fingerprint(
+      claim,
+      makeSource({ executors: [cliExec('() => Effect.void'), cliExec('() => Effect.void')] })
+    )
+    // Only the second Cli entry's observe changes; the first is untouched.
+    const fp = fingerprint(
+      claim,
+      makeSource({ executors: [cliExec('() => Effect.void'), cliExec('() => Effect.void or so')] })
+    )
+    const changes = diffFingerprint('shop.add', lockedFp, fp)
+    expect(changes).toHaveLength(1)
+    expect(changes[0]!.kind).toBe('observe-changed')
+    const c = changes[0] as import('../src/lock.js').Change & { kind: 'observe-changed' }
+    expect(c.boundary).toBe('Cli')
+    expect(c.label).toBe('Cli[1]')
+  })
+
+  it('a single executor on a boundary keeps the plain label', () => {
+    const claim = makeClaim({ executors: ['Cli'] })
+    const cliExec = (observe: string) => ({ ...makeSource().executors[0]!, tag: 'Cli', observe })
+    const lockedFp = fingerprint(claim, makeSource({ executors: [cliExec('() => Effect.void')] }))
+    const fp = fingerprint(claim, makeSource({ executors: [cliExec('() => Effect.void or so')] }))
+    const changes = diffFingerprint('shop.add', lockedFp, fp)
+    expect(changes).toHaveLength(1)
+    expect(changes[0]!.kind).toBe('observe-changed')
+    const c = changes[0] as import('../src/lock.js').Change & { kind: 'observe-changed' }
+    expect(c.boundary).toBe('Cli')
+    expect(c.label).toBe('Cli')
   })
 
   it('a new name gives name-changed', () => {
@@ -306,6 +366,44 @@ describe('diffFingerprint', () => {
     const fp = fingerprint(makeClaim({ executors: ['App', 'Api'] }), twoExec)
     const changes = diffFingerprint('shop.add', baseRecord(), fp)
     expect(changes.some((c) => c.kind === 'registrations-changed')).toBe(true)
+  })
+
+  it('changing only the first of two same-boundary observes gives exactly one observe-changed with the first locked text', () => {
+    const firstAfter = '() => Effect.gen(function* () { yield* assert.equal(r.exitCode, 1) })'
+    const edited = makeSource({ executors: [{ ...cliExecutorOne, observe: firstAfter }, cliExecutorTwo] })
+    const changes = diffFingerprint('shop.add', twoCliRecord(), fingerprint(twoCliClaim(), edited))
+    expect(changes).toHaveLength(1)
+    expect(changes[0]!.kind).toBe('observe-changed')
+    const c = changes[0] as import('../src/lock.js').Change & { kind: 'observe-changed' }
+    expect(c.boundary).toBe('Cli')
+    // The literal issue repro: before must be executor ONE's locked text, not executor two's.
+    expect(c.before).toBe(cliExecutorOne.observe)
+    expect(c.after).toBe(firstAfter)
+  })
+
+  it('changing only the second of two same-boundary observes gives exactly one observe-changed', () => {
+    const secondAfter = '() => Effect.gen(function* () { yield* assert.notEqual(r.exitCode, 9) })'
+    const edited = makeSource({ executors: [cliExecutorOne, { ...cliExecutorTwo, observe: secondAfter }] })
+    const changes = diffFingerprint('shop.add', twoCliRecord(), fingerprint(twoCliClaim(), edited))
+    expect(changes).toHaveLength(1)
+    expect(changes[0]!.kind).toBe('observe-changed')
+    const c = changes[0] as import('../src/lock.js').Change & { kind: 'observe-changed' }
+    expect(c.boundary).toBe('Cli')
+    expect(c.before).toBe(cliExecutorTwo.observe)
+    expect(c.after).toBe(secondAfter)
+  })
+
+  it('two unchanged same-boundary observes give no changes', () => {
+    const changes = diffFingerprint('shop.add', twoCliRecord(), fingerprint(twoCliClaim(), twoCliSource()))
+    expect(changes).toHaveLength(0)
+  })
+
+  it('one of two same-boundary executors turned todo gives no changes', () => {
+    const todoFirst = makeSource({
+      executors: [{ ...cliExecutorOne, todo: 'not yet', observe: '' }, cliExecutorTwo]
+    })
+    const changes = diffFingerprint('shop.add', twoCliRecord(), fingerprint(twoCliClaim(), todoFirst))
+    expect(changes).toHaveLength(0)
   })
 })
 

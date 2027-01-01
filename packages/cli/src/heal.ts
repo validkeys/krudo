@@ -304,8 +304,25 @@ Example:
     // --executor names match the TypeScript identifier in the claim source (App, Api, Web).
     // When --boundary is given it takes precedence; when --executor is given it is tried
     // first as a tag match, then as a boundary name fallback.
+    // The executor slot of a record; records from evidence written before slots
+    // existed read as slot 0. Accepts core Evidence and run records alike.
+    const slotOf = (r: { readonly executorIndex?: number | undefined }): number => r.executorIndex ?? 0
+    // The compound key one executor slot is read and stored under.
+    const slotKey = (boundary: string, slot: number): string => `${boundary}#${slot}`
     const targetBoundary = boundaryFilter ?? failedRecords[0]?.boundary ?? ''
-    const failedRecord = failedRecords.find((r) => r.boundary === targetBoundary) ?? failedRecords[0]!
+    // The slot to heal at the target boundary. When two or more executors share
+    // the boundary and more than one of them failed, the first failed slot is
+    // healed and a warning says how to reach the others; the hard error stays
+    // reserved for an explicitly out-of-range --executor <tag>.
+    const failedAtBoundary = failedRecords.filter((r) => r.boundary === targetBoundary)
+    const failedSlots = [...new Set(failedAtBoundary.map(slotOf))]
+    let targetSlot = failedSlots[0] ?? 0
+    let ambiguityWarning =
+      failedSlots.length >= 2
+        ? `krudo: ${failedSlots.length} executors share boundary "${targetBoundary}"; healing the first failed one (slot ${targetSlot}) — pass --executor <tag> to disambiguate`
+        : undefined
+    const failedRecord =
+      failedRecords.find((r) => r.boundary === targetBoundary && slotOf(r) === targetSlot) ?? failedRecords[0]!
     const failure = failedRecord.error ?? 'The test failed'
 
     // Find the claim file.
@@ -357,31 +374,43 @@ Example:
         } else {
           // Treat executorKey as a boundary name: fall through to position lookup.
           // If the boundary name doesn't match any evidence record either, error out.
+          // Distinct compound keys in first-appearance order; user input is matched
+          // against the plain boundary name with the slot stripped.
           const asBoundary = executorKey.toLowerCase()
           const boundaryOrder: Array<string> = []
           for (const r of records.filter((r) => !r.vacuous)) {
-            if (!boundaryOrder.includes(r.boundary)) boundaryOrder.push(r.boundary)
+            const key = slotKey(r.boundary, slotOf(r))
+            if (!boundaryOrder.includes(key)) boundaryOrder.push(key)
           }
-          const boundaryIdx = boundaryOrder.findIndex((b) => b.toLowerCase() === asBoundary)
+          const plain = (key: string): string => key.slice(0, key.lastIndexOf('#'))
+          const boundaryIdx = boundaryOrder.findIndex((key) => plain(key).toLowerCase() === asBoundary)
           if (boundaryIdx !== -1 && boundaryIdx < claimSrc.executors.length) {
             executorSrc = claimSrc.executors[boundaryIdx]!
           } else {
+            const plainOrder: Array<string> = []
+            for (const key of boundaryOrder) {
+              const b = plain(key)
+              if (!plainOrder.includes(b)) plainOrder.push(b)
+            }
             const validTags = claimSrc.executors.map((e) => e.tag).join(', ')
-            const validBoundaries = boundaryOrder.length > 0 ? boundaryOrder.join(', ') : 'none in evidence'
+            const validBoundaries = plainOrder.length > 0 ? plainOrder.join(', ') : 'none in evidence'
             const msg = `krudo: "${executorKey}" not found in source of "${claimTarget}". Valid executor tags: ${validTags}. Valid boundary names: ${validBoundaries}`
             return errResult(1, msg, briefId, claimTarget, executorKey)
           }
         }
       }
     } else if (targetBoundary) {
-      // Derive executor by boundary position.
-      // Collect the unique boundary names that appear in the evidence for this claim,
-      // in the order they first appear (which matches executor registration order).
+      // Derive executor by boundary slot.
+      // Collect the distinct compound boundary#executorIndex keys that appear in the
+      // evidence for this claim, in the order they first appear (which matches
+      // executor registration order), so two executors that share a boundary name
+      // each keep their own position.
       const boundaryOrder: Array<string> = []
       for (const r of records.filter((r) => !r.vacuous)) {
-        if (!boundaryOrder.includes(r.boundary)) boundaryOrder.push(r.boundary)
+        const key = slotKey(r.boundary, slotOf(r))
+        if (!boundaryOrder.includes(key)) boundaryOrder.push(key)
       }
-      const boundaryIdx = boundaryOrder.indexOf(targetBoundary)
+      const boundaryIdx = boundaryOrder.indexOf(slotKey(targetBoundary, targetSlot))
       if (boundaryIdx !== -1 && boundaryIdx < claimSrc.executors.length) {
         executorSrc = claimSrc.executors[boundaryIdx]!
       }
@@ -391,6 +420,14 @@ Example:
       const msg = `krudo: no executor found for boundary "${targetBoundary}" in source of "${claimTarget}"`
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
+    // The slot the chosen executor holds in the claim source. For a boundary or
+    // default target this is the slot picked above; for an explicit --executor tag
+    // it is the tag's position. The confirmation below judges this slot only.
+    const resolvedSlot = claimSrc.executors.indexOf(executorSrc)
+    if (resolvedSlot >= 0) targetSlot = resolvedSlot
+    // An explicit --executor already disambiguated the slot, so the ambiguity
+    // warning (which suggests passing --executor) must not claim a wrong slot.
+    if (executorKey) ambiguityWarning = undefined
 
     // Build the Healer input.
     // Collect given source bodies from the claim file itself, then augment
@@ -596,7 +633,9 @@ Example:
     // observe passed even when act does nothing (BAD = vacuous).
     // "vacuous: true, passed: false" means the vacuity check ran and the observe
     // did NOT pass with no-op act (GOOD = not vacuous).
-    const targetRecords = runResult.filter((r) => r.boundary === targetBoundary)
+    // The records are scoped to the healed slot, so the other executor's record
+    // at the same boundary can never satisfy this verdict.
+    const targetRecords = runResult.filter((r) => r.boundary === targetBoundary && slotOf(r) === targetSlot)
     if (targetRecords.length === 0) {
       // Nothing ran, so nothing was shown either way. Put the file back and say
       // that, rather than that the test still fails.
@@ -657,7 +696,7 @@ Example:
         report: `krudo/briefs/${briefId}.json`
       },
       text: textResult,
-      diagnostics: []
+      diagnostics: ambiguityWarning === undefined ? [] : [ambiguityWarning]
     }
   }
 
