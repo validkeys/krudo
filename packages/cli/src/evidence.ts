@@ -29,6 +29,19 @@ export const latestFile = (root: string): string => join(evidenceDir(root), 'lat
 /** The key a requirement's known executors are stored under: its dot-path id. */
 export const knownKey = (id: string): string => id
 
+/**
+ * The identity of one executor slot: `Cli#0`, `Cli#1`. Two executors may
+ * share a boundary name; the index keeps them apart.
+ */
+export const slotKey = (boundary: string, executorIndex?: number | undefined): string =>
+  `${boundary}#${executorIndex ?? 0}`
+
+/**
+ * A stored known entry as a slot key: old files hold bare boundary names,
+ * which are executor index 0.
+ */
+export const normalizeSlot = (entry: string): string => (entry.includes('#') ? entry : `${entry}#0`)
+
 const isEvidence = (value: unknown): value is Evidence =>
   typeof value === 'object' &&
   value !== null &&
@@ -76,17 +89,22 @@ export interface Collected {
   readonly unreadable: number
 }
 
-/** The executors each requirement ran at in a set of records, keyed by dot-path id. */
+/** The executor slots each requirement ran at in a set of records, keyed by dot-path id. */
 const seenBy = (records: ReadonlyArray<Evidence>): Record<string, ReadonlyArray<string>> => {
   const seen: Record<string, Array<string>> = {}
   for (const record of records) {
-    const boundaries = (seen[record.id] ??= [])
-    if (!boundaries.includes(record.boundary)) boundaries.push(record.boundary)
+    const slots = (seen[record.id] ??= [])
+    const slot = slotKey(record.boundary, record.executorIndex)
+    if (!slots.includes(slot)) slots.push(slot)
   }
   return seen
 }
 
-/** What is known after a run that may not have run everything: the earlier executors, then the new ones. */
+/**
+ * What is known after a run that may not have run everything: the earlier
+ * executors, then the new ones. Entries are slot keys (`Cli#0`), old bare
+ * names and new slots alike; the merge treats them as opaque strings.
+ */
 const mergeKnown = (
   previous: Readonly<Record<string, ReadonlyArray<string>>>,
   seen: Readonly<Record<string, ReadonlyArray<string>>>

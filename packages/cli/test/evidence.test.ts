@@ -3,10 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
-import { collect, knownKey, latestFile, openRun, readLatest } from '../src/evidence.js'
+import { collect, knownKey, latestFile, normalizeSlot, openRun, readLatest, slotKey } from '../src/evidence.js'
 
-const line = (id: string, boundary: string): string =>
-  JSON.stringify({ id, boundary, vacuous: false, status: 'passed' })
+const line = (id: string, boundary: string, executorIndex?: number): string =>
+  JSON.stringify(
+    executorIndex === undefined
+      ? { id, boundary, vacuous: false, status: 'passed' }
+      : { id, boundary, executorIndex, vacuous: false, status: 'passed' }
+  )
 
 const tempRoot = (): string => mkdtempSync(join(tmpdir(), 'krudo-evidence-'))
 
@@ -31,8 +35,8 @@ it.effect('a run folder is gathered into the latest evidence, then removed', () 
       { id: 'catalog.b', boundary: 'api', vacuous: false, status: 'passed' }
     ])
     expect(collected.evidence.known).toEqual({
-      [knownKey('shopping-cart.a')]: ['domain', 'api'],
-      [knownKey('catalog.b')]: ['api']
+      [knownKey('shopping-cart.a')]: ['domain#0', 'api#0'],
+      [knownKey('catalog.b')]: ['api#0']
     })
     expect(existsSync(dir)).toBe(false)
 
@@ -55,15 +59,47 @@ it.effect('a failed run cannot shrink what a claim is known to be proven at; a c
       })
 
     expect((yield* gather('run-1', ['domain', 'api', 'browser'], true)).evidence.known[key]).toEqual([
-      'domain',
-      'api',
-      'browser'
+      'domain#0',
+      'api#0',
+      'browser#0'
     ])
     // The test script stopped early: the browser tests never ran.
     const failed = yield* gather('run-2', ['domain'], false)
     expect(failed.evidence.records.map((r) => r.boundary)).toEqual(['domain'])
-    expect(failed.evidence.known[key]).toEqual(['domain', 'api', 'browser'])
-    expect((yield* gather('run-3', ['domain'], true)).evidence.known[key]).toEqual(['domain'])
+    expect(failed.evidence.known[key]).toEqual(['domain#0', 'api#0', 'browser#0'])
+    expect((yield* gather('run-3', ['domain'], true)).evidence.known[key]).toEqual(['domain#0'])
+  })
+)
+
+it.effect('two executors on the same boundary are remembered as separate slots', () =>
+  Effect.gen(function* () {
+    const root = tempRoot()
+    const dir = yield* openRun(root, 'run-1')
+    writeFileSync(
+      join(dir, '1.jsonl'),
+      [line('shopping-cart.a', 'Cli', 0), line('shopping-cart.a', 'Cli', 1)].join('\n') + '\n'
+    )
+    const collected = yield* collect(root, dir, true)
+    expect(collected.evidence.known[knownKey('shopping-cart.a')]).toEqual(['Cli#0', 'Cli#1'])
+  })
+)
+
+it.effect('a record without executorIndex is remembered as slot 0', () =>
+  Effect.gen(function* () {
+    const root = tempRoot()
+    const dir = yield* openRun(root, 'run-1')
+    writeFileSync(join(dir, '1.jsonl'), line('shopping-cart.a', 'Cli') + '\n')
+    const collected = yield* collect(root, dir, true)
+    expect(collected.evidence.known[knownKey('shopping-cart.a')]).toEqual(['Cli#0'])
+  })
+)
+
+it.effect('slots are named by boundary and index; old bare entries normalize to slot 0', () =>
+  Effect.sync(() => {
+    expect(slotKey('Cli')).toBe('Cli#0')
+    expect(slotKey('Cli', 2)).toBe('Cli#2')
+    expect(normalizeSlot('Cli')).toBe('Cli#0')
+    expect(normalizeSlot('Cli#1')).toBe('Cli#1')
   })
 )
 
