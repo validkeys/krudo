@@ -4,7 +4,7 @@ import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
 import { index } from './claims.js'
 import { readLatest } from './evidence.js'
-import { judge } from './done.js'
+import { judge, isProven } from './done.js'
 import { makeClaimBrief, type ClaimBriefResult } from './claimbrief.js'
 import { good, quiet, bad } from './style.js'
 
@@ -91,16 +91,15 @@ export const makeClaimNext = (): {
 
     // Find the next claim to work on.
     // Priority: constrained failing > constrained never-run > fulfilled failing > fulfilled never-run.
-    // Skip claims where all failing boundaries are todo (intentionally deferred — no act to write).
+    // Skip proven claims, by the rule of `krudo done`: a todo boundary is
+    // claimed but intentionally not run and a skipped one is excluded by
+    // design, so neither blocks proven — an all-todo, all-skipped or
+    // passed+skipped claim is proven and offers an agent nothing to do.
     const score = (cv: (typeof verdict.claims)[0]): number => {
       const isConstrained = cv.claim.meta.outcome === 'constrained'
       const hasFailed = cv.registrations.some((r) => r.status === 'failed')
       const neverRun = cv.registrations.length === 0
-      // A claim is "done" when all non-todo registrations pass.
-      const nonTodo = cv.registrations.filter((r) => r.status !== 'todo')
-      const allPassed =
-        cv.registrations.length > 0 && nonTodo.every((r) => r.status === 'passed') && cv.notRun.length === 0
-      if (allPassed) return -1 // skip done or all-todo claims
+      if (isProven(cv)) return -1 // skip proven claims — including all-todo, all-skipped, passed+skipped
       if (!hasFailed && !neverRun) return -1 // only todos failing — nothing for an agent to do
       // Higher score = higher priority.
       let s = 0

@@ -91,7 +91,7 @@ export interface Claim {
 
 /** A claim next to the verdict of the latest evidence on it. */
 export type JudgedClaim = Claim & {
-  /** True when the last run passed the claim at every boundary that ran it, and missed none. */
+  /** True when the last run passed the claim at every boundary that ran it and missed none: todo and skipped boundaries (intentionally not run, or excluded by design) do not block proven. */
   readonly proven: boolean
 }
 
@@ -546,15 +546,14 @@ export const claimsVerb: Verb<JudgedIndex> = {
     )
     const indexed = await runEffect(index(workspace))
     // Whether a claim is proven is the rule of "krudo done", read against the
-    // evidence of the last run. done.ts reads this file, so it is loaded here.
-    const { judge } = await import('./done.js')
+    // evidence of the last run. claims.ts follows that rule through isProven,
+    // the single source of truth. done.ts reads this file, so it is loaded here.
+    const { judge, isProven } = await import('./done.js')
     const verdict = judge(indexed.claims, readLatest(workspace.root))
-    const claims: ReadonlyArray<JudgedClaim> = indexed.claims.map((claim, i) => {
-      const { registrations, notRun } = verdict.claims[i]!
-      const proven =
-        registrations.length > 0 && registrations.every((r) => r.status === 'passed') && notRun.length === 0
-      return { ...claim, proven }
-    })
+    const claims: ReadonlyArray<JudgedClaim> = indexed.claims.map((claim, i) => ({
+      ...claim,
+      proven: isProven(verdict.claims[i]!)
+    }))
     const diagnostics = indexed.errors.map((error) => `krudo: could not load ${error.file}: ${error.message}`)
     return {
       exit: indexed.errors.length === 0 ? 0 : 1,
@@ -579,7 +578,9 @@ registered, so nothing runs. No model is called.
 
 With --json, each claim also says whether it is proven: the rule of "krudo
 done", read against the evidence of the last run. A claim is proven when that
-run passed it at every boundary that ran it and missed none.
+run passed it at every boundary that ran it and missed none. A boundary that
+is todo (intentionally not run) or skipped (excluded by design) does not
+block proven.
 
 Usage:
   krudo claim list [--root <dir>] [--json] [package]
