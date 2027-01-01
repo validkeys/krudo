@@ -1935,7 +1935,7 @@ describe('a blocked agree is not silent at the text door (F3)', () => {
     const dir = scratch2()
     const answer = await agreeVerb.run(['--root', dir], dir)
     expect(answer.exit).toBe(1)
-    for (const word of ['Only the user agrees', ...markers, 'terminal', 'agent host']) {
+    for (const word of ['Only the user agrees', ...markers, 'terminal', 'agent host', 'KRUDO_DAEMON=off', 'daemon']) {
       expect(answer.result.next, word).toContain(word)
       expect(answer.diagnostics.join('\n'), word).toContain(word)
     }
