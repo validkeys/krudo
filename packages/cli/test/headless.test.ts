@@ -230,7 +230,13 @@ const askTheReferee = async (pkg: string) => {
   const index = { root: pkg, claims: [], features: [], errors: [], systems: [], domains: [] }
   const { context } = await roleContext({ index: index as never, pkgPath: pkg, tags: [] }, referee)
   return Effect.runPromise(
-    runRole(referee, { driftFacts: [], agreedRequirements: [], changedFiles: [], foulsAsText: [] }, context, modelPort)
+    runRole(
+      referee,
+      // wired in m3
+      { driftFacts: [], agreedRequirements: [], changedFiles: [], foulsAsText: [], protectedFiles: [] },
+      context,
+      modelPort
+    )
   )
 }
 

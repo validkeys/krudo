@@ -24,6 +24,7 @@ const makeInput = (overrides?: Partial<RefereeInput>): RefereeInput => ({
   agreedRequirements: ['A shopper can add an item'],
   changedFiles: [],
   foulsAsText: [],
+  protectedFiles: [],
   ...overrides
 })
 
@@ -226,4 +227,40 @@ it('renderRefereeInput says (none) for empty sections', () => {
   expect(text).toContain('<!-- DATA: drift facts -->\n(none)')
   expect(text).toContain('<!-- DATA: changed files since the brief was opened -->\n(none)')
   expect(text).toContain('<!-- DATA: fouls found by the kernel -->\n(none)')
+})
+
+it('renderRefereeInput renders the locked-or-placed block after the fouls block', () => {
+  const text = renderRefereeInput(
+    makeInput({ protectedFiles: ['krudo/claims/add-an-item.ts', 'krudo/claims/remove-an-item.ts'] })
+  )
+  expect(text).toContain('<!-- DATA: files locked or placed by a brief -->')
+  expect(text).toContain(
+    "a file listed here is locked or placed by a brief — never advise removing or deferring it; drift from the agreement is already reported by the kernel's fouls"
+  )
+  expect(text).toContain('krudo/claims/add-an-item.ts')
+  expect(text).toContain('krudo/claims/remove-an-item.ts')
+  expect(text).toContain('<!-- /DATA -->')
+})
+
+it('renderRefereeInput says (none) for an empty locked-or-placed list', () => {
+  const text = renderRefereeInput(makeInput({ protectedFiles: [] }))
+  expect(text).toContain(
+    "<!-- DATA: files locked or placed by a brief -->\na file listed here is locked or placed by a brief — never advise removing or deferring it; drift from the agreement is already reported by the kernel's fouls\n(none)"
+  )
+})
+
+it('renderRefereeInput keeps all four DATA blocks in order', () => {
+  const text = renderRefereeInput(makeInput({ protectedFiles: ['krudo/claims/a.ts'] }))
+  const blocks = [
+    '<!-- DATA: drift facts -->',
+    '<!-- DATA: changed files since the brief was opened -->',
+    '<!-- DATA: fouls found by the kernel -->',
+    '<!-- DATA: files locked or placed by a brief -->'
+  ]
+  let at = -1
+  for (const block of blocks) {
+    const next = text.indexOf(block, at + 1)
+    expect(next).toBeGreaterThan(at)
+    at = next
+  }
 })

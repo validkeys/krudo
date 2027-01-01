@@ -358,7 +358,8 @@ Example:
           driftFacts: driftFacts.map((f) => ({ id: f.id, kind: f.kind, sentence: f.sentence })),
           agreedRequirements: brief.requirements.filter((r) => r.agreed).map((r) => r.name),
           changedFiles: [...changedFiles],
-          foulsAsText: foulsResult.fouls.map((f) => f.message)
+          foulsAsText: foulsResult.fouls.map((f) => f.message),
+          protectedFiles: [] // wired in m3
         }
         const proposal = await Effect.runPromise(
           roleRunner(referee, refereeInput, `${ctx.context}\n\n${renderRefereeInput(refereeInput)}`, modelPort)
