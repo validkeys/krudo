@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { briefCmd } from '../src/brief.js'
 import type { BriefResult } from '../src/brief.js'
-import { read as readBrief } from '../src/briefstore.js'
+import { read as readBrief, briefsDir } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -481,6 +481,51 @@ it('ask: when the Analyst asks nothing, the questions are the decider’s missin
   expect(stdout).toContain(
     'krudo cannot write requirements yet. It needs to know:\n  q1: What would you like this work to achieve?'
   )
+})
+
+// ---------------------------------------------------------------------------
+// The --kind flag
+// ---------------------------------------------------------------------------
+
+it('--kind refactor opens the brief agreed with no requirements and no model call', async () => {
+  // No KRUDO_MODEL_REPLAY is set on purpose: any model call below this line
+  // would fail the test, so passing proves the refactor path never calls one.
+  const pkg = makePackage()
+
+  const exit = await run(['Rename the cart helper', '--kind', 'refactor', '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(0)
+
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.brief).toMatch(/^b_[0-9a-f]{12}$/)
+  expect(result.state).toBe('agreed')
+  expect(result.requirements).toEqual([])
+  expect(result.openQuestions).toEqual([])
+  expect(result.overlapping).toEqual([])
+  expect(result.filesRead).toEqual([])
+  expect(result.ruleOverrides).toEqual([])
+  expect(result.report).toBe(`krudo/briefs/${result.brief}.json`)
+
+  const brief = readBrief(pkg, result.brief)
+  expect(brief?.kind).toBe('refactor')
+  expect(brief?.state).toBe('agreed')
+  expect(brief?.requirements).toEqual([])
+})
+
+it('--kind rules is refused with the setup-rules diagnostic and no brief is saved', async () => {
+  const pkg = makePackage()
+
+  const exit = await run(['A brief', '--kind', 'rules', '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(1)
+  expect(stderr).toContain('krudo: rules briefs come only from krudo setup ai setup-rules')
+  expect(existsSync(briefsDir(pkg))).toBe(false)
+})
+
+it('--kind banana is a usage error naming the flag', async () => {
+  const pkg = makePackage()
+
+  const exit = await run(['A brief', '--kind', 'banana', '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(2)
+  expect(stderr).toContain('unknown --kind "banana"')
 })
 
 // ---------------------------------------------------------------------------

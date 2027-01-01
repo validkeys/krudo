@@ -204,9 +204,12 @@ export interface Brief {
   /**
    * What the brief drives. `requirements` (the default) runs the Analyst and
    * the Author; `rules` interviews the user about the testing-rules page and
-   * is answered by the rulesmith, never by the Analyst.
+   * is answered by the rulesmith, never by the Analyst. `refactor` is work
+   * that changes no behaviour — a move-only restructure, a rename, a pure
+   * refactor. Its gate is the existing suite staying green plus typecheck and
+   * lint; no claims are written for it.
    */
-  readonly kind?: 'requirements' | 'rules' | undefined
+  readonly kind?: 'requirements' | 'rules' | 'refactor' | undefined
   /** Every round of the conversation, in order. */
   readonly rounds: ReadonlyArray<Round>
   /** The open questions the Analyst raised. Updated on each answer. */

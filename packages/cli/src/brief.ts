@@ -76,13 +76,31 @@ export const briefVerb: Verb<BriefResult> = {
             json: { type: 'boolean' },
             help: { type: 'boolean', short: 'h' },
             file: { type: 'string' },
-            force: { type: 'boolean' }
+            force: { type: 'boolean' },
+            kind: { type: 'string' }
           }
         })
       } catch (e) {
         throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
       }
     })()
+
+    // The kind is checked before any workspace work, so a mis-kinded brief is
+    // never opened, let alone weighed: no file is written for a bad kind.
+    const kind = values['kind'] as string | undefined
+    if (kind === 'rules') {
+      // Rules briefs carry the testing-rules interview, which only the
+      // rulesmith through setup-rules can start.
+      return {
+        exit: 1,
+        result: emptyResult(),
+        text: '',
+        diagnostics: ['krudo: rules briefs come only from krudo setup ai setup-rules']
+      }
+    }
+    if (kind !== undefined && kind !== 'refactor') {
+      throw new UsageError({ message: `unknown --kind "${kind}": use refactor, or omit it` })
+    }
 
     // The lifecycle forms: `krudo brief <id> archive | unarchive | delete`.
     // A brief id is never brief text, so the shape is unambiguous.
@@ -182,6 +200,43 @@ export const briefVerb: Verb<BriefResult> = {
     const brief: Brief = {
       ...openBrief(pkg.path, briefText, now),
       ...(host !== undefined ? { agentHost: host } : {})
+    }
+
+    // A refactor brief changes no behaviour, so there is nothing to weigh and
+    // nothing for the Analyst or the Verifier to propose: the gate is the
+    // existing suite staying green plus typecheck and lint. Everything below
+    // this branch calls the model, and a refactor brief must never do that,
+    // so it is saved agreed here and returned at once.
+    if (kind === 'refactor') {
+      const refactorBrief: Brief = {
+        ...brief,
+        kind: 'refactor' as const,
+        state: 'agreed' as const,
+        requirements: [],
+        questions: [],
+        overlapping: []
+      }
+      const reportRelative = relative(workspace.root, saveBrief(pkg.path, refactorBrief))
+      const result: BriefResult = {
+        brief: refactorBrief.id,
+        state: refactorBrief.state,
+        requirements: [],
+        openQuestions: [],
+        overlapping: [],
+        filesRead: [],
+        ruleOverrides: [],
+        report: reportRelative
+      }
+      const textLines: Array<string> = [
+        `Brief ${refactorBrief.id} opened as a refactor brief.`,
+        '',
+        'A refactor brief changes no behaviour, so no requirements and no claims are written for it.',
+        'Its gate is the existing suite staying green plus typecheck and lint.',
+        '',
+        'Next steps:',
+        `  krudo brief generate ${refactorBrief.id}`
+      ]
+      return { exit: 0, result, text: textLines.join('\n'), diagnostics: [] }
     }
 
     // Weigh it first: is there enough information to write requirements?
@@ -664,6 +719,10 @@ Options:
                      It must use krudo, or be the repository root
   --file=<path>      Read the brief from a file
   -                  Read the brief from stdin
+  --kind=<kind>      The kind of brief. refactor: move-only work that changes no
+                     behaviour — no requirements or claims are written, and the
+                     gate is the suite staying green plus typecheck and lint.
+                     Omit it for the default requirements brief
   --root <dir>       The krudo root. Default: found upward from the current directory
   --json             Print JSON instead of text
   -h, --help         Show what this command does
