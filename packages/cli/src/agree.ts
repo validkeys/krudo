@@ -920,8 +920,40 @@ const runBriefProposal = async (
   cwd: string,
   context?: VerbContext
 ): Promise<VerbResult<AgreeResult>> => {
+  const parsed = (() => {
+    try {
+      return parseArgs({
+        args: [...rest],
+        allowPositionals: true,
+        options: {
+          // Flags tolerated today stay tolerated; parse and ignore them.
+          reason: { type: 'string' },
+          json: { type: 'boolean' },
+          root: { type: 'string' }
+        }
+      })
+    } catch (e) {
+      throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+    }
+  })()
+
+  // Space-separated numbers never reach any parser below; reject them here
+  // so nothing is agreed by accident.
+  if (parsed.positionals.length > 1) {
+    const allInts = parsed.positionals.every((p) => /^[1-9]\d*$/.test(p))
+    const hint = allInts
+      ? `proposal takes one number — to agree multiple at once: proposals ${parsed.positionals.join(',')}`
+      : `proposal takes one number`
+    return {
+      exit: 2,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: '',
+      diagnostics: [`krudo: ${hint}\n\nForm: krudo brief agree ${briefId} proposal 4`]
+    }
+  }
+
   // The first positional is the number.
-  const nStr = rest[0]
+  const nStr = parsed.positionals[0]
   const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
   if (isNaN(n) || n <= 0) {
     return {
