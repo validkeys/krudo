@@ -110,6 +110,26 @@ export interface LockedClaim extends Fingerprint {
         readonly at: string
       }
     | undefined
+  /**
+   * Observe changes approved in writing, keyed by boundary
+   * (executor tag). Keyed per boundary so one approved boundary
+   * cannot silently excuse another. Present only after
+   * `krudo claim analyse <code>` cleared a foul automatically or
+   * `krudo claim agree <code> observe` approved the change.
+   */
+  readonly observeApproved?:
+    | Record<
+        string,
+        {
+          readonly by: string
+          readonly at: string
+          /** True when the classifier cleared it; false for a user approval. */
+          readonly auto: boolean
+          /** The classifier verdict + reason, or the user's note. */
+          readonly reason: string
+        }
+      >
+    | undefined
 }
 
 /** The contents of `krudo/lock.json`. */
@@ -441,5 +461,26 @@ export const recordChangeApproved = (
   return {
     ...lock,
     claims: { ...lock.claims, [key]: { ...existing, changeApproved: record } }
+  }
+}
+
+/**
+ * Records an observe-change approval on a lock entry, keyed by
+ * boundary. Pure — returns the updated lock without writing it.
+ *
+ * A missing entry returns the lock unchanged.
+ */
+export const recordObserveApproved = (
+  lock: LockFile,
+  key: string,
+  boundary: string,
+  record: { readonly by: string; readonly at: string; readonly auto: boolean; readonly reason: string }
+): LockFile => {
+  const existing = lock.claims[key]
+  if (!existing) return lock
+  const observeApproved = { ...existing.observeApproved, [boundary]: record }
+  return {
+    ...lock,
+    claims: { ...lock.claims, [key]: { ...existing, observeApproved } }
   }
 }

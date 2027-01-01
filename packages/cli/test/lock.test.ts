@@ -10,7 +10,9 @@ import {
   lockFile,
   LockError,
   lockKey,
+  parseLock,
   readLock,
+  recordObserveApproved,
   sha256,
   squash,
   writeLock,
@@ -383,5 +385,78 @@ describe('agree', () => {
     await agree({ pkgPath: dir, entries: [], agreed: agreeRecord })
     const lock = readLock(dir)
     expect(lock!.claims['shop.add']).toBeDefined()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// observeApproved
+// ---------------------------------------------------------------------------
+
+describe('observeApproved', () => {
+  const cleared = {
+    by: 'krudo (classifier)',
+    at: '2027-01-01T00:00:00.000Z',
+    auto: true,
+    reason: 'strengthened — deepEqual on the cart total still asserts a specific value'
+  }
+  const userApproved = { by: 'bob', at: '2027-01-02T00:00:00.000Z', auto: false, reason: 'reviewed by hand' }
+
+  // One agreed claim with two executor boundaries, `App` and `Api`.
+  const twoBoundaryLock = (): LockFile => ({
+    version: 1,
+    claims: {
+      'SHOP-R.add': {
+        id: 'shop.add',
+        file: 'krudo/SHOP-R.add.ts',
+        hash: 'abc123',
+        name: 'I can add',
+        givens: ['shopper'],
+        registrations: ['App', 'Api'],
+        observes: [
+          { boundary: 'App', hash: 'xyz-app', text: '() => Effect.void' },
+          { boundary: 'Api', hash: 'xyz-api', text: '() => Effect.void' }
+        ],
+        agreed: { by: 'alice', at: '2026-12-11T00:00:00.000Z', through: 'terminal' },
+        history: [],
+        notProven: []
+      }
+    }
+  })
+
+  it('writes the record under the named boundary key only', () => {
+    const updated = recordObserveApproved(twoBoundaryLock(), 'SHOP-R.add', 'App', cleared)
+    expect(updated.claims['SHOP-R.add']!.observeApproved).toEqual({ App: cleared })
+    expect(updated.claims['SHOP-R.add']!.observeApproved!['Api']).toBeUndefined()
+  })
+
+  it('a second boundary adds a second key and leaves the first untouched', () => {
+    const lock = twoBoundaryLock()
+    const once = recordObserveApproved(lock, 'SHOP-R.add', 'App', cleared)
+    const twice = recordObserveApproved(once, 'SHOP-R.add', 'Api', userApproved)
+    expect(twice.claims['SHOP-R.add']!.observeApproved).toEqual({ App: cleared, Api: userApproved })
+    // The input lock is untouched — the helper is pure.
+    expect(lock.claims['SHOP-R.add']!.observeApproved).toBeUndefined()
+  })
+
+  it('a key not in the lock returns the lock unchanged', () => {
+    const lock = twoBoundaryLock()
+    expect(recordObserveApproved(lock, 'no-such-key', 'App', cleared)).toBe(lock)
+  })
+
+  it('writeLock then readLock preserves observeApproved exactly', () => {
+    const dir = scratch()
+    let lock = recordObserveApproved(twoBoundaryLock(), 'SHOP-R.add', 'App', cleared)
+    lock = recordObserveApproved(lock, 'SHOP-R.add', 'Api', userApproved)
+    writeLock(dir, lock)
+    expect(readLock(dir)).toEqual(lock)
+  })
+
+  it('a lock written without observeApproved reads back with it undefined', () => {
+    const dir = scratch()
+    writeLock(dir, twoBoundaryLock())
+    const read = parseLock(readFileSync(lockFile(dir), 'utf8'))
+    expect(read!.claims['SHOP-R.add']!.observeApproved).toBeUndefined()
+    // Back-compat without a version bump: the same JSON parses as version 1.
+    expect(read!.version).toBe(1)
   })
 })
