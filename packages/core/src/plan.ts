@@ -171,7 +171,7 @@ export const plan = (req: Requirement, options: RegisterOptions): ReadonlyArray<
   const id = requirementPath(req)
   const code = req.meta.code
   const tests: Array<Test> = []
-  for (const registration of req.registrations) {
+  for (const [executorIndex, registration] of req.registrations.entries()) {
     // Skip registrations whose tag is not in the allowed set, when a set is provided.
     if (options.tags !== undefined && !options.tags.has(registration.tag.key)) continue
     const name = registrationName(req, registration)
@@ -184,8 +184,7 @@ export const plan = (req: Requirement, options: RegisterOptions): ReadonlyArray<
       domain: req.parent.parent?.name,
       system: req.parent.parent?.parent?.name,
       boundary,
-      // m0-002 replaces this placeholder with the registration position.
-      executorIndex: 0
+      executorIndex
     }
     // A todo registration: emit a single test flagged as todo. No vacuity check.
     if (registration.todo !== undefined) {

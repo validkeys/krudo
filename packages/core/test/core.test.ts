@@ -21,6 +21,13 @@ class Doubler extends Context.Service<Doubler, DoublerService>()('doubler') {}
 
 const DoublerLive = Layer.succeed(Doubler, { double: (n) => n * 2 })
 
+interface CounterService {
+  readonly next: () => number
+}
+class Counter extends Context.Service<Counter, CounterService>()('counter') {}
+
+const CounterLive = Layer.succeed(Counter, { next: () => 1 })
+
 const base = given(Effect.map(Doubler, (d) => ({ n: d.double(2) })))
 const derived = given(Effect.map(base, (b) => ({ n: b.n + 1 })))
 
@@ -125,6 +132,52 @@ it.effect('a vacuity check fails with VacuousPass when observe ignores what act 
     const [, vacuity] = plan(careless, { executors: DoublerLive })
     const error = yield* Effect.flip(vacuity!.effect)
     expect(error.test).toBe('careless › doubler')
+  })
+)
+
+// ---------------------------------------------------------------------------
+// executorIndex
+// ---------------------------------------------------------------------------
+
+const twice = requirement('twice', F, base).pipe(
+  executor(Doubler, { act: Effect.map(Doubler, (d) => d.double(1)), observe: Effect.void }),
+  executor(Doubler, { act: Effect.map(Doubler, (d) => d.double(2)), observe: Effect.void })
+)
+
+it.effect('plan numbers same-boundary registrations 0 and 1 by their position', () =>
+  Effect.sync(() => {
+    const tests = plan(twice, { executors: DoublerLive, vacuity: false })
+    expect(tests.map((t) => t.boundary)).toEqual(['doubler', 'doubler'])
+    expect(tests.map((t) => t.executorIndex)).toEqual([0, 1])
+  })
+)
+
+it.effect('each vacuity check carries the executorIndex of its own registration', () =>
+  Effect.sync(() => {
+    const tests = plan(twice, { executors: DoublerLive })
+    expect(tests.map((t) => [t.vacuous, t.executorIndex])).toEqual([
+      [false, 0],
+      [true, 0],
+      [false, 1],
+      [true, 1]
+    ])
+  })
+)
+
+it.effect('tag filtering does not renumber the surviving registrations', () =>
+  Effect.sync(() => {
+    const three = requirement('three', F, base).pipe(
+      executor(Doubler, { act: Effect.map(Doubler, (d) => d.double(1)), observe: Effect.void }),
+      executor(Counter, { act: Effect.map(Counter, (c) => c.next()), observe: Effect.void }),
+      executor(Doubler, { act: Effect.map(Doubler, (d) => d.double(3)), observe: Effect.void })
+    )
+    const tests = plan(three, {
+      executors: Layer.mergeAll(DoublerLive, CounterLive),
+      vacuity: false,
+      tags: new Set(['doubler'])
+    })
+    expect(tests.map((t) => t.boundary)).toEqual(['doubler', 'doubler'])
+    expect(tests.map((t) => t.executorIndex)).toEqual([0, 2])
   })
 )
 
