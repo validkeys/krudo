@@ -54,7 +54,7 @@ import { type Coverage, type Source, coverageLine } from './codefacts.js'
 import { type Command, err, messageOf, UsageError } from './command.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { loadRules, numberItems, openItems, type AskFn } from './designgates.js'
-import { readDesign, tickTasks, type Design, type PassOver } from './designstore.js'
+import { readDesign, tickAndRecord, type Design, type PassOver, deliveredTasksOf } from './designstore.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { gh, type GhPort } from './github.js'
 import { canonical, changedLines, codeRoot, diffByFile, revParse } from './gitrev.js'
@@ -75,6 +75,8 @@ export interface ChangeDeps {
   readonly modelPort: ModelPort
   readonly ask: AskFn
   readonly gh: GhPort
+  /** The delivery recorder, injectable so a test can fault the write; the real tickAndRecord — the tick and the design's ledger line — is the default. */
+  readonly tickFn?: typeof tickAndRecord
 }
 
 /** The design and the brief a change is linked to, by id, and the tasks it delivers (D1). */
@@ -824,11 +826,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       // it does not name is work another change will do, and its interfaces are
       // not this change's to answer for: an interface belongs to a delivered
       // task when its file is among that task's paths, as the gates read it.
-      const wanted = change.delivers
-      const delivered =
-        design === undefined || wanted === undefined
-          ? undefined
-          : design.phases.flatMap((phase) => phase.tasks.filter((task) => wanted.includes(task.id)))
+      const delivered = deliveredTasksOf(design, change.delivers)
       const reviewerInput: ReviewerInput = {
         target: summarizerInput.target,
         ...(summarizerInput.title === undefined ? {} : { title: summarizerInput.title }),
@@ -1053,11 +1051,7 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       // interface belongs to a delivered task when its file is among that task's paths,
       // as the gates read it. A task id in delivers absent from the design phases is
       // silently excluded — the same silence the Reviewer accepts.
-      const wanted = change.delivers
-      const delivered =
-        design === undefined || wanted === undefined
-          ? undefined
-          : design.phases.flatMap((phase) => phase.tasks.filter((task) => wanted.includes(task.id)))
+      const delivered = deliveredTasksOf(design, change.delivers)
       const input: ExplainerInput = {
         target: target.given,
         question,
@@ -1268,12 +1262,23 @@ export const makeChange = (deps: ChangeDeps): ChangeVerbs => {
       // effort, and only after the agreement is on disk: a refused agreement
       // ticks nothing, and a design that does not read ticks nothing. The
       // agreement stands whatever the tick did: the tick is reported, in the
-      // answer and as a diagnostic, never thrown and never fatal.
+      // answer and as a diagnostic, never thrown and never fatal. The tick
+      // now also appends the delivered line to the design's ledger, so the
+      // checklist and the ledger tell the same story; a task the design no
+      // longer has returns ok:false before anything is written, the ledger
+      // hears nothing, and the message stands alone, as before.
       let ticked: ReadonlyArray<string> | undefined
       let tickError: string | undefined
       if (change.delivers !== undefined && change.design !== undefined) {
         try {
-          const tick = tickTasks(root, change.design, change.delivers)
+          const tick = (deps.tickFn ?? tickAndRecord)(root, change.design, change.delivers, {
+            at: now(),
+            actor,
+            channel,
+            decision: 'delivered',
+            reason: `change ${change.id}`,
+            targets: [...change.delivers]
+          })
           if (tick.ok) ticked = [...tick.ticked]
           else tickError = tick.message
         } catch (error) {
