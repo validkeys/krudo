@@ -160,9 +160,9 @@ export interface GateRun {
 /** How a decision reached the ledger. */
 export type DecisionChannel = 'terminal' | 'agent' | 'elicitation'
 
-/** What is decided about a design (L1). `assigned` records who builds each task; it is neither an agreement nor a refusal. */
+/** What is decided about a design (L1). `assigned` records who builds each task; it is neither an agreement nor a refusal. `delivered` is past tense because the change delivered these tasks to the design. */
 export type DecisionKind =
-  'opened' | 'imported' | 'agree refused' | 'passed over' | 'shape agreed' | 'tasks agreed' | 'assigned'
+  'opened' | 'imported' | 'agree refused' | 'passed over' | 'shape agreed' | 'tasks agreed' | 'assigned' | 'delivered'
 
 /** One line of `decisions.jsonl`: append-only, never rewritten (L1). */
 export interface DesignDecision {
@@ -177,6 +177,21 @@ export interface DesignDecision {
 /** What reading a design returns: the design, or why it could not be read, naming the file. */
 export type DesignRead =
   { readonly ok: true; readonly design: Design } | { readonly ok: false; readonly message: string }
+
+/**
+ * The tasks of a design that a change delivers (D1): every task whose id
+ * `delivers` names, in phase order. `undefined` for either argument means
+ * no filter — every task of the design counts, and the caller keeps its
+ * whole-design path. Task ids in `delivers` that no phase holds are
+ * silently ignored; an empty `delivers` selects no tasks at all.
+ */
+export const deliveredTasksOf = (
+  design: Design | undefined,
+  delivers: ReadonlyArray<string> | undefined
+): ReadonlyArray<TaskRow> | undefined =>
+  design === undefined || delivers === undefined
+    ? undefined
+    : design.phases.flatMap((phase) => phase.tasks.filter((task) => delivers.includes(task.id)))
 
 // ---------------------------------------------------------------------------
 // Paths and ids
@@ -476,6 +491,25 @@ export const tickTasks = (
   )
   renameSync(tmp, file)
   return { ok: true, ticked: ids }
+}
+
+/**
+ * Ticks the named tasks of a design's checklist and, when the tick succeeded,
+ * appends one `delivered` decision to the ledger naming the change and the
+ * tasks it ticked. A ticked delivery never goes unrecorded: a failed tick
+ * appends nothing. The two writes are not one transaction — the tick is the
+ * fact, the ledger line is its record.
+ */
+export const tickAndRecord = (
+  root: string,
+  id: string,
+  ids: ReadonlyArray<string>,
+  decision: DesignDecision
+): { readonly ok: true; readonly ticked: ReadonlyArray<string> } | { readonly ok: false; readonly message: string } => {
+  const result = tickTasks(root, id, ids)
+  if (!result.ok) return result
+  record(root, id, decision)
+  return result
 }
 
 /** The last gate run of a design; undefined when there is none or it does not read. */

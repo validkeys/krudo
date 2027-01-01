@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { commands, main, verbs } from '../src/index.js'
 import type { StaleSource } from '../src/evidencefacts.js'
@@ -21,6 +21,7 @@ import {
   type SearchResult
 } from '../src/evidencesource.js'
 import { agentLspAnswers, answersFile, codebaseMemoryAnswers, rmdirs, scratch, write } from './sourcestub.js'
+import { clearAutoSourcesCache } from '../src/sources.js'
 
 // ---------------------------------------------------------------------------
 // A TypeScript project with two stub sources named in krudo.config.ts
@@ -30,6 +31,8 @@ const dirs: Array<string> = []
 afterEach(() => {
   rmdirs()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  // A detected answer is cached per root for the process; each test probes its own root afresh.
+  clearAutoSourcesCache()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
 })
@@ -160,6 +163,56 @@ const project = (): Project => {
 
 const short = (sha: string): string => sha.slice(0, 7)
 
+/** A fake executable of this name in the root's own .bin, so a probe finds it without anything being spawned. */
+const fakeBin = (root: string, name: string): void => {
+  const bin = join(root, 'node_modules', '.bin', name)
+  mkdirSync(dirname(bin), { recursive: true })
+  writeFileSync(bin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+}
+
+/** Runs with PATH pointed at the root's own .bin, so a probe finds exactly what the test faked and none of this machine's tools. */
+const withRootBin = async <T>(root: string, run: () => Promise<T>): Promise<T> => {
+  const real = process.env['PATH']
+  process.env['PATH'] = join(root, 'node_modules', '.bin')
+  try {
+    return await run()
+  } finally {
+    process.env['PATH'] = real
+  }
+}
+
+// ---------------------------------------------------------------------------
+// sources: 'auto' (issue 113): the verbs resolve the sentinel before they ask
+// ---------------------------------------------------------------------------
+
+describe("sources: 'auto' (issue 113)", () => {
+  it('evidence search asks the source that auto detection configured, so the verb got past resolution', async () => {
+    const { root } = project()
+    write(root, 'krudo.config.ts', "export default { runners: [], designs: { sources: 'auto' } }\n")
+    write(root, 'tsconfig.json', '{ "compilerOptions": {} }\n')
+    fakeBin(root, 'typescript-language-server')
+    const answer = await withRootBin(root, () => evidenceSearchVerb.run(['--json', '--root', root, 'zzz'], root))
+    expect(answer.exit).toBe(1)
+    const result = answer.result as SearchResult
+    // The fake binary is no MCP server: the question was asked of the detected language server, and it says so.
+    expect(result.failed.map((f) => f.source)).toEqual(['agent-lsp'])
+    expect(result.unverified[0]?.reason).toContain('no source answered: agent-lsp did not answer')
+  })
+
+  it("evidence search on a root where nothing is detected answers with the hint that names sources: 'auto' first", async () => {
+    const { root } = project()
+    write(root, 'krudo.config.ts', "export default { runners: [], designs: { sources: 'auto' } }\n")
+    // Nothing is detected, so the diagnostic would fire; the spy keeps it quiet.
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const answer = await withRootBin(root, () => evidenceSearchVerb.run(['--json', '--root', root, 'zzz'], root))
+    const result = answer.result as SearchResult
+    // The zero-config option leads, and the explicit forms are still named.
+    expect(result.next).toContain("sources: 'auto'")
+    expect(result.next).toContain('Configure a source in krudo.config.ts: designs.sources = { agentLsp')
+    expect(result.next).toContain('with both, the language server wins a disagreement.')
+  })
+})
+
 // ---------------------------------------------------------------------------
 // evidence callers
 // ---------------------------------------------------------------------------
@@ -252,12 +305,13 @@ describe('krudo evidence callers: the answer', () => {
       }
     ])
     expect(result.coverage).toEqual([{ language: 'ts', files: 7, sources: [] }])
-    // Both kinds of source, as the command's help states them: a language server, or a graph.
+    // The zero-config option leads (issue 113), and both kinds of source are still named, as the help states them.
     expect(result.next).toBe(
-      'Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: ' +
+      "Set designs.sources: 'auto' in krudo.config.ts to detect a source from the project; or configure one " +
+        'explicitly: Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: ' +
         "'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
         "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph; with both, the language " +
-        'server wins a disagreement.'
+        'server wins a disagreement. A workspace on TypeScript 7 has no tsserver.js, so typescript-language-server needs a TS 6 tsserver-path — see CONTRIBUTING.md.'
     )
     expect(answer.text.split('\n')[0]).toBe('callers of total: nothing could verify it')
     expect(answer.text).toContain('unverified: no source is configured. To verify: add designs.sources')

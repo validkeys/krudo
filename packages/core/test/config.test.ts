@@ -159,6 +159,25 @@ it.effect('defineConfig accepts designs.sources: agent-lsp and codebase-memory, 
 )
 
 // ---------------------------------------------------------------------------
+// 5d. The `auto` shorthand for the sources (§11 `designs.sources`, issue 113)
+// ---------------------------------------------------------------------------
+
+it.effect("defineConfig accepts designs.sources: 'auto', and the explicit form still passes through", () =>
+  Effect.sync(() => {
+    // The shorthand: krudo detects the sources from the project structure.
+    const auto = defineConfig({ runners: [], designs: { sources: 'auto' } })
+    expect(auto.designs?.sources).toBe('auto')
+    // The explicit form keeps working unchanged.
+    const explicit = defineConfig({
+      runners: [],
+      designs: { sources: { agentLsp: { command: 'agent-lsp' } } }
+    })
+    expect(explicit.designs?.sources).toEqual({ agentLsp: { command: 'agent-lsp' } })
+    expect(defineConfig({ runners: [], designs: { languages: ['go'] } }).designs?.sources).toBeUndefined()
+  })
+)
+
+// ---------------------------------------------------------------------------
 // 6. Type checks — these would cause TS errors if the types were wrong.
 //    Verified by pnpm typecheck, not at runtime.
 // ---------------------------------------------------------------------------

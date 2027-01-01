@@ -1,18 +1,23 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { KrudoConfig } from '@krudo/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { designConfig, languagesOf } from '../src/rulelint.js'
+import { prepareRoot } from '../src/prepared.js'
 import {
   canonicalKey,
+  clearAutoSourcesCache,
   closeAllSessionSources,
   openSource,
   payloadOf,
+  pointAt,
   type ConfiguredSource,
+  resolveAutoSources,
   sourceFor,
   SourceFailure,
-  sourcesOf
+  sourcesOf,
+  type SourcesAllowed
 } from '../src/sources.js'
 import {
   agentLspAnswers,
@@ -21,6 +26,7 @@ import {
   bearerFile,
   callsOf,
   codebaseMemoryAnswers,
+  fixtures,
   headersOf,
   processesOf,
   rmdirs,
@@ -70,8 +76,38 @@ const commitAgain = (root: string, message: string): void => {
 /** A config whose `designs.sources` is whatever the test wrote, well-formed or not. */
 const config = (sources: unknown): KrudoConfig => ({ runners: [], designs: { sources } }) as KrudoConfig
 
+/** A fake executable of this name in the root's own .bin, so a probe finds it without anything being spawned. */
+const fakeBin = (root: string, name: string): void => {
+  const bin = join(root, 'node_modules', '.bin', name)
+  mkdirSync(dirname(bin), { recursive: true })
+  writeFileSync(bin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+}
+
+/**
+ * Runs with PATH pointed at the root's own .bin, so a probe finds exactly what
+ * the test faked and none of this machine's tools.
+ */
+const inRootPath = async <T>(root: string, run: () => Promise<T>): Promise<T> => {
+  const real = process.env['PATH']
+  process.env['PATH'] = join(root, 'node_modules', '.bin')
+  try {
+    return await run()
+  } finally {
+    process.env['PATH'] = real
+  }
+}
+
+/** Resolves `sources: 'auto'` for a root, probing only what the test faked. */
+const resolveInRoot = (root: string): Promise<SourcesAllowed> => inRootPath(root, () => resolveAutoSources(root))
+
 /** The configured source of most tests: one stdio stub answering agent-lsp's tools from `file`. */
 const lspSource = (file: string): ConfiguredSource => ({ kind: 'agentLsp', source: stdioCommand('agent-lsp', file) })
+
+/** The configured source of the TS 7 tests: the same stub, with the language server's args riding along, since it reads only argv[2..3]. */
+const tsStubSource = (file: string, extra: ReadonlyArray<string>): ConfiguredSource => ({
+  kind: 'agentLsp',
+  source: { command: process.execPath, args: [join(fixtures, 'stdio.mjs'), 'agent-lsp', file, ...extra] }
+})
 
 /** The configured source of the graph tests: one stdio stub answering codebase-memory's tools from `file`. */
 const graphSource = (file: string): ConfiguredSource => ({
@@ -123,6 +159,14 @@ describe('designs.sources in krudo.config.ts', () => {
     expect(sourcesOf({ runners: [] })).toEqual({ ok: true, sources: [] })
     expect(sourcesOf({ runners: [], designs: { languages: ['go'] } })).toEqual({ ok: true, sources: [] })
     expect(sourcesOf(config({}))).toEqual({ ok: true, sources: [] })
+  })
+
+  it("sources: 'auto' is no source but the sentinel, for the caller to resolve", () => {
+    expect(sourcesOf(config('auto'))).toEqual({ ok: 'auto' })
+  })
+
+  it("another string for sources is refused, and 'auto' is named as the alternative", async () => {
+    await refused('vite', 'not an object', 'auto', 'detect automatically')
   })
 
   it('a source with a command and a url is refused: krudo would not know whether to start it', async () => {
@@ -206,6 +250,135 @@ describe('designs.sources in krudo.config.ts', () => {
     const broken = await designConfig(elsewhere)
     expect(broken.ok).toBe(false)
     expect(!broken.ok && broken.message).toContain('krudo.config.ts could not be loaded')
+  })
+})
+
+describe("sources: 'auto' (issue 113)", () => {
+  afterEach(() => clearAutoSourcesCache())
+
+  it('a tsconfig.json with typescript-language-server available configures the TS language server', async () => {
+    const root = scratch()
+    write(root, 'tsconfig.json', '{ "compilerOptions": { "strict": true } }\n')
+    fakeBin(root, 'typescript-language-server')
+    expect(await resolveInRoot(root)).toEqual({
+      ok: true,
+      sources: [{ kind: 'agentLsp', source: { command: 'typescript-language-server', args: ['--stdio'] } }]
+    })
+  })
+
+  it('a go.mod with gopls available configures gopls', async () => {
+    const root = scratch()
+    write(root, 'go.mod', 'module example.com/cart\n\ngo 1.24\n')
+    fakeBin(root, 'gopls')
+    expect(await resolveInRoot(root)).toEqual({
+      ok: true,
+      sources: [{ kind: 'agentLsp', source: { command: 'gopls' } }]
+    })
+  })
+
+  it('a polyglot root configures ONE language server for both languages', async () => {
+    const root = scratch()
+    write(root, 'tsconfig.json', '{ "compilerOptions": {} }\n')
+    write(root, 'go.mod', 'module example.com/cart\n\ngo 1.24\n')
+    fakeBin(root, 'typescript-language-server')
+    fakeBin(root, 'gopls')
+    expect(await resolveInRoot(root)).toEqual({
+      ok: true,
+      sources: [
+        {
+          kind: 'agentLsp',
+          source: {
+            command: 'typescript-language-server',
+            args: ['go:gopls', 'typescript:typescript-language-server,--stdio']
+          }
+        }
+      ]
+    })
+  })
+
+  it('a go.mod without gopls anywhere configures no source for go', async () => {
+    const root = scratch()
+    write(root, 'go.mod', 'module example.com/cart\n\ngo 1.24\n')
+    // Nothing is detected, so the diagnostic would fire; the spy keeps it quiet.
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await resolveInRoot(root)).toEqual({ ok: true, sources: [] })
+    quiet.mockRestore()
+  })
+
+  it('an available codebase-memory-mcp adds the graph, after the language server', async () => {
+    const root = scratch()
+    write(root, 'tsconfig.json', '{ "compilerOptions": {} }\n')
+    fakeBin(root, 'typescript-language-server')
+    fakeBin(root, 'codebase-memory-mcp')
+    expect(await resolveInRoot(root)).toEqual({
+      ok: true,
+      sources: [
+        { kind: 'agentLsp', source: { command: 'typescript-language-server', args: ['--stdio'] } },
+        { kind: 'codebaseMemory', source: { command: 'codebase-memory-mcp' } }
+      ]
+    })
+  })
+
+  it('nothing detected is no source, and one diagnostic names the root and what was checked', async () => {
+    const root = scratch()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await resolveInRoot(root)).toEqual({ ok: true, sources: [] })
+    expect(errorSpy).toHaveBeenCalledTimes(1)
+    const line = String(errorSpy.mock.calls[0]?.[0])
+    expect(line).toContain(root)
+    for (const checked of ['tsconfig.json', 'go.mod', 'codebase-memory-mcp']) expect(line, checked).toContain(checked)
+    errorSpy.mockRestore()
+  })
+
+  it('the answer is cached per root, and clearAutoSourcesCache makes the next call probe again', async () => {
+    const root = scratch()
+    write(root, 'tsconfig.json', '{ "compilerOptions": {} }\n')
+    fakeBin(root, 'typescript-language-server')
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const first = await resolveInRoot(root)
+    expect(first).toEqual({
+      ok: true,
+      sources: [{ kind: 'agentLsp', source: { command: 'typescript-language-server', args: ['--stdio'] } }]
+    })
+    // The marker is gone; the cached answer is not re-probed, so it still names the TS source.
+    unlinkSync(join(root, 'tsconfig.json'))
+    expect(await resolveInRoot(root)).toEqual(first)
+    // A cleared cache makes the next call probe afresh, and now nothing is detected.
+    clearAutoSourcesCache()
+    expect(await resolveInRoot(root)).toEqual({ ok: true, sources: [] })
+    quiet.mockRestore()
+  })
+
+  it("prepareRoot resolves sources: 'auto' into the detected sources of the root", async () => {
+    const root = scratch()
+    write(root, 'krudo.config.ts', "export default { runners: [], designs: { sources: 'auto' } }\n")
+    write(root, 'tsconfig.json', '{ "compilerOptions": {} }\n')
+    fakeBin(root, 'typescript-language-server')
+    const prepared = await inRootPath(root, () => prepareRoot(root, undefined))
+    expect(prepared.ok).toBe(true)
+    expect(prepared.ok && prepared.configured).toEqual([
+      { kind: 'agentLsp', source: { command: 'typescript-language-server', args: ['--stdio'] } }
+    ])
+  })
+
+  it('prepareRoot passes an explicit sources through unchanged', async () => {
+    const root = scratch()
+    write(
+      root,
+      'krudo.config.ts',
+      "export default { runners: [], designs: { sources: { agentLsp: { command: 'x' } } } }\n"
+    )
+    const prepared = await prepareRoot(root, undefined)
+    expect(prepared.ok).toBe(true)
+    expect(prepared.ok && prepared.configured).toEqual([{ kind: 'agentLsp', source: { command: 'x' } }])
+  })
+
+  it("prepareRoot refuses a sources it cannot read, naming 'auto' as the alternative", async () => {
+    const root = scratch()
+    write(root, 'krudo.config.ts', "export default { runners: [], designs: { sources: 'vite' } }\n")
+    const prepared = await prepareRoot(root, undefined)
+    expect(prepared.ok).toBe(false)
+    expect(!prepared.ok && prepared.message).toContain('auto')
   })
 })
 
@@ -779,5 +952,85 @@ describe('sourceFor in a session (issue 25)', () => {
     expect(pointed).toEqual([true, true])
     const indexed = callsOf(file).filter((call) => call.name === 'index_repository')
     expect(indexed).toHaveLength(2)
+  })
+})
+
+describe('pointAt warns when the workspace TypeScript has no tsserver', () => {
+  it('TypeScript 7 with typescript-language-server and no --config warns once, naming TypeScript 7, tsserver.js and CONTRIBUTING', async () => {
+    const root = scratch()
+    write(root, 'node_modules/typescript/package.json', JSON.stringify({ version: '7.0.2' }))
+    const file = answersFile(agentLspAnswers())
+    const configured = tsStubSource(file, ['typescript:typescript-language-server,--stdio'])
+    const link = await openSource(configured, root)
+    const warned: Array<string> = []
+    const warn = (msg: string): void => {
+      warned.push(msg)
+    }
+    try {
+      await pointAt(configured, link, root, warn)
+    } finally {
+      await link.close()
+    }
+    expect(warned).toHaveLength(1)
+    expect(warned[0]).toContain('TypeScript 7')
+    expect(warned[0]).toContain('tsserver.js')
+    expect(warned[0]).toContain('CONTRIBUTING')
+  })
+
+  it('a --config in the args means the tsserver is already addressed in JSON: no warning', async () => {
+    const root = scratch()
+    write(root, 'node_modules/typescript/package.json', JSON.stringify({ version: '7.0.2' }))
+    const file = answersFile(agentLspAnswers())
+    const configured = tsStubSource(file, [
+      '--config',
+      'krudo/agent-lsp.json',
+      'typescript:typescript-language-server,--stdio'
+    ])
+    const link = await openSource(configured, root)
+    const warned: Array<string> = []
+    const warn = (msg: string): void => {
+      warned.push(msg)
+    }
+    try {
+      await pointAt(configured, link, root, warn)
+    } finally {
+      await link.close()
+    }
+    expect(warned).toEqual([])
+  })
+
+  it('gopls-only args on a root with no resolvable TypeScript: no warning', async () => {
+    const root = scratch()
+    const file = answersFile(agentLspAnswers())
+    const configured = tsStubSource(file, ['go:gopls'])
+    const link = await openSource(configured, root)
+    const warned: Array<string> = []
+    const warn = (msg: string): void => {
+      warned.push(msg)
+    }
+    try {
+      await pointAt(configured, link, root, warn)
+    } finally {
+      await link.close()
+    }
+    expect(warned).toEqual([])
+  })
+
+  it('a TypeScript 6 workspace still has its tsserver.js: no warning', async () => {
+    const root = scratch()
+    write(root, 'node_modules/typescript/package.json', JSON.stringify({ version: '6.9.3' }))
+    const file = answersFile(agentLspAnswers())
+    const configured = tsStubSource(file, ['typescript:typescript-language-server,--stdio'])
+    const link = await openSource(configured, root)
+    const warned: Array<string> = []
+    const warn = (msg: string): void => {
+      warned.push(msg)
+    }
+    try {
+      await pointAt(configured, link, root, warn)
+    } finally {
+      await link.close()
+    }
+    expect(warned).toEqual([])
   })
 })

@@ -1,6 +1,7 @@
-import { realpathSync } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { constants, readFileSync, realpathSync } from 'node:fs'
+import { access, readdir, readFile, stat } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { delimiter, join } from 'node:path'
 import {
   type CallToolResult,
   Client,
@@ -11,7 +12,7 @@ import {
   UnauthorizedError
 } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { type EvidenceSource, type EvidenceSourceName, type KrudoConfig } from '@krudo/core'
 import { headSha } from './gitrev.js'
 import { type Language } from './syntax.js'
@@ -40,6 +41,9 @@ export type SourcesAllowed =
   | { readonly ok: true; readonly sources: ReadonlyArray<ConfiguredSource> }
   | { readonly ok: false; readonly message: string }
 
+/** What sourcesOf answers for `sources: 'auto'`: the caller resolves it with resolveAutoSources before any source is opened. */
+export type SourcesOfAnswer = SourcesAllowed | { readonly ok: 'auto' }
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -53,14 +57,18 @@ const kindName: Readonly<Record<string, EvidenceSourceName>> = {
  * precedence, the language server before the graph (F3). A source krudo does
  * not know, or one that names other than exactly one of a command and a url,
  * is refused: krudo would not know whether to start it or to look for it.
+ * For `sources: 'auto'` it answers the `{ ok: 'auto' }` sentinel, no source:
+ * the caller resolves it with `resolveAutoSources` before any source is
+ * opened.
  */
-export const sourcesOf = (config: KrudoConfig | undefined): SourcesAllowed => {
+export const sourcesOf = (config: KrudoConfig | undefined): SourcesOfAnswer => {
   const named = config?.designs?.sources
   if (named === undefined) return { ok: true, sources: [] }
+  if (named === 'auto') return { ok: 'auto' }
   if (!isRecord(named)) {
     return {
       ok: false,
-      message: `designs.sources in krudo.config.ts is not an object: give agentLsp or codebaseMemory, each a command or a url`
+      message: `designs.sources in krudo.config.ts is not an object: give agentLsp or codebaseMemory, each a command or a url, or 'auto' to detect automatically`
     }
   }
   const sources: Array<ConfiguredSource> = []
@@ -123,6 +131,108 @@ export const sourcesOf = (config: KrudoConfig | undefined): SourcesAllowed => {
   // The table's order is the precedence, whatever order the config lists them in.
   sources.sort((a, b) => Object.keys(kindName).indexOf(a.kind) - Object.keys(kindName).indexOf(b.kind))
   return { ok: true, sources }
+}
+
+// ---------------------------------------------------------------------------
+// sources: 'auto' — what the project uses, found from its files and tools (issue 113)
+// ---------------------------------------------------------------------------
+
+/** Whether the file of this path is there: a marker of a language or a tool, and nothing of it is read. */
+const hasFile = async (path: string): Promise<boolean> => {
+  try {
+    await access(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Whether an executable of this name is runnable: the root's own .bin first, then every directory of PATH. */
+const probeBin = async (root: string, name: string): Promise<boolean> => {
+  const candidates = [join(root, 'node_modules', '.bin', name)]
+  for (const entry of (process.env['PATH'] ?? '').split(delimiter)) {
+    if (entry !== '') candidates.push(join(entry, name))
+  }
+  for (const candidate of candidates) {
+    try {
+      await access(candidate, constants.X_OK)
+      return true
+    } catch {
+      // Absent or not runnable is simply not the tool; the next candidate decides.
+    }
+  }
+  return false
+}
+
+/**
+ * Probes a root once for what it uses. A `tsconfig.json` with a runnable
+ * `typescript-language-server` configures the TypeScript language server, a
+ * `go.mod` with a runnable `gopls` configures gopls, and a runnable
+ * `codebase-memory-mcp` configures the graph — the language server before
+ * the graph (F3), and a root of both languages as one language server for
+ * both. Nothing detected is no source, and one diagnostic line on stderr
+ * names the root and what was checked: an explanation, not an error. A root
+ * that cannot be read answers like the empty case, for every probe failure
+ * is swallowed: an absence is not a refusal.
+ */
+const probeAutoSources = async (root: string): Promise<SourcesAllowed> => {
+  const [tsMarker, tsTool, goMarker, goTool, graphTool] = await Promise.all([
+    hasFile(join(root, 'tsconfig.json')),
+    probeBin(root, 'typescript-language-server'),
+    hasFile(join(root, 'go.mod')),
+    probeBin(root, 'gopls'),
+    probeBin(root, 'codebase-memory-mcp')
+  ])
+  const ts = tsMarker && tsTool
+  const go = goMarker && goTool
+  const sources: Array<ConfiguredSource> = []
+  if (ts && go) {
+    // One language server serves both languages: one process, both asked.
+    sources.push({
+      kind: 'agentLsp',
+      source: {
+        command: 'typescript-language-server',
+        args: ['go:gopls', 'typescript:typescript-language-server,--stdio']
+      }
+    })
+  } else if (ts) {
+    sources.push({ kind: 'agentLsp', source: { command: 'typescript-language-server', args: ['--stdio'] } })
+  } else if (go) {
+    sources.push({ kind: 'agentLsp', source: { command: 'gopls' } })
+  }
+  if (graphTool) sources.push({ kind: 'codebaseMemory', source: { command: 'codebase-memory-mcp' } })
+  if (sources.length === 0) {
+    console.error(
+      `[krudo] sources: 'auto' found no source for ${root}: checked tsconfig.json with typescript-language-server, go.mod with gopls, and codebase-memory-mcp`
+    )
+  }
+  return { ok: true, sources }
+}
+
+/** The answers per root, held as promises so concurrent callers await one probe. */
+const _autoSources = new Map<string, Promise<SourcesAllowed>>()
+
+/**
+ * Resolves `sources: 'auto'` for a root: what the project uses, found from
+ * its files and tools. The caller awaits this before any source is opened
+ * when `sourcesOf` answered the `'auto'` sentinel. The answer is cached for
+ * the process lifetime: a config is read once, and re-probing on every
+ * question would pay for the same walk again and again.
+ */
+export const resolveAutoSources = (root: string): Promise<SourcesAllowed> => {
+  const cached = _autoSources.get(root)
+  if (cached !== undefined) return cached
+  const probed = probeAutoSources(root)
+  _autoSources.set(root, probed)
+  return probed
+}
+
+/**
+ * Empties the per-root cache of `resolveAutoSources`. For tests, which need
+ * each scenario to probe its scratch root afresh.
+ */
+export const clearAutoSourcesCache = (): void => {
+  _autoSources.clear()
 }
 
 // ---------------------------------------------------------------------------
@@ -715,14 +825,58 @@ const primerSourceFiles = async (root: string): Promise<ReadonlyArray<string>> =
 }
 
 /**
+ * The major version of the TypeScript a krudo root resolves, when one does:
+ * `createRequire` from the root follows the workspace's hoisting, where a
+ * plain `node_modules/typescript` lookup may not. A root that resolves no
+ * TypeScript at all (a pure JavaScript project) is `undefined`, and a caller
+ * that cannot tell a version stays silent.
+ */
+const typescriptMajorOf = (root: string): number | undefined => {
+  try {
+    const resolved = createRequire(pathToFileURL(join(root, 'index.js'))).resolve('typescript/package.json')
+    const pkg = JSON.parse(readFileSync(resolved, 'utf8')) as { version?: unknown }
+    return Number(String(pkg.version).split('.')[0])
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The one caution when the config points typescript-language-server at a
+ * TypeScript 7 workspace: TS 7 ships no `tsserver.js`, so the server exits at
+ * startup and every question would fail with no reason on offer. A `--config`
+ * arg means the user already names the tsserver in JSON, another language
+ * server is untouched, and a TypeScript 6 workspace has nothing to explain.
+ */
+const warnNoTsserver = (configured: ConfiguredSource, root: string, warn: (msg: string) => void): void => {
+  const args = configured.source.args
+  if (!Array.isArray(args)) return
+  const wantsTsserver = args.some((arg) => arg.includes('typescript-language-server'))
+  const hasConfig = args.some((arg) => arg.includes('--config'))
+  if (!wantsTsserver || hasConfig) return
+  if (typescriptMajorOf(root) !== 7) return
+  warn(
+    'This workspace resolves TypeScript 7, which ships no tsserver.js, so typescript-language-server exits at startup; point agentLsp at a TS 6 tsserver-path — see CONTRIBUTING.md.'
+  )
+}
+
+/**
  * Points an open source at the krudo root. agent-lsp that krudo started is
  * told the root with `start_lsp`; one krudo expects running may serve other
  * clients, so its workspace folders are listed and the root is only added
  * when it is not among them (`start_lsp` would shut its language server
  * down). codebase-memory is given the root to index, and the call waits for
- * the index.
+ * the index. A caution the pointing can give — a TypeScript 7 workspace with
+ * no tsserver — goes through `warn`, one line on stderr by default.
  */
-export const pointAt = async (configured: ConfiguredSource, link: SourceLink, root: string): Promise<void> => {
+export const pointAt = async (
+  configured: ConfiguredSource,
+  link: SourceLink,
+  root: string,
+  warn: (msg: string) => void = (msg): void => {
+    process.stderr.write(`krudo: ${msg}\n`)
+  }
+): Promise<void> => {
   if (configured.kind === 'codebaseMemory') {
     debug(`indexing ${root} for codebase-memory`)
     const started = Date.now()
@@ -734,6 +888,7 @@ export const pointAt = async (configured: ConfiguredSource, link: SourceLink, ro
     }
     return
   }
+  warnNoTsserver(configured, root, warn)
   // typescript-language-server indexes asynchronously after the first document
   // is opened: workspace/symbol queries return nothing until it is ready.
   // Open one file from each tsconfig include path to prime all projects, then
@@ -755,6 +910,7 @@ export const pointAt = async (configured: ConfiguredSource, link: SourceLink, ro
     }
   }
   if (configured.source.command !== undefined) {
+    // When @typescript/native-preview is stable, switch agentLsp to it and remove the TS 6 tsserver-path workaround.
     await link.call('start_lsp', { root_dir: root })
     await prime()
     return

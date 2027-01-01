@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  deliveredTasksOf,
   decisionsOf,
   designFile,
   designsDir,
@@ -18,6 +19,7 @@ import {
   renderTasksMd,
   saveDesign,
   saveGateRun,
+  tickAndRecord,
   tickTasks,
   type Design
 } from '../src/designstore.js'
@@ -98,6 +100,36 @@ const richPhases = (): Design['phases'] => [
     ]
   }
 ]
+
+describe('deliveredTasksOf selects the tasks a change delivers', () => {
+  it('an undefined design is passed through', () => {
+    expect(deliveredTasksOf(undefined, ['T1'])).toBeUndefined()
+  })
+
+  it('an undefined delivers is no filter: every task counts', () => {
+    expect(deliveredTasksOf(design(), undefined)).toBeUndefined()
+  })
+
+  it('an empty delivers selects no tasks', () => {
+    expect(deliveredTasksOf(design(), [])).toEqual([])
+  })
+
+  it('a known id selects exactly that task', () => {
+    const delivered = deliveredTasksOf(design(), ['T1'])
+    expect(delivered).toHaveLength(1)
+    expect(delivered?.map((task) => task.id)).toEqual(['T1'])
+  })
+
+  it('an id no phase holds is silently ignored', () => {
+    const delivered = deliveredTasksOf(design(), ['T2', 'T9'])
+    expect(delivered?.map((task) => task.id)).toEqual(['T2'])
+    expect(delivered?.every((task) => task !== undefined)).toBe(true)
+  })
+
+  it('phase order governs, not the order of delivers', () => {
+    expect(deliveredTasksOf(design(), ['T2', 'T1'])?.map((task) => task.id)).toEqual(['T1', 'T2'])
+  })
+})
 
 describe('a design is written as five files and reads back the same', () => {
   it('the folder holds the five files, and the frontmatter gives back what was written', () => {
@@ -233,6 +265,60 @@ describe('a design is written as five files and reads back the same', () => {
       message: 'T9 is not a task of design d_0123456789ab'
     })
     expect(readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')).toBe(before)
+  })
+
+  it('tickAndRecord ticks the named tasks and appends one delivered line', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const ticked = tickAndRecord(root, 'd_0123456789ab', ['T2'], {
+      at: '2026-12-31T10:00:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'delivered',
+      reason: 'change c_0123456789ab',
+      targets: ['T2']
+    })
+    expect(ticked).toEqual({ ok: true, ticked: ['T2'] })
+    expect(readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')).toContain(
+      '- [x] T2 Add the button'
+    )
+    const decisions = decisionsOf(root, 'd_0123456789ab')
+    expect(decisions).toHaveLength(1)
+    expect(decisions[0]).toEqual({
+      at: '2026-12-31T10:00:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'delivered',
+      reason: 'change c_0123456789ab',
+      targets: ['T2']
+    })
+  })
+
+  it('a tick that fails appends nothing', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    expect(
+      tickAndRecord(root, 'd_0123456789ab', ['T9'], {
+        at: '2026-12-31T10:00:00.000Z',
+        actor: 'Kay',
+        channel: 'terminal',
+        decision: 'delivered',
+        reason: 'change c_0123456789ab',
+        targets: ['T9']
+      })
+    ).toEqual({ ok: false, message: 'T9 is not a task of design d_0123456789ab' })
+    expect(decisionsOf(root, 'd_0123456789ab')).toEqual([])
+  })
+
+  it('tickTasks alone still writes only tasks.md', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const ticked = tickTasks(root, 'd_0123456789ab', ['T2'])
+    expect(ticked).toEqual({ ok: true, ticked: ['T2'] })
+    expect(readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')).toContain(
+      '- [x] T2 Add the button'
+    )
+    expect(decisionsOf(root, 'd_0123456789ab')).toEqual([])
   })
 
   it('the ledger appends and is never rewritten, across a reopen', () => {

@@ -6,10 +6,13 @@ A shopping cart used to prove the krudo API: three requirements, three executors
 
 ```sh
 pnpm install
+npm install --prefix examples/cart/krudo/ts6 typescript@6   # TS 6 tsserver for the evidence language server
 pnpm --filter @krudo/example-cart db:setup        # creates the krudo_example database
 pnpm --filter @krudo/example-cart exec playwright install chromium
 pnpm --filter @krudo/example-cart test
 ```
+
+The evidence source (krudo evidence callers/implementations/search) drives typescript-language-server, which needs TS 6's tsserver.js: TypeScript 7 in this repo ships none, so the server reads its path from krudo/agent-lsp.json, pointing at the local TS 6 install above.
 
 The example expects Postgres on `127.0.0.1:5432`. Set `KRUDO_DATABASE_URL` to point elsewhere. Set `KRUDO_SLOWMO` to a number of milliseconds to slow each browser action down.
 
