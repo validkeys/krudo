@@ -159,6 +159,26 @@ it.effect('defineConfig accepts designs.sources: agent-lsp and codebase-memory, 
 )
 
 // ---------------------------------------------------------------------------
+// 5d. The sources krudo can detect itself (`designs.sources: 'auto'`)
+// ---------------------------------------------------------------------------
+
+it.effect("defineConfig accepts designs.sources: 'auto' beside the explicit sources", () =>
+  Effect.sync(() => {
+    const cfg = defineConfig({ runners: [], designs: { sources: 'auto' } })
+    expect(cfg.designs?.sources).toBe('auto')
+    // The explicit form is unaffected.
+    const explicit = defineConfig({ runners: [], designs: { sources: { agentLsp: { command: 'agent-lsp' } } } })
+    expect(explicit.designs?.sources).toEqual({ agentLsp: { command: 'agent-lsp' } })
+    // A sources value is the sources by name, or 'auto', never anything else.
+    defineConfig({
+      runners: [],
+      // @ts-expect-error a sources value that is neither the sources by name nor 'auto' is refused
+      designs: { sources: 42 }
+    })
+  })
+)
+
+// ---------------------------------------------------------------------------
 // 6. Type checks — these would cause TS errors if the types were wrong.
 //    Verified by pnpm typecheck, not at runtime.
 // ---------------------------------------------------------------------------

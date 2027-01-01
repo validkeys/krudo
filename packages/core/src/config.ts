@@ -183,6 +183,13 @@ export type EvidenceSources = Partial<Record<EvidenceSourceName, EvidenceSource>
 /** Every source krudo knows, in the order of precedence: the language server before the graph (F3). */
 export const evidenceSourceNames: ReadonlyArray<EvidenceSourceName> = ['agentLsp', 'codebaseMemory']
 
+/**
+ * What `designs.sources` allows: the sources by name, or `'auto'` to detect a
+ * preset from the repository — a tsconfig.json names TypeScript, a go.mod
+ * names Go, and an installed codebase-memory-mcp names the graph.
+ */
+export type DesignSources = EvidenceSources | 'auto'
+
 // ---------------------------------------------------------------------------
 // KrudoConfig
 // ---------------------------------------------------------------------------
@@ -248,12 +255,15 @@ export interface KrudoConfig {
   readonly designs?: {
     readonly languages?: ReadonlyArray<ArchitectureLanguage>
     /**
-     * Where type-aware evidence comes from: `agentLsp` (real language servers,
-     * preferred) and `codebaseMemory` (an approximated graph). Each is a
-     * `command` krudo starts or a `url` krudo expects running. Unset: a
-     * question that needs a source is `unverified`, never clean.
+     * Where type-aware evidence comes from. The explicit form names the
+     * sources: `agentLsp` (real language servers, preferred) and
+     * `codebaseMemory` (an approximated graph), each a `command` krudo starts
+     * or a `url` krudo expects running. Or `'auto'`: krudo detects a preset
+     * from the repository, and the config names no adapters, commands or
+     * args. Unset: a question that needs a source is `unverified`, never
+     * clean.
      */
-    readonly sources?: EvidenceSources
+    readonly sources?: DesignSources
     /**
      * Where the roster's agent files live, relative to the krudo root
      * (absolute also taken). Unset: `krudo/agents`.

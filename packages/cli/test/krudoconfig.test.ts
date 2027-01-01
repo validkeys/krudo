@@ -99,7 +99,8 @@ describe('loadKrudoConfig', () => {
     expect('absent' in result).toBe(false)
     if (!('absent' in result)) {
       expect(result.config.runners).toBeUndefined()
-      expect(result.config.designs?.sources?.codebaseMemory?.command).toBe('codebase-memory-mcp')
+      const sources = result.config.designs?.sources
+      expect(typeof sources === 'object' && sources.codebaseMemory?.command).toBe('codebase-memory-mcp')
     }
   })
 
