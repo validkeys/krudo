@@ -35,6 +35,8 @@ export interface AuthorPatterns {
   readonly exampleClaim: string | undefined
   /** The text of krudo.config.ts. */
   readonly config: string | undefined
+  /** The rendered compiler-strictness text (the CLI owns the wording), undefined when the package sets no tracked strictness flag. */
+  readonly compilerOptions: string | undefined
 }
 
 /**
@@ -467,7 +469,8 @@ export const renderAuthorInput = (input: AuthorInput, exportAnnotations: Readonl
     ['Handles (the executors a claim may pipe)', input.patterns.handles],
     ['Factories (krudo/env.ts)', input.patterns.factories],
     ['Example claim (follow this shape exactly)', input.patterns.exampleClaim],
-    ['Runner config (which executors each runner runs)', input.patterns.config]
+    ['Runner config (which executors each runner runs)', input.patterns.config],
+    ["Compiler strictness (from the package's tsconfig)", input.patterns.compilerOptions]
   ]
   for (const [label, text] of patterns) {
     if (text === undefined) continue

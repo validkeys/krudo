@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, extname, join } from 'node:path'
 import { listExamples } from './examplestore.js'
+import { readJsonc } from './resolvers.js'
 
 // ---------------------------------------------------------------------------
 // Patterns — the project's own patterns
@@ -33,6 +35,13 @@ export interface Patterns {
   readonly exampleClaim: string | undefined
   /** The text of krudo.config.ts. */
   readonly config: string | undefined
+  /**
+   * The rendered compiler-strictness block: one line per curated strictness
+   * flag the package's tsconfig chain turns on, with the house rule spelled
+   * out for the ones that most often bite generated claims. Undefined when
+   * no curated flag is true, so prompts stay byte-identical.
+   */
+  readonly compilerOptions: string | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -79,6 +88,147 @@ const krudoClaimFiles = (krudoDir: string): ReadonlyArray<string> => {
 }
 
 // ---------------------------------------------------------------------------
+// Compiler strictness — the package's tsconfig extends chain
+// ---------------------------------------------------------------------------
+
+/** The strictness flags krudo curates: the ones that most often bite generated claims. */
+const CURATED_FLAGS: ReadonlyArray<string> = [
+  'noUncheckedIndexedAccess',
+  'exactOptionalPropertyTypes',
+  'noImplicitOverride',
+  'noImplicitReturns',
+  'noPropertyAccessFromIndexSignature',
+  'noUnusedLocals',
+  'noUnusedParameters',
+  'noFallthroughCasesInSwitch'
+]
+
+/** Reads one tsconfig-looking file as JSONC. Undefined when it is missing, unreadable or not JSON. */
+const readConfig = (file: string): Record<string, unknown> | undefined => {
+  try {
+    const parsed = readJsonc(readFileSync(file, 'utf8'))
+    return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Resolves one `extends` specifier against the config that wrote it.
+ * Relative specifiers sit beside their config, `.json` appended when the
+ * specifier names no extension. Bare specifiers resolve through node_modules
+ * walking upward with the candidate list of `defaultPackageConfig`
+ * (resolvers.ts): the specifier, with `.json`, then as a `tsconfig.json`
+ * inside the named package. Undefined when nothing is found.
+ */
+const resolveExtends = (specifier: string, configDir: string): string | undefined => {
+  if (specifier.startsWith('./') || specifier.startsWith('../')) {
+    return extname(specifier) === '' ? join(configDir, `${specifier}.json`) : join(configDir, specifier)
+  }
+  const candidates = specifier.endsWith('.json')
+    ? [specifier]
+    : [specifier, `${specifier}.json`, `${specifier}/tsconfig.json`]
+  for (const candidate of candidates) {
+    try {
+      return createRequire(join(configDir, 'index.js')).resolve(candidate)
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+/**
+ * Records the curated flags one config's `compilerOptions` decides. Callers
+ * decide configs in precedence order, lowest first, so the last decision for
+ * a flag is the nearest config's and the earliest `extends` entry's — the
+ * order TypeScript merges them. A flag counts only when some config sets it
+ * exactly `true`.
+ */
+const decideFlags = (compilerOptions: unknown, decided: Set<string>, trueFlags: Set<string>): void => {
+  if (compilerOptions === null || typeof compilerOptions !== 'object') return
+  const options = compilerOptions as Record<string, unknown>
+  for (const flag of CURATED_FLAGS) {
+    const value = options[flag]
+    if (value === undefined) continue
+    decided.add(flag)
+    if (value === true) trueFlags.add(flag)
+    else trueFlags.delete(flag)
+  }
+}
+
+/** The `extends` specifiers one config names: the string as written, or only the array's string entries, in order. */
+const extendsSpecifiers = (value: unknown): ReadonlyArray<string> => {
+  if (typeof value === 'string') return [value]
+  if (Array.isArray(value)) return value.filter((entry): entry is string => typeof entry === 'string')
+  return []
+}
+
+/**
+ * The curated compiler strictness flags a package turns on, read from its
+ * tsconfig inheritance: the package's own `tsconfig.json` and every config
+ * it `extends` — each entry of an array `extends` too, since TypeScript
+ * merges them all. Precedence is TypeScript's: the nearest config wins, and
+ * among an `extends` array the earliest entry beats the later ones. A flag
+ * counts only when a config sets it exactly `true` under `compilerOptions`.
+ * A visited set stops an `extends` cycle, and missing or unreadable configs
+ * degrade silently — that config simply contributes nothing, never an error.
+ * Returns the names of the true flags, sorted, or undefined when none is
+ * true, so prompts stay byte-identical for packages without extra
+ * strictness.
+ */
+export const strictnessOf = (pkgPath: string): ReadonlyArray<string> | undefined => {
+  const decided = new Set<string>()
+  const trueFlags = new Set<string>()
+  const visited = new Set<string>()
+
+  // Depth-first from the package's own config, every parent decided before
+  // the config that extends it and an extends array last-to-first, so the
+  // last decision recorded is the highest-precedence one.
+  const visit = (file: string): void => {
+    if (visited.has(file)) return
+    visited.add(file)
+    const config = readConfig(file)
+    if (config === undefined) return
+    const configDir = dirname(file)
+    const specifiers = extendsSpecifiers(config['extends'])
+    for (let i = specifiers.length - 1; i >= 0; i--) {
+      const resolved = resolveExtends(specifiers[i]!, configDir)
+      if (resolved !== undefined) visit(resolved)
+    }
+    decideFlags(config['compilerOptions'], decided, trueFlags)
+  }
+  visit(join(pkgPath, 'tsconfig.json'))
+  return trueFlags.size > 0 ? [...trueFlags].sort() : undefined
+}
+
+/**
+ * The house rule spelled out for the strictness flags that most often bite
+ * generated claims. Flags absent here get no extra line.
+ */
+const HOUSE_RULES: Readonly<Record<string, string>> = {
+  noUncheckedIndexedAccess:
+    'under noUncheckedIndexedAccess an index access is `T | undefined`: assert length or use a non-null assertion exactly as the example claim does (`parsed.errors[0]!`)',
+  exactOptionalPropertyTypes:
+    'under exactOptionalPropertyTypes optional properties do not accept an explicit `undefined`'
+}
+
+/**
+ * Renders the compiler-strictness block: one line per true flag naming it,
+ * and the house rule spelled out under the flags that bite. Kept short —
+ * a handful of lines — so it rides inside the prompt window unchanged.
+ */
+const renderCompilerOptions = (flags: ReadonlyArray<string>): string => {
+  const lines: Array<string> = ['Compiler strictness this package turns on — claims must typecheck under it:']
+  for (const flag of flags) {
+    lines.push(`- ${flag}`)
+    const rule = HOUSE_RULES[flag]
+    if (rule !== undefined) lines.push(`  ${rule}.`)
+  }
+  return lines.join('\n')
+}
+
+// ---------------------------------------------------------------------------
 // patternsOf
 // ---------------------------------------------------------------------------
 
@@ -93,6 +243,9 @@ const krudoClaimFiles = (krudoDir: string): ReadonlyArray<string> => {
  *   has a pattern for error-path claims (`Effect.exit`, `Cause`/`Exit`/`Option`)
  *   as well as happy-path ones. Each file is capped at TEXT_CAP characters.
  * - `config`: the text of krudo.config.ts, capped at TEXT_CAP.
+ * - `compilerOptions`: the rendered compiler-strictness block, one line per
+ *   curated strictness flag the package's tsconfig chain turns on, undefined
+ *   when none is true so prompts stay byte-identical.
  *
  * Nothing under src/ is ever read.
  */
@@ -188,5 +341,10 @@ export const patternsOf = async (pkgPath: string): Promise<Patterns> => {
   const configFile = join(pkgPath, 'krudo.config.ts')
   const config = safeRead(configFile)
 
-  return { handles, factories, exampleClaim, config }
+  // Compiler strictness: the curated flags the package's tsconfig chain turns on,
+  // rendered only when there is at least one so prompts stay byte-identical otherwise.
+  const strictness = strictnessOf(pkgPath)
+  const compilerOptions = strictness === undefined ? undefined : renderCompilerOptions(strictness)
+
+  return { handles, factories, exampleClaim, config, compilerOptions }
 }

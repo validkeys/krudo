@@ -13,6 +13,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   makeGenerate,
+  explainTypecheckError,
+  typecheckNoteFor,
   buildBatchInput,
   inFlightRegistry,
   acquireBriefLock,
@@ -187,6 +189,66 @@ const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> =>
   const generate = makeGenerate(makeFakeDeps())
   return generate.cmd.main([...args], cwd)
 }
+
+// ---------------------------------------------------------------------------
+// explainTypecheckError — pure
+// ---------------------------------------------------------------------------
+
+describe('explainTypecheckError', () => {
+  it('a TS2532 line returns the explanation naming noUncheckedIndexedAccess', () => {
+    const explanation = explainTypecheckError(
+      `krudo/SHOP-R.add-item.ts(53,33): error TS2532: Object is possibly 'undefined'.`
+    )
+    expect(explanation).toBeDefined()
+    expect(explanation).toContain('noUncheckedIndexedAccess')
+    expect(explanation).toContain('T | undefined')
+  })
+
+  it("a TS18048 line ('x' is possibly 'undefined') returns the explanation too", () => {
+    const explanation = explainTypecheckError(
+      `krudo/SHOP-R.add-item.ts(12,7): error TS18048: 'cart.items[0]' is possibly 'undefined'.`
+    )
+    expect(explanation).toBeDefined()
+    expect(explanation).toContain('noUncheckedIndexedAccess')
+  })
+
+  it('a TS2345 line returns undefined', () => {
+    expect(
+      explainTypecheckError(
+        `krudo/SHOP-R.add-item.ts(10,5): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.`
+      )
+    ).toBeUndefined()
+  })
+
+  it('a line with no error code returns undefined', () => {
+    expect(explainTypecheckError('krudo: something went wrong')).toBeUndefined()
+  })
+})
+
+describe('typecheckNoteFor — the note the Author retries with', () => {
+  it('every error line is listed and a bare index access names the flag beside the compiler message', () => {
+    const note = typecheckNoteFor([
+      `krudo/SHOP-R.add-item.ts(53,33): error TS2532: Object is possibly 'undefined'.`,
+      `krudo/SHOP-R.add-item.ts(60,5): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.`
+    ])
+    // The Author sees the compiler's own lines, untouched.
+    expect(note).toContain(`- krudo/SHOP-R.add-item.ts(53,33): error TS2532: Object is possibly 'undefined'.`)
+    expect(note).toContain(`Object is possibly 'undefined'.`)
+    // The flag and the fix pattern ride on the line the Author must fix…
+    expect(note).toContain('noUncheckedIndexedAccess')
+    expect(note).toContain('non-null assertion')
+    // …and only there: an unexplained code carries no suffix.
+    const flagged = note.split('\n').filter((line) => line.includes('TS2345'))
+    expect(flagged).toHaveLength(1)
+    expect(flagged[0]).not.toContain('noUncheckedIndexedAccess')
+  })
+
+  it('a line the mapper cannot read passes through with no suffix', () => {
+    expect(typecheckNoteFor(['krudo: something went wrong'])).toBe(
+      `\n\nThe previous attempt had TypeScript errors. Fix them in this attempt:\n- krudo: something went wrong`
+    )
+  })
+})
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -538,7 +600,13 @@ describe('buildBatchInput', () => {
     writtenByNumber: new Map<number, ReadonlySet<string>>(),
     previousFiles: [],
     boundaries: ['Api'],
-    patterns: { handles: undefined, factories: undefined, exampleClaim: undefined, config: undefined },
+    patterns: {
+      handles: undefined,
+      factories: undefined,
+      exampleClaim: undefined,
+      config: undefined,
+      compilerOptions: undefined
+    },
     featureFileExports: new Map<string, ReadonlyArray<{ readonly name: string; readonly isClass: boolean }>>(),
     ...overrides
   })
@@ -1709,6 +1777,53 @@ describe('krudo generate — gate', () => {
 
     const result = JSON.parse(getStdout()) as GenerateResult
     expect(result.notes.some((n: string) => n.includes('Missing context'))).toBe(true)
+  })
+
+  it('a typecheck refusal names noUncheckedIndexedAccess: the explanation is appended to the gate errors, not replacing them', async () => {
+    const pkg = makePackage()
+    // A bare compiler line — the shape typecheckOf really returns. The wiring
+    // under test appends the explanation; this test fails while the errors
+    // pass through untouched. The error touches the requirement file, so the
+    // suffixed line also flows through typecheckErrorToFailure's regex in the
+    // Reviser loop without disturbing the parse.
+    const bareError = `krudo/SHOP-R.add-item.ts(53,33): error TS2532: Object is possibly 'undefined'.`
+    const deps = {
+      runClaims: async () => [] as Array<{ code: string; boundary: string; passed: boolean; vacuous?: boolean }>,
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] }),
+      typecheckOf: async () => ({ errors: [bareError], warnings: [] as string[] })
+    }
+
+    // The Author's first answer fails the per-batch typecheck, so one retry
+    // answer follows; then the gate fails twice more and each Reviser attempt
+    // answers with a change that cannot clear the faked typecheck.
+    const reviserChange = {
+      kind: 'change',
+      act: '() => Effect.succeed(undefined).pipe(Effect.orDie)',
+      reason: 'asserted the length before indexing'
+    }
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles, authorTwoFiles, reviserChange, reviserChange])
+    const briefId = makeAgreedBrief(pkg)
+
+    const { run: gateRun, getStdout, getStderr } = makeGateRun(deps)
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+
+    // The user-facing refusal names the flag, beside the compiler's own message.
+    expect(getStderr() + getStdout()).toContain('noUncheckedIndexedAccess')
+    expect(getStderr() + getStdout()).toContain(`Object is possibly 'undefined'.`)
+
+    // The refusal on the brief (lastRefusal.reasons) carries the same suffix.
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('gap-check')
+    expect(brief!.lastRefusal!.stage).toBe('gate')
+    expect(brief!.lastRefusal!.reasons.join(' ')).toContain('noUncheckedIndexedAccess')
+    expect(brief!.lastRefusal!.reasons.join(' ')).toContain(`Object is possibly 'undefined'.`)
+
+    // No file left behind.
+    const { existsSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
   })
 })
 

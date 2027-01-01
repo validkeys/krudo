@@ -150,6 +150,44 @@ describe('krudo ai', () => {
     expect((result.result as RulesResult).gaps).toBe(0)
   })
 
+  it('check on a complete page names the House rules indexing hint when noUncheckedIndexedAccess is set', async () => {
+    const root = scratch(
+      '# Test\n\n## Boundaries\n\nDomain, api.\n\n## Real and stubbed\n\nNothing.\n\n## Driving the app\n\nHTTP.\n\n## Environment\n\nPostgres.\n\n## House rules\n\nNone.\n\n## Approval\n\nOwner.\n'
+    )
+    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { noUncheckedIndexedAccess: true } }))
+    const { checkVerb } = makeAi({ modelPort: scriptedPort([]) })
+    const result = await checkVerb.run([], root)
+    expect(result.exit).toBe(0)
+    expect(result.text).toContain('noUncheckedIndexedAccess')
+    expect(result.text).toContain('House rules')
+    expect(result.text).toContain('krudo/AGENTS.md')
+  })
+
+  it('check on a page with gaps names the hint too, riding after the existing guidance', async () => {
+    const root = scratch(SKELETON)
+    writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { noUncheckedIndexedAccess: true } }))
+    const { checkVerb } = makeAi({ modelPort: scriptedPort([]) })
+    const result = await checkVerb.run([], root)
+    expect(result.exit).toBe(1)
+    expect(result.text).toMatch(/6 sections.*need writing/)
+    expect(result.text).toContain('noUncheckedIndexedAccess')
+    expect(result.text).toContain('House rules')
+  })
+
+  it('check stays silent about noUncheckedIndexedAccess when the flag is not set', async () => {
+    const gapped = scratch(SKELETON)
+    const { checkVerb } = makeAi({ modelPort: scriptedPort([]) })
+    const gappedResult = await checkVerb.run([], gapped)
+    expect(gappedResult.text).not.toContain('noUncheckedIndexedAccess')
+
+    const complete = scratch(
+      '# Test\n\n## Boundaries\n\nDomain, api.\n\n## Real and stubbed\n\nNothing.\n\n## Driving the app\n\nHTTP.\n\n## Environment\n\nPostgres.\n\n## House rules\n\nNone.\n\n## Approval\n\nOwner.\n'
+    )
+    const completeResult = await checkVerb.run([], complete)
+    expect(completeResult.exit).toBe(0)
+    expect(completeResult.text).not.toContain('noUncheckedIndexedAccess')
+  })
+
   it('setup-rules asks first: the questions are saved on a rules brief for krudo answer', async () => {
     const root = scratch(SKELETON)
     const { setupRulesVerb } = makeAi({

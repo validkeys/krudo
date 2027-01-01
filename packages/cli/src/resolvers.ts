@@ -377,8 +377,8 @@ const placedByAlias = (
   return { found: undefined, outside }
 }
 
-/** Reads JSON with comments and trailing commas, as a tsconfig is written. Undefined when it is not JSON. */
-const readJsonc = (text: string): unknown => {
+/** Reads JSON with comments and trailing commas, as a tsconfig is written. Undefined when it is not JSON. Shared with patterns.ts, which follows the tsconfig extends chain. */
+export const readJsonc = (text: string): unknown => {
   let out = ''
   let inString = false
   let comma = false

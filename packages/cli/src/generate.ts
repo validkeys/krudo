@@ -388,6 +388,38 @@ const resolveConflicts = (
 }
 
 /**
+ * Explains one TypeScript compiler error line in terms of this package's
+ * compiler strictness. Hedged: the explanation is meant to be appended to the
+ * compiler's own message, never to replace it. Returns undefined for error
+ * codes it does not know and for lines that carry no error code at all.
+ *
+ * Compiler output: "path/to/file.ts(53,33): error TS2532: Object is possibly 'undefined'."
+ */
+export const explainTypecheckError = (line: string): string | undefined => {
+  const match = line.match(/error (TS\d+):/)
+  if (match === null) return undefined
+  const code = match[1]!
+  if (code !== 'TS2532' && code !== 'TS18048') return undefined
+  return `commonly caused by this package's \`noUncheckedIndexedAccess\`: index access yields \`T | undefined\`; assert length or use a non-null assertion as the example claim does`
+}
+
+/** Appends the strictness explanation to one typecheck error line, when the line has one. */
+export const withExplanation = (e: string): string => {
+  const explanation = explainTypecheckError(e)
+  return explanation === undefined ? e : `${e} (${explanation})`
+}
+
+/**
+ * The note sent back to the Author when its batch fails the per-batch
+ * typecheck: every compiler line as-is, each carrying the strictness
+ * explanation when one is known, so the retry fixes the named flag instead
+ * of re-rolling blind.
+ */
+export const typecheckNoteFor = (errors: ReadonlyArray<string>): string =>
+  `\n\nThe previous attempt had TypeScript errors. Fix them in this attempt:\n` +
+  errors.map((e) => `- ${withExplanation(e)}`).join('\n')
+
+/**
  * Builds the Author input for one batch of requirements.
  *
  * This owns three decisions the per-batch loop used to inline:
@@ -838,9 +870,7 @@ const runAuthorPhase = async (
         authorFiles.splice(authorFiles.length - authorOutput.files.length)
         authorNotes.splice(authorNotes.length - authorOutput.notes.length)
 
-        const typecheckNote =
-          `\n\nThe previous attempt had TypeScript errors. Fix them in this attempt:\n` +
-          batchTypecheckReport.errors.map((e) => `- ${e}`).join('\n')
+        const typecheckNote = typecheckNoteFor(batchTypecheckReport.errors)
 
         // Rebuild the input from the post-undo state: reusing the snapshot
         // would show the Author a rewrite allowance for files it no longer
@@ -968,9 +998,13 @@ const runAuthorPhase = async (
     port.onStageStart(progressStages.typecheck)
     if (deps.typecheckOf !== undefined) {
       const typecheckReport = await deps.typecheckOf(pkgPath)
-      port.onGateResult('typecheck', typecheckReport.errors.length === 0, typecheckReport.errors[0])
-      if (typecheckReport.errors.length > 0) {
-        return { typecheckErrors: typecheckReport.errors, runErrors: [], lastEvidence: [] }
+      // The explanation rides on every surface the errors reach: the Reviser
+      // prompt, the user-facing refusal and lastRefusal.reasons — and the next
+      // run's refusalNote names the flag too.
+      const typecheckErrors = typecheckReport.errors.map(withExplanation)
+      port.onGateResult('typecheck', typecheckErrors.length === 0, typecheckErrors[0])
+      if (typecheckErrors.length > 0) {
+        return { typecheckErrors, runErrors: [], lastEvidence: [] }
       }
     } else {
       // No typechecker wired: report the pass so the row does not hang running.
