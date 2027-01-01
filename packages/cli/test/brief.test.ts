@@ -529,6 +529,122 @@ it('--kind banana is a usage error naming the flag', async () => {
 })
 
 // ---------------------------------------------------------------------------
+// The Verifier's questions
+// ---------------------------------------------------------------------------
+
+/**
+ * An Analyst answer whose two requirements both say they overlap with the
+ * cart's one claim, so the Verifier is asked about the feature.
+ */
+const twoCoveringRequirements = {
+  requirements: [
+    {
+      name: 'A shopper can remove an item from the cart',
+      outcome: 'The item is no longer in the cart',
+      givens: [],
+      placement: { feature: 'Shopping cart', existing: true, reason: 'The product already has a shopping cart' },
+      behaviour: 'new',
+      covers: ['shopping-cart.i-can-add-a-product-to-my-cart']
+    },
+    {
+      name: 'A guest can remove an item from the cart',
+      outcome: 'The item is no longer in the cart for anyone',
+      givens: [],
+      placement: { feature: 'Shopping cart', existing: true, reason: 'The product already has a shopping cart' },
+      behaviour: 'new',
+      covers: ['shopping-cart.i-can-add-a-product-to-my-cart']
+    }
+  ],
+  openQuestions: [],
+  overlapping: []
+}
+
+it('two Verifier findings that share a verdict and reason ask once, naming both requirements', async () => {
+  const pkg = makePackageWithCart()
+  const replay = scratch()
+  // The first answer is the Analyst's; the second is the Verifier's, with two
+  // findings that say the same thing about two different requirements.
+  writeReplay(replay, [
+    twoCoveringRequirements,
+    {
+      findings: [
+        {
+          requirementName: 'A shopper can remove an item from the cart',
+          verdict: 'partial',
+          matchingClaims: ['shopping-cart.i-can-add-a-product-to-my-cart'],
+          reason: 'The existing claim only adds an item; removal is not covered.'
+        },
+        {
+          requirementName: 'A guest can remove an item from the cart',
+          verdict: 'partial',
+          matchingClaims: ['shopping-cart.i-can-add-a-product-to-my-cart'],
+          reason: 'The existing claim only adds an item; removal is not covered.'
+        }
+      ]
+    }
+  ])
+
+  const exit = await run(['A brief', '--root', pkg, '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(0)
+
+  const result = JSON.parse(stdout) as BriefResult
+  // The requirements are held back until the question is answered.
+  expect(result.requirements).toEqual([])
+  expect(result.openQuestions).toHaveLength(1)
+  expect(result.openQuestions[0]!.id).toBe('v1')
+  expect(result.openQuestions[0]!.text).toContain('Part of this may already exist')
+  // The why names every requirement the one concern covers.
+  expect(result.openQuestions[0]!.why).toContain('"A shopper can remove an item from the cart"')
+  expect(result.openQuestions[0]!.why).toContain('"A guest can remove an item from the cart"')
+  expect(result.openQuestions[0]!.why).toContain('feature "Shopping cart"')
+})
+
+it('two Verifier findings with different reasons ask twice, and the covered options stay', async () => {
+  const pkg = makePackageWithCart()
+  const replay = scratch()
+  writeReplay(replay, [
+    twoCoveringRequirements,
+    {
+      findings: [
+        {
+          requirementName: 'A shopper can remove an item from the cart',
+          verdict: 'covered',
+          matchingClaims: ['shopping-cart.i-can-add-a-product-to-my-cart'],
+          reason: 'The claim checks the same outcome.'
+        },
+        {
+          requirementName: 'A guest can remove an item from the cart',
+          verdict: 'covered',
+          matchingClaims: ['shopping-cart.i-can-add-a-product-to-my-cart'],
+          reason: 'A different wording of the same outcome.'
+        }
+      ]
+    }
+  ])
+
+  const exit = await run(['A brief', '--root', pkg, '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(0)
+
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.openQuestions).toHaveLength(2)
+  expect(result.openQuestions.map((q) => q.id)).toEqual(['v1', 'v2'])
+  // BriefResult types openQuestions narrowly; the JSON carries the covered
+  // options and the recommendation, so read them through the fuller shape.
+  const questions = result.openQuestions as ReadonlyArray<{
+    id: string
+    options?: ReadonlyArray<{ label: string }>
+    recommended?: string
+  }>
+  for (const question of questions) {
+    expect(question.options?.map((o) => o.label)).toEqual([
+      'Yes, that covers it',
+      'No, I need something different'
+    ])
+    expect(question.recommended).toBe('Yes, that covers it')
+  }
+})
+
+// ---------------------------------------------------------------------------
 // Lifecycle forms — archive, unarchive, delete
 // ---------------------------------------------------------------------------
 

@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
 import { runRole } from '@krudo/agents'
 import { analyst } from '@krudo/agents'
-import { verifier, renderVerifierInput, type VerifierInput } from '@krudo/agents'
+import { verifier, renderVerifierInput, type VerifierInput, type VerifierFinding } from '@krudo/agents'
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
@@ -517,9 +517,11 @@ const runVerifier = async (
 
   if (byFeature.size === 0) return []
 
-  const questions: Array<Question> = []
-  let questionCounter = 0
-
+  // Findings are gathered across every feature first: the Verifier runs once
+  // per feature, but the same verdict and reason said of several requirements
+  // is one concern, and the user answers a concern once, not once per
+  // requirement.
+  const findings: Array<{ finding: VerifierFinding; featureName: string }> = []
   for (const [featureName, reqs] of byFeature) {
     const existingClaims = featureClaims.get(featureName) ?? []
     if (existingClaims.length === 0) continue
@@ -540,35 +542,58 @@ const runVerifier = async (
 
     for (const finding of proposal.output.findings) {
       if (finding.verdict === 'unrelated') continue
-
-      questionCounter++
-      const qId = `v${questionCounter}`
-      const matchList = finding.matchingClaims.join(', ')
-
-      const questionText =
-        finding.verdict === 'covered'
-          ? `This may already exist: ${matchList} — "${finding.reason}" Does that meet your needs, or is there something different you want?`
-          : `Part of this may already exist: ${matchList} — "${finding.reason}" What specifically is missing or different from what already exists?`
-
-      questions.push({
-        id: qId,
-        text: questionText,
-        why: `Verifier found ${finding.verdict} overlap between "${finding.requirementName}" and existing claim(s) in feature "${featureName}".`,
-        askedAt: now.toISOString(),
-        ...(finding.verdict === 'covered'
-          ? {
-              options: [
-                { label: 'Yes, that covers it', description: 'Drop this requirement — the existing claim is enough.' },
-                {
-                  label: 'No, I need something different',
-                  description: 'Keep the requirement — explain what is missing.'
-                }
-              ],
-              recommended: 'Yes, that covers it'
-            }
-          : {})
-      })
+      findings.push({ finding, featureName })
     }
+  }
+
+  // Group the findings by the pair (verdict, reason): two findings that give
+  // the same verdict for the same reason are the Verifier saying one thing
+  // about two requirements, so one question asks it and the why names every
+  // requirement the concern covers.
+  const groups = new Map<string, Array<{ finding: VerifierFinding; featureName: string }>>()
+  for (const entry of findings) {
+    const key = `${entry.finding.verdict}\n${entry.finding.reason}`
+    const bucket = groups.get(key) ?? []
+    bucket.push(entry)
+    groups.set(key, bucket)
+  }
+
+  const questions: Array<Question> = []
+  let questionCounter = 0
+
+  for (const group of groups.values()) {
+    const first = group[0]!
+    questionCounter++
+    const qId = `v${questionCounter}`
+    const matchList = first.finding.matchingClaims.join(', ')
+    const names = group.map((entry) => `"${entry.finding.requirementName}"`).join(', ')
+    // A group normally sits in one feature; when a reason repeats across
+    // features, the features are named the same way, joined with ', '.
+    const features = [...new Set(group.map((entry) => `"${entry.featureName}"`))].join(', ')
+
+    const questionText =
+      first.finding.verdict === 'covered'
+        ? `This may already exist: ${matchList} — "${first.finding.reason}" Does that meet your needs, or is there something different you want?`
+        : `Part of this may already exist: ${matchList} — "${first.finding.reason}" What specifically is missing or different from what already exists?`
+
+    questions.push({
+      id: qId,
+      text: questionText,
+      why: `Verifier found ${first.finding.verdict} overlap between ${names} and existing claim(s) in feature ${features}.`,
+      askedAt: now.toISOString(),
+      ...(first.finding.verdict === 'covered'
+        ? {
+            options: [
+              { label: 'Yes, that covers it', description: 'Drop this requirement — the existing claim is enough.' },
+              {
+                label: 'No, I need something different',
+                description: 'Keep the requirement — explain what is missing.'
+              }
+            ],
+            recommended: 'Yes, that covers it'
+          }
+        : {})
+    })
   }
 
   return questions
