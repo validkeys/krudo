@@ -56,6 +56,14 @@ export interface PhaseRow {
   readonly name: string
   readonly goal: string
   readonly tasks: ReadonlyArray<TaskRow>
+  /** The milestone id of the phase, e.g. m0, m1, when the Planner gave one. */
+  readonly id?: string | undefined
+  /** What the phase delivers, in business terms, when the Planner gave them. */
+  readonly deliverables?: ReadonlyArray<string> | undefined
+  /** The ids of the phases this one waits for, when it has any. */
+  readonly dependencies?: ReadonlyArray<string> | undefined
+  /** True on the one dedicated review/acceptance phase. */
+  readonly acceptance?: boolean | undefined
 }
 
 /** The four code gates of a design (D2–D5). */
@@ -243,6 +251,26 @@ const phaseFrom = (value: Record<string, unknown>): PhaseRow => ({
     id: String(task['id'] ?? ''),
     title: String(task['title'] ?? ''),
     paths: records(task['paths']).map((p) => ({ path: String(p['path'] ?? ''), new: p['new'] === true })),
+    ...(typeof task['estimated_minutes'] === 'number' ? { estimated_minutes: task['estimated_minutes'] } : {}),
+    ...(records(task['style_anchors']).length > 0
+      ? {
+          style_anchors: records(task['style_anchors']).map((anchor) => ({
+            path: String(anchor['path'] ?? ''),
+            lines: String(anchor['lines'] ?? ''),
+            note: String(anchor['note'] ?? '')
+          }))
+        }
+      : {}),
+    ...(typeof task['instructions'] === 'string' && task['instructions'] !== ''
+      ? { instructions: task['instructions'] }
+      : {}),
+    ...(strings(task['tdd_checklist']).length > 0 ? { tdd_checklist: strings(task['tdd_checklist']) } : {}),
+    ...(strings(task['acceptance_criteria']).length > 0
+      ? { acceptance_criteria: strings(task['acceptance_criteria']) }
+      : {}),
+    ...(typeof task['drift_policy'] === 'string' && task['drift_policy'] !== ''
+      ? { drift_policy: task['drift_policy'] }
+      : {}),
     ...(typeof task['assignee'] === 'string' && task['assignee'] !== '' ? { assignee: task['assignee'] } : {}),
     ...(Array.isArray(task['dependsOn']) &&
     task['dependsOn'].every((d) => typeof d === 'string') &&
@@ -254,7 +282,12 @@ const phaseFrom = (value: Record<string, unknown>): PhaseRow => ({
       : {}),
     // `done` is stored only when true, so an open task's frontmatter is byte-identical to before (D1).
     ...(task['done'] === true ? { done: true } : {})
-  }))
+  })),
+  ...(typeof value['id'] === 'string' && value['id'] !== '' ? { id: value['id'] } : {}),
+  ...(strings(value['deliverables']).length > 0 ? { deliverables: strings(value['deliverables']) } : {}),
+  ...(strings(value['dependencies']).length > 0 ? { dependencies: strings(value['dependencies']) } : {}),
+  // `acceptance` is stored only when true, so an absent flag round-trips as absent.
+  ...(value['acceptance'] === true ? { acceptance: true } : {})
 })
 
 /** One decision the Planner needs from the user, as `design.md` holds it. */
@@ -358,6 +391,13 @@ export const readDesign = (root: string, id: string): DesignRead => {
   if (!iface.ok) return iface
   const tasks = readFrontmatter(join(dir, 'tasks.md'), `krudo/designs/${id}/tasks.md`)
   if (!tasks.ok) return tasks
+  // A manual edit must never be silently resolved one way: with both keys krudo cannot guess which list is meant.
+  if ('phases' in tasks.data && 'milestones' in tasks.data) {
+    return {
+      ok: false,
+      message: `krudo/designs/${id}/tasks.md holds both phases and milestones; krudo reads phases`
+    }
+  }
   const d = head.data
   const state = d['state']
   if (state !== 'proposed' && state !== 'shape-agreed' && state !== 'tasks-agreed' && state !== 'agreed') {

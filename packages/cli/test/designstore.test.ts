@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   decisionsOf,
@@ -71,6 +72,32 @@ const design = (change: Partial<Design> = {}): Design => ({
   ...change
 })
 
+/** Every rich field the Planner schema allows, on one phase and its first task; the second task stays old-shape. */
+const richPhases = (): Design['phases'] => [
+  {
+    name: 'Remove',
+    goal: 'A shopper can take an item out.',
+    id: 'm1',
+    deliverables: ['The cart line goes away at once.'],
+    dependencies: ['m0'],
+    acceptance: true,
+    tasks: [
+      {
+        id: 'T1',
+        title: 'Add the endpoint',
+        paths: [{ path: 'src/app/cart.ts', new: false }],
+        estimated_minutes: 45,
+        instructions: 'Keep the handler small; follow the file as it is.',
+        style_anchors: [{ path: 'src/app/cart.ts', lines: '10-20', note: 'Follow the handler style.' }],
+        tdd_checklist: ['Run: pnpm --filter @krudo/example-cart test', 'Verify: the endpoint answers.'],
+        acceptance_criteria: ['A shopper removes an item at once.'],
+        drift_policy: 'Stop if files outside the paths are needed.'
+      },
+      { id: 'T2', title: 'Add the button', paths: [{ path: 'src/app/RemoveButton.tsx', new: true }] }
+    ]
+  }
+]
+
 describe('a design is written as five files and reads back the same', () => {
   it('the folder holds the five files, and the frontmatter gives back what was written', () => {
     const root = scratch()
@@ -131,6 +158,28 @@ describe('a design is written as five files and reads back the same', () => {
     const tasks = readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')
     expect(tasks).toContain('- [x] T1 Add the endpoint')
     expect(tasks).toContain('- [ ] T2 Add the button')
+  })
+
+  it('a design whose phases and tasks carry the rich fields round-trips every one of them', () => {
+    const root = scratch()
+    const rich = design({ phases: richPhases() })
+    saveDesign(root, rich)
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({ ok: true, design: rich })
+  })
+
+  it('an old-shape design reads back as before and its tasks frontmatter holds none of the new keys', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const text = readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')
+    const data = parseYaml(text.slice(4, text.indexOf('\n---\n'))) as Record<string, unknown>
+    expect(Object.keys(data)).toEqual(['phases'])
+    for (const phase of data['phases'] as Array<Record<string, unknown>>) {
+      expect(Object.keys(phase)).toEqual(['name', 'goal', 'tasks'])
+      for (const task of phase['tasks'] as Array<Record<string, unknown>>) {
+        expect(Object.keys(task)).toEqual(['id', 'title', 'paths'])
+      }
+    }
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({ ok: true, design: design() })
   })
 
   it('tickTasks ticks only the named tasks, and writes only tasks.md', () => {
@@ -254,6 +303,36 @@ describe('a design that cannot be read is refused with its file named', () => {
     expect(readDesign(root, 'd_0123456789ab')).toEqual({
       ok: false,
       message: 'krudo/designs/d_0123456789ab/design.md has no readable frontmatter'
+    })
+  })
+
+  it('a tasks.md holding both phases and milestones is refused, naming the file', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    writeFileSync(
+      join(designsDir(root), 'd_0123456789ab', 'tasks.md'),
+      [
+        '---',
+        'phases:',
+        '  - name: Remove',
+        '    goal: A shopper can take an item out.',
+        '    tasks:',
+        '      - id: T1',
+        '        title: Add the endpoint',
+        '        paths:',
+        '          - path: src/app/cart.ts',
+        '            new: false',
+        'milestones:',
+        '  - name: An older flat list',
+        '---',
+        '',
+        '# Tasks',
+        ''
+      ].join('\n')
+    )
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({
+      ok: false,
+      message: 'krudo/designs/d_0123456789ab/tasks.md holds both phases and milestones; krudo reads phases'
     })
   })
 
