@@ -40,6 +40,9 @@ export type SourcesAllowed =
   | { readonly ok: true; readonly sources: ReadonlyArray<ConfiguredSource> }
   | { readonly ok: false; readonly message: string }
 
+/** What sourcesOf answers for `sources: 'auto'`: the caller resolves it with resolveAutoSources before any source is opened. */
+export type SourcesOfAnswer = SourcesAllowed | { readonly ok: 'auto' }
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -53,14 +56,18 @@ const kindName: Readonly<Record<string, EvidenceSourceName>> = {
  * precedence, the language server before the graph (F3). A source krudo does
  * not know, or one that names other than exactly one of a command and a url,
  * is refused: krudo would not know whether to start it or to look for it.
+ * For `sources: 'auto'` it answers the `{ ok: 'auto' }` sentinel, no source:
+ * the caller resolves it with `resolveAutoSources` before any source is
+ * opened.
  */
-export const sourcesOf = (config: KrudoConfig | undefined): SourcesAllowed => {
+export const sourcesOf = (config: KrudoConfig | undefined): SourcesOfAnswer => {
   const named = config?.designs?.sources
   if (named === undefined) return { ok: true, sources: [] }
+  if (named === 'auto') return { ok: 'auto' }
   if (!isRecord(named)) {
     return {
       ok: false,
-      message: `designs.sources in krudo.config.ts is not an object: give agentLsp or codebaseMemory, each a command or a url`
+      message: `designs.sources in krudo.config.ts is not an object: give agentLsp or codebaseMemory, each a command or a url, or 'auto' to detect automatically`
     }
   }
   const sources: Array<ConfiguredSource> = []

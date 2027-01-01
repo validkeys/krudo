@@ -125,6 +125,14 @@ describe('designs.sources in krudo.config.ts', () => {
     expect(sourcesOf(config({}))).toEqual({ ok: true, sources: [] })
   })
 
+  it("sources: 'auto' is no source but the sentinel, for the caller to resolve", () => {
+    expect(sourcesOf(config('auto'))).toEqual({ ok: 'auto' })
+  })
+
+  it("another string for sources is refused, and 'auto' is named as the alternative", async () => {
+    await refused('vite', 'not an object', 'auto', 'detect automatically')
+  })
+
   it('a source with a command and a url is refused: krudo would not know whether to start it', async () => {
     await refused(
       { agentLsp: { command: 'agent-lsp', url: 'http://127.0.0.1:8080/mcp' } },
