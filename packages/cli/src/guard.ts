@@ -99,6 +99,21 @@ export interface FoulsResult {
     readonly approvedAt: string
     readonly n: number
   }>
+  /**
+   * Observe changes approved in writing per boundary, so they are
+   * not counted as fouls. Listed separately so the report can show
+   * them: auto clears (krudo claim analyse) and user approvals
+   * (krudo claim agree <code> observe) both land here.
+   */
+  readonly approvedObserveChanges: ReadonlyArray<{
+    readonly key: string
+    readonly file: string
+    readonly boundary: string
+    readonly by: string
+    readonly at: string
+    readonly auto: boolean
+    readonly reason: string
+  }>
 }
 
 // ---------------------------------------------------------------------------
@@ -155,6 +170,15 @@ const stubReferencesNeverBoundary = (line: string, neverBoundaries: ReadonlyArra
 export const fouls = (input: FoulsInput): FoulsResult => {
   const found: Array<Foul> = []
   const approvedChanges: Array<{ key: string; file: string; approvedBy: string; approvedAt: string; n: number }> = []
+  const approvedObserveChanges: Array<{
+    key: string
+    file: string
+    boundary: string
+    by: string
+    at: string
+    auto: boolean
+    reason: string
+  }> = []
   const { claims, sources, lock, texts, agentsText, evidenceAt, brief } = input
 
   // Index claims by their lock key.
@@ -224,6 +248,17 @@ export const fouls = (input: FoulsInput): FoulsResult => {
               approvedBy: lockedClaim.changeApproved.by,
               approvedAt: lockedClaim.changeApproved.at,
               n: lockedClaim.changeApproved.n
+            })
+          } else if (lockedClaim.observeApproved?.[change.boundary] !== undefined) {
+            const approval = lockedClaim.observeApproved[change.boundary]!
+            approvedObserveChanges.push({
+              key,
+              file: lockedClaim.file,
+              boundary: change.boundary,
+              by: approval.by,
+              at: approval.at,
+              auto: approval.auto,
+              reason: approval.reason
             })
           } else {
             found.push({
@@ -392,7 +427,7 @@ export const fouls = (input: FoulsInput): FoulsResult => {
     }
   }
 
-  return { fouls: found, lockPresent: lock !== undefined, approvedChanges }
+  return { fouls: found, lockPresent: lock !== undefined, approvedChanges, approvedObserveChanges }
 }
 
 /** Returns a one-line description of a foul for reports. */
