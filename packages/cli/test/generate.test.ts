@@ -1284,6 +1284,49 @@ describe('krudo generate — gate', () => {
     const result = JSON.parse(getStdout()) as GenerateResult
     expect(result.notes.some((n: string) => n.includes('Missing context'))).toBe(true)
   })
+
+  it('a typecheck refusal names noUncheckedIndexedAccess: the explanation is appended to the gate errors, not replacing them', async () => {
+    const pkg = makePackage()
+    // A bare compiler line — the shape typecheckOf really returns. The wiring
+    // under test appends the explanation; this test fails while the errors
+    // pass through untouched. The error touches the requirement file, so the
+    // suffixed line also flows through typecheckErrorToFailure's regex in the
+    // Reviser loop without disturbing the parse.
+    const bareError = `krudo/SHOP-R.add-item.ts(53,33): error TS2532: Object is possibly 'undefined'.`
+    const deps = {
+      runClaims: async () => [] as Array<{ code: string; boundary: string; passed: boolean; vacuous?: boolean }>,
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] }),
+      typecheckOf: async () => ({ errors: [bareError], warnings: [] as string[] })
+    }
+
+    // The Author's first answer fails the per-batch typecheck, so one retry
+    // answer follows; then the gate fails twice more and each Reviser attempt
+    // answers with a change that cannot clear the faked typecheck.
+    const reviserChange = { kind: 'change', act: '() => Effect.succeed(undefined).pipe(Effect.orDie)', reason: 'asserted the length before indexing' }
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles, authorTwoFiles, reviserChange, reviserChange])
+    const briefId = makeAgreedBrief(pkg)
+
+    const { run: gateRun, getStdout, getStderr } = makeGateRun(deps)
+    const exit = await gateRun([briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+
+    // The user-facing refusal names the flag, beside the compiler's own message.
+    expect(getStderr() + getStdout()).toContain('noUncheckedIndexedAccess')
+    expect(getStderr() + getStdout()).toContain(`Object is possibly 'undefined'.`)
+
+    // The refusal on the brief (lastRefusal.reasons) carries the same suffix.
+    const brief = readBrief(pkg, briefId)
+    expect(brief!.state).toBe('gap-check')
+    expect(brief!.lastRefusal!.stage).toBe('gate')
+    expect(brief!.lastRefusal!.reasons.join(' ')).toContain('noUncheckedIndexedAccess')
+    expect(brief!.lastRefusal!.reasons.join(' ')).toContain(`Object is possibly 'undefined'.`)
+
+    // No file left behind.
+    const { existsSync } = await import('node:fs')
+    const { join: pathJoin } = await import('node:path')
+    expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
+  })
 })
 
 // ---------------------------------------------------------------------------

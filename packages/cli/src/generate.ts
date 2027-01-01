@@ -389,6 +389,12 @@ export const explainTypecheckError = (line: string): string | undefined => {
   return `commonly caused by this package's \`noUncheckedIndexedAccess\`: index access yields \`T | undefined\`; assert length or use a non-null assertion as the example claim does`
 }
 
+/** Appends the strictness explanation to one typecheck error line, when the line has one. */
+const withExplanation = (e: string): string => {
+  const explanation = explainTypecheckError(e)
+  return explanation === undefined ? e : `${e} (${explanation})`
+}
+
 /**
  * Runs the Author phase after the gap check passes.
  * Writes files to proposals dir, places them, records applied, moves to proposed.
@@ -716,7 +722,7 @@ const runAuthorPhase = async (
 
         const typecheckNote =
           `\n\nThe previous attempt had TypeScript errors. Fix them in this attempt:\n` +
-          batchTypecheckReport.errors.map((e) => `- ${e}`).join('\n')
+          batchTypecheckReport.errors.map((e) => `- ${withExplanation(e)}`).join('\n')
 
         const retryProposal = await Effect.runPromise(
           runRole(
@@ -838,9 +844,13 @@ const runAuthorPhase = async (
     port.onStageStart(progressStages.typecheck)
     if (deps.typecheckOf !== undefined) {
       const typecheckReport = await deps.typecheckOf(pkgPath)
-      port.onGateResult('typecheck', typecheckReport.errors.length === 0, typecheckReport.errors[0])
-      if (typecheckReport.errors.length > 0) {
-        return { typecheckErrors: typecheckReport.errors, runErrors: [], lastEvidence: [] }
+      // The explanation rides on every surface the errors reach: the Reviser
+      // prompt, the user-facing refusal and lastRefusal.reasons — and the next
+      // run's refusalNote names the flag too.
+      const typecheckErrors = typecheckReport.errors.map(withExplanation)
+      port.onGateResult('typecheck', typecheckErrors.length === 0, typecheckErrors[0])
+      if (typecheckErrors.length > 0) {
+        return { typecheckErrors, runErrors: [], lastEvidence: [] }
       }
     } else {
       // No typechecker wired: report the pass so the row does not hang running.
