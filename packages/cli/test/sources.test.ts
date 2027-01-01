@@ -279,7 +279,10 @@ describe("sources: 'auto' (issue 113)", () => {
       sources: [
         {
           kind: 'agentLsp',
-          source: { command: 'typescript-language-server', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] }
+          source: {
+            command: 'typescript-language-server',
+            args: ['go:gopls', 'typescript:typescript-language-server,--stdio']
+          }
         }
       ]
     })
@@ -352,7 +355,11 @@ describe("sources: 'auto' (issue 113)", () => {
 
   it('prepareRoot passes an explicit sources through unchanged', async () => {
     const root = scratch()
-    write(root, 'krudo.config.ts', "export default { runners: [], designs: { sources: { agentLsp: { command: 'x' } } } }\n")
+    write(
+      root,
+      'krudo.config.ts',
+      "export default { runners: [], designs: { sources: { agentLsp: { command: 'x' } } } }\n"
+    )
     const prepared = await prepareRoot(root, undefined)
     expect(prepared.ok).toBe(true)
     expect(prepared.ok && prepared.configured).toEqual([{ kind: 'agentLsp', source: { command: 'x' } }])

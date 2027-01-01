@@ -189,7 +189,10 @@ const probeAutoSources = async (root: string): Promise<SourcesAllowed> => {
     // One language server serves both languages: one process, both asked.
     sources.push({
       kind: 'agentLsp',
-      source: { command: 'typescript-language-server', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] }
+      source: {
+        command: 'typescript-language-server',
+        args: ['go:gopls', 'typescript:typescript-language-server,--stdio']
+      }
     })
   } else if (ts) {
     sources.push({ kind: 'agentLsp', source: { command: 'typescript-language-server', args: ['--stdio'] } })
