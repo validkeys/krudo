@@ -16,7 +16,7 @@ import {
 import { codeRoot, revParse, throwIfNotRevision } from './gitrev.js'
 import { designConfig, krudoConfigFile, languagesOf, workingTree } from './rulelint.js'
 import type { Caller, Implementation, Located, SymbolHit } from './sourceadapters.js'
-import { type ConfiguredSource, sourcesOf, type SourceName } from './sources.js'
+import { type ConfiguredSource, resolveAutoSources, sourcesOf, type SourceName } from './sources.js'
 import { type Language, languageOf, sourceFiles, unsupportedNoteOf } from './syntax.js'
 import { buildSymbolTable, SYMBOLS_SHOWN } from './symbols.js'
 import { caution, head, quiet } from './style.js'
@@ -80,7 +80,8 @@ export interface SearchResult extends Basis {
 const SOURCE_CONFIG =
   "Configure a source in krudo.config.ts: designs.sources = { agentLsp: { command: 'agent-lsp', args: ['go:gopls', 'typescript:typescript-language-server,--stdio'] } } for language " +
   "servers, or { codebaseMemory: { command: 'codebase-memory-mcp' } } for a graph"
-const SOURCE_HINT = `${SOURCE_CONFIG}; with both, the language server wins a disagreement. A workspace on TypeScript 7 has no tsserver.js, so typescript-language-server needs a TS 6 tsserver-path — see CONTRIBUTING.md.`
+// The zero-config option leads (issue 113): a user need not know the adapter, command or args to have a source.
+const SOURCE_HINT = `Set designs.sources: 'auto' in krudo.config.ts to detect a source from the project; or configure one explicitly: ${SOURCE_CONFIG}; with both, the language server wins a disagreement. A workspace on TypeScript 7 has no tsserver.js, so typescript-language-server needs a TS 6 tsserver-path — see CONTRIBUTING.md.`
 
 const basis = (): Basis => ({
   found: false,
@@ -502,7 +503,9 @@ const prepare = async (
   if (!design.ok) return { ok: false, message: design.message }
   const languages = languagesOf(design.config)
   if (!languages.ok) return { ok: false, message: languages.message }
-  const sources = sourcesOf(design.config)
+  let sources = sourcesOf(design.config)
+  // The 'auto' sentinel is not a source: resolve it here, so every evidence verb sees the real configured sources (issue 113).
+  if (sources.ok === 'auto') sources = await resolveAutoSources(root)
   if (!sources.ok) return { ok: false, message: sources.message }
 
   const tree = workingTree(root)

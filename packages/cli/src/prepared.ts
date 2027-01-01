@@ -9,7 +9,7 @@ import { type Brief, read as readBrief } from './briefstore.js'
 import { runEffect } from './command.js'
 import { canonical, codeRoot } from './gitrev.js'
 import { allowedLanguages, designConfig } from './rulelint.js'
-import { sourcesOf, type ConfiguredSource } from './sources.js'
+import { resolveAutoSources, sourcesOf, type ConfiguredSource } from './sources.js'
 import { type Language } from './syntax.js'
 import { resolveWorkspaceIfAny } from './workspace.js'
 
@@ -32,7 +32,9 @@ export const prepareRoot = async (
   if (!allowed.ok) return allowed
   const config = await designConfig(root)
   if (!config.ok) return config
-  const sources = sourcesOf(config.config)
+  let sources = sourcesOf(config.config)
+  // The 'auto' sentinel is not a source: resolve it here, so every verb sees the real configured sources (issue 113).
+  if (sources.ok === 'auto') sources = await resolveAutoSources(root)
   if (!sources.ok) return sources
   return { ok: true, root, config: config.config, languages: allowed.languages, configured: sources.sources }
 }
