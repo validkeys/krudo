@@ -177,6 +177,18 @@ describe('skills', () => {
     expect(briefSkill.description).toMatch(/bug fix/i)
   })
 
+  it('the krudo-brief skill routes move-only work through --kind refactor', () => {
+    const briefSkill = skills.find((s) => s.name === 'krudo-brief')!
+    expect(briefSkill).toBeDefined()
+    // The body names the flag and the no-Analyst gate for a pure refactor.
+    expect(briefSkill.text).toContain('--kind refactor')
+    expect(briefSkill.text).toContain('No Analyst runs')
+    expect(briefSkill.text).toContain('the existing suite staying green')
+    expect(briefSkill.text).toContain('krudo brief generate')
+    // The description routes refactor work to the skill too.
+    expect(briefSkill.description).toMatch(/refactor/i)
+  })
+
   it('the krudo-goalposts skill text names krudo generate and krudo agree, and says only the user approves', () => {
     const goalposts = skills.find((s) => s.name === 'krudo-goalposts')!
     expect(goalposts).toBeDefined()
