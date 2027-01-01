@@ -407,6 +407,13 @@ export const renderDesignReviewInput = (input: DesignReviewInput): string => {
     lines.push(`### Phase ${phase.name}: ${phase.goal}`)
     for (const task of phase.tasks) {
       lines.push(`- ${task.id} ${task.title}: ${task.paths.map((p) => `${p.new ? 'new: ' : ''}${p.path}`).join(', ')}`)
+      if (task.estimated_minutes !== undefined) lines.push(`  est. ${task.estimated_minutes}m`)
+      if (task.acceptance_criteria !== undefined && task.acceptance_criteria.length > 0) {
+        lines.push(`  criteria: ${task.acceptance_criteria.join('; ')}`)
+      }
+      if (task.tdd_checklist !== undefined && task.tdd_checklist.length > 0) {
+        lines.push(`  tdd: ${task.tdd_checklist.join('; ')}`)
+      }
     }
     lines.push('')
   }

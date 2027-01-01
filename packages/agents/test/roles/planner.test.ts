@@ -3,6 +3,7 @@ import { Schema } from 'effect'
 import {
   designReviewer,
   planner,
+  renderDesignReviewInput,
   renderPlannerInput,
   type DesignReviewInput,
   type DesignReviewOutput,
@@ -406,4 +407,18 @@ it('a finding that repeats a gate finding at the same line is refused, and onCou
     findings: [{ path: 'internal/app/cart.ts', line: 20, severity: 'error' as const, text: ' ' }]
   }
   expect(designReviewer.gate(blank, reviewInput).join('\n')).toContain('empty')
+})
+
+it('the review input shows the est., criteria and tdd of a rich task, and none for a minimal one', () => {
+  const rich = renderDesignReviewInput(reviewInput)
+  expect(rich).toContain('  est. 60m')
+  expect(rich).toContain('  criteria: krudo feature review passes; pnpm check clean')
+  expect(rich).toContain('  tdd: Run: pnpm check; Run: krudo feature review <id>; Verify: exit 0, no findings')
+  const minimal = renderDesignReviewInput({
+    ...reviewInput,
+    design: { ...reviewInput.design, phases: [good.phases[0]!] }
+  })
+  expect(minimal).not.toContain('est. ')
+  expect(minimal).not.toContain('criteria:')
+  expect(minimal).not.toContain('tdd:')
 })
