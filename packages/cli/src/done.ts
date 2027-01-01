@@ -188,8 +188,6 @@ export const format = (verdict: Verdict): string => {
       (nonTodo.length > 0 || registrations.every((r) => r.status === 'todo' || r.status === 'skipped'))
     const claimLine = `${proven ? good('✓') : bad('✗')} ${prefix ? prefix + '  ' : ''}${quiet(claim.feature)}  ${proven ? head(claim.name) : claim.name}`
     lines.push('', claimLine)
-    // The claim's known slots: the ones that ran now, plus the ones that did not.
-    const knownSlots = [...registrations.map((r) => `${r.boundary}#${r.executorIndex}`), ...notRun]
     const results = [
       ...registrations.map((r) =>
         r.status === 'passed'

@@ -3,7 +3,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
-import { collect, knownKey, latestFile, normalizeSlot, openRun, readLatest, slotKey } from '../src/evidence.js'
+import {
+  collect,
+  evidenceDir,
+  knownKey,
+  latestFile,
+  normalizeSlot,
+  openRun,
+  readLatest,
+  slotKey
+} from '../src/evidence.js'
 
 const line = (id: string, boundary: string, executorIndex?: number): string =>
   JSON.stringify(

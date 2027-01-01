@@ -304,11 +304,6 @@ Example:
     // --executor names match the TypeScript identifier in the claim source (App, Api, Web).
     // When --boundary is given it takes precedence; when --executor is given it is tried
     // first as a tag match, then as a boundary name fallback.
-    // The executor slot of a record; records from evidence written before slots
-    // existed read as slot 0. Accepts core Evidence and run records alike.
-    const slotOf = (r: { readonly executorIndex?: number | undefined }): number => r.executorIndex ?? 0
-    // The compound key one executor slot is read and stored under.
-    const slotKey = (boundary: string, slot: number): string => `${boundary}#${slot}`
     const targetBoundary = boundaryFilter ?? failedRecords[0]?.boundary ?? ''
 
     // Resolve the executor slot to heal. Two executors may share a boundary name and
@@ -319,9 +314,13 @@ Example:
       const slots = [...new Set(matching.map((r) => slotKey(r.boundary, r.executorIndex)))]
       if (slots.length >= 2) {
         targetExecutorIndex = matching[0]?.executorIndex ?? 0
-        err(
-          `krudo: ${claimTarget} has ${slots.length} executors at ${targetBoundary}; healing the first failed one (index ${targetExecutorIndex}) — use --executor <tag> to choose`
-        )
+        // An explicit --executor already disambiguated the slot, so the ambiguity
+        // warning (which suggests passing --executor) would be noise.
+        if (!executorKey) {
+          err(
+            `krudo: ${claimTarget} has ${slots.length} executors at ${targetBoundary}; healing the first failed one (index ${targetExecutorIndex}) — use --executor <tag> to choose`
+          )
+        }
       } else if (slots.length === 1) {
         targetExecutorIndex = matching[0]?.executorIndex ?? 0
       }
@@ -398,11 +397,6 @@ Example:
             const resolvedIndex = Number(resolvedSlot.slice(resolvedSlot.indexOf('#') + 1))
             if (resolvedIndex !== targetExecutorIndex) targetExecutorIndex = resolvedIndex
           } else {
-            const plainOrder: Array<string> = []
-            for (const key of boundaryOrder) {
-              const b = plain(key)
-              if (!plainOrder.includes(b)) plainOrder.push(b)
-            }
             const validTags = claimSrc.executors.map((e) => e.tag).join(', ')
             const validBoundaries =
               boundaryOrder.length > 0
@@ -436,14 +430,10 @@ Example:
       const msg = `krudo: no executor found for boundary "${targetBoundary}" in source of "${claimTarget}"`
       return errResult(1, msg, briefId, claimTarget, executorKey ?? '')
     }
-    // The slot the chosen executor holds in the claim source. For a boundary or
-    // default target this is the slot picked above; for an explicit --executor tag
-    // it is the tag's position. The confirmation below judges this slot only.
+    // An explicit --executor tag picks its executor by position, not by the
+    // failed record: adopt the tag's slot so the confirmation judges it.
     const resolvedSlot = claimSrc.executors.indexOf(executorSrc)
-    if (resolvedSlot >= 0) targetSlot = resolvedSlot
-    // An explicit --executor already disambiguated the slot, so the ambiguity
-    // warning (which suggests passing --executor) must not claim a wrong slot.
-    if (executorKey) ambiguityWarning = undefined
+    if (executorKey && resolvedSlot >= 0) targetExecutorIndex = resolvedSlot
 
     // Build the Healer input.
     // Collect given source bodies from the claim file itself, then augment
@@ -712,7 +702,7 @@ Example:
         report: `krudo/briefs/${briefId}.json`
       },
       text: textResult,
-      diagnostics: ambiguityWarning === undefined ? [] : [ambiguityWarning]
+      diagnostics: []
     }
   }
 

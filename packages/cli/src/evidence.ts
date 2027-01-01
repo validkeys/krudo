@@ -56,9 +56,6 @@ const isEvidence = (value: unknown): value is Evidence =>
   // error is optional: accept it when present if it is a string
   ((value as Evidence).error === undefined || typeof (value as Evidence).error === 'string')
 
-/** The key one proven executor slot is stored under: `boundary#executorIndex`. */
-const slotKey = (record: Evidence): string => `${record.boundary}#${record.executorIndex}`
-
 /** Plain executor names from before executor slots existed migrate to slot 0 at read time. */
 const migrateKnownEntry = (entry: string): string => (entry.includes('#') ? entry : `${entry}#0`)
 

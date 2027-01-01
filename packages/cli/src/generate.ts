@@ -62,11 +62,6 @@ export interface ClaimEvidence {
   readonly executorIndex?: number | undefined
   readonly passed: boolean
   readonly vacuous?: boolean | undefined
-  /**
-   * The executor slot the record came from, counting from 0. Absent in older
-   * producers — treated as slot 0.
-   */
-  readonly executorIndex?: number | undefined
 }
 
 /** The lint report from lintOf. */
@@ -880,33 +875,27 @@ const runAuthorPhase = async (
         }
 
         if (!realRun) {
-          runErrs.push(
-            `Claim "${req.name}" at boundary "${boundaryLabel(boundary, executorIndex)}": no real run record.`
-          )
+          runErrs.push(`Claim "${req.name}" at boundary "${boundary}": no real run record.`)
           continue
         }
 
         if (req.behaviour === 'new') {
           if (realRun.passed) {
             runErrs.push(
-              `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": a new test must fail before the feature exists. This one already passes — today's product fails differently from the design (a missing endpoint answers 404, an unauthenticated page redirects), so an observe that accepts any failure passes by accident. Assert the outcome the design calls for: the new rejection reason or status, the new UI text — the thing that does not exist yet.`
+              `Claim "${req.name}" at "${boundary}": a new test must fail before the feature exists. This one already passes — today's product fails differently from the design (a missing endpoint answers 404, an unauthenticated page redirects), so an observe that accepts any failure passes by accident. Assert the outcome the design calls for: the new rejection reason or status, the new UI text — the thing that does not exist yet.`
             )
           }
         } else {
           if (!realRun.passed) {
-            runErrs.push(
-              `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": existing-behaviour test failed. It must pass.`
-            )
+            runErrs.push(`Claim "${req.name}" at "${boundary}": existing-behaviour test failed. It must pass.`)
           }
         }
 
         if (!vacuityRun) {
-          runErrs.push(
-            `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": vacuity run record missing.`
-          )
+          runErrs.push(`Claim "${req.name}" at "${boundary}": vacuity run record missing.`)
         } else if (!vacuityRun.passed) {
           runErrs.push(
-            `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": the test is vacuous. The observe still passes when act does nothing.`
+            `Claim "${req.name}" at "${boundary}": the test is vacuous. The observe still passes when act does nothing.`
           )
         }
       }

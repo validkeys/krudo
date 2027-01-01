@@ -229,8 +229,8 @@ export const makeClaimBrief = (): {
         act: e.act,
         status: evidenceStatus ? evidenceStatus.status : 'not-run',
         ...(evidenceStatus?.failure !== undefined ? { failure: evidenceStatus.failure } : {})
-      })
-      executorSlots.push(slot)
+      }
+      return brief
     })
 
     const failingBoundaries = executorBriefs

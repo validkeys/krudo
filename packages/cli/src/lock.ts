@@ -341,18 +341,14 @@ export const diffFingerprint = (
       // Symmetrically, if the boundary *was* a todo and now has a real observe, that is a
       // promotion: suppress it here too — the author must re-agree to freeze the new observe.
       if (nowObs.todo || lockedObs.todo) continue
-      // Position-qualified label for messages: when two or more entries share this
-      // boundary, the position suffix names the right executor. The boundary itself
-      // stays plain — approval keying and the hash input use it as-is.
-      const label =
-        now.observes.filter((o) => o.boundary === nowObs.boundary).length > 1
-          ? `${nowObs.boundary}[${i}]`
-          : nowObs.boundary
       changes.push({
         kind: 'observe-changed',
         key,
         boundary: nowObs.boundary,
-        ...(boundaryCounts.get(nowObs.boundary)! > 1 ? { label: `${nowObs.boundary}[${i}]` } : {}),
+        // The display label: position-qualified when the boundary repeats, plain
+        // otherwise. The boundary itself stays raw — approval keying and the hash
+        // input use it as-is.
+        label: boundaryCounts.get(nowObs.boundary)! > 1 ? `${nowObs.boundary}[${i}]` : nowObs.boundary,
         before: lockedObs.text,
         after: nowObs.text
       })

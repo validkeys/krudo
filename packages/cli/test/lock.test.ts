@@ -303,8 +303,8 @@ describe('diffFingerprint', () => {
     expect(c.boundary).toBe('App')
     expect(c.before).toBeDefined()
     expect(c.after).toBeDefined()
-    // A unique boundary carries no position label.
-    expect(c.label).toBeUndefined()
+    // A unique boundary keeps its plain name as the label.
+    expect(c.label).toBe('App')
   })
 
   it('with two observes on one boundary, a change to the second carries the position-qualified label', () => {

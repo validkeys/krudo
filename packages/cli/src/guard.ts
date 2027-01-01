@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BriefAgreement } from './briefstore.js'
 import type { LockFile } from './lock.js'
-import { diffFingerprint, fingerprint, LockError, readLock } from './lock.js'
+import { diffFingerprint, fingerprint, readLock } from './lock.js'
 import type { ClaimFileSource, ClaimSource } from './source.js'
 import { readClaimSource } from './source.js'
 import { assertsSomething, scan, testingLayerFiles, type ScanRule } from './scan.js'
@@ -89,17 +89,12 @@ export interface FoulsResult {
   readonly fouls: ReadonlyArray<Foul>
   /**
    * Non-foul problems noticed while checking: a claim whose executor count no
-   * longer matches its source cannot be fingerprinted.
+   * longer matches its source cannot be fingerprinted. Not fouls: the agreed
+   * state cannot be compared at all. The runner reports them on stderr and
+   * keeps the run unclean.
    */
   readonly diagnostics: ReadonlyArray<string>
   readonly lockPresent: boolean
-  /**
-   * Conditions the guard could not judge — a claim whose executor count no
-   * longer matches its source, so no fingerprint can be computed. Not fouls:
-   * the agreed state cannot be compared at all. The runner reports them on
-   * stderr and keeps the run unclean.
-   */
-  readonly diagnostics: ReadonlyArray<string>
   /**
    * Changes that a person approved in writing, so they are not counted as fouls.
    * Listed separately so the report card can show them.
@@ -279,7 +274,9 @@ export const fouls = (input: FoulsInput): FoulsResult => {
       } catch (e) {
         // The agreed executor list cannot be checked against the source (the counts
         // differ): say so instead of silently skipping the claim.
-        diagnostics.push(`krudo: ${lockedClaim.file}: ${e instanceof Error ? e.message : String(e)}`)
+        diagnostics.push(
+          `krudo: ${key} (${lockedClaim.file}): executor count mismatch — ${e instanceof Error ? e.message : String(e)}`
+        )
         continue
       }
 
@@ -352,7 +349,7 @@ export const fouls = (input: FoulsInput): FoulsResult => {
             }
             return true
           })
-          if (unexcused.length > 0 || additions.length > 0 || !isSubsequence(after, before)) {
+          if (unexcused.length > 0) {
             found.push({
               rule: 'registrations-changed',
               id: key,
@@ -361,22 +358,22 @@ export const fouls = (input: FoulsInput): FoulsResult => {
             })
           }
           // A new executor on an agreed claim is always a foul; the way out is re-agree.
-          if (added.length > 0) {
+          if (additions.length > 0) {
             found.push({
               rule: 'registrations-changed',
               id: key,
               file: lockedClaim.file,
-              message: `${key}: added registration(s) ${added.join(', ')} — run "krudo claim agree" to accept them`
+              message: `${key}: added registration(s) ${additions.join(', ')} — run "krudo claim agree" to accept them`
             })
           }
           // Equal multisets in a different order still foul — this branch is only
           // reached because diffFingerprint saw an ordered difference.
-          if (removedRegistrations.length === 0 && added.length === 0) {
+          if (unexcused.length === 0 && additions.length === 0 && !isSubsequence(after, before)) {
             found.push({
               rule: 'registrations-changed',
               id: key,
               file: lockedClaim.file,
-              message: `${key}: the registrations reordered — [${lockedClaim.registrations.join(', ')}] became [${fp.registrations.join(', ')}]`
+              message: `${key}: the registrations reordered — [${before.join(', ')}] became [${after.join(', ')}]`
             })
           }
         }
