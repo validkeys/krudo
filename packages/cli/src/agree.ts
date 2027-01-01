@@ -88,12 +88,14 @@ const HOST_MARKERS: string = hosts.flatMap((host) => host.env).join(', ')
 
 /**
  * What a blocked agree says instead (R9). It holds on every blocked path —
- * the call came through the agent channel, or the shell carries a host's
- * marker — and tells a person where their own word is heard.
+ * the call came through the agent channel, the shell carries a host's
+ * marker, or the call was routed through a daemon an agent host started —
+ * and tells a person where their own word is heard.
  */
 export const AGENT_AGREE_NEXT =
   `Only the user agrees. krudo took this call for an agent's: it came through the agent channel, this shell carries an agent host's marker (${HOST_MARKERS}), or the call passed --agent. ` +
-  'Put the question to the user. A person agrees from their own terminal, outside the agent host, or by answering the question the MCP server puts to them.'
+  'Put the question to the user. A person agrees from their own terminal, outside the agent host, or by answering the question the MCP server puts to them.' +
+  ' If your terminal has none of these markers but agree is still refused, your call may have been routed through a daemon started by an agent host — retry with KRUDO_DAEMON=off.'
 
 /** What a blocked agree says on stderr at every door (F3): the text door is not silent either. */
 export const agentAgreeDiagnostics = (): ReadonlyArray<string> => [AGENT_AGREE_NEXT]
