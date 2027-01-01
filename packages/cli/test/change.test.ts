@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -1120,38 +1120,34 @@ describe('krudo change agree and krudo change reject', () => {
     expect(tasks).not.toContain('- [x]')
   })
 
-  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-    'an unwritable tasks.md is reported, not thrown: the agreement stands and the answer names the file',
-    async () => {
-      const { root } = repo()
-      change(root, { 'internal/domain/order.go': SAVES })
-      saveNineTaskDesign(root)
-      const { open } = made({ ask: serving() })
-      const id = (
-        await open.run(
-          ['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'],
-          root
-        )
-      ).result.change
-      const { review, agree } = made({ modelPort: port([SUMMARY, REVIEW]), ask: serving() })
-      expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
-      const tasksDir = join(root, 'krudo', 'designs', 'd_0123456789ab')
-      chmodSync(tasksDir, 0o555)
-      try {
-        const agreed = await agree.run(['--json', '--root', root, id], root)
-        expect(agreed.exit).toBe(0)
-        expect(agreed.result.agreed).toBe(true)
-        expect(agreed.result.ticked).toBeUndefined()
-        expect(agreed.result.tickError).toContain('krudo/designs/d_0123456789ab/tasks.md')
-        expect(agreed.text).toContain('the tasks were not ticked')
-        expect(agreed.diagnostics.join('\n')).toContain('krudo/designs/d_0123456789ab/tasks.md')
-        expect(readFileSync(join(tasksDir, 'tasks.md'), 'utf8')).toContain('- [ ] T1 Save')
-        expect(readChange(root, id)).toMatchObject({ ok: true, change: { state: 'agreed' } })
-      } finally {
-        chmodSync(tasksDir, 0o755)
+  it('an unwritable tasks.md is reported, not thrown: the agreement stands and the answer names the file', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order.go': SAVES })
+    saveNineTaskDesign(root)
+    const { open } = made({ ask: serving() })
+    const id = (
+      await open.run(['--json', '--root', root, 'branch:feat', '--design', 'd_0123456789ab', '--delivers', 'T1'], root)
+    ).result.change
+    const { review, agree } = made({
+      modelPort: port([SUMMARY, REVIEW]),
+      ask: serving(),
+      tickFn: () => {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
       }
-    }
-  )
+    })
+    expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(0)
+    const agreed = await agree.run(['--json', '--root', root, id], root)
+    expect(agreed.exit).toBe(0)
+    expect(agreed.result.agreed).toBe(true)
+    expect(agreed.result.ticked).toBeUndefined()
+    expect(agreed.result.tickError).toContain('krudo/designs/d_0123456789ab/tasks.md')
+    expect(agreed.text).toContain('the tasks were not ticked')
+    expect(agreed.diagnostics.join('\n')).toContain('krudo/designs/d_0123456789ab/tasks.md')
+    expect(readFileSync(join(root, 'krudo', 'designs', 'd_0123456789ab', 'tasks.md'), 'utf8')).toContain(
+      '- [ ] T1 Save'
+    )
+    expect(readChange(root, id)).toMatchObject({ ok: true, change: { state: 'agreed' } })
+  })
 
   it('an agent asking about a change that is not there gets the usage error, for both decisions: the record is checked before the gate (R9)', async () => {
     const { root } = repo()
