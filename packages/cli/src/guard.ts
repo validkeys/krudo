@@ -332,8 +332,19 @@ export const fouls = (input: FoulsInput): FoulsResult => {
           const after = fp.registrations as ReadonlyArray<string>
           const removals = multisetRemovals(before, after)
           const additions = multisetRemovals(after, before)
-          // A registration that is missing but has a not-proven record is not a foul.
-          const unexcused = removals.filter((r) => !lockedClaim.notProven.some((np) => np.boundary === r))
+          // One not-proven record per boundary excuses exactly one removal of that boundary.
+          const excuses = new Map<string, number>()
+          for (const np of lockedClaim.notProven) {
+            excuses.set(np.boundary, (excuses.get(np.boundary) ?? 0) + 1)
+          }
+          const unexcused = removals.filter((r) => {
+            const left = excuses.get(r) ?? 0
+            if (left > 0) {
+              excuses.set(r, left - 1)
+              return false
+            }
+            return true
+          })
           if (unexcused.length > 0 || additions.length > 0 || !isSubsequence(after, before)) {
             found.push({
               rule: 'registrations-changed',

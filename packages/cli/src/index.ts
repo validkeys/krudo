@@ -62,6 +62,7 @@ import {
 import { skillList, skillLint, skillListVerb, skillShow, skillShowVerb, skillLintVerb } from './skill.js'
 import { emit, type Verb, type VerbContext } from './verb.js'
 import { call, defaultSocket, ensureDaemon } from './daemon.js'
+import { restart } from './restart.js'
 
 export { type DiscoveryReport, discover } from './discover.js'
 
@@ -227,6 +228,7 @@ export const commands: ReadonlyArray<Command> = [
   // daemon group
   { ...up, name: 'daemon up' },
   { ...mcpCmd, name: 'daemon mcp' },
+  { ...restart, name: 'daemon restart' },
   // rule group
   { ...ruleLint, name: 'rule lint' },
   // skill group
@@ -326,6 +328,9 @@ const buildDispatch = (): Map<string, DispatchEntry> => {
   // daemon group
   map.set('daemon up', { verb: 'up', cmd: up })
   map.set('daemon mcp', { verb: 'mcp', cmd: mcpCmd })
+  // 'restart' is deliberately absent from the verbs{} registry: the command
+  // manages the daemon itself, so it must run in process, like 'up' and 'mcp'.
+  map.set('daemon restart', { verb: 'restart', cmd: restart })
 
   // rule group
   map.set('rule lint', { verb: 'rule_lint', cmd: ruleLint })
@@ -431,6 +436,7 @@ krudo setup — once per project
 krudo daemon — infrastructure
   krudo daemon up             run the daemon in the foreground
   krudo daemon mcp            start the MCP server over stdio for a harness
+  krudo daemon restart        stop the daemon and start a fresh one
 
 krudo rule — the architecture
   krudo rule lint             evaluate imports against the architecture rules;
@@ -532,7 +538,8 @@ const groupHelp: Readonly<Record<string, string>> = {
   daemon: `krudo daemon — infrastructure
 
   krudo daemon up             run the daemon in the foreground
-  krudo daemon mcp            start the MCP server over stdio for a harness`,
+  krudo daemon mcp            start the MCP server over stdio for a harness
+  krudo daemon restart        stop the daemon and start a fresh one`,
 
   rule: `krudo rule — the architecture
 
@@ -598,6 +605,26 @@ const daemonOff = (): boolean =>
   process.env['VITEST'] !== undefined ||
   process.env['KRUDO_SESSION'] !== undefined
 
+/**
+ * Prints the one-line daemon notice to stderr, at most once per process.
+ *
+ * A stale daemon keeps serving old results after source edits, and nothing
+ * tells the user why; the notice makes the door visible (KRUDO_DAEMON=off).
+ * Non-TTY sessions — CI, pipes, tests — print nothing.
+ */
+export const showDaemonNotice = (
+  stderr: {
+    isTTY?: boolean | undefined
+    write: (s: string) => void
+  } = process.stderr
+): boolean => {
+  if (process.env['KRUDO_DAEMON_SHOWN'] !== undefined) return false
+  if (!stderr.isTTY) return false
+  process.env['KRUDO_DAEMON_SHOWN'] = '1'
+  stderr.write('krudo: running via daemon — set KRUDO_DAEMON=off to bypass\n')
+  return true
+}
+
 export const route = async (name: string, args: ReadonlyArray<string>, cwd: string): Promise<number> => {
   const verb = verbs[name]
   if (verb === undefined) {
@@ -618,7 +645,9 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
         { socket, connectTimeoutMs: 300 }
       )
       const isJson = args.includes('--json')
-      return emitResponse(response, isJson)
+      const code = emitResponse(response, isJson)
+      showDaemonNotice()
+      return code
     } catch {
       return runInProcess(name, args, cwd)
     }
@@ -637,7 +666,9 @@ export const route = async (name: string, args: ReadonlyArray<string>, cwd: stri
           { socket }
         )
         const isJson = args.includes('--json')
-        return emitResponse(response, isJson)
+        const code = emitResponse(response, isJson)
+        showDaemonNotice()
+        return code
       } catch (error) {
         err(`krudo: daemon call failed: ${error instanceof Error ? error.message : String(error)}`)
       }
