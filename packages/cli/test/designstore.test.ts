@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   deliveredTasksOf,
@@ -15,6 +16,7 @@ import {
   readDesign,
   readGateRun,
   record,
+  renderTasksMd,
   saveDesign,
   saveGateRun,
   tickAndRecord,
@@ -72,6 +74,32 @@ const design = (change: Partial<Design> = {}): Design => ({
   ],
   ...change
 })
+
+/** Every rich field the Planner schema allows, on one phase and its first task; the second task stays old-shape. */
+const richPhases = (): Design['phases'] => [
+  {
+    name: 'Remove',
+    goal: 'A shopper can take an item out.',
+    id: 'm1',
+    deliverables: ['The cart line goes away at once.'],
+    dependencies: ['m0'],
+    acceptance: true,
+    tasks: [
+      {
+        id: 'T1',
+        title: 'Add the endpoint',
+        paths: [{ path: 'src/app/cart.ts', new: false }],
+        estimated_minutes: 45,
+        instructions: 'Keep the handler small; follow the file as it is.',
+        style_anchors: [{ path: 'src/app/cart.ts', lines: '10-20', note: 'Follow the handler style.' }],
+        tdd_checklist: ['Run: pnpm --filter @krudo/example-cart test', 'Verify: the endpoint answers.'],
+        acceptance_criteria: ['A shopper removes an item at once.'],
+        drift_policy: 'Stop if files outside the paths are needed.'
+      },
+      { id: 'T2', title: 'Add the button', paths: [{ path: 'src/app/RemoveButton.tsx', new: true }] }
+    ]
+  }
+]
 
 describe('deliveredTasksOf selects the tasks a change delivers', () => {
   it('an undefined design is passed through', () => {
@@ -140,6 +168,14 @@ describe('a design is written as five files and reads back the same', () => {
     expect(tasks).toContain('new: `src/app/RemoveButton.tsx`')
   })
 
+  it('the tasks.md body of a rich design is identical to the body of the same design without rich fields', () => {
+    // The body is everything after the closing fence: frontmatter may differ, the human-facing checklist may not.
+    const bodyOf = (text: string): string => text.slice(text.indexOf('\n---\n') + 5)
+    const rich = bodyOf(renderTasksMd(design({ phases: richPhases() })))
+    expect(rich).toContain('- [ ] T1 Add the endpoint')
+    expect(rich).toBe(bodyOf(renderTasksMd(design())))
+  })
+
   it('a task done in the frontmatter reads back done and renders ticked; an open task renders unticked', () => {
     const root = scratch()
     saveDesign(
@@ -165,6 +201,28 @@ describe('a design is written as five files and reads back the same', () => {
     expect(tasks).toContain('- [ ] T2 Add the button')
   })
 
+  it('a design whose phases and tasks carry the rich fields round-trips every one of them', () => {
+    const root = scratch()
+    const rich = design({ phases: richPhases() })
+    saveDesign(root, rich)
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({ ok: true, design: rich })
+  })
+
+  it('an old-shape design reads back as before and its tasks frontmatter holds none of the new keys', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const text = readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')
+    const data = parseYaml(text.slice(4, text.indexOf('\n---\n'))) as Record<string, unknown>
+    expect(Object.keys(data)).toEqual(['phases'])
+    for (const phase of data['phases'] as Array<Record<string, unknown>>) {
+      expect(Object.keys(phase)).toEqual(['name', 'goal', 'tasks'])
+      for (const task of phase['tasks'] as Array<Record<string, unknown>>) {
+        expect(Object.keys(task)).toEqual(['id', 'title', 'paths'])
+      }
+    }
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({ ok: true, design: design() })
+  })
+
   it('tickTasks ticks only the named tasks, and writes only tasks.md', () => {
     const root = scratch()
     saveDesign(root, design())
@@ -181,6 +239,21 @@ describe('a design is written as five files and reads back the same', () => {
       ['T1', undefined],
       ['T2', true]
     ])
+  })
+
+  it('tickTasks keeps every rich field of a rich design and still ticks the checklist', () => {
+    const root = scratch()
+    saveDesign(root, design({ phases: richPhases() }))
+    const ticked = tickTasks(root, 'd_0123456789ab', ['T1'])
+    expect(ticked).toEqual({ ok: true, ticked: ['T1'] })
+    const donePhases = richPhases().map((phase) => ({
+      ...phase,
+      tasks: phase.tasks.map((task) => (task.id === 'T1' ? { ...task, done: true } : task))
+    }))
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({ ok: true, design: design({ phases: donePhases }) })
+    expect(readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')).toContain(
+      '- [x] T1 Add the endpoint'
+    )
   })
 
   it('an id the design does not have is a message, and nothing is written', () => {
@@ -343,6 +416,36 @@ describe('a design that cannot be read is refused with its file named', () => {
     })
   })
 
+  it('a tasks.md holding both phases and milestones is refused, naming the file', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    writeFileSync(
+      join(designsDir(root), 'd_0123456789ab', 'tasks.md'),
+      [
+        '---',
+        'phases:',
+        '  - name: Remove',
+        '    goal: A shopper can take an item out.',
+        '    tasks:',
+        '      - id: T1',
+        '        title: Add the endpoint',
+        '        paths:',
+        '          - path: src/app/cart.ts',
+        '            new: false',
+        'milestones:',
+        '  - name: An older flat list',
+        '---',
+        '',
+        '# Tasks',
+        ''
+      ].join('\n')
+    )
+    expect(readDesign(root, 'd_0123456789ab')).toEqual({
+      ok: false,
+      message: 'krudo/designs/d_0123456789ab/tasks.md holds both phases and milestones; krudo reads phases'
+    })
+  })
+
   it('a state krudo does not know', () => {
     const root = scratch()
     saveDesign(root, design())
@@ -396,6 +499,13 @@ describe('design list', () => {
     expect(listed.designs[0]!.tasks).toEqual({ done: 1, total: 2 })
     tickTasks(root, 'd_0123456789ab', ['T2'])
     expect(listDesigns(root).designs[0]!.tasks).toEqual({ done: 2, total: 2 })
+  })
+
+  it("listDesigns counts a rich design's tasks as before: the new fields do not affect the count", () => {
+    const root = scratch()
+    saveDesign(root, design({ phases: richPhases() }))
+    tickTasks(root, 'd_0123456789ab', ['T1'])
+    expect(listDesigns(root).designs.map((d) => d.tasks)).toEqual([{ done: 1, total: 2 }])
   })
 
   it('no folder is no design and no invalid entry', () => {
