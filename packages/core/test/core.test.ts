@@ -104,6 +104,7 @@ it.effect('evidence names the id, the boundary and the outcome of a test', () =>
     expect(evidence(test!, 'passed')).toEqual({
       id: 'doubles.doubles',
       boundary: 'doubler',
+      executorIndex: 0,
       vacuous: false,
       status: 'passed'
     })

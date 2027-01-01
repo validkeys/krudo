@@ -15,9 +15,11 @@ export interface EvidenceFile {
   readonly root: string
   readonly records: ReadonlyArray<Evidence>
   /**
-   * The executors each requirement has ever been proven at, keyed by the
-   * requirement's dot-path id. Used by `krudo done` to detect executors that
-   * ran before but were absent from the latest run.
+   * The executor slots each requirement has ever been proven at, keyed by the
+   * requirement's dot-path id. Each entry is a compound `boundary#executorIndex`
+   * key (legacy files may still hold a bare boundary name, read as slot 0).
+   * Used by `krudo done` to detect executors that ran before but were absent
+   * from the latest run.
    */
   readonly known: Readonly<Record<string, ReadonlyArray<string>>>
 }
@@ -34,9 +36,18 @@ const isEvidence = (value: unknown): value is Evidence =>
   value !== null &&
   typeof (value as Evidence).id === 'string' &&
   typeof (value as Evidence).boundary === 'string' &&
+  // executorIndex is optional for legacy files written before the slot existed
+  ((value as Evidence).executorIndex === undefined ||
+    (typeof (value as Evidence).executorIndex === 'number' && Number.isFinite((value as Evidence).executorIndex))) &&
   typeof (value as Evidence).status === 'string' &&
   // error is optional: accept it when present if it is a string
   ((value as Evidence).error === undefined || typeof (value as Evidence).error === 'string')
+
+/** The key one proven executor slot is stored under: `boundary#executorIndex`. */
+const slotKey = (record: Evidence): string => `${record.boundary}#${record.executorIndex}`
+
+/** Plain executor names from before executor slots existed migrate to slot 0 at read time. */
+const migrateKnownEntry = (entry: string): string => (entry.includes('#') ? entry : `${entry}#0`)
 
 /** The latest run's evidence, or undefined when there is none or it cannot be read. */
 export const readLatest = (root: string): EvidenceFile | undefined => {
@@ -48,8 +59,12 @@ export const readLatest = (root: string): EvidenceFile | undefined => {
     return {
       at: parsed.at ?? '',
       root: parsed.root ?? root,
-      records: parsed.records.filter(isEvidence),
-      known: parsed.known ?? {}
+      // Old records without the slot read as executor index 0.
+      records: parsed.records.filter(isEvidence).map((r) => ({ ...r, executorIndex: r.executorIndex ?? 0 })),
+      // Old known lists hold bare boundary names; they read as slot 0.
+      known: Object.fromEntries(
+        Object.entries(parsed.known ?? {}).map(([key, entries]) => [key, entries.map(migrateKnownEntry)])
+      )
     }
   } catch {
     // Unreadable evidence counts as none: the next run replaces it.
@@ -76,12 +91,13 @@ export interface Collected {
   readonly unreadable: number
 }
 
-/** The executors each requirement ran at in a set of records, keyed by dot-path id. */
+/** The executor slots each requirement ran at in a set of records, keyed by dot-path id. */
 const seenBy = (records: ReadonlyArray<Evidence>): Record<string, ReadonlyArray<string>> => {
   const seen: Record<string, Array<string>> = {}
   for (const record of records) {
-    const boundaries = (seen[record.id] ??= [])
-    if (!boundaries.includes(record.boundary)) boundaries.push(record.boundary)
+    const slots = (seen[record.id] ??= [])
+    const key = slotKey(record)
+    if (!slots.includes(key)) slots.push(key)
   }
   return seen
 }
@@ -114,7 +130,8 @@ export const collect = (root: string, dir: string, clean: boolean): Effect.Effec
         if (line.trim() === '') continue
         try {
           const parsed = JSON.parse(line) as unknown
-          if (isEvidence(parsed)) records.push(parsed)
+          // Old lines without the slot read as executor index 0.
+          if (isEvidence(parsed)) records.push({ ...parsed, executorIndex: parsed.executorIndex ?? 0 })
           else unreadable++
         } catch {
           unreadable++

@@ -36,9 +36,16 @@ const claim = (name: string, dir = 'packages/shop'): Claim => ({
   context: undefined
 })
 
-const record = (id: string, boundary: string, status: Evidence['status'], vacuous = false): Evidence => ({
+const record = (
+  id: string,
+  boundary: string,
+  status: Evidence['status'],
+  vacuous = false,
+  executorIndex = 0
+): Evidence => ({
   id,
   boundary,
+  executorIndex,
   vacuous,
   status
 })
@@ -59,8 +66,8 @@ it.effect('a claim is done when it passes at every executor that ran it', () =>
     expect(v.done).toBe(true)
     expect(v.evidenceAt).toBe('2026-12-08T21:00:00.000Z')
     expect(registration(v, 'a')).toEqual([
-      { boundary: 'domain', status: 'passed' },
-      { boundary: 'api', status: 'passed' }
+      { boundary: 'domain', status: 'passed', executorIndex: 0 },
+      { boundary: 'api', status: 'passed', executorIndex: 0 }
     ])
     expect(v.reasons).toEqual([])
   })
@@ -72,8 +79,8 @@ it.effect('a failing test fails the claim at that executor', () =>
     const v = judge([a], run([record(a.id, 'domain', 'passed'), record(a.id, 'api', 'failed')]))
     expect(v.done).toBe(false)
     expect(registration(v, 'a')).toEqual([
-      { boundary: 'domain', status: 'passed' },
-      { boundary: 'api', status: 'failed' }
+      { boundary: 'domain', status: 'passed', executorIndex: 0 },
+      { boundary: 'api', status: 'failed', executorIndex: 0 }
     ])
     expect(v.reasons).toEqual([`${a.id} (packages/shop) fails at api`])
   })
@@ -83,7 +90,7 @@ it.effect('a claim that still passes when act does nothing is vacuous', () =>
   Effect.sync(() => {
     const a = claim('a')
     const v = judge([a], run([record(a.id, 'browser', 'passed'), record(a.id, 'browser', 'failed', true)]))
-    expect(registration(v, 'a')).toEqual([{ boundary: 'browser', status: 'vacuous' }])
+    expect(registration(v, 'a')).toEqual([{ boundary: 'browser', status: 'vacuous', executorIndex: 0 }])
     expect(v.reasons).toEqual([`${a.id} (packages/shop) still passes at browser when act does nothing`])
   })
 )
@@ -123,11 +130,11 @@ it.effect('an executor that ran before but not this time is named', () =>
     const a = claim('a')
     const evidence: EvidenceFile = {
       ...run([record(a.id, 'domain', 'passed')]),
-      known: { [knownKey(a.id)]: ['domain', 'browser'] }
+      known: { [knownKey(a.id)]: ['domain#0', 'browser#0'] }
     }
     const v = judge([a], evidence)
-    expect(v.claims[0]?.registrations).toEqual([{ boundary: 'domain', status: 'passed' }])
-    expect(v.claims[0]?.notRun).toEqual(['browser'])
+    expect(v.claims[0]?.registrations).toEqual([{ boundary: 'domain', status: 'passed', executorIndex: 0 }])
+    expect(v.claims[0]?.notRun).toEqual(['browser#0'])
     expect(v.done).toBe(false)
     expect(v.reasons).toEqual([`${a.id} (packages/shop) was not run at browser in this run`])
     expect(format(v)).toContain('✓ domain')
@@ -139,7 +146,92 @@ it.effect('with retries, the last attempt is the one that counts', () =>
   Effect.sync(() => {
     const a = claim('a')
     const v = judge([a], run([record(a.id, 'api', 'failed'), record(a.id, 'api', 'passed')]))
-    expect(registration(v, 'a')).toEqual([{ boundary: 'api', status: 'passed' }])
+    expect(registration(v, 'a')).toEqual([{ boundary: 'api', status: 'passed', executorIndex: 0 }])
+  })
+)
+
+// ---------------------------------------------------------------------------
+// m1-001: judging per executor slot at the same boundary
+// ---------------------------------------------------------------------------
+
+it.effect('a failing slot 0 is not hidden by a passing slot 1 at the same boundary', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge([a], run([record(a.id, 'Cli', 'failed', false, 0), record(a.id, 'Cli', 'passed', false, 1)]))
+    expect(v.done).toBe(false)
+    expect(registration(v, 'a')).toEqual([
+      { boundary: 'Cli', status: 'failed', executorIndex: 0 },
+      { boundary: 'Cli', status: 'passed', executorIndex: 1 }
+    ])
+  })
+)
+
+it.effect('reasons name the failing slot when two registrations share a boundary', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge([a], run([record(a.id, 'Cli', 'failed', false, 0), record(a.id, 'Cli', 'passed', false, 1)]))
+    expect(v.reasons).toEqual([`${a.id} (packages/shop) fails at Cli[0]`])
+  })
+)
+
+it.effect('a known slot that did not run this time is listed by its compound key', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const evidence: EvidenceFile = {
+      ...run([record(a.id, 'Cli', 'passed', false, 0)]),
+      known: { [knownKey(a.id)]: ['Cli#0', 'Cli#1'] }
+    }
+    const v = judge([a], evidence)
+    expect(v.claims[0]?.notRun).toEqual(['Cli#1'])
+    expect(v.done).toBe(false)
+  })
+)
+
+it.effect('a legacy record without executorIndex is judged as slot 0', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    // readLatest normally normalizes; judge defends against a hand-built record without the slot.
+    const legacy = { id: a.id, boundary: 'Cli', vacuous: false, status: 'failed' } as Evidence
+    const v = judge([a], run([legacy, record(a.id, 'Cli', 'passed', false, 1)]))
+    expect(registration(v, 'a')).toEqual([
+      { boundary: 'Cli', status: 'failed', executorIndex: 0 },
+      { boundary: 'Cli', status: 'passed', executorIndex: 1 }
+    ])
+  })
+)
+
+// ---------------------------------------------------------------------------
+// m1-002: position labels in the done report
+// ---------------------------------------------------------------------------
+
+it.effect('format labels same-boundary registrations by position', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const v = judge([a], run([record(a.id, 'Cli', 'failed', false, 0), record(a.id, 'Cli', 'passed', false, 1)]))
+    const text = format(v)
+    expect(text).toContain('✗ Cli[0]')
+    expect(text).toContain('✓ Cli[1]')
+  })
+)
+
+it.effect('format labels a not-run slot by position when the claim has two of them', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const evidence: EvidenceFile = {
+      ...run([record(a.id, 'Cli', 'passed', false, 0)]),
+      known: { [knownKey(a.id)]: ['Cli#0', 'Cli#1'] }
+    }
+    const text = format(judge([a], evidence))
+    expect(text).toContain('○ Cli[1]')
+  })
+)
+
+it.effect('format keeps a unique boundary plain, without a position suffix', () =>
+  Effect.sync(() => {
+    const a = claim('a')
+    const text = format(judge([a], run([record(a.id, 'Cli', 'passed')])))
+    expect(text).toContain('✓ Cli')
+    expect(text).not.toContain('Cli[')
   })
 )
 
@@ -152,8 +244,8 @@ it.effect('a todo boundary shows status todo and does not block done', () =>
     const a = claim('a')
     const v = judge([a], run([record(a.id, 'api', 'passed'), record(a.id, 'browser', 'todo')]))
     expect(registration(v, 'a')).toEqual([
-      { boundary: 'api', status: 'passed' },
-      { boundary: 'browser', status: 'todo' }
+      { boundary: 'api', status: 'passed', executorIndex: 0 },
+      { boundary: 'browser', status: 'todo', executorIndex: 0 }
     ])
     expect(v.done).toBe(true)
     expect(v.reasons).toEqual([])
@@ -186,8 +278,8 @@ it.effect('a skipped boundary shows status skipped and does not block done', () 
     const a = claim('a')
     const v = judge([a], run([record(a.id, 'api', 'passed'), record(a.id, 'browser', 'skipped')]))
     expect(registration(v, 'a')).toEqual([
-      { boundary: 'api', status: 'passed' },
-      { boundary: 'browser', status: 'skipped' }
+      { boundary: 'api', status: 'passed', executorIndex: 0 },
+      { boundary: 'browser', status: 'skipped', executorIndex: 0 }
     ])
     expect(v.done).toBe(true)
     expect(v.reasons).toEqual([])
@@ -228,7 +320,7 @@ it.effect('a failed boundary is not treated as skipped even when other browser r
     // A retry that first skipped then somehow failed — the failed result wins.
     const v = judge([a], run([record(a.id, 'browser', 'skipped'), record(a.id, 'browser', 'failed')]))
     // Not all records are skipped, so it falls through to passed/failed logic.
-    expect(registration(v, 'a')).toEqual([{ boundary: 'browser', status: 'failed' }])
+    expect(registration(v, 'a')).toEqual([{ boundary: 'browser', status: 'failed', executorIndex: 0 }])
     expect(v.done).toBe(false)
   })
 )
@@ -266,7 +358,7 @@ it.effect('JSON flattens each claim next to its registrations', () =>
     }
     expect(parsed.done).toBe(true)
     expect(parsed.claims[0]).toMatchObject({ name: 'a', dir: 'packages/shop' })
-    expect(parsed.claims[0]?.registrations).toEqual([{ boundary: 'api', status: 'passed' }])
+    expect(parsed.claims[0]?.registrations).toEqual([{ boundary: 'api', status: 'passed', executorIndex: 0 }])
   })
 )
 
@@ -386,11 +478,11 @@ it.effect('a boundary that ran before and not this time is a reason, as today', 
     const a = claim('a')
     const evidence: EvidenceFile = {
       ...run([record(a.id, 'domain', 'passed')]),
-      known: { [knownKey(a.id)]: ['domain', 'api'] }
+      known: { [knownKey(a.id)]: ['domain#0', 'api#0'] }
     }
     const v = judge([a], evidence)
     // api was known but not in this run → notRun
-    expect(v.claims[0]?.notRun).toContain('api')
+    expect(v.claims[0]?.notRun).toContain('api#0')
     expect(v.done).toBe(false)
   })
 )
@@ -403,20 +495,21 @@ it.effect('with a notProven record for that boundary it is no reason, listed und
     }
     const evidence: EvidenceFile = {
       ...run([record(a.id, 'domain', 'passed')]),
-      known: { [knownKey(a.id)]: ['domain', 'api'] }
+      known: { [knownKey(a.id)]: ['domain#0', 'api#0'] }
     }
     const judged = judge([a], evidence)
     // The verb applies notProven adjustment.
     // For the pure judge, notRun still has 'api'.
     // We simulate what the verb would do:
+    // notRun entries are compound `boundary#executorIndex` keys; notProven names boundaries.
     const knowinglyUnproven = (judged.claims[0]?.notRun ?? []).filter((b) =>
-      a.notProven?.some((np) => np.boundary === b)
+      a.notProven?.some((np) => np.boundary === (b.split('#')[0] ?? b))
     )
     const remainingNotRun = (judged.claims[0]?.notRun ?? []).filter(
-      (b) => !a.notProven?.some((np) => np.boundary === b)
+      (b) => !a.notProven?.some((np) => np.boundary === (b.split('#')[0] ?? b))
     )
-    expect(knowinglyUnproven).toContain('api')
-    expect(remainingNotRun).not.toContain('api')
+    expect(knowinglyUnproven).toContain('api#0')
+    expect(remainingNotRun).not.toContain('api#0')
   })
 )
 

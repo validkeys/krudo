@@ -85,6 +85,8 @@ export interface Test {
   readonly system: string | undefined
   /** The executor's key: the boundary the claim is proven at. */
   readonly boundary: string
+  /** The absolute position of this registration in the claim's registrations array. */
+  readonly executorIndex: number
   /** True for the check that a registration is not vacuous. */
   readonly vacuous: boolean
   /**
@@ -115,6 +117,8 @@ export interface Evidence {
    */
   readonly code?: string | undefined
   readonly boundary: string
+  /** The absolute position of this registration in the claim's registrations array. */
+  readonly executorIndex: number
   readonly vacuous: boolean
   readonly status: 'passed' | 'failed' | 'todo' | 'skipped'
   /**
@@ -137,6 +141,7 @@ export const evidence = (test: Test, status: Evidence['status'], error?: string 
     id: test.id,
     code: test.code,
     boundary: test.boundary,
+    executorIndex: test.executorIndex,
     vacuous: test.vacuous,
     status
   }
@@ -158,7 +163,8 @@ export const plan = (req: Requirement, options: RegisterOptions): ReadonlyArray<
   const id = requirementPath(req)
   const code = req.meta.code
   const tests: Array<Test> = []
-  for (const registration of req.registrations) {
+  for (let index = 0; index < req.registrations.length; index++) {
+    const registration = req.registrations[index]!
     // Skip registrations whose tag is not in the allowed set, when a set is provided.
     if (options.tags !== undefined && !options.tags.has(registration.tag.key)) continue
     const name = registrationName(req, registration)
@@ -170,7 +176,8 @@ export const plan = (req: Requirement, options: RegisterOptions): ReadonlyArray<
       feature: req.parent.name,
       domain: req.parent.parent?.name,
       system: req.parent.parent?.parent?.name,
-      boundary
+      boundary,
+      executorIndex: index
     }
     // A todo registration: emit a single test flagged as todo. No vacuity check.
     if (registration.todo !== undefined) {

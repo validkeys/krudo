@@ -189,39 +189,57 @@ export const makeClaimBrief = (): {
       (r) => r.code === claimTarget || r.id === claim.id || (r.code !== undefined && r.code === claim.code)
     )
 
-    // For each evidence record, determine status (last non-vacuous wins).
+    // The executor slot of a record; records from fixtures written before slots
+    // existed read as slot 0.
+    const slotOf = (r: { readonly executorIndex?: number | undefined }): number => r.executorIndex ?? 0
+    // The compound key one executor slot is read and stored under.
+    const slotKey = (boundary: string, slot: number): string => `${boundary}#${slot}`
+
+    // For each evidence record, determine status per boundary slot (last non-vacuous wins).
     type BoundaryStatus = { status: 'passed' | 'failed' | 'todo'; failure: string | undefined }
     const boundaryStatusMap = new Map<string, BoundaryStatus>()
     for (const r of records) {
       if (r.vacuous) continue
-      // Last record per boundary wins (most recent).
-      boundaryStatusMap.set(r.boundary, {
+      // Last record per boundary slot wins (most recent).
+      boundaryStatusMap.set(slotKey(r.boundary, slotOf(r)), {
         status: r.status === 'passed' ? 'passed' : r.status === 'todo' ? 'todo' : 'failed',
         failure: r.status === 'failed' ? (r.error ?? 'The test failed') : undefined
       })
     }
 
-    // Derive the boundary order from evidence records (matches executor registration order).
+    // Derive the boundary order from evidence records (matches executor registration order):
+    // distinct compound keys in first-appearance order, so two executors that share a
+    // boundary name each keep their own slot.
     const boundaryOrder: Array<string> = []
     for (const r of records.filter((r) => !r.vacuous)) {
-      if (!boundaryOrder.includes(r.boundary)) boundaryOrder.push(r.boundary)
+      const key = slotKey(r.boundary, slotOf(r))
+      if (!boundaryOrder.includes(key)) boundaryOrder.push(key)
     }
 
-    // Build executor briefs. We pair executor sources with boundary names by position.
-    const executorBriefs: Array<ExecutorBrief> = executorSources.map((e, i) => {
-      // Map executor to boundary: use the boundary at the same index position in evidence order,
-      // or fall back to the tag name normalised (for cases where no evidence exists yet).
-      const boundary = boundaryOrder[i] ?? norm(e.tag)
-      const evidenceStatus = boundaryStatusMap.get(boundary)
-      const brief: ExecutorBrief = {
+    // Build executor briefs. The i-th executor source pairs with the i-th distinct
+    // compound key — two `Cli` executors each get their own status. The brief keeps
+    // the plain boundary name for display, while the slot rides alongside for the
+    // model search below.
+    const executorBriefs: Array<ExecutorBrief> = []
+    const executorSlots: Array<number> = []
+    executorSources.forEach((e, i) => {
+      // Map executor to boundary slot: the compound key at the same index position in
+      // evidence order, or fall back to the tag name normalised (for cases where no
+      // evidence exists yet).
+      const key = boundaryOrder[i] ?? norm(e.tag)
+      const hash = key.lastIndexOf('#')
+      const boundary = hash === -1 ? key : key.slice(0, hash)
+      const slot = hash === -1 ? 0 : Number(key.slice(hash + 1))
+      const evidenceStatus = boundaryStatusMap.get(key)
+      executorBriefs.push({
         boundary,
         tag: e.tag,
         observe: e.observe,
         act: e.act,
         status: evidenceStatus ? evidenceStatus.status : 'not-run',
         ...(evidenceStatus?.failure !== undefined ? { failure: evidenceStatus.failure } : {})
-      }
-      return brief
+      })
+      executorSlots.push(slot)
     })
 
     const failingBoundaries = executorBriefs
@@ -233,18 +251,21 @@ export const makeClaimBrief = (): {
     const done =
       executorBriefs.length > 0 && nonTodo.every((e) => e.status === 'passed') && failingBoundaries.length === 0
 
-    // Find a model: a fulfilled claim in the same feature at the same boundary as the first failing one.
-    const firstFailingBoundary = executorBriefs.find((e) => e.status === 'failed')?.boundary
+    // Find a model: a fulfilled claim in the same feature at the same boundary slot
+    // as the first failing one.
+    const firstFailingIdx = executorBriefs.findIndex((e) => e.status === 'failed')
+    const firstFailing = firstFailingIdx === -1 ? undefined : executorBriefs[firstFailingIdx]
+    const firstFailingSlot = firstFailingIdx === -1 ? 0 : (executorSlots[firstFailingIdx] ?? 0)
     let model: ModelExample | undefined
 
-    if (firstFailingBoundary && claimFilePath) {
+    if (firstFailing && claimFilePath) {
       // Look for a fulfilled claim in the same feature.
       const fulfilledCandidates = idx.claims.filter(
         (c) => c.id !== claim.id && c.feature === claim.feature && c.meta.outcome === 'fulfilled'
       )
 
       for (const candidate of fulfilledCandidates) {
-        // Find the candidate's file and executor for this boundary.
+        // Find the candidate's file and executor for this boundary slot.
         for (const filePath of files) {
           try {
             const text = readFileSync(filePath, 'utf8')
@@ -252,30 +273,33 @@ export const makeClaimBrief = (): {
             if (!('claims' in src)) continue
             const found = src.claims.find((c) => c.export === candidate.export || c.name === candidate.name)
             if (!found) continue
-            // Check if this claim has evidence passing at the target boundary.
+            // Check if this claim has evidence passing at the target boundary slot.
             const candidateRecords = (evidenceFile?.records ?? []).filter(
               (r) =>
                 (r.code === candidate.code || r.id === candidate.id) &&
-                r.boundary === firstFailingBoundary &&
+                r.boundary === firstFailing.boundary &&
+                slotOf(r) === firstFailingSlot &&
                 !r.vacuous &&
                 r.status === 'passed'
             )
             if (candidateRecords.length === 0) continue
-            // Find the executor source for this boundary by position.
+            // Find the executor source for this boundary slot by position over
+            // distinct compound keys.
             const candidateBoundaryOrder: Array<string> = []
             const allCandidateRecords = (evidenceFile?.records ?? []).filter(
               (r) => (r.code === candidate.code || r.id === candidate.id) && !r.vacuous
             )
             for (const r of allCandidateRecords) {
-              if (!candidateBoundaryOrder.includes(r.boundary)) candidateBoundaryOrder.push(r.boundary)
+              const key = slotKey(r.boundary, slotOf(r))
+              if (!candidateBoundaryOrder.includes(key)) candidateBoundaryOrder.push(key)
             }
-            const boundaryIdx = candidateBoundaryOrder.indexOf(firstFailingBoundary)
+            const boundaryIdx = candidateBoundaryOrder.indexOf(slotKey(firstFailing.boundary, firstFailingSlot))
             const executorAtBoundary = boundaryIdx !== -1 ? found.executors[boundaryIdx] : found.executors[0]
             if (!executorAtBoundary) continue
 
             model = {
               name: candidate.name,
-              boundary: firstFailingBoundary,
+              boundary: firstFailing.boundary,
               file: relativeTo(workspace.root, filePath),
               act: executorAtBoundary.act,
               observe: executorAtBoundary.observe
