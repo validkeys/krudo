@@ -120,7 +120,7 @@ export const r = requirement('I can do it', F).pipe(
     observe: (result) =>
       Effect.gen(function* () {
         const { assert } = yield* App
-        yield* assert.deepEqual(result, { ok: true })
+        yield* assert.deepEqual(result, { ok: 2 })
       })
   })
 )
@@ -369,6 +369,16 @@ describe('fouls', () => {
     const { dir, lock } = makePackage(CLAIM_TEXT_TWO_BOUNDARIES)
     const result = fouls(makeInput(dir, CLAIM_TEXT_TWO_BOUNDARIES, lock))
     expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(false)
+  })
+
+  it('with two executors on one boundary, the observe-changed message names the position', () => {
+    const { dir, lock } = makePackage(CLAIM_TEXT_TWO_SAME_TAG)
+    // Change the second executor's observe (the one asserting { ok: 2 }).
+    const changedSecond = CLAIM_TEXT_TWO_SAME_TAG.replace('{ ok: 2 }', '{ ok: 3 }')
+    const result = fouls(makeInput(dir, changedSecond, lock))
+    const f = result.fouls.filter((f) => f.rule === 'observe-changed')
+    expect(f).toHaveLength(1)
+    expect(f[0]!.message).toContain('the observe at App[1] changed')
   })
 
   it('a second claim added after the lock gives unagreed-claim', () => {

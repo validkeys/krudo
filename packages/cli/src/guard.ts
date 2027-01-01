@@ -304,7 +304,9 @@ export const fouls = (input: FoulsInput): FoulsResult => {
               rule: 'observe-changed',
               id: key,
               file: lockedClaim.file,
-              message: `${key}: the observe at ${change.boundary} changed — an agreed promise was edited`,
+              // The display label position-qualifies a repeated boundary name; the
+              // approval lookup above keeps using the raw boundary.
+              message: `${key}: the observe at ${change.label ?? change.boundary} changed — an agreed promise was edited`,
               diff: { before: change.before, after: change.after }
             })
           }

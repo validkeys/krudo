@@ -276,6 +276,54 @@ describe('diffFingerprint', () => {
     expect(c.boundary).toBe('App')
     expect(c.before).toBeDefined()
     expect(c.after).toBeDefined()
+    // A unique boundary carries no position label.
+    expect(c.label).toBeUndefined()
+  })
+
+  it('with two observes on one boundary, a change to the second carries the position-qualified label', () => {
+    const twoApp = makeSource({ executors: [makeSource().executors[0]!, { ...makeSource().executors[0]! }] })
+    const claim = makeClaim({ executors: ['App', 'App'] })
+    const locked: import('../src/lock.js').LockedClaim = {
+      ...baseRecord(),
+      registrations: ['App', 'App'],
+      observes: fingerprint(claim, twoApp).observes
+    }
+    // The SECOND executor's observe changes.
+    const changed = makeSource({
+      executors: [
+        makeSource().executors[0]!,
+        { ...makeSource().executors[0]!, observe: '() => Effect.gen(function* () { yield* assert.deepEqual(x, z) })' }
+      ]
+    })
+    const changes = diffFingerprint('shop.add', locked, fingerprint(claim, changed))
+    const c = changes.find((ch) => ch.kind === 'observe-changed') as import('../src/lock.js').Change & {
+      kind: 'observe-changed'
+    }
+    expect(c.label).toBe('App[1]')
+    // `boundary` stays the raw name — it keys observeApproved.
+    expect(c.boundary).toBe('App')
+  })
+
+  it('with two observes on one boundary, a change to the first is labelled App[0]', () => {
+    const twoApp = makeSource({ executors: [makeSource().executors[0]!, { ...makeSource().executors[0]! }] })
+    const claim = makeClaim({ executors: ['App', 'App'] })
+    const locked: import('../src/lock.js').LockedClaim = {
+      ...baseRecord(),
+      registrations: ['App', 'App'],
+      observes: fingerprint(claim, twoApp).observes
+    }
+    // The FIRST executor's observe changes.
+    const changed = makeSource({
+      executors: [
+        { ...makeSource().executors[0]!, observe: '() => Effect.gen(function* () { yield* assert.deepEqual(x, z) })' },
+        makeSource().executors[0]!
+      ]
+    })
+    const changes = diffFingerprint('shop.add', locked, fingerprint(claim, changed))
+    const c = changes.find((ch) => ch.kind === 'observe-changed') as import('../src/lock.js').Change & {
+      kind: 'observe-changed'
+    }
+    expect(c.label).toBe('App[0]')
   })
 
   it('a new name gives name-changed', () => {

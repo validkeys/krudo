@@ -275,6 +275,12 @@ export type Change =
       readonly kind: 'observe-changed'
       readonly key: string
       readonly boundary: string
+      /**
+       * Position-qualified boundary name for display, e.g. `Cli[1]`, when two
+       * or more observes share the boundary name. `boundary` stays the raw
+       * name — it keys observeApproved.
+       */
+      readonly label?: string | undefined
       readonly before: string
       readonly after: string
     }
@@ -320,6 +326,10 @@ export const diffFingerprint = (
 
   // Observes — compare positionally to handle multiple executors on the same boundary.
   // FIX #123: use positional comparison, not Map-by-boundary (which deduplicates same-boundary entries).
+  // Count boundary occurrences first, so a repeated boundary's changes can carry a
+  // position-qualified display label; unique boundaries keep label undefined.
+  const boundaryCounts = new Map<string, number>()
+  for (const obs of now.observes) boundaryCounts.set(obs.boundary, (boundaryCounts.get(obs.boundary) ?? 0) + 1)
   for (let i = 0; i < now.observes.length; i++) {
     const nowObs = now.observes[i]!
     const lockedObs = locked.observes[i]
@@ -335,6 +345,7 @@ export const diffFingerprint = (
         kind: 'observe-changed',
         key,
         boundary: nowObs.boundary,
+        ...(boundaryCounts.get(nowObs.boundary)! > 1 ? { label: `${nowObs.boundary}[${i}]` } : {}),
         before: lockedObs.text,
         after: nowObs.text
       })
