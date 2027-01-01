@@ -99,6 +99,33 @@ export const r = requirement('I can do it', F).pipe(
 )
 `
 
+const CLAIM_TEXT_TWO_SAME_BOUNDARIES = `import { Effect } from 'effect'
+import { executor, requirement } from '@krudo/core'
+import { F, App } from './f.js'
+export const r = requirement('I can do it', F).pipe(
+  executor(App, {
+    act: Effect.gen(function* () {
+      return yield* App
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* App
+        yield* assert.deepEqual(result, { ok: true })
+      })
+  }),
+  executor(App, {
+    act: Effect.gen(function* () {
+      return yield* App
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* App
+        yield* assert.equal(result.status, 200)
+      })
+  })
+)
+`
+
 // ---------------------------------------------------------------------------
 // Build a scratch package with one claim and an in-memory lock
 // ---------------------------------------------------------------------------
@@ -841,6 +868,24 @@ describe('fouls with not-proven', () => {
       agentsText: undefined,
       evidenceAt: undefined
     }
+    const result = fouls(input)
+    expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(false)
+  })
+
+  it('dropping one of two same-boundary executors reports registrations-changed', () => {
+    // Lock the claim with TWO executor(App, ...) calls, then run guard against the
+    // single-executor text: one of the two same-boundary registrations was removed.
+    const { dir, lock } = makePackage(CLAIM_TEXT_TWO_SAME_BOUNDARIES)
+    const input = makeInput(dir, CLAIM_TEXT, lock)
+    const result = fouls(input)
+    expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(true)
+  })
+
+  it('one not-proven record for the boundary excuses one removed same-boundary executor', () => {
+    const { dir, lock: lockRaw } = makePackage(CLAIM_TEXT_TWO_SAME_BOUNDARIES)
+    // One not-proven record excuses exactly ONE removal of its boundary.
+    const lock = recordNotProven(lockRaw, 'r', { boundary: 'App', reason: 'App dropped for now', owner: 'alice' })
+    const input = makeInput(dir, CLAIM_TEXT, lock)
     const result = fouls(input)
     expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(false)
   })
