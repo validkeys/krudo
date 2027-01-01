@@ -718,4 +718,90 @@ describe('krudo review', () => {
     expect(result.rails).toHaveLength(0)
     expect(stdout).not.toContain('remove krudo/r.ts')
   })
+
+  // ---------------------------------------------------------------------------
+  // Auto-pick: with no id, review judges the most recently agreed brief (m4)
+  // ---------------------------------------------------------------------------
+
+  it('with no id, review picks the most recently agreed brief, names it on stderr, and keeps stdout to the report', async () => {
+    const pkg = makePackage()
+    const agreed = makeFrozenBrief(pkg)
+    agreeClaimFile(pkg)
+    makePassedEvidence(pkg)
+    // A newer never-agreed draft: list() and latest() would name it first.
+    const draft = openBrief(pkg, 'A never-agreed draft', new Date(Date.now() + 60_000))
+    saveBrief(pkg, draft)
+
+    const exit = await run([], pkg)
+    expect(exit).toBe(0)
+    // stdout is the report alone, opening with the verdict for the agreed brief.
+    expect(stdout.trim()).toContain(`Brief ${agreed.id}: on course`)
+    expect(stdout).not.toContain('no brief named')
+    // The pick notice rides stderr, naming the picked brief and its state.
+    expect(stderr).toBe(`krudo: no brief named — reviewing ${agreed.id} (state frozen, the most recently agreed)\n`)
+
+    // In json mode the result judges the agreed brief, not the draft.
+    const jsonExit = await run(['--json'], pkg)
+    expect(jsonExit).toBe(0)
+    const result = JSON.parse(stdout) as ReviewResult
+    expect(result.brief).toBe(agreed.id)
+  })
+
+  it('with only never-agreed drafts, the verb refuses with every candidate named and keeps text empty', async () => {
+    const pkg = makePackage()
+    const draft1 = openBrief(pkg, 'Draft one', new Date())
+    saveBrief(pkg, draft1)
+    const draft2 = openBrief(pkg, 'Draft two', new Date(Date.now() + 60_000))
+    saveBrief(pkg, draft2)
+
+    capture()
+    const result = await reviewVerb.run([], pkg)
+    expect(result.exit).toBe(1)
+    // stdout is the protocol channel for the daemon and the MCP door: no text.
+    expect(result.text).toBe('')
+    expect(stdout).toBe('')
+    // The refusal names every candidate with its state, and the way out.
+    const refusal = result.diagnostics.join('\n')
+    expect(refusal).toContain('no brief with agreed goalposts to review')
+    expect(refusal).toContain(`${draft1.id} (requirements)`)
+    expect(refusal).toContain(`${draft2.id} (requirements)`)
+    expect(refusal).toContain('name one, or agree a brief first')
+  })
+
+  it('with no briefs at all, the json-mode refusal keeps today\'s no-open-brief message', async () => {
+    const pkg = makePackage()
+
+    const exit = await run(['--json'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr).toContain('no open brief')
+    expect(stderr).toContain('krudo brief')
+  })
+
+  it('an explicitly named never-agreed brief warns on stderr but runs', async () => {
+    const pkg = makePackage()
+    const draft = openBrief(pkg, 'An explicit draft', new Date())
+    saveBrief(pkg, draft)
+
+    await run([draft.id, '--json'], pkg)
+
+    // The warning names the brief and its state.
+    expect(stderr).toBe(
+      `krudo: brief ${draft.id} has no agreed goalposts (state requirements) — reviewing it anyway\n`
+    )
+    // The run went ahead against the named draft.
+    const result = JSON.parse(stdout) as ReviewResult
+    expect(result.brief).toBe(draft.id)
+  })
+
+  it('an archived brief named explicitly is refused as today', async () => {
+    const pkg = makePackage()
+    const archived: Brief = { ...openBrief(pkg, 'Archived', new Date()), archived: true }
+    saveBrief(pkg, archived)
+
+    const exit = await run([archived.id], pkg)
+    expect(exit).toBe(1)
+    expect(stdout).toBe('')
+    expect(stderr).toContain('is archived')
+    expect(stderr).toContain('unarchive')
+  })
 })

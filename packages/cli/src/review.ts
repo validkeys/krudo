@@ -6,7 +6,7 @@ import { runRole, referee, type RefereeInput, renderRefereeInput } from '@krudo/
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
-import { read as readBrief, save as saveBrief, latest as latestBrief, archivedNote } from './briefstore.js'
+import { read as readBrief, save as saveBrief, list as listBriefs, mostRecentAgreed, hasAgreedGoalposts, archivedNote } from './briefstore.js'
 import type { Brief } from './briefstore.js'
 import { readLatest } from './evidence.js'
 import { fouls as computeFouls, type FoulsInput, type Foul } from './guard.js'
@@ -165,26 +165,45 @@ Example:
     }
     const pkgPath = pkg.path
 
-    // Find the brief.
+    // Find the brief. When none is named, the pick must have agreed
+    // goalposts — a never-agreed draft would judge the whole repo against
+    // nothing. The notice and the refusal ride diagnostics (stderr), so
+    // stdout stays the protocol channel for the daemon and the MCP door.
     let brief: Brief | undefined
+    const diagnostics: Array<string> = []
     if (briefId) {
       brief = readBrief(pkgPath, briefId)
       if (!brief) {
         const msg = `krudo: brief ${briefId} not found — start one with \`krudo brief "<text>"\``
         return errResult(1, msg, briefId)
       }
+      // An archived brief is kept for the record, but krudo never acts on it.
+      const archived = archivedNote(brief)
+      if (archived !== undefined) {
+        return errResult(1, `krudo: ${archived}`, brief.id)
+      }
+      // The caller named this brief deliberately, so a draft is warned
+      // about, not refused.
+      if (!hasAgreedGoalposts(brief)) {
+        diagnostics.push(`krudo: brief ${brief.id} has no agreed goalposts (state ${brief.state}) — reviewing it anyway`)
+      }
     } else {
-      brief = latestBrief(pkgPath)
-      if (!brief) {
-        const msg = `krudo: no open brief — start one with \`krudo brief "<text>"\``
+      const picked = mostRecentAgreed(pkgPath)
+      if (picked === undefined) {
+        const all = listBriefs(pkgPath)
+        if (all.length === 0) {
+          const msg = `krudo: no open brief — start one with \`krudo brief "<text>"\``
+          return errResult(1, msg, '')
+        }
+        const msg = `krudo: no brief with agreed goalposts to review — candidates: ${all
+          .map((b) => `${b.id} (${b.state})`)
+          .join(', ')} — name one, or agree a brief first`
         return errResult(1, msg, '')
       }
-    }
-
-    // An archived brief is kept for the record, but krudo never acts on it.
-    const archived = archivedNote(brief)
-    if (archived !== undefined) {
-      return errResult(1, `krudo: ${archived}`, brief.id)
+      brief = picked
+      diagnostics.push(
+        `krudo: no brief named — reviewing ${picked.id} (state ${picked.state}, the most recently agreed)`
+      )
     }
 
     // Load the index.
@@ -453,15 +472,8 @@ Example:
       foulsResult.approvedObserveChanges.map(({ key, boundary, by, at, auto }) => ({ key, boundary, by, at, auto }))
     )
 
-    // Compute byHost. Use dynamic import — require() is not available in ESM.
-    const allBriefs = await (async () => {
-      try {
-        const { list } = await import('./briefstore.js')
-        return list(pkgPath)
-      } catch {
-        return [brief]
-      }
-    })()
+    // Compute byHost.
+    const allBriefs = listBriefs(pkgPath)
     const allCards = allBriefs.map((b) => reportCard(b, [])) as Array<ReportCard & { agentHost: string }>
     const hostTable = byHost(allCards)
 
@@ -524,7 +536,7 @@ Example:
         report: `krudo/briefs/${brief.id}.json`
       },
       text: textLines.join('\n'),
-      diagnostics: []
+      diagnostics
     }
   }
 
