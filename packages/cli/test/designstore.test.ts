@@ -16,6 +16,7 @@ import {
   record,
   saveDesign,
   saveGateRun,
+  tickAndRecord,
   tickTasks,
   type Design
 } from '../src/designstore.js'
@@ -160,6 +161,54 @@ describe('a design is written as five files and reads back the same', () => {
       message: 'T9 is not a task of design d_0123456789ab'
     })
     expect(readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')).toBe(before)
+  })
+
+  it('tickAndRecord ticks the named tasks and appends one delivered line', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const ticked = tickAndRecord(root, 'd_0123456789ab', ['T2'], {
+      at: '2026-12-31T10:00:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'delivered',
+      reason: 'change c_0123456789ab',
+      targets: ['T2']
+    })
+    expect(ticked).toEqual({ ok: true, ticked: ['T2'] })
+    expect(readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')).toContain('- [x] T2 Add the button')
+    const decisions = decisionsOf(root, 'd_0123456789ab')
+    expect(decisions).toHaveLength(1)
+    expect(decisions[0]).toEqual({
+      at: '2026-12-31T10:00:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'delivered',
+      reason: 'change c_0123456789ab',
+      targets: ['T2']
+    })
+  })
+
+  it('a tick that fails appends nothing', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    expect(tickAndRecord(root, 'd_0123456789ab', ['T9'], {
+      at: '2026-12-31T10:00:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'delivered',
+      reason: 'change c_0123456789ab',
+      targets: ['T9']
+    })).toEqual({ ok: false, message: 'T9 is not a task of design d_0123456789ab' })
+    expect(decisionsOf(root, 'd_0123456789ab')).toEqual([])
+  })
+
+  it('tickTasks alone still writes only tasks.md', () => {
+    const root = scratch()
+    saveDesign(root, design())
+    const ticked = tickTasks(root, 'd_0123456789ab', ['T2'])
+    expect(ticked).toEqual({ ok: true, ticked: ['T2'] })
+    expect(readFileSync(join(designsDir(root), 'd_0123456789ab', 'tasks.md'), 'utf8')).toContain('- [x] T2 Add the button')
+    expect(decisionsOf(root, 'd_0123456789ab')).toEqual([])
   })
 
   it('the ledger appends and is never rewritten, across a reopen', () => {
