@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { render } from 'ink'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   applyProgress,
   batchStage,
@@ -8,6 +9,15 @@ import {
   reviserStage,
   type ProgressRow
 } from '../src/ui.js'
+import { resetChecklistForTesting, startChecklist } from '../src/command.js'
+import { quiet } from '../src/style.js'
+
+// Ink never really mounts in these tests: the plain-port cases short-circuit
+// through the guards, and the singleton case mocks render away.
+vi.mock('ink', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('ink')>()
+  return { ...actual, render: vi.fn(() => ({ unmount: () => {} })) }
+})
 
 // ---------------------------------------------------------------------------
 // initialRows
@@ -174,5 +184,106 @@ describe('applyProgress — purity', () => {
     expect(frozen).toEqual(snapshot)
     expect(frozen).toHaveLength(2)
     expect(frozen[0]).toMatchObject({ status: 'skipped', detail: 'settled earlier' })
+  })
+})
+
+describe('startChecklist', () => {
+  let captured = ''
+  let savedIsTTY: boolean | undefined
+
+  const capture = (): void => {
+    captured = ''
+    vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+      captured += String(text)
+      return true
+    })
+  }
+
+  const withTTY = (tty: boolean | undefined): void => {
+    // Cast: @types/node types isTTY as plain boolean, but at runtime it is
+    // undefined on a piped stderr, and the afterEach must be able to restore that.
+    ;(process.stderr as unknown as { isTTY: boolean | undefined }).isTTY = tty
+  }
+
+  beforeEach(() => {
+    savedIsTTY = process.stderr.isTTY
+  })
+
+  afterEach(() => {
+    withTTY(savedIsTTY)
+    delete process.env['KRUDO_PLAIN_PROGRESS']
+    delete process.env['TERM']
+    vi.restoreAllMocks()
+    resetChecklistForTesting()
+  })
+
+  it('on non-TTY stderr log writes the message to stderr, and the other methods are safe no-ops', () => {
+    withTTY(false)
+    capture()
+    const port = startChecklist('b_123')
+
+    port.log('Author — batch 1 of 2')
+    expect(captured).toContain(quiet('Author — batch 1 of 2'))
+
+    expect(() => {
+      port.onStageStart(progressStages.lint)
+      port.onStageDone(progressStages.lint)
+      port.onBatchDone(1, 2, ['a.ts'])
+      port.onReviserAttempt(1, 2, 'SHOP-R.1')
+      port.onGateResult('lint', true)
+      port.finish(['Done.'])
+    }).not.toThrow()
+    // The no-ops wrote nothing.
+    expect(captured).toContain(quiet('Author — batch 1 of 2'))
+    expect(captured.match(/Author/g)).toHaveLength(1)
+  })
+
+  it('KRUDO_PLAIN_PROGRESS=1 keeps the plain log even on a TTY', () => {
+    withTTY(true)
+    process.env['KRUDO_PLAIN_PROGRESS'] = '1'
+    capture()
+    const port = startChecklist('b_123')
+
+    port.log('Lint')
+    expect(captured).toContain(quiet('Lint'))
+  })
+
+  it('TERM=dumb keeps the plain log even on a TTY', () => {
+    withTTY(true)
+    process.env['TERM'] = 'dumb'
+    capture()
+    const port = startChecklist('b_123')
+
+    port.log('Typecheck')
+    expect(captured).toContain(quiet('Typecheck'))
+  })
+
+  it('a second live view is refused until resetChecklistForTesting', () => {
+    withTTY(true)
+    delete process.env['KRUDO_PLAIN_PROGRESS']
+    delete process.env['TERM']
+    capture()
+
+    // The first start mounts the (mocked) live view; its log is silent —
+    // the checklist IS the view.
+    const first = startChecklist('b_123')
+    const viewsAfterFirst = vi.mocked(render).mock.calls.length
+    expect(viewsAfterFirst).toBeGreaterThan(0)
+    first.log('quiet on the live view')
+    expect(captured).toBe('')
+
+    // A second start in one process is refused: the plain port comes back.
+    const second = startChecklist('b_123')
+    expect(vi.mocked(render).mock.calls.length).toBe(viewsAfterFirst)
+    second.log('plain again')
+    expect(captured).toContain(quiet('plain again'))
+
+    // After the reset, a live view can start again.
+    resetChecklistForTesting()
+    capture()
+    const third = startChecklist('b_123')
+    expect(vi.mocked(render).mock.calls.length).toBe(viewsAfterFirst + 1)
+    third.log('quiet again')
+    expect(captured).toBe('')
   })
 })
