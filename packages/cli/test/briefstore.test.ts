@@ -46,6 +46,24 @@ it('save then read gives the same brief', () => {
   expect(path.endsWith(`${brief.id}.json`)).toBe(true)
 })
 
+it('a brief with kind refactor round-trips the kind (issue 143)', () => {
+  const pkg = tempPkg()
+  const brief: Brief = { ...open(pkg, 'Rename the cart helper', new Date()), kind: 'refactor' }
+  save(pkg, brief)
+  const loaded = read(pkg, brief.id)
+  expect(loaded?.kind).toBe('refactor')
+})
+
+it('a brief without a kind reads back with kind undefined', () => {
+  const pkg = tempPkg()
+  const brief = open(pkg, 'A brief', new Date())
+  expect(brief.kind).toBeUndefined()
+  save(pkg, brief)
+  const loaded = read(pkg, brief.id)
+  expect(loaded).toBeDefined()
+  expect(loaded?.kind).toBeUndefined()
+})
+
 it('the file is under krudo/briefs and named after the id', () => {
   const pkg = tempPkg()
   const brief = open(pkg, 'A brief', new Date())

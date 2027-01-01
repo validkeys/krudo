@@ -62,10 +62,10 @@ export const skills: ReadonlyArray<Skill> = [
   {
     name: 'krudo-brief',
     description:
-      'Use when the user brings work to do — a new feature, a bug fix or a change. Opens a brief and runs the Analyst, then relays questions and answers until the user agrees the requirements.',
+      'Use when the user brings work to do — a new feature, a bug fix, a move-only refactor or a change. Opens a brief and runs the Analyst, then relays questions and answers until the user agrees the requirements.',
     text: skill(
       'krudo-brief',
-      'Use when the user brings work to do — a new feature, a bug fix or a change. Opens a brief and runs the Analyst, then relays questions and answers until the user agrees the requirements.',
+      'Use when the user brings work to do — a new feature, a bug fix, a move-only refactor or a change. Opens a brief and runs the Analyst, then relays questions and answers until the user agrees the requirements.',
       `## When a piece of work arrives
 
 The user typed a brief — a new feature, a bug fix or a change. Hand it to krudo, relay what comes back, and stop where only the user can go on.
@@ -81,6 +81,9 @@ The user typed a brief — a new feature, a bug fix or a change. Hand it to krud
 ### Steps
 
 1. Send the whole brief to krudo with \`krudo brief "<text>"\` (or \`--file=<path>\`).
+
+   When the work changes no behaviour — a move-only restructure, a rename, a pure refactor — open it with \`krudo brief "<text>" --kind refactor\`. No Analyst runs and no requirements are proposed; the gate is the existing suite staying green plus typecheck and lint, so step 2 is \`krudo brief generate <brief>\` and there are no questions to relay.
+
 2. Read the requirements and open questions krudo prints.
 3. Put every question to the user **as written**, with its options. A question's options come with krudo's recommendation marked; say which one krudo recommends. The user answers with an option or in their own words. When the question cannot reach a user — a non-interactive or autonomous run — stop there: relay the question in your final message and leave the brief pending. Never answer in the user's place, not even with krudo's recommended option.
 4. Return the user's words **as written** with \`krudo brief answer <brief> "<their words>"\`.

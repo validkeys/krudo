@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,9 +20,10 @@ import {
   briefStageFile,
   readStageSidecar,
   releaseBriefLock,
-  writeStageSidecar,
   trackOwnershipOf,
-  type GenerateResult
+  writeStageSidecar,
+  type GenerateResult,
+  type GenerateDeps
 } from '../src/generate.js'
 import { progressStages, batchStage } from '../src/ui.js'
 import { open as openBrief, save as saveBrief, read as readBrief, type Requirement } from '../src/briefstore.js'
@@ -2340,5 +2350,235 @@ describe('krudo generate — Author phase progress', () => {
     const plain = stdout.replace(/\s+/g, ' ')
     expect(plain).toContain('live progress checklist')
     expect(plain).toContain('reports where the running generate is')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Refactor green gate
+// ---------------------------------------------------------------------------
+
+describe('krudo generate — refactor green gate', () => {
+  // A package with one claim the index can see, so the green gate has
+  // something to keep green.
+  const makeRefactorPackage = (): string => {
+    const pkg = makePackage()
+    writeFileSync(
+      join(pkg, 'krudo', 'cart.ts'),
+      `import { feature, requirement } from '@krudo/core'\nexport const Cart = feature('Shopping cart')\nexport const addItem = requirement('A shopper can add an item', Cart)\n`
+    )
+    return pkg
+  }
+
+  /** Opens a refactor brief directly in state agreed, with no requirements. */
+  const makeRefactorBrief = (pkg: string): string => {
+    let brief = openBrief(pkg, 'Move the cart module into features/', new Date())
+    brief = { ...brief, kind: 'refactor', state: 'agreed', requirements: [] }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  /** Every .ts file under krudo/, so a test can prove none was written. */
+  const claimFilesUnder = (pkg: string): ReadonlyArray<string> => {
+    const walk = (dir: string): ReadonlyArray<string> =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory() ? walk(join(dir, entry.name)) : entry.name.endsWith('.ts') ? [join(dir, entry.name)] : []
+      )
+    return [...walk(join(pkg, 'krudo'))].sort()
+  }
+
+  /** Deps whose every stage is green: lint clean, suite passing. */
+  const greenDeps = (onRun?: (codes: ReadonlyArray<string>) => void) => ({
+    runClaims: async (codes: ReadonlyArray<string>) => {
+      onRun?.(codes)
+      return codes.map((code) => ({ code, boundary: 'Api', passed: true, vacuous: false }))
+    },
+    lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+  })
+
+  /**
+   * Deps whose suite is green the way a real repo can be: every claim passes
+   * at one boundary while another boundary is a skip the project agreed to.
+   * The runner records a skip with passed false; its status says why.
+   */
+  const greenWithSkipDeps = () => ({
+    runClaims: async (codes: ReadonlyArray<string>) =>
+      codes.flatMap((code) => [
+        { code, boundary: 'Api', passed: true, vacuous: false },
+        { code, boundary: 'Browser', passed: false, vacuous: false, status: 'skipped' as const }
+      ]),
+    lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+  })
+
+  /** Runs generate with the given deps and --json, capturing stdout. */
+  const runWith = async (deps: GenerateDeps, args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+    capture()
+    const generate = makeGenerate(deps)
+    return generate.cmd.main([...args], cwd)
+  }
+
+  it('with no replay, generate on a refactor brief makes no model call, exits 0 and freezes the brief', async () => {
+    // No replay file: any model call would have nowhere to answer from.
+    delete process.env['KRUDO_MODEL_REPLAY']
+    const pkg = makeRefactorPackage()
+    const briefId = makeRefactorBrief(pkg)
+    const filesBefore = claimFilesUnder(pkg)
+
+    let requested: ReadonlyArray<string> = []
+    const exit = await runWith(
+      greenDeps((codes) => (requested = codes)),
+      [briefId, '--json'],
+      pkg
+    )
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+
+    const result = JSON.parse(stdout) as GenerateResult
+    expect(result.state).toBe('frozen')
+    expect(result.proposals).toEqual([])
+    expect(result.notes).toEqual([`green gate passed: 1 claim(s), typecheck and lint clean`])
+    expect(result.next).toBe('krudo done')
+    expect(result.report).toContain(briefId)
+    // The gate ran over the claim the index found.
+    expect(requested).toHaveLength(1)
+
+    const brief = readBrief(pkg, briefId)!
+    expect(brief.state).toBe('frozen')
+    expect(brief.applied).toEqual([])
+    expect(brief.lastRefusal).toBeUndefined()
+    expect(brief.rounds).toHaveLength(1)
+    expect(brief.rounds[0]!.text).toMatch(/^green gate passed:/)
+    expect(brief.rounds[0]!.by).toBe('agent')
+    expect(brief.runs).toBeDefined()
+    expect(brief.runs!.some((r) => r.showed === 'passed')).toBe(true)
+    // No claim file was written: the tree under krudo/ is unchanged.
+    expect(claimFilesUnder(pkg)).toEqual(filesBefore)
+  })
+
+  it('a package with zero claims passes trivially and freezes', async () => {
+    const pkg = makePackage()
+    const briefId = makeRefactorBrief(pkg)
+
+    const exit = await runWith(greenDeps(), [briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+
+    const result = JSON.parse(stdout) as GenerateResult
+    expect(result.state).toBe('frozen')
+    const brief = readBrief(pkg, briefId)!
+    expect(brief.state).toBe('frozen')
+    expect(brief.rounds[0]!.text).toContain('0 claim(s)')
+    expect(brief.runs!.some((r) => r.showed === 'passed')).toBe(true)
+  })
+
+  it('a claim that fails exits 1, records lastRefusal { stage: gate } naming the claim, and leaves the brief agreed', async () => {
+    const pkg = makeRefactorPackage()
+    const briefId = makeRefactorBrief(pkg)
+    const filesBefore = claimFilesUnder(pkg)
+
+    let requested: ReadonlyArray<string> = []
+    const deps = {
+      runClaims: async (codes: ReadonlyArray<string>) => {
+        requested = codes
+        return codes.map((code) => ({ code, boundary: 'Api', passed: false, vacuous: false }))
+      },
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+    }
+    const exit = await runWith(deps, [briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+
+    const brief = readBrief(pkg, briefId)!
+    expect(brief.state).toBe('agreed')
+    expect(brief.lastRefusal).toBeDefined()
+    expect(brief.lastRefusal!.stage).toBe('gate')
+    expect(brief.lastRefusal!.at).toBeDefined()
+    // The refusal names the failing claim by its code.
+    expect(
+      brief.lastRefusal!.reasons.some((r) => requested.some((code) => r.includes(code) && r.includes('did not pass')))
+    ).toBe(true)
+    // No round was added on red.
+    expect(brief.rounds).toHaveLength(0)
+    // No claim file was written.
+    expect(claimFilesUnder(pkg)).toEqual(filesBefore)
+  })
+
+  it('a lint error exits 1 and the refusal carries the lint errors, brief stays agreed', async () => {
+    const pkg = makeRefactorPackage()
+    const briefId = makeRefactorBrief(pkg)
+
+    const deps = {
+      runClaims: greenDeps().runClaims,
+      lintOf: async () => ({ errors: ['krudo/cart.ts:1:1 unexpected token'], warnings: [] as string[] })
+    }
+    const exit = await runWith(deps, [briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+
+    const brief = readBrief(pkg, briefId)!
+    expect(brief.state).toBe('agreed')
+    expect(brief.lastRefusal!.stage).toBe('gate')
+    expect(brief.lastRefusal!.reasons).toContain('krudo/cart.ts:1:1 unexpected token')
+    expect(brief.rounds).toHaveLength(0)
+  })
+
+  it('a typecheck error exits 1 and the refusal carries the typecheck errors, brief stays agreed', async () => {
+    const pkg = makeRefactorPackage()
+    const briefId = makeRefactorBrief(pkg)
+
+    const deps = {
+      runClaims: greenDeps().runClaims,
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] }),
+      typecheckOf: async () => ({
+        errors: ['krudo/cart.ts(3,20): error TS2304: Cannot find name Api'],
+        warnings: [] as string[]
+      })
+    }
+    const exit = await runWith(deps, [briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+
+    const brief = readBrief(pkg, briefId)!
+    expect(brief.state).toBe('agreed')
+    expect(brief.lastRefusal!.stage).toBe('gate')
+    expect(brief.lastRefusal!.reasons).toContain('krudo/cart.ts(3,20): error TS2304: Cannot find name Api')
+    expect(brief.rounds).toHaveLength(0)
+  })
+
+  it('an agreed skip does not block the green gate: the brief freezes when every ran boundary passes', async () => {
+    // The scenario UAT run 1 found: a claim passes at its api boundary while
+    // its browser boundary is a skip() the project agreed and documented.
+    // The runner records the skip with passed false and status 'skipped';
+    // done.ts counts it as an intentional non-run, and so does this gate.
+    delete process.env['KRUDO_MODEL_REPLAY']
+    const pkg = makeRefactorPackage()
+    const briefId = makeRefactorBrief(pkg)
+
+    const exit = await runWith(greenWithSkipDeps(), [briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+
+    const brief = readBrief(pkg, briefId)!
+    expect(brief.state).toBe('frozen')
+    expect(brief.applied).toEqual([])
+    expect(brief.lastRefusal).toBeUndefined()
+  })
+
+  it('a todo boundary does not block the green gate either', async () => {
+    delete process.env['KRUDO_MODEL_REPLAY']
+    const pkg = makeRefactorPackage()
+    const briefId = makeRefactorBrief(pkg)
+
+    const deps = {
+      runClaims: async (codes: ReadonlyArray<string>) =>
+        codes.flatMap((code) => [
+          { code, boundary: 'Api', passed: true, vacuous: false },
+          { code, boundary: 'Browser', passed: false, vacuous: false, status: 'todo' as const }
+        ]),
+      lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+    }
+    const exit = await runWith(deps, [briefId, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(0)
+    expect(readBrief(pkg, briefId)!.state).toBe('frozen')
   })
 })

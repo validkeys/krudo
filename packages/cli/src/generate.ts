@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
+import type { Evidence } from '@krudo/core'
 import { parseSync } from 'oxc-parser'
 import { readClaimSource, replaceRange } from './source.js'
 import {
@@ -59,6 +60,14 @@ export interface ClaimEvidence {
   readonly boundary: string
   readonly passed: boolean
   readonly vacuous?: boolean | undefined
+  /**
+   * What the runner called the record: `todo` and `skipped` are intentional
+   * non-runs the project agreed to, and the green gate follows `krudo done`
+   * in not blocking on them. Absent in older producers, which only carry
+   * `passed`; the gate then judges on `passed` alone. A record is never
+   * `vacuous`: that rides the boolean.
+   */
+  readonly status?: Evidence['status'] | undefined
   /**
    * The executor slot the record came from, counting from 0. Absent in older
    * producers — treated as slot 0.
@@ -1687,6 +1696,146 @@ export const makeGenerate = (
       const msg = e instanceof Error ? e.message : String(e)
       p.finish([`krudo: ${msg}`])
       return errResult(1, `krudo: ${msg}`, briefId)
+    }
+
+    // -----------------------------------------------------------------------
+    // Kind: refactor → the green gate (no Critic, no Author, no model)
+    // -----------------------------------------------------------------------
+    // A refactor brief claims no new behaviour, so there is nothing for the
+    // Critic or the Author to do: its whole claim is that the existing suite
+    // stays green with typecheck and lint clean. The gate reuses the same
+    // deps machinery as the new-behaviour gate, in the same stage order, and
+    // writes no claim file — zero claims passes trivially.
+    if (brief.kind === 'refactor') {
+      const priorRefusal = brief.lastRefusal
+      const reasons: Array<string> = []
+
+      // Lint first, exactly like the new-behaviour gate.
+      p.onStageStart(progressStages.lint)
+      const lintReport = await deps.lintOf(idx)
+      p.onGateResult(
+        'lint',
+        lintReport.errors.length === 0,
+        lintReport.errors[0] ??
+          (lintReport.warnings.length > 0
+            ? `${lintReport.warnings.length} warning${lintReport.warnings.length === 1 ? '' : 's'}`
+            : undefined)
+      )
+      reasons.push(...lintReport.errors)
+
+      // Typecheck next; when no typechecker is wired, report the pass so the
+      // row does not hang — the same as the new-behaviour gate.
+      p.log(`krudo: typechecking…`)
+      p.onStageStart(progressStages.typecheck)
+      if (deps.typecheckOf !== undefined) {
+        const typecheckReport = await deps.typecheckOf(pkg.path)
+        p.onGateResult('typecheck', typecheckReport.errors.length === 0, typecheckReport.errors[0])
+        reasons.push(...typecheckReport.errors)
+      } else {
+        p.onGateResult('typecheck', true, undefined)
+      }
+
+      // Then the suite: every claim in the index must run and pass. A claim
+      // that did not run is red — this is "the suite stayed green", not a
+      // claim review, so there is no vacuity requirement and no rule that a
+      // new test must fail first. A boundary the project agreed not to run
+      // is not red either: todo and skipped records are intentional
+      // non-runs, and done.ts counts them as neither pass nor failure.
+      p.log(`krudo: running tests…`)
+      p.onStageStart(progressStages.tests)
+      const claimCodes = idx.claims.map((c) => c.code ?? c.id)
+      const evidence = await deps.runClaims(claimCodes, workspace.root)
+      const ran = new Set(evidence.map((e) => e.code))
+      const failedCodes = new Set<string>()
+      const runReasons: Array<string> = []
+      for (const code of claimCodes) {
+        if (!ran.has(code)) runReasons.push(`claim "${code}" did not run`)
+      }
+      for (const record of evidence) {
+        const intentionalNonRun = record.status === 'todo' || record.status === 'skipped'
+        if (record.passed !== true && !intentionalNonRun && !failedCodes.has(record.code)) {
+          failedCodes.add(record.code)
+          runReasons.push(`claim "${record.code}" did not pass`)
+        }
+      }
+      p.onGateResult(
+        'tests',
+        runReasons.length === 0,
+        `${claimCodes.length} claim${claimCodes.length === 1 ? '' : 's'} run`
+      )
+      reasons.push(...runReasons)
+
+      if (reasons.length > 0) {
+        // Red: the failure goes on the record and the brief stays at agreed —
+        // the state that re-enters this gate, not the Author. The brief on
+        // disk is re-read first: the suite may have run for a while, and
+        // saving this stale snapshot must not drag newer state backwards. No
+        // round is recorded on red, and no claim file is ever written here.
+        const fresh = readBrief(pkg.path, briefId) ?? brief
+        saveBrief(pkg.path, {
+          ...fresh,
+          state: 'agreed' as const,
+          lastRefusal: { stage: 'gate' as const, reasons, at: new Date().toISOString() },
+          generatingFrom: undefined
+        })
+        const message = `krudo: the green gate refused:\n${reasons.map((e) => `  - ${e}`).join('\n')}`
+        p.finish([message.split('\n')[0] ?? '', ...reasons.slice(0, 3)])
+        return errResult(
+          1,
+          `${message}\n\nFix the code and run krudo brief generate ${briefId} again; a refactor brief takes no answers.`,
+          briefId
+        )
+      }
+
+      // Green: the proof is the round on the brief and the run on record.
+      // They say exactly what was checked — the suite, lint and typecheck —
+      // and nothing more: no behavioural equivalence is claimed, because a
+      // refactor brief never names behaviour.
+      const gateRanAt = new Date().toISOString()
+      const roundText = `green gate passed: ${claimCodes.length} claim(s), typecheck and lint clean`
+      const rounds: Brief['rounds'] = [...brief.rounds, { at: gateRanAt, by: 'agent', text: roundText, afterMs: 0 }]
+      const updatedRuns: NonNullable<Brief['runs']> = [
+        ...(brief.runs ?? []),
+        { at: gateRanAt, showed: 'passed' as const }
+      ]
+      const frozenBrief: Brief = {
+        ...brief,
+        state: 'frozen' as const,
+        applied: [],
+        rounds,
+        runs: updatedRuns,
+        lastRefusal: undefined,
+        generatingFrom: undefined
+      }
+      const briefFilePath = saveBrief(pkg.path, frozenBrief)
+      const briefFileRelative = relative(workspace.root, briefFilePath)
+
+      return {
+        exit: 0,
+        result: {
+          brief: brief.id,
+          state: 'frozen',
+          proposals: [],
+          notes: [roundText],
+          ruleOverrides: [],
+          report: briefFileRelative,
+          next: 'krudo done'
+        },
+        text: [
+          head(`Brief ${brief.id}: green gate passed.`),
+          ...(priorRefusal !== undefined
+            ? [
+                '',
+                caution(`The previous attempt was refused at ${priorRefusal.stage}: ${priorRefusal.reasons.join('; ')}`)
+              ]
+            : []),
+          '',
+          `The suite stayed green (${claimCodes.length} claim${claimCodes.length === 1 ? '' : 's'}), lint and typecheck are clean. No behavioural claim was checked and no claim file was written.`,
+          '',
+          `${quiet('Next:')} ${runCmd('krudo done')}`
+        ].join('\n'),
+        diagnostics: []
+      }
     }
 
     const dictionary = toDictionary(idx, pkg.dir)

@@ -228,12 +228,20 @@ const rerunRecord = (
   executorIndex: number,
   passed: boolean,
   vacuous = false
-): { code: string; boundary: string; executorIndex: number; passed: boolean; vacuous: boolean } => ({
+): {
+  code: string
+  boundary: string
+  executorIndex: number
+  passed: boolean
+  vacuous: boolean
+  status: 'passed' | 'failed'
+} => ({
   code: 'TEST-R.add-item',
   boundary: 'Cli',
   executorIndex,
   passed,
-  vacuous
+  vacuous,
+  status: passed ? 'passed' : 'failed'
 })
 
 /** Fake deps whose rerun shows the given records, slot by slot. */
@@ -260,22 +268,23 @@ const makeFakeDeps = (rerunBehaviour: 'pass' | 'fail' | 'vacuous', rerunCallCoun
       boundary: string
       passed: boolean
       vacuous: boolean
+      status: 'passed' | 'failed'
     }>
   > => {
     if (rerunCallCount) rerunCallCount.count++
     const code = codes[0] ?? 'TEST-R.add-item'
     if (rerunBehaviour === 'pass') {
       return [
-        { code, boundary: 'Web', passed: true, vacuous: false },
-        { code, boundary: 'Web', passed: true, vacuous: true }
+        { code, boundary: 'Web', passed: true, vacuous: false, status: 'passed' as const },
+        { code, boundary: 'Web', passed: true, vacuous: true, status: 'passed' as const }
       ]
     } else if (rerunBehaviour === 'fail') {
-      return [{ code, boundary: 'Web', passed: false, vacuous: false }]
+      return [{ code, boundary: 'Web', passed: false, vacuous: false, status: 'failed' as const }]
     } else {
       // vacuous: main passes, vacuity run fails (the check says it IS vacuous)
       return [
-        { code, boundary: 'Web', passed: true, vacuous: false },
-        { code, boundary: 'Web', passed: false, vacuous: true }
+        { code, boundary: 'Web', passed: true, vacuous: false, status: 'passed' as const },
+        { code, boundary: 'Web', passed: false, vacuous: true, status: 'failed' as const }
       ]
     }
   }
