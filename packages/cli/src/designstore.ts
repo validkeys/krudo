@@ -66,8 +66,8 @@ export interface PhaseRow {
   readonly acceptance?: boolean | undefined
 }
 
-/** The four code gates of a design (D2–D5). */
-export type GateName = 'touched-paths' | 'layers' | 'blast-radius' | 'interfaces'
+/** The gates a design's run names: the four code gates (D2–D5), plus `plan-sizing`, the warning `feature agree tasks` adds for tasks with no sensible estimate. */
+export type GateName = 'touched-paths' | 'layers' | 'blast-radius' | 'interfaces' | 'plan-sizing'
 
 /** The four code gates, in the order a run lists them. */
 export const gateNames: ReadonlyArray<GateName> = ['touched-paths', 'layers', 'blast-radius', 'interfaces']

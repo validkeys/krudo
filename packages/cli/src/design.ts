@@ -50,7 +50,8 @@ import {
   type InterfaceCallers,
   type InvalidDesign,
   type PassOver,
-  type PhaseRow
+  type PhaseRow,
+  type RawItem
 } from './designstore.js'
 import { type ChangeRawItem, type ContractStatus } from './changestore.js'
 import { contractOf } from './changegates.js'
@@ -311,11 +312,12 @@ interface Run {
   readonly passedOver: ReadonlyArray<PassOver>
 }
 
-/** Runs the gates and numbers what they found, with every pass-over the design remembers. */
+/** Runs the gates and numbers what they found, with every pass-over the design remembers; `extra` items join the gates' own before numbering. */
 const runNumbered = async (
   design: Design,
   prepared: Prepared,
-  ask: AskFn
+  ask: AskFn,
+  extra?: ReadonlyArray<RawItem>
 ): Promise<Run | { readonly ok: false; readonly message: string }> => {
   // One table per run, over the same tree the gates read: the symbol check
   // sees what the layer gate sees, and no gate builds a table itself.
@@ -331,7 +333,50 @@ const runNumbered = async (
   if (!run.ok) return run
   const passedOver = readGateRun(prepared.root, design.id)?.passedOver ?? []
   const { items, ...rest } = run
-  return { ...rest, items: numberItems(items, passedOver), passedOver }
+  return { ...rest, items: numberItems([...items, ...(extra ?? [])], passedOver), passedOver }
+}
+
+/**
+ * The sizing warnings of a design's tasks: one per task whose estimated_minutes
+ * is absent or outside 30-150. Keys are stable across runs, so a pass-over is
+ * recognised the next time (decision 54). A design on which no task carries any
+ * of the rich fields is old-shape and gets none — that is how designs written
+ * before the fields stay unaffected without a schema version.
+ */
+export const sizingItems = (design: Design): ReadonlyArray<RawItem> => {
+  const tasks = design.phases.flatMap((phase) => phase.tasks)
+  const newShape = tasks.some(
+    (task) =>
+      task.estimated_minutes !== undefined ||
+      task.instructions !== undefined ||
+      task.style_anchors !== undefined ||
+      task.tdd_checklist !== undefined ||
+      task.acceptance_criteria !== undefined ||
+      task.drift_policy !== undefined
+  )
+  if (!newShape) return []
+  const items: Array<RawItem> = []
+  for (const task of tasks) {
+    const minutes = task.estimated_minutes
+    if (minutes === undefined) {
+      items.push({
+        kind: 'finding',
+        gate: 'plan-sizing',
+        key: `plan-sizing:${task.id}:missing`,
+        severity: 'warning',
+        text: `Task "${task.id}" carries no estimated_minutes (target 30-150).`
+      })
+    } else if (minutes < 30 || minutes > 150) {
+      items.push({
+        kind: 'finding',
+        gate: 'plan-sizing',
+        key: `plan-sizing:${task.id}:outside`,
+        severity: 'warning',
+        text: `Task "${task.id}" estimates ${minutes} minutes, outside the 30-150 target.`
+      })
+    }
+  }
+  return items
 }
 
 const gatesResult = (design: Design, run: Run, next: string, report: string): DesignGatesResult => ({
@@ -713,7 +758,10 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         return design.state
       }
 
-      const run = await runNumbered(read.design, prepared, ask)
+      // The sizing question is asked with the tasks, not the shape: the plan's estimates are
+      // agreed when its tasks are, and the findings then block and pass over like any other.
+      const extra = part === 'tasks' ? sizingItems(read.design) : []
+      const run = await runNumbered(read.design, prepared, ask, extra)
       if (!run.ok) return usage(emptyAgree(), run.message)
       let items = run.items
       let passed: ReadonlyArray<{ n: number; reason: string }> | undefined
@@ -1358,7 +1406,10 @@ export const planRulesOf = (projectRules: string): { rules: string; planRules: s
   return { rules, planRules }
 }
 
-/** The tasks of a `tasks.md`: every checklist item under its heading; a cited path that is not in the tree is new. */
+/**
+ * The tasks of a `tasks.md`: every checklist item under its heading; a cited path that is not in the tree is new.
+ * The OpenSpec import reads the body checklist only: none of the rich frontmatter fields is carried.
+ */
 const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => {
   type ImportedTask = Omit<PlannerPhase['tasks'][number], 'paths'> & {
     paths: Array<PlannerPhase['tasks'][number]['paths'][number]>
