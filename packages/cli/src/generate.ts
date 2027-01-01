@@ -374,6 +374,22 @@ const resolveConflicts = (
 }
 
 /**
+ * Explains one TypeScript compiler error line in terms of this package's
+ * compiler strictness. Hedged: the explanation is meant to be appended to the
+ * compiler's own message, never to replace it. Returns undefined for error
+ * codes it does not know and for lines that carry no error code at all.
+ *
+ * Compiler output: "path/to/file.ts(53,33): error TS2532: Object is possibly 'undefined'."
+ */
+export const explainTypecheckError = (line: string): string | undefined => {
+  const match = line.match(/error (TS\d+):/)
+  if (match === null) return undefined
+  const code = match[1]!
+  if (code !== 'TS2532' && code !== 'TS18048') return undefined
+  return `commonly caused by this package's \`noUncheckedIndexedAccess\`: index access yields \`T | undefined\`; assert length or use a non-null assertion as the example claim does`
+}
+
+/**
  * Runs the Author phase after the gap check passes.
  * Writes files to proposals dir, places them, records applied, moves to proposed.
  * If the Author is refused or the gate rejects the tests, any placed files are

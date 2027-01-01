@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   makeGenerate,
+  explainTypecheckError,
   inFlightRegistry,
   acquireBriefLock,
   briefLockFile,
@@ -175,6 +176,41 @@ const run = async (args: ReadonlyArray<string>, cwd: string): Promise<number> =>
   const generate = makeGenerate(makeFakeDeps())
   return generate.cmd.main([...args], cwd)
 }
+
+// ---------------------------------------------------------------------------
+// explainTypecheckError — pure
+// ---------------------------------------------------------------------------
+
+describe('explainTypecheckError', () => {
+  it("a TS2532 line returns the explanation naming noUncheckedIndexedAccess", () => {
+    const explanation = explainTypecheckError(
+      `krudo/SHOP-R.add-item.ts(53,33): error TS2532: Object is possibly 'undefined'.`
+    )
+    expect(explanation).toBeDefined()
+    expect(explanation).toContain('noUncheckedIndexedAccess')
+    expect(explanation).toContain('T | undefined')
+  })
+
+  it("a TS18048 line ('x' is possibly 'undefined') returns the explanation too", () => {
+    const explanation = explainTypecheckError(
+      `krudo/SHOP-R.add-item.ts(12,7): error TS18048: 'cart.items[0]' is possibly 'undefined'.`
+    )
+    expect(explanation).toBeDefined()
+    expect(explanation).toContain('noUncheckedIndexedAccess')
+  })
+
+  it("a TS2345 line returns undefined", () => {
+    expect(
+      explainTypecheckError(
+        `krudo/SHOP-R.add-item.ts(10,5): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.`
+      )
+    ).toBeUndefined()
+  })
+
+  it("a line with no error code returns undefined", () => {
+    expect(explainTypecheckError('krudo: something went wrong')).toBeUndefined()
+  })
+})
 
 // ---------------------------------------------------------------------------
 // Tests
