@@ -16,3 +16,14 @@ Each criterion of `.tmp-docs/milestone-m5.tasks.yaml` against `git diff --merge-
 Deviation found and fixed during the walk: the C1 `rules:removed:unverified` branch sat **after** the lint, which dies first with `nothing differs` over a missing base — the promised unverified item was unreachable. The check now stands beside the lint it guards (changegates.ts:459-469), and its test (changegates.test.ts:584) pins it.
 
 Gate: `pnpm check` exits 0 (typecheck, `oxlint --deny-warnings`, prettier, all tests — packages/agents 234, packages/cli 1903, core 54, ai 56, mcp 176, vitest 6, examples 86+50 browser).
+
+## Inline code review (post-UAT, synchronous)
+
+Read: `git diff --merge-base main` in full against the spec (`gh issue view 119`).
+
+- Scope: exactly the solution comment's parts — A1, A2, A3, A4, A5 (A6 descoped as the solution scopes) and B1–B6. Nothing invented beyond them; the one out-of-plan file (packages/mcp/src/tools.ts) is the literal gate-name enum the MCP vocabulary carries, without which `krudo_change_lint` over MCP broke (vocabparity) — a failure the change caused, fixed and noted by the worker.
+- Spec findings: none open. Every acceptance criterion is proven by a named test (the table above).
+- Standards: no hard violations. JSDoc on every new export, relative imports end in .js, no new dependencies, package boundaries hold (cli → agents only; mcp carries the schema enum; agents gains no krudo dep), conventional commits throughout.
+- Remediated during this review: the `--agent` option description started lowercase where every neighbouring option description is capitalised (change.ts and design.ts help text) — fixed and committed.
+- Remaining: judgement-call smells only. The rules gate answers wholly unverified when the diff's base is not locally held (strictly more honest than the previous nothing-differs failure); `readDesignRules`'s `absent` variant is narrowed with `'rules' in read` (typed, documented); `--agent` parses on every change/design verb but is consulted only by agree.
+- Gate: `pnpm check` exits 0 after remediation.
