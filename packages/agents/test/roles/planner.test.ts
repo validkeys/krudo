@@ -60,6 +60,22 @@ const good: PlannerOutput = {
           ]
         }
       ]
+    },
+    {
+      name: 'Review & acceptance',
+      goal: 'Verify the implementation is complete and clean.',
+      acceptance: true,
+      tasks: [
+        {
+          id: 'TN',
+          title: 'Run krudo feature review and pnpm check; fix all findings',
+          paths: [{ path: 'internal/app/cart.ts', new: false }],
+          estimated_minutes: 60,
+          tdd_checklist: ['Run: pnpm check', 'Run: krudo feature review <id>', 'Verify: exit 0, no findings'],
+          acceptance_criteria: ['krudo feature review passes', 'pnpm check clean'],
+          drift_policy: 'Stop immediately if files outside the design paths are required.'
+        }
+      ]
     }
   ],
   decisions: [
@@ -189,6 +205,69 @@ it('a phase with no task, a proposal with no phase, and a repeated task id are r
     { id: 'T1', title: 'Add the test', paths: [{ path: 'internal/app/cart.test.ts', new: true }] }
   ])
   expect(planner.gate(twice, input).join('\n')).toContain('Task id "T1" is used twice')
+})
+
+it('a proposal with no acceptance phase is refused', () => {
+  const reasons = planner.gate(proposal({ phases: [good.phases[0]!] }), input)
+  expect(reasons.join('\n')).toContain('holds 0 acceptance phases')
+})
+
+it('a proposal with two acceptance phases is refused', () => {
+  const twice = proposal({
+    phases: [{ ...good.phases[0]!, acceptance: true }, ...good.phases.slice(1)]
+  })
+  expect(planner.gate(twice, input).join('\n')).toContain('holds 2 acceptance phases')
+})
+
+it('an acceptance phase that is not the last phase is refused', () => {
+  const reasons = planner.gate(proposal({ phases: [...good.phases].reverse() }), input)
+  expect(reasons.join('\n')).toContain('The acceptance phase is not the last phase')
+})
+
+it('an acceptance-phase task with no acceptance criterion is refused', () => {
+  const acceptance = good.phases[1]!
+  const none = proposal({
+    phases: [
+      good.phases[0]!,
+      {
+        ...acceptance,
+        tasks: [
+          {
+            id: 'TN',
+            title: 'Run krudo feature review and pnpm check; fix all findings',
+            paths: [{ path: 'internal/app/cart.ts', new: false }],
+            estimated_minutes: 60,
+            tdd_checklist: ['Run: pnpm check', 'Verify: exit 0, no findings'],
+            drift_policy: 'Stop immediately if files outside the design paths are required.'
+          }
+        ]
+      }
+    ]
+  })
+  expect(planner.gate(none, input).join('\n')).toContain(
+    'Task "TN" of the acceptance phase lists no acceptance criterion'
+  )
+})
+
+it('an acceptance-phase task with no "Run:" tdd entry is refused', () => {
+  const acceptance = good.phases[1]!
+  const noRun = proposal({
+    phases: [
+      good.phases[0]!,
+      {
+        ...acceptance,
+        tasks: [
+          {
+            ...acceptance.tasks[0]!,
+            tdd_checklist: ['Verify: exit 0, no findings']
+          }
+        ]
+      }
+    ]
+  })
+  expect(planner.gate(noRun, input).join('\n')).toContain(
+    'Task "TN" of the acceptance phase lists no tdd step with "Run:"'
+  )
 })
 
 it('an interface with an empty signature, or an annotation that is not layer/target, is refused', () => {
