@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { Effect } from 'effect'
 import { evidenceCited, type ChangedLines, type RuleVerdict } from '@krudo/agents'
 import type { Brief } from './briefstore.js'
+import { defaultRulesPath, parseRules } from './archrules.js'
 import {
   changeGateNames,
   type ChangeGateName,
@@ -21,7 +22,7 @@ import {
   decisionsOf,
   readDesignRules
 } from './designstore.js'
-import { loadRules, type AskFn } from './designgates.js'
+import { loadRules, ruleIdsOf, type AskFn } from './designgates.js'
 import { verdictOf } from './done.js'
 import { fouls, type FoulsInput } from './guard.js'
 import { REVISION_PATTERN, changedLines, defaultBranch, diffNames, headSha, mergeBaseOf, revParse } from './gitrev.js'
@@ -487,6 +488,52 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
     }
     coverage = linted.result.coverage
     push(...linted.result.sources)
+
+    // B2: the architecture rules this diff deletes, by id, the base against the
+    // head. The deletion is the file, not a line, so a finding carries no path;
+    // a base this repository does not hold, or a rules file that does not load,
+    // is unverified — never silence (A5).
+    if (revParse(root, target.base) === undefined) {
+      items.push({
+        kind: 'unverified',
+        gate: 'rules',
+        key: 'rules:removed:unverified',
+        severity: 'error',
+        text: 'the base of the diff is not a commit this repository holds, so deleted rules could not be named',
+        verifiedBy: `git fetch ${target.baseLabel} into this repository, or check it out`
+      })
+    } else {
+      const baseText = treeAt(root, target.base).read(defaultRulesPath)
+      // The rules file is new in this diff: nothing to lose, no items.
+      if (baseText !== undefined) {
+        const base = parseRules(baseText)
+        const headText = tree.read(defaultRulesPath)
+        const head = headText === undefined ? undefined : parseRules(headText)
+        if (!base.ok || (head !== undefined && !head.ok)) {
+          items.push({
+            kind: 'unverified',
+            gate: 'rules',
+            key: 'rules:removed:unparsed',
+            severity: 'error',
+            text: `the rules file at the ${base.ok ? 'head' : 'base'} does not load, so deleted rules could not be named`,
+            verifiedBy: `a rules file that parses at both ${target.baseLabel} and ${target.headLabel}`
+          })
+        } else {
+          // A head without the file deleted it whole: every id the base held is gone.
+          const headIds = head === undefined ? new Set<string>() : ruleIdsOf(head.rules)
+          for (const id of ruleIdsOf(base.rules)) {
+            if (headIds.has(id)) continue
+            items.push({
+              kind: 'finding',
+              gate: 'rules',
+              key: `rules:removed:${id}`,
+              severity: 'error',
+              text: `rule ${id} is deleted from ${defaultRulesPath} by this diff`
+            })
+          }
+        }
+      }
+    }
   }
 
   // C2: guard's fouls over the diff's tests: krudo's own wiring, the files a framework
@@ -584,6 +631,27 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
     // The files of the diff are unknown, so whether each is in scope cannot be said.
     unreadable('scope')
   } else if (design !== undefined) {
+    // B1: the record files of the linked design are exempt from the scope loop
+    // below (isKrudoRecord), so a diff could widen one unchecked. The diff that
+    // touches one is named, agreed or not — tampering is about the diff, not
+    // the design's state.
+    const records = [
+      `krudo/designs/${design.id}/design.md`,
+      `krudo/designs/${design.id}/interfaces.md`,
+      `krudo/designs/${design.id}/tasks.md`,
+      `krudo/designs/${design.id}/rules.yaml`
+    ]
+    for (const path of records) {
+      if (!changed.has(path)) continue
+      items.push({
+        kind: 'finding',
+        gate: 'scope',
+        key: `scope:${path}:tampered`,
+        path,
+        severity: 'error',
+        text: `${path} is changed by the diff: the record files of design ${design.id} are exempt from the scope gate, and a change could widen them before it is checked`
+      })
+    }
     if (design.state !== 'agreed') {
       items.push({
         kind: 'finding',

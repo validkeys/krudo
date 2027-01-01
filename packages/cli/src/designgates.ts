@@ -74,7 +74,7 @@ export const loadRules = (
 }
 
 /** Every rule id the rules file states: a layer and one of the targets it forbids. */
-const ruleIdsOf = (rules: Rules): ReadonlySet<string> => {
+export const ruleIdsOf = (rules: Rules): ReadonlySet<string> => {
   const ids = new Set<string>()
   for (const layer of rules.layers) {
     for (const forbid of layer.forbidImport) {

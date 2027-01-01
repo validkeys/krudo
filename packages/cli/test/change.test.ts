@@ -1240,10 +1240,12 @@ describe('krudo change agree and krudo change reject', () => {
 
   it('a delivered task the design no longer has is reported, and the agreement stands (exit 0, the record agreed)', async () => {
     const { root } = repo({ 'internal/domain/t2.go': SAVES }, { claims: false })
+    // The diff holds krudo's own records alone, which are never drift, and none of the
+    // linked design's own record files: those the scope gate names as tampered (B1), so
+    // the records are written after the commit and never staged. Taking the delivered
+    // task out of the design cannot block the agreement itself.
+    change(root, { 'krudo/evidence/latest.json': '{}\n' })
     saveNineTaskDesign(root)
-    // The diff holds krudo's own records alone, which are never drift: taking the
-    // delivered task out of the design cannot block the agreement itself.
-    change(root, {})
     const answers = scriptedAsk({ 'implementations Next2': located('internal/domain/t2.go', 3) })
     const { open } = made({ ask: answers.ask })
     const opened = await open.run(
@@ -1259,11 +1261,8 @@ describe('krudo change agree and krudo change reject', () => {
       ['claims', 'not-linked']
     ])
     const recordSummary = {
-      summary: 'The design records move.',
-      files: ['design.md', 'interfaces.md', 'tasks.md'].map((file) => ({
-        path: `krudo/designs/d_0123456789ab/${file}`,
-        digest: 'Design record.'
-      }))
+      summary: 'The records the diff holds move.',
+      files: [{ path: 'krudo/evidence/latest.json', digest: 'The records the diff holds.' }]
     }
     const { review, agree } = made({ modelPort: port([recordSummary, REVIEW]), ask: answers.ask })
     expect((await review.run(['--json', '--root', root, id], root)).exit).toBe(1)
