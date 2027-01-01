@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
-import { patternsOf } from '../src/patterns.js'
+import { patternsOf, strictnessOf } from '../src/patterns.js'
 
 // ---------------------------------------------------------------------------
 // Scratch package helpers
@@ -90,5 +90,93 @@ describe('patternsOf — scratch package', () => {
     expect(all).not.toContain('SECRET_UNIQUE_VALUE_12345')
     // The handles should contain the executor file content.
     expect(patterns.handles).toContain('export class Api {}')
+  })
+
+  // -------------------------------------------------------------------------
+  // strictnessOf — the package's compiler strictness over the tsconfig chain
+  // -------------------------------------------------------------------------
+
+  describe('strictnessOf', () => {
+    it('a flag set directly in the package tsconfig is returned sorted', () => {
+      const dir = scratch()
+      write(
+        join(dir, 'tsconfig.json'),
+        JSON.stringify({ compilerOptions: { noUncheckedIndexedAccess: true, exactOptionalPropertyTypes: true } })
+      )
+      expect(strictnessOf(dir)).toEqual(['exactOptionalPropertyTypes', 'noUncheckedIndexedAccess'])
+    })
+
+    it('a flag is inherited through a relative extends chain', () => {
+      const dir = scratch()
+      write(join(dir, 'tsconfig.base.json'), JSON.stringify({ compilerOptions: { noUncheckedIndexedAccess: true } }))
+      write(join(dir, 'tsconfig.json'), JSON.stringify({ extends: './tsconfig.base.json' }))
+      expect(strictnessOf(dir)).toEqual(['noUncheckedIndexedAccess'])
+    })
+
+    it('a flag is inherited through a bare specifier extends', () => {
+      const dir = scratch()
+      write(
+        join(dir, 'node_modules', '@scope', 'configs', 'tsconfig.json'),
+        JSON.stringify({ compilerOptions: { noUncheckedIndexedAccess: true } })
+      )
+      write(join(dir, 'tsconfig.json'), JSON.stringify({ extends: '@scope/configs/tsconfig.json' }))
+      expect(strictnessOf(dir)).toEqual(['noUncheckedIndexedAccess'])
+    })
+
+    it('JSONC comments and trailing commas are read in both child and parent', () => {
+      const dir = scratch()
+      write(
+        join(dir, 'tsconfig.base.json'),
+        `{
+  // the base config
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": true, // on, deliberately
+  },
+}`
+      )
+      write(
+        join(dir, 'tsconfig.json'),
+        `{
+  // the child config
+  "extends": "./tsconfig.base.json", // inherit the base
+  "compilerOptions": {
+    "exactOptionalPropertyTypes": true,
+  },
+}`
+      )
+      expect(strictnessOf(dir)).toEqual(['exactOptionalPropertyTypes', 'noUncheckedIndexedAccess'])
+    })
+
+    it('the child wins over the parent for the same flag', () => {
+      const dir = scratch()
+      write(join(dir, 'tsconfig.base.json'), JSON.stringify({ compilerOptions: { noUncheckedIndexedAccess: true } }))
+      write(join(dir, 'tsconfig.json'), JSON.stringify({ compilerOptions: { noUncheckedIndexedAccess: false } }))
+      expect(strictnessOf(dir)).toBeUndefined()
+    })
+
+    it('an extends cycle terminates', () => {
+      const dir = scratch()
+      write(join(dir, 'tsconfig.base.json'), JSON.stringify({ extends: './tsconfig.json' }))
+      write(
+        join(dir, 'tsconfig.json'),
+        JSON.stringify({ extends: './tsconfig.base.json', compilerOptions: { noUncheckedIndexedAccess: true } })
+      )
+      expect(strictnessOf(dir)).toEqual(['noUncheckedIndexedAccess'])
+    })
+
+    it('a package with no tsconfig returns undefined', () => {
+      const dir = scratch()
+      write(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg' }))
+      expect(strictnessOf(dir)).toBeUndefined()
+    })
+
+    it('a tsconfig with no curated flag true returns undefined', () => {
+      const dir = scratch()
+      write(
+        join(dir, 'tsconfig.json'),
+        JSON.stringify({ compilerOptions: { strict: true, noUncheckedIndexedAccess: false } })
+      )
+      expect(strictnessOf(dir)).toBeUndefined()
+    })
   })
 })
