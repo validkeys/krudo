@@ -79,7 +79,8 @@ describe('krudo change open', () => {
     expect([...readdirSync(changeDir(root, id))].sort()).toEqual(['decisions.jsonl', 'findings.json', 'target.json'])
     expect(readChange(root, id)).toEqual({
       ok: true,
-      change: { id, openedAt: expect.stringMatching(/^2026-/), state: 'opened', target }
+      // The openedAt year changes with the wall clock; only its shape is the test's to check.
+      change: { id, openedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/), state: 'opened', target }
     })
     expect(decisionsOf(root, id).map((d) => [d.decision, d.channel, d.actor, d.targets])).toEqual([
       ['opened', 'terminal', 'Kay', ['branch:feat']]
