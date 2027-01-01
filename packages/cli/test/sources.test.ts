@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import type { KrudoConfig } from '@krudo/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { designConfig, languagesOf } from '../src/rulelint.js'
+import { prepareRoot } from '../src/prepared.js'
 import {
   canonicalKey,
   clearAutoSourcesCache,
@@ -81,18 +82,21 @@ const fakeBin = (root: string, name: string): void => {
 }
 
 /**
- * Resolves `sources: 'auto'` with PATH pointed at the root's own .bin, so the
- * probe finds exactly what the test faked and none of this machine's tools.
+ * Runs with PATH pointed at the root's own .bin, so a probe finds exactly what
+ * the test faked and none of this machine's tools.
  */
-const resolveInRoot = async (root: string): Promise<SourcesAllowed> => {
+const inRootPath = async <T>(root: string, run: () => Promise<T>): Promise<T> => {
   const real = process.env['PATH']
   process.env['PATH'] = join(root, 'node_modules', '.bin')
   try {
-    return await resolveAutoSources(root)
+    return await run()
   } finally {
     process.env['PATH'] = real
   }
 }
+
+/** Resolves `sources: 'auto'` for a root, probing only what the test faked. */
+const resolveInRoot = (root: string): Promise<SourcesAllowed> => inRootPath(root, () => resolveAutoSources(root))
 
 /** The configured source of most tests: one stdio stub answering agent-lsp's tools from `file`. */
 const lspSource = (file: string): ConfiguredSource => ({ kind: 'agentLsp', source: stdioCommand('agent-lsp', file) })
@@ -332,6 +336,34 @@ describe("sources: 'auto' (issue 113)", () => {
     clearAutoSourcesCache()
     expect(await resolveInRoot(root)).toEqual({ ok: true, sources: [] })
     quiet.mockRestore()
+  })
+
+  it("prepareRoot resolves sources: 'auto' into the detected sources of the root", async () => {
+    const root = scratch()
+    write(root, 'krudo.config.ts', "export default { runners: [], designs: { sources: 'auto' } }\n")
+    write(root, 'tsconfig.json', '{ "compilerOptions": {} }\n')
+    fakeBin(root, 'typescript-language-server')
+    const prepared = await inRootPath(root, () => prepareRoot(root, undefined))
+    expect(prepared.ok).toBe(true)
+    expect(prepared.ok && prepared.configured).toEqual([
+      { kind: 'agentLsp', source: { command: 'typescript-language-server', args: ['--stdio'] } }
+    ])
+  })
+
+  it('prepareRoot passes an explicit sources through unchanged', async () => {
+    const root = scratch()
+    write(root, 'krudo.config.ts', "export default { runners: [], designs: { sources: { agentLsp: { command: 'x' } } } }\n")
+    const prepared = await prepareRoot(root, undefined)
+    expect(prepared.ok).toBe(true)
+    expect(prepared.ok && prepared.configured).toEqual([{ kind: 'agentLsp', source: { command: 'x' } }])
+  })
+
+  it("prepareRoot refuses a sources it cannot read, naming 'auto' as the alternative", async () => {
+    const root = scratch()
+    write(root, 'krudo.config.ts', "export default { runners: [], designs: { sources: 'vite' } }\n")
+    const prepared = await prepareRoot(root, undefined)
+    expect(prepared.ok).toBe(false)
+    expect(!prepared.ok && prepared.message).toContain('auto')
   })
 })
 
