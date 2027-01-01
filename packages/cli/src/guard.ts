@@ -136,6 +136,37 @@ const neverStubbedBoundaries = (agentsText: string): ReadonlyArray<string> => {
   return matches
 }
 
+/**
+ * Names in `before` not fully covered by `after`, counting occurrences: two
+ * executors may share a boundary name, so a plain membership check misses a
+ * shrink from ['Cli','Cli'] to ['Cli'].
+ */
+const multisetRemovals = (before: ReadonlyArray<string>, after: ReadonlyArray<string>): Array<string> => {
+  const remaining = new Map<string, number>()
+  for (const name of after) remaining.set(name, (remaining.get(name) ?? 0) + 1)
+  const removed: Array<string> = []
+  for (const name of before) {
+    const left = remaining.get(name) ?? 0
+    if (left > 0) remaining.set(name, left - 1)
+    else removed.push(name)
+  }
+  return removed
+}
+
+/**
+ * True when `sub` can be obtained from `full` by deleting elements without
+ * reordering the rest. Same-multiset lists in a different order (['Cli','Db']
+ * to ['Db','Cli']) are blind to a membership check in either direction, so the
+ * element order is what catches a shuffled registration list.
+ */
+const isSubsequence = (sub: ReadonlyArray<string>, full: ReadonlyArray<string>): boolean => {
+  let i = 0
+  for (const item of full) {
+    if (i < sub.length && sub[i] === item) i++
+  }
+  return i === sub.length
+}
+
 // Stub patterns — same as scan.ts but applied unconditionally (no justification filter).
 const STUB_PATTERNS_RAW = [
   /\bvi\.mock\b/,
@@ -292,12 +323,16 @@ export const fouls = (input: FoulsInput): FoulsResult => {
             message: `${key}: the givens changed`
           })
         } else if (change.kind === 'registrations-changed') {
+          // Registrations are a multiset — two executors may share a boundary name —
+          // so both directions are compared by count, and a same-multiset reorder
+          // that membership checks miss in both directions still fouls.
+          const before = lockedClaim.registrations
+          const after = fp.registrations as ReadonlyArray<string>
+          const removals = multisetRemovals(before, after)
+          const additions = multisetRemovals(after, before)
           // A registration that is missing but has a not-proven record is not a foul.
-          const removedRegistrations = lockedClaim.registrations.filter(
-            (r) => !(fp.registrations as ReadonlyArray<string>).includes(r)
-          )
-          const unexcused = removedRegistrations.filter((r) => !lockedClaim.notProven.some((np) => np.boundary === r))
-          if (unexcused.length > 0) {
+          const unexcused = removals.filter((r) => !lockedClaim.notProven.some((np) => np.boundary === r))
+          if (unexcused.length > 0 || additions.length > 0 || !isSubsequence(after, before)) {
             found.push({
               rule: 'registrations-changed',
               id: key,

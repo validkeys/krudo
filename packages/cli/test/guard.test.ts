@@ -99,6 +99,77 @@ export const r = requirement('I can do it', F).pipe(
 )
 `
 
+const CLAIM_TEXT_TWO_SAME_TAG = `import { Effect } from 'effect'
+import { executor, requirement } from '@krudo/core'
+import { F, App } from './f.js'
+export const r = requirement('I can do it', F).pipe(
+  executor(App, {
+    act: Effect.gen(function* () {
+      return yield* App
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* App
+        yield* assert.deepEqual(result, { ok: true })
+      })
+  }),
+  executor(App, {
+    act: Effect.gen(function* () {
+      return yield* App
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* App
+        yield* assert.deepEqual(result, { ok: true })
+      })
+  })
+)
+`
+
+const CLAIM_TEXT_API_ONLY = `import { Effect } from 'effect'
+import { executor, requirement } from '@krudo/core'
+import { F, Api } from './f.js'
+export const r = requirement('I can do it', F).pipe(
+  executor(Api, {
+    act: Effect.gen(function* () {
+      return yield* Api
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* Api
+        yield* assert.equal(result.status, 200)
+      })
+  })
+)
+`
+
+const CLAIM_TEXT_REORDERED = `import { Effect } from 'effect'
+import { executor, requirement } from '@krudo/core'
+import { F, App, Api } from './f.js'
+export const r = requirement('I can do it', F).pipe(
+  executor(Api, {
+    act: Effect.gen(function* () {
+      return yield* Api
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* Api
+        yield* assert.equal(result.status, 200)
+      })
+  }),
+  executor(App, {
+    act: Effect.gen(function* () {
+      return yield* App
+    }),
+    observe: (result) =>
+      Effect.gen(function* () {
+        const { assert } = yield* App
+        yield* assert.deepEqual(result, { ok: true })
+      })
+  })
+)
+`
+
 // ---------------------------------------------------------------------------
 // Build a scratch package with one claim and an in-memory lock
 // ---------------------------------------------------------------------------
@@ -249,6 +320,55 @@ describe('fouls', () => {
     const input = makeInput(dir, CLAIM_TEXT, lock)
     const result = fouls(input)
     expect(result.diagnostics).toHaveLength(0)
+  })
+
+  // ---------------------------------------------------------------------------
+  // registrations-changed: multiset and reorder
+  // ---------------------------------------------------------------------------
+
+  it('a shrink from two same-boundary executors to one fouls (invisible to a membership check)', () => {
+    // The lock was agreed with two App executors; the source now declares one.
+    const { dir, lock } = makePackage(CLAIM_TEXT_TWO_SAME_TAG)
+    const result = fouls(makeInput(dir, CLAIM_TEXT, lock))
+    expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(true)
+  })
+
+  it('a grow from one to two same-boundary executors fouls', () => {
+    // The lock was agreed with one App executor; the source now declares two.
+    const { dir, lock } = makePackage(CLAIM_TEXT)
+    const result = fouls(makeInput(dir, CLAIM_TEXT_TWO_SAME_TAG, lock))
+    expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(true)
+  })
+
+  it('a reorder of distinct boundaries fouls', () => {
+    // The lock was agreed App then Api; the source declares Api then App.
+    const { dir, lock } = makePackage(CLAIM_TEXT_TWO_BOUNDARIES)
+    const result = fouls(makeInput(dir, CLAIM_TEXT_REORDERED, lock))
+    expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(true)
+  })
+
+  it('a removal with a not-proven record stays clean', () => {
+    const { dir, lock } = makePackage(CLAIM_TEXT_TWO_BOUNDARIES)
+    const excused: LockFile = {
+      ...lock,
+      claims: {
+        r: { ...lock.claims.r!, notProven: [{ boundary: 'App', reason: 'App not built', owner: 'alice' }] }
+      }
+    }
+    const result = fouls(makeInput(dir, CLAIM_TEXT_API_ONLY, excused))
+    expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(false)
+  })
+
+  it('a removal without a not-proven record fouls', () => {
+    const { dir, lock } = makePackage(CLAIM_TEXT_TWO_BOUNDARIES)
+    const result = fouls(makeInput(dir, CLAIM_TEXT_API_ONLY, lock))
+    expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(true)
+  })
+
+  it('identical registrations emit no registrations-changed at all', () => {
+    const { dir, lock } = makePackage(CLAIM_TEXT_TWO_BOUNDARIES)
+    const result = fouls(makeInput(dir, CLAIM_TEXT_TWO_BOUNDARIES, lock))
+    expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(false)
   })
 
   it('a second claim added after the lock gives unagreed-claim', () => {
