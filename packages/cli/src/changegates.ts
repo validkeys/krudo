@@ -608,6 +608,20 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
         text: `${foul.rule}: ${text}`
       })
     }
+    // B3: the claims of the diff are guard's business, and the claims gate answers
+    // only when a brief is linked. Without one, the claim files the diff holds are
+    // answered for by nothing: one unverified item, whatever their number — never
+    // silence (A5).
+    if (brief === undefined && present.some((path) => isClaimFile(path))) {
+      guard.push({
+        kind: 'unverified',
+        gate: 'guard',
+        key: 'guard:claims-without-brief',
+        severity: 'error',
+        text: 'claim files changed without a linked brief; observe-changed could not run',
+        verifiedBy: 'link a brief with --brief <id> and re-run'
+      })
+    }
     // By file, then line, then what was found: the same diff gives the same list.
     guard.sort(
       (a, b) =>

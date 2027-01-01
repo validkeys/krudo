@@ -11,6 +11,7 @@ import { doneVerb, toObject, verdictOf } from '../src/done.js'
 import { resolveWorkspace } from '../src/workspace.js'
 import {
   BRIEF,
+  CLAIM,
   CLAIM_NOTHING,
   CLEAN,
   RULES,
@@ -266,7 +267,8 @@ describe('the rules, guard and scope gates', () => {
     if (!run.ok) return
     expect(run.gates).toEqual([
       { gate: 'rules', status: 'finding' },
-      { gate: 'guard', status: 'clean' },
+      // scripts/alias.ts is a claim file, and no brief is linked: the guard answers unverified for it (B3).
+      { gate: 'guard', status: 'unverified' },
       { gate: 'scope', status: 'not-linked' },
       { gate: 'contract', status: 'not-linked' },
       { gate: 'claims', status: 'not-linked' }
@@ -288,6 +290,12 @@ describe('the rules, guard and scope gates', () => {
         key: 'rules:scripts/alias.ts:unverified',
         path: 'scripts/alias.ts',
         text: 'the imports of scripts/alias.ts could not all be placed (a tsconfig path alias), so the rules gate could not run on it'
+      }),
+      expect.objectContaining({
+        kind: 'unverified',
+        gate: 'guard',
+        key: 'guard:claims-without-brief',
+        text: 'claim files changed without a linked brief; observe-changed could not run'
       })
     ])
     expect(run.coverage.map((c) => [c.language, c.files])).toEqual([
@@ -312,15 +320,17 @@ describe('the rules, guard and scope gates', () => {
     expect(run.ok).toBe(true)
     if (!run.ok) return
     const guard = ofGate(run, 'guard')
-    // By file, then line: the same diff gives the same list.
+    // By file, then line: the same diff gives the same list. The claims-without-brief
+    // item names no file of its own, so it sorts first.
     expect(guard.map((item) => [item.rule, item.path, item.line, item.key])).toEqual([
+      [undefined, undefined, undefined, 'guard:claims-without-brief'],
       ['skipped-test', 'internal/domain/order_test.go', 6, 'guard:skipped-test:internal/domain/order_test.go:6'],
       ['observe-asserts-nothing', 'krudo/r2.ts', undefined, 'guard:observe-asserts-nothing:krudo/r2.ts:r2'],
       ['unagreed-claim', 'krudo/r2.ts', undefined, 'guard:unagreed-claim:krudo/r2.ts:r2'],
       ['sleep', 'krudo/sleep.test.ts', 3, 'guard:sleep:krudo/sleep.test.ts:3']
     ])
-    expect(guard[0]!.text).toBe('skipped-test: t.Skip("nope") — test is skipped')
-    expect(guard[2]!.text).toContain('claim was added but never agreed')
+    expect(guard[1]!.text).toBe('skipped-test: t.Skip("nope") — test is skipped')
+    expect(guard[3]!.text).toContain('claim was added but never agreed')
     // internal/app/app_test.go is skipped too, and untouched by the diff: not this change's business.
     expect(run.items.some((item) => item.path === 'internal/app/app_test.go')).toBe(false)
     expect(run.gates.find((g) => g.gate === 'guard')?.status).toBe('finding')
@@ -338,7 +348,9 @@ describe('the rules, guard and scope gates', () => {
     expect(run.ok).toBe(true)
     if (!run.ok) return
     // The fouls describe tests: in application code a timer, a retry setting and a query string are the code itself.
+    // The .ts application files are claim files with no brief linked: the claims-without-brief item sorts first.
     expect(ofGate(run, 'guard').map((item) => [item.rule, item.path, item.line])).toEqual([
+      [undefined, undefined, undefined],
       ['sleep', 'src/wait.test.ts', 4]
     ])
   })
@@ -349,7 +361,10 @@ describe('the rules, guard and scope gates', () => {
     const run = await gates({ root, target: await targetOf(root) })
     expect(run.ok).toBe(true)
     if (!run.ok) return
+    // The claim file outside krudo/ is still a claim file with no brief linked: the
+    // claims-without-brief item sorts first.
     expect(ofGate(run, 'guard').map((item) => [item.rule, item.path])).toEqual([
+      [undefined, undefined],
       ['observe-asserts-nothing', 'src/features/r9.ts'],
       ['unagreed-claim', 'src/features/r9.ts']
     ])
@@ -564,6 +579,46 @@ layers:
         verifiedBy: 'a rules file that parses at both main and feat'
       }
     ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// B3: claim files changed without a brief
+// ---------------------------------------------------------------------------
+
+describe('the guard answers when claim files changed without a brief', () => {
+  // A change the lock still agrees with: the note sits outside every promise the fingerprint keeps.
+  const commented = (): string => `${CLAIM}\n// a note the diff makes, outside every promise\n`
+
+  it('B3: a claim file changed with no brief is one unverified guard item, and the gate answers unverified', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/r.ts': commented() })
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(ofGate(run, 'guard')).toEqual([
+      {
+        kind: 'unverified',
+        gate: 'guard',
+        key: 'guard:claims-without-brief',
+        severity: 'error',
+        text: 'claim files changed without a linked brief; observe-changed could not run',
+        verifiedBy: 'link a brief with --brief <id> and re-run'
+      }
+    ])
+    expect(run.ok && run.gates.find((g) => g.gate === 'guard')?.status).toBe('unverified')
+  })
+
+  it('B3: the same diff with a brief linked is no such item: the brief answers instead', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/r.ts': commented() })
+    const run = await gates({ root, target: await targetOf(root), brief: BRIEF as never })
+    expect(ofGate(run, 'guard')).toEqual([])
+  })
+
+  it('B3: a diff touching no claim file is no such item', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order_test.go': SKIPPED })
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(ofGate(run, 'guard').map((item) => [item.kind, item.rule])).toEqual([['finding', 'skipped-test']])
   })
 })
 
