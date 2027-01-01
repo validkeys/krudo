@@ -1,5 +1,14 @@
 import { join } from 'node:path'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { expect, it } from '@effect/vitest'
 import { Effect } from 'effect'
@@ -538,5 +547,159 @@ describe('m9-010: krudo done closes the brief', () => {
     const { read } = await import('../src/briefstore.js')
     const updated = read(pkg, brief.id)
     expect(updated?.state).toBe('frozen')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// m3-001: the refactor lifecycle end to end — done closes a frozen refactor
+// brief and touches no claim file
+// ---------------------------------------------------------------------------
+
+describe('m3-001: krudo done closes a frozen refactor brief', () => {
+  const dirs: Array<string> = []
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+    vi.restoreAllMocks()
+    delete process.env['KRUDO_MEMORY_HOME']
+  })
+
+  // The stable dot-path id of the claim in krudo/cart.ts below.
+  const claimId = 'shopping-cart.a-shopper-can-add-an-item'
+
+  const makeScratchPkg = (): string => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'krudo-done-m3-')))
+    dirs.push(dir)
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    writeFileSync(join(dir, 'krudo', 'index.ts'), 'export {}\n')
+    // One claim the index can see, so done judges a package that has a claim at all.
+    writeFileSync(
+      join(dir, 'krudo', 'cart.ts'),
+      `import { feature, requirement } from '@krudo/core'\nexport const Cart = feature('Shopping cart')\nexport const addItem = requirement('A shopper can add an item', Cart)\n`
+    )
+    return dir
+  }
+
+  // The brief exactly as the green gate leaves it: frozen, nothing applied, the round on record.
+  const makeFrozenRefactorBrief = async (pkg: string) => {
+    const { open, save } = await import('../src/briefstore.js')
+    let brief = open(pkg, 'Move the cart module into features/', new Date())
+    const at = new Date().toISOString()
+    brief = {
+      ...brief,
+      kind: 'refactor' as const,
+      state: 'frozen' as const,
+      requirements: [],
+      applied: [],
+      rounds: [
+        { at, by: 'agent' as const, text: 'green gate passed: 1 claim(s), typecheck and lint clean', afterMs: 0 }
+      ],
+      runs: [{ at, showed: 'passed' as const }]
+    }
+    save(pkg, brief)
+    return brief
+  }
+
+  const writeEvidence = (pkg: string, at: string): void => {
+    const evidenceDir = join(pkg, 'krudo', 'evidence')
+    mkdirSync(evidenceDir, { recursive: true })
+    writeFileSync(
+      join(evidenceDir, 'latest.json'),
+      JSON.stringify(
+        {
+          at,
+          root: pkg,
+          records: [{ id: claimId, boundary: 'Api', vacuous: false, status: 'passed' }],
+          known: {}
+        },
+        null,
+        2
+      ) + '\n'
+    )
+  }
+
+  // Every file under krudo/ except briefs/, as a path relative to krudo/ → bytes.
+  // A refactor brief must change nothing here: it writes no claim file.
+  const krudoTree = (pkg: string): Map<string, string> => {
+    const files = new Map<string, string>()
+    const walk = (dir: string, prefix: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+          if (entry.name === 'briefs') continue
+          walk(join(dir, entry.name), `${prefix}${entry.name}/`)
+        } else {
+          files.set(`${prefix}${entry.name}`, readFileSync(join(dir, entry.name), 'utf8'))
+        }
+      }
+    }
+    walk(join(pkg, 'krudo'), '')
+    return files
+  }
+
+  let _stdout3 = ''
+  let _stderr3 = ''
+
+  const runDone = async (args: ReadonlyArray<string>, cwd: string): Promise<number> => {
+    _stdout3 = ''
+    _stderr3 = ''
+    vi.spyOn(process.stdout, 'write').mockImplementation((text: string | Uint8Array) => {
+      _stdout3 += String(text)
+      return true
+    })
+    vi.spyOn(process.stderr, 'write').mockImplementation((text: string | Uint8Array) => {
+      _stderr3 += String(text)
+      return true
+    })
+    return main(args, cwd)
+  }
+
+  it('a passing done closes it: the brief is closed, the card is filed, and no claim file was created or modified', async () => {
+    const pkg = makeScratchPkg()
+    process.env['KRUDO_MEMORY_HOME'] = mkdtempSync(join(tmpdir(), 'krudo-mem-'))
+    const brief = await makeFrozenRefactorBrief(pkg)
+    writeEvidence(pkg, new Date().toISOString())
+    const before = krudoTree(pkg)
+
+    const exit = await runDone(['done', '--root', pkg, '--json'], pkg)
+    expect(exit).toBe(0)
+    expect(JSON.parse(_stdout3)).toMatchObject({ done: true })
+
+    const { read } = await import('../src/briefstore.js')
+    const closed = read(pkg, brief.id)
+    expect(closed?.state).toBe('closed')
+    expect(closed?.donePassedAt).toBeDefined()
+    expect(closed?.closedAt).toBeDefined()
+
+    // The report card sits beside the brief.
+    expect(existsSync(join(pkg, 'krudo', 'briefs', `${brief.id}.card.json`))).toBe(true)
+
+    // Nothing outside krudo/briefs/ was created or modified: a refactor brief writes no claim file.
+    expect(krudoTree(pkg)).toEqual(before)
+  })
+
+  it('with applied [], a live foul still blocks done: a nothing-changed brief claims the whole tree stays healthy', async () => {
+    const pkg = makeScratchPkg()
+    process.env['KRUDO_MEMORY_HOME'] = mkdtempSync(join(tmpdir(), 'krudo-mem-'))
+    const brief = await makeFrozenRefactorBrief(pkg)
+    // Evidence older than the claim file: a live stale-evidence foul.
+    writeEvidence(pkg, '2026-01-01T00:00:00.000Z')
+
+    const exit = await runDone(['done', '--root', pkg, '--json'], pkg)
+    expect(exit).toBe(1)
+
+    const result = JSON.parse(_stdout3) as {
+      done: boolean
+      reasons: ReadonlyArray<string>
+      briefFouls: ReadonlyArray<{ rule: string; message: string }>
+    }
+    expect(result.done).toBe(false)
+    // The foul is named, and it blocks although the brief applied nothing.
+    expect(result.briefFouls.map((f) => f.rule)).toContain('stale-evidence')
+    expect(result.reasons.some((r) => r.startsWith('foul:'))).toBe(true)
+
+    // The brief stays open and no card is filed.
+    const { read } = await import('../src/briefstore.js')
+    expect(read(pkg, brief.id)?.state).toBe('frozen')
+    expect(existsSync(join(pkg, 'krudo', 'briefs', `${brief.id}.card.json`))).toBe(false)
   })
 })

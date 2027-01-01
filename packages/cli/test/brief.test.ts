@@ -636,10 +636,7 @@ it('two Verifier findings with different reasons ask twice, and the covered opti
     recommended?: string
   }>
   for (const question of questions) {
-    expect(question.options?.map((o) => o.label)).toEqual([
-      'Yes, that covers it',
-      'No, I need something different'
-    ])
+    expect(question.options?.map((o) => o.label)).toEqual(['Yes, that covers it', 'No, I need something different'])
     expect(question.recommended).toBe('Yes, that covers it')
   }
 })

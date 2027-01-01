@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { drift, BASE_COMMIT, gitChanged, type DriftInput } from '../src/drift.js'
 import { REVISION_PATTERN } from '../src/gitrev.js'
 import type { Brief } from '../src/briefstore.js'
+import { byHost, formatReportCard, reportCard } from '../src/reportcard.js'
 
 describe('the standalone revision copy in drift (issue 17)', () => {
   it('BASE_COMMIT stays in step with REVISION_PATTERN in gitrev, the one pattern the CLI shares', () => {
@@ -217,5 +218,42 @@ describe('gitChanged takes the base commit as data, never as a shell command', (
     writeFileSync(victim, 'keep me\n')
     expect(gitChanged(root, `--output=${victim}`)).toEqual([])
     expect(readFileSync(victim, 'utf8')).toBe('keep me\n')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// m3-001: a refactor brief has no requirements — the pure helpers that take a
+// Brief (drift here, and the report card that brief review computes) must
+// tolerate requirements: [] without crashing or inventing findings.
+// ---------------------------------------------------------------------------
+
+describe('a refactor brief with requirements [] (issue 143)', () => {
+  const refactorBrief = makeBrief({
+    kind: 'refactor',
+    requirements: [],
+    applied: [],
+    runs: [{ at: '2026-12-16T12:00:00.000Z', showed: 'passed' }]
+  })
+
+  it('drift tolerates it: no facts of kinds outside, against or untouched', () => {
+    const facts = drift(makeInput({ brief: refactorBrief, agreedClaims: [] }))
+    expect(facts.filter((f) => f.kind === 'outside')).toHaveLength(0)
+    expect(facts.filter((f) => f.kind === 'against')).toHaveLength(0)
+    expect(facts.filter((f) => f.kind === 'untouched')).toHaveLength(0)
+  })
+
+  it('the report card of brief review tolerates it: no questions, the run on record read, no approvals', () => {
+    const card = reportCard(refactorBrief, [])
+    expect(card.brief).toBe(refactorBrief.id)
+    expect(card.questions).toEqual({ asked: 0, rounds: 0, signalled: 0 })
+    // The green gate's run is on the brief, so the first run showed passed.
+    expect(card.claimsBeforeCode).toBe(false)
+    expect(card.approvals.total).toBe(0)
+    expect(formatReportCard({ ...card, agentHost: 'unknown' })).toContain(refactorBrief.id)
+  })
+
+  it('byHost sums the cards of refactor briefs without crashing', () => {
+    const rows = byHost([reportCard(refactorBrief, [])])
+    expect(rows).toEqual([{ host: 'unknown', briefs: 1, fouls: 0, signalledRounds: 0, signalledApprovals: 0 }])
   })
 })

@@ -209,6 +209,25 @@ describe('krudo inbox list — the rows', () => {
     expect(result.rows).toEqual([])
   })
 
+  it('a refactor brief in agreed or frozen waits on nobody: the green gate and krudo done need no word from the user (issue 143)', async () => {
+    const dir = root()
+    brief(dir, 'Refactor agreed', '2026-12-23T09:00:00.000Z', (b) => ({
+      ...b,
+      kind: 'refactor' as const,
+      state: 'agreed' as const,
+      requirements: []
+    }))
+    brief(dir, 'Refactor frozen', '2026-12-23T09:10:00.000Z', (b) => ({
+      ...b,
+      kind: 'refactor' as const,
+      state: 'frozen' as const,
+      requirements: [],
+      applied: []
+    }))
+    const { result } = await run(['--json', '--root', dir], dir)
+    expect(result.rows).toEqual([])
+  })
+
   it('a design not fully agreed is one row with the part still to agree; an agreed design is none', async () => {
     const dir = root()
     saveDesign(dir, design({ id: 'd_aaaaaaaaaaaa', state: 'proposed' }))
