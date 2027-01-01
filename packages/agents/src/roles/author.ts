@@ -63,10 +63,11 @@ export interface AuthorInput {
   /** The claim files that already exist in the package. */
   readonly existingClaimFiles: ReadonlyArray<string>
   /**
-   * Paths this generate call has already placed, plus the previous attempt's
-   * paths. The gate uses it to tell a this-run path apart from a pre-existing
-   * one: the Author may revise its own earlier output, but may never create a
-   * file that was on disk before the run began (issue #142).
+   * Paths this generate call has already placed. The gate uses it to tell a
+   * this-run path apart from a pre-existing one or one a previous refused
+   * call left behind (see previousFiles): each provenance gets its own
+   * refusal, and every wording is satisfiable by leaving the file out
+   * (issue #142).
    */
   readonly runWrittenFiles?: ReadonlyArray<string> | undefined
   /**
@@ -368,13 +369,22 @@ Respond with valid JSON matching the AuthorOutput schema:
       }
 
       // An existing claim file (not in rewriteFiles) must not be proposed.
-      // A path this run wrote itself is a different refusal: the version
-      // shown above is the Author's own earlier output, so it is told to
-      // revise that, not to leave the file alone (issue #142).
+      // The refusal names the provenance, and every wording is satisfiable by
+      // leaving the file out: pre-existing on disk is the Author's to leave
+      // alone; a path this run wrote belongs to the batch that wrote it; a
+      // path a previous refused call left behind belongs to that attempt's
+      // owner. "Yours to rewrite" would re-trigger the same refusal inside a
+      // frozen-input retry — the livelock this gate exists to prevent
+      // (issue #142).
+      const isPrevious = input.previousFiles?.some((f) => f.path === file.path) ?? false
       if (input.existingClaimFiles.includes(file.path) && !input.rewriteFiles.includes(file.path)) {
-        if (input.runWrittenFiles?.includes(file.path) === true) {
+        if (input.runWrittenFiles?.includes(file.path)) {
           reasons.push(
-            `File "${file.path}" was written by an earlier attempt of this run and is yours to rewrite — revise the version shown above.`
+            `File "${file.path}" was written by an earlier attempt of this run and was not given to this batch to rewrite — leave it out; the batch that wrote it revises it.`
+          )
+        } else if (isPrevious) {
+          reasons.push(
+            `File "${file.path}" is a previous attempt's output for this brief and was not given to this batch to rewrite — leave it out; its own requirement's batch rewrites it.`
           )
         } else {
           reasons.push(

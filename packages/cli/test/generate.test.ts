@@ -12,6 +12,7 @@ import {
   readStageSidecar,
   releaseBriefLock,
   writeStageSidecar,
+  trackOwnershipOf,
   type GenerateResult
 } from '../src/generate.js'
 import { progressStages, batchStage } from '../src/ui.js'
@@ -573,7 +574,7 @@ describe('buildBatchInput', () => {
     expect(input.rewriteFiles).not.toContain('krudo/SHOP-R.broken.ts')
   })
 
-  it('runWrittenFiles is the run’s written paths plus the previous attempt’s paths', () => {
+  it('runWrittenFiles is the run’s written paths only; previous-call paths travel in previousFiles', () => {
     const input = buildBatchInput(
       makeParts({
         importOnly: ['krudo/SHOP-R.unrelated.ts'],
@@ -581,10 +582,41 @@ describe('buildBatchInput', () => {
         previousFiles: [{ path: 'krudo/SHOP-R.add-item-2.ts', source: claimSourceFor('A shopper can add an item 2') }]
       })
     )
-    expect(input.runWrittenFiles).toEqual(['krudo/SHOP-R.add-item-1.ts', 'krudo/SHOP-R.add-item-2.ts'])
+    expect(input.runWrittenFiles).toEqual(['krudo/SHOP-R.add-item-1.ts'])
+    // The gate reads previous-call provenance from previousFiles, not from
+    // runWrittenFiles — a path left by an earlier refused call must not be
+    // called "written by an earlier attempt of this run".
+    expect(input.previousFiles).toHaveLength(1)
     // Existing claim files stay untouched by the widening: import-only paths
     // then written paths.
     expect(input.existingClaimFiles).toEqual(['krudo/SHOP-R.unrelated.ts', 'krudo/SHOP-R.add-item-1.ts'])
+  })
+
+  it('trackOwnershipOf records requirement-file paths by their number and untrack removes them', () => {
+    const map = new Map<number, Set<string>>()
+    const authorFileOf = (n: number, path: string, what: 'feature' | 'requirement' = 'requirement') => ({
+      path,
+      exportName: `thing${n}`,
+      what,
+      requirementNumber: what === 'requirement' ? n : undefined,
+      source: '...'
+    })
+    const featureFile = authorFileOf(1, 'krudo/SHOP-F.shopping-cart.feature.ts', 'feature')
+    const req1 = authorFileOf(1, 'krudo/SHOP-R.add-item-1.ts')
+    const req2 = authorFileOf(2, 'krudo/SHOP-R.add-item-2.ts')
+    trackOwnershipOf([featureFile, req1, req2], map)
+    expect(map.get(1)).toEqual(new Set(['krudo/SHOP-R.add-item-1.ts']))
+    expect(map.get(2)).toEqual(new Set(['krudo/SHOP-R.add-item-2.ts']))
+    // Feature files own nothing; a requirement file without a number owns nothing.
+    trackOwnershipOf([{ ...featureFile, path: 'krudo/SHOP-F.other.feature.ts' }], map)
+    trackOwnershipOf([{ ...req1, requirementNumber: undefined }], map)
+    expect(map.get(1)).toEqual(new Set(['krudo/SHOP-R.add-item-1.ts']))
+    // The typecheck-retry undo removes the undone attempt's paths.
+    trackOwnershipOf([req1], map, 'untrack')
+    expect(map.get(1)).toEqual(new Set())
+    // Re-tracking after the undo records the retry output.
+    trackOwnershipOf([req1], map)
+    expect(map.get(1)).toEqual(new Set(['krudo/SHOP-R.add-item-1.ts']))
   })
 
   it('pathOwner carries the writtenByNumber entries and the name-matched previous files', () => {
@@ -1006,6 +1038,60 @@ describe('krudo generate — Author phase', () => {
     expect(placed).not.toBe(brokenSource)
     expect(placed).toContain('addItem1')
     expect((JSON.parse(stdout) as GenerateResult).state).toBe('proposed')
+  })
+
+  it('a refusal after an overwrite undoes it byte for byte: the pre-existing content is restored exactly (issue #142)', async () => {
+    const pkg = makePackage()
+    const briefId = makeAgreedBrief(pkg, 6)
+    const brokenSource = `import { requirement } from '@krudo/core'\nexport const broken = (\n`
+    writeFileSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'), brokenSource, 'utf8')
+    // A previous refused call left the valid requirement file in the proposals
+    // dir; batch 1 re-emits it and it places as an overwrite.
+    const revisedSource = requirementSource.replaceAll('an item', 'an item 1').replaceAll('addItem', 'addItem1')
+    mkdirSync(join(pkg, '.krudo-proposals', briefId, 'krudo'), { recursive: true })
+    writeFileSync(join(pkg, '.krudo-proposals', briefId, 'krudo', 'SHOP-R.add-item.ts'), revisedSource, 'utf8')
+
+    const batch1 = {
+      files: [
+        {
+          path: 'krudo/SHOP-F.shopping-cart.feature.ts',
+          exportName: 'ShoppingCart',
+          what: 'feature',
+          source: featureSource
+        },
+        {
+          path: 'krudo/SHOP-R.add-item.ts',
+          exportName: 'addItem1',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: revisedSource
+        }
+      ],
+      notes: []
+    }
+    // Batch 2 has no executor in its requirement file: the gate refuses every
+    // attempt, which refuses the whole run and undoes batch 1's placements.
+    const badBatch2 = {
+      files: [
+        {
+          path: 'krudo/SHOP-R.add-item-6.ts',
+          exportName: 'addItem6',
+          what: 'requirement',
+          requirementNumber: 6,
+          source: `import { requirement } from '@krudo/core'\nexport const addItem6 = requirement('A shopper can add an item 6')\n`
+        }
+      ],
+      notes: []
+    }
+    writeReplay(pkg, [criticNoGaps, batch1, badBatch2, badBatch2, badBatch2])
+
+    const exit = await run([briefId, '--json'], pkg)
+    expect(exit).toBe(1)
+
+    // The overwrite's undo is byte-exact: the broken original is back, not a
+    // truncated or partially written file.
+    expect(readFileSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'), 'utf8')).toBe(brokenSource)
+    expect(readBrief(pkg, briefId)!.state).toBe('gap-check')
   })
 
   it('a batch-1 answer proposing requirement 6’s file is refused with the owner named, and the file is not adopted', async () => {

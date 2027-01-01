@@ -222,6 +222,25 @@ it('a path this run wrote is refused with the this-run wording, not the already-
   const reasons = author.gate(output, input)
   expect(reasons.length).toBeGreaterThan(0)
   expect(reasons.join(' ')).toMatch(/written by an earlier attempt/)
+  expect(reasons.join(' ')).toContain('leave it out')
+  expect(reasons.join(' ')).not.toContain('already exists as a claim file')
+})
+
+it("a path left by a previous refused call gets the previous-attempt wording, not this-run's", () => {
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-R.add-item.ts'],
+    runWrittenFiles: [],
+    previousFiles: [{ path: 'krudo/SHOP-R.add-item.ts', source: 'export const addItem = requirement("x")' }]
+  })
+  const output: AuthorOutput = {
+    files: [goodOutput.files[1]!],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toMatch(/previous attempt's output/)
+  expect(reasons.join(' ')).toContain('leave it out')
+  expect(reasons.join(' ')).not.toMatch(/written by an earlier attempt/)
   expect(reasons.join(' ')).not.toContain('already exists as a claim file')
 })
 
