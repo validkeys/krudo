@@ -1012,7 +1012,9 @@ describe('krudo generate — gate', () => {
   }
 
   /** Creates generate with specific gate evidence. */
-  const makeGateDeps = (evidence: Array<{ code: string; boundary: string; passed: boolean; vacuous?: boolean }>) => {
+  const makeGateDeps = (
+    evidence: Array<{ code: string; boundary: string; passed: boolean; vacuous?: boolean; executorIndex?: number }>
+  ) => {
     return {
       runClaims: async (_codes: ReadonlyArray<string>) => evidence,
       lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
@@ -1196,6 +1198,50 @@ describe('krudo generate — gate', () => {
     expect(getStdout() + getStderr()).toMatch(/vacuous/)
 
     expect(existsSync(pathJoin(pkg, 'krudo', 'SHOP-R.add-item.ts'))).toBe(false)
+  })
+
+  it('two executors on one boundary pair per slot: the missing vacuity on slot 1 is reported and slot 0 keeps its own records', async () => {
+    const pkg = makePackage()
+    writeReplay(pkg, [criticNoGaps, authorTwoFiles])
+    // Existing behaviour: every real run must pass.
+    let brief = openBrief(pkg, 'test', new Date())
+    brief = {
+      ...brief,
+      state: 'agreed',
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item in cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: true, reason: 'r' },
+          behaviour: 'existing',
+          covers: [],
+          agreed: true
+        }
+      ]
+    }
+    saveBrief(pkg, brief)
+
+    // Two Cli slots on one boundary: slot 0 failed its real run and passed
+    // vacuity; slot 1 passed its real run and has no vacuity record at all.
+    const evidence = [
+      { code: 'addItem', boundary: 'Cli', passed: false, vacuous: false, executorIndex: 0 },
+      { code: 'addItem', boundary: 'Cli', passed: true, vacuous: true, executorIndex: 0 },
+      { code: 'addItem', boundary: 'Cli', passed: true, vacuous: false, executorIndex: 1 }
+    ]
+    const deps = makeGateDeps(evidence)
+    const { run: gateRun, getStdout, getStderr } = makeGateRun(deps)
+    const exit = await gateRun([brief.id, '--json'], pkg)
+    vi.restoreAllMocks()
+    expect(exit).toBe(1)
+    const output = getStdout() + getStderr()
+    // Slot 1's missing vacuity run is reported, named by slot.
+    expect(output).toContain('at "Cli[1]": vacuity run record missing')
+    // Slot 0's real failure stays attributed to slot 0 — not cross-paired with slot 1.
+    expect(output).toContain('at "Cli[0]": existing-behaviour test failed')
+    // Slot 0's vacuity record was found — no missing-vacuity error against slot 0.
+    expect(output).not.toContain('at "Cli[0]": vacuity run record missing')
   })
 
   it('a lint error undoes the run: the files are gone and exit is 1', async () => {

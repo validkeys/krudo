@@ -21,6 +21,8 @@ export type Status = 'passed' | 'failed' | 'vacuous' | 'todo' | 'skipped'
 /** One executor's result for a claim. */
 export interface Registration {
   readonly boundary: string
+  /** The absolute position of this registration in the claim's registrations array. */
+  readonly executorIndex: number
   /** `vacuous` when the claim still passes with act replaced by a no-op. */
   readonly status: Status
 }
@@ -71,15 +73,31 @@ export interface Verdict {
 const where = (claim: AuditableClaim): string => (claim.dir === '' ? claim.package : claim.dir)
 
 const registration = (records: ReadonlyArray<Evidence>): Registration => {
+  // A slot's records all carry one boundary; a legacy record without the slot reads as executor 0.
+  const boundary = records[0]?.boundary ?? ''
+  const executorIndex = records[0]?.executorIndex ?? 0
   // With retries, the last attempt is the one that counts.
   const last = (vacuous: boolean): Evidence | undefined => records.filter((r) => r.vacuous === vacuous).at(-1)
   // A todo record means the boundary is claimed but intentionally not run.
-  if (records.every((r) => r.status === 'todo')) return { boundary: records[0]?.boundary ?? '', status: 'todo' }
+  if (records.every((r) => r.status === 'todo')) return { boundary, executorIndex, status: 'todo' }
   // A skipped record means the boundary is permanently excluded by design.
-  if (records.every((r) => r.status === 'skipped')) return { boundary: records[0]?.boundary ?? '', status: 'skipped' }
+  if (records.every((r) => r.status === 'skipped')) return { boundary, executorIndex, status: 'skipped' }
   const status: Status =
     last(false)?.status === 'failed' ? 'failed' : last(true)?.status === 'failed' ? 'vacuous' : 'passed'
-  return { boundary: records[0]?.boundary ?? '', status }
+  return { boundary, executorIndex, status }
+}
+
+/** `Cli[1]` when several registrations share a boundary name, plain `Cli` when it is unique. */
+const slotLabel = (all: ReadonlyArray<Registration>, r: Registration): string =>
+  all.filter((other) => other.boundary === r.boundary).length > 1 ? `${r.boundary}[${r.executorIndex}]` : r.boundary
+
+/** A not-run key shown as `Cli[1]` when several known slots share its boundary, else plain `Cli`. */
+const knownLabel = (known: ReadonlyArray<string>, key: string): string => {
+  const parts = key.split('#')
+  const boundary = parts[0] ?? key
+  const slot = parts[1] ?? '0'
+  const shared = known.filter((k) => (k.split('#')[0] ?? k) === boundary).length > 1
+  return shared ? `${boundary}[${slot}]` : boundary
 }
 
 /** Joins the claims with the evidence of a run. */
@@ -101,9 +119,13 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
   const reasons: Array<string> = []
   if (evidence === undefined) reasons.push('there is no evidence yet: run "krudo run" first')
   const verdicts = claims.map((claim): ClaimVerdict => {
+    // Bucket by boundary AND executor slot: two executors at one boundary are two
+    // registrations, not retries of each other, so a failing slot cannot be hidden
+    // by a passing one.
     const byBoundary = new Map<string, Array<Evidence>>()
     for (const record of owned.get(claim) ?? []) {
-      byBoundary.set(record.boundary, [...(byBoundary.get(record.boundary) ?? []), record])
+      const key = `${record.boundary}#${record.executorIndex ?? 0}`
+      byBoundary.set(key, [...(byBoundary.get(key) ?? []), record])
     }
     const registrations = [...byBoundary.values()].map(registration)
     const known = evidence?.known[knownKey(claim.id)] ?? []
@@ -115,12 +137,14 @@ export const judge = (claims: ReadonlyArray<AuditableClaim>, evidence: EvidenceF
     }
     // A pass must not overstate what was verified: an executor that did not run is named, not skipped.
     if (notRun.length > 0) {
-      reasons.push(`${claim.id} (${where(claim)}) was not run at ${notRun.join(', ')} in this run`)
+      const at = notRun.map((key) => knownLabel(known, key)).join(', ')
+      reasons.push(`${claim.id} (${where(claim)}) was not run at ${at} in this run`)
     }
-    for (const { boundary, status } of registrations) {
-      if (status === 'failed') reasons.push(`${claim.id} (${where(claim)}) fails at ${boundary}`)
-      if (status === 'vacuous') {
-        reasons.push(`${claim.id} (${where(claim)}) still passes at ${boundary} when act does nothing`)
+    for (const r of registrations) {
+      const at = slotLabel(registrations, r)
+      if (r.status === 'failed') reasons.push(`${claim.id} (${where(claim)}) fails at ${at}`)
+      if (r.status === 'vacuous') {
+        reasons.push(`${claim.id} (${where(claim)}) still passes at ${at} when act does nothing`)
       }
       // todo boundaries are intentionally not run; they do not block done.
       // skipped boundaries are permanently excluded by design; they do not block done.
@@ -159,17 +183,20 @@ export const format = (verdict: Verdict): string => {
       (nonTodo.length > 0 || registrations.every((r) => r.status === 'todo' || r.status === 'skipped'))
     const claimLine = `${proven ? good('✓') : bad('✗')} ${prefix ? prefix + '  ' : ''}${quiet(claim.feature)}  ${proven ? head(claim.name) : claim.name}`
     lines.push('', claimLine)
+    // The claim's known slots: the ones that ran now, plus the ones that did not.
+    const knownSlots = [...registrations.map((r) => `${r.boundary}#${r.executorIndex}`), ...notRun]
     const results = [
-      ...registrations.map((r) =>
-        r.status === 'passed'
-          ? good(`✓ ${r.boundary}`)
+      ...registrations.map((r) => {
+        const at = slotLabel(registrations, r)
+        return r.status === 'passed'
+          ? good(`✓ ${at}`)
           : r.status === 'todo'
-            ? quiet(`○ ${r.boundary} (todo)`)
+            ? quiet(`○ ${at} (todo)`)
             : r.status === 'skipped'
-              ? quiet(`— ${r.boundary} (skipped by design)`)
-              : bad(`✗ ${r.boundary}`)
-      ),
-      ...notRun.map((boundary) => quiet(`○ ${boundary}`))
+              ? quiet(`— ${at} (skipped by design)`)
+              : bad(`✗ ${at}`)
+      }),
+      ...notRun.map((key) => quiet(`○ ${knownLabel(knownSlots, key)}`))
     ]
     lines.push(results.length === 0 ? `    ${quiet('never run')}` : `    ${results.join('  ')}`)
   }

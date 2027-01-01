@@ -59,6 +59,11 @@ export interface ClaimEvidence {
   readonly boundary: string
   readonly passed: boolean
   readonly vacuous?: boolean | undefined
+  /**
+   * The executor slot the record came from, counting from 0. Absent in older
+   * producers — treated as slot 0.
+   */
+  readonly executorIndex?: number | undefined
 }
 
 /** The lint report from lintOf. */
@@ -854,9 +859,30 @@ const runAuthorPhase = async (
         (e) => e.code === reqCode || e.code === metaCode || e.code === dotPathId || e.id === dotPathId
       )
 
-      for (const boundary of reqEvidence.length > 0 ? [...new Set(reqEvidence.map((e) => e.boundary))] : ['']) {
-        const realRun = reqEvidence.find((e) => e.boundary === boundary && !e.vacuous)
-        const vacuityRun = reqEvidence.find((e) => e.boundary === boundary && e.vacuous === true)
+      // One entry per executor slot, deduplicated by (boundary, executorIndex)
+      // in first-appearance order. Evidence without an executorIndex is slot 0.
+      const slots = new Map<string, { boundary: string; executorIndex: number }>()
+      for (const e of reqEvidence) {
+        const executorIndex = e.executorIndex ?? 0
+        const slotKey = `${e.boundary}#${executorIndex}`
+        if (!slots.has(slotKey)) slots.set(slotKey, { boundary: e.boundary, executorIndex })
+      }
+      // When a boundary holds more than one slot, errors name the slot position.
+      const slotsPerBoundary = new Map<string, number>()
+      for (const slot of slots.values()) {
+        slotsPerBoundary.set(slot.boundary, (slotsPerBoundary.get(slot.boundary) ?? 0) + 1)
+      }
+      const boundaryLabel = (boundary: string, executorIndex: number): string =>
+        (slotsPerBoundary.get(boundary) ?? 0) > 1 ? `${boundary}[${executorIndex}]` : boundary
+
+      for (const { boundary, executorIndex } of reqEvidence.length > 0
+        ? slots.values()
+        : [{ boundary: '', executorIndex: 0 }]) {
+        const slotKey = `${boundary}#${executorIndex}`
+        const realRun = reqEvidence.find((e) => `${e.boundary}#${e.executorIndex ?? 0}` === slotKey && !e.vacuous)
+        const vacuityRun = reqEvidence.find(
+          (e) => `${e.boundary}#${e.executorIndex ?? 0}` === slotKey && e.vacuous === true
+        )
 
         if (reqEvidence.length === 0) {
           runErrs.push(
@@ -866,27 +892,33 @@ const runAuthorPhase = async (
         }
 
         if (!realRun) {
-          runErrs.push(`Claim "${req.name}" at boundary "${boundary}": no real run record.`)
+          runErrs.push(
+            `Claim "${req.name}" at boundary "${boundaryLabel(boundary, executorIndex)}": no real run record.`
+          )
           continue
         }
 
         if (req.behaviour === 'new') {
           if (realRun.passed) {
             runErrs.push(
-              `Claim "${req.name}" at "${boundary}": a new test must fail before the feature exists. This one already passes — today's product fails differently from the design (a missing endpoint answers 404, an unauthenticated page redirects), so an observe that accepts any failure passes by accident. Assert the outcome the design calls for: the new rejection reason or status, the new UI text — the thing that does not exist yet.`
+              `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": a new test must fail before the feature exists. This one already passes — today's product fails differently from the design (a missing endpoint answers 404, an unauthenticated page redirects), so an observe that accepts any failure passes by accident. Assert the outcome the design calls for: the new rejection reason or status, the new UI text — the thing that does not exist yet.`
             )
           }
         } else {
           if (!realRun.passed) {
-            runErrs.push(`Claim "${req.name}" at "${boundary}": existing-behaviour test failed. It must pass.`)
+            runErrs.push(
+              `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": existing-behaviour test failed. It must pass.`
+            )
           }
         }
 
         if (!vacuityRun) {
-          runErrs.push(`Claim "${req.name}" at "${boundary}": vacuity run record missing.`)
+          runErrs.push(
+            `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": vacuity run record missing.`
+          )
         } else if (!vacuityRun.passed) {
           runErrs.push(
-            `Claim "${req.name}" at "${boundary}": the test is vacuous. The observe still passes when act does nothing.`
+            `Claim "${req.name}" at "${boundaryLabel(boundary, executorIndex)}": the test is vacuous. The observe still passes when act does nothing.`
           )
         }
       }

@@ -14,7 +14,15 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fouls, guard, type FoulsInput } from '../src/guard.js'
-import { fingerprint, readLock, recordNotProven, type LockFile, LOCK_VERSION, writeLock } from '../src/lock.js'
+import {
+  fingerprint,
+  readLock,
+  recordNotProven,
+  type LockFile,
+  type NotProvenRecord,
+  LOCK_VERSION,
+  writeLock
+} from '../src/lock.js'
 import { type ClaimSource, readClaimSource } from '../src/source.js'
 import { testingLayerFiles } from '../src/scan.js'
 
@@ -843,6 +851,218 @@ describe('fouls with not-proven', () => {
     }
     const result = fouls(input)
     expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// m3: executor count mismatch surfaces as a diagnostic
+// ---------------------------------------------------------------------------
+
+describe('fouls — executor count mismatch', () => {
+  it('when the lock agrees two registrations but the source holds one executor, the mismatch surfaces as a diagnostic, not a foul', () => {
+    // The lock agreed a two-executor claim; the source now parses one executor.
+    const { lock } = makePackage(CLAIM_TEXT_TWO_BOUNDARIES)
+    const oneExecSource: ClaimSource = {
+      export: 'r',
+      name: 'I can do it',
+      feature: 'F',
+      givens: [],
+      executors: []
+    }
+    const twoExecClaim = {
+      id: 'r',
+      code: undefined,
+      name: 'I can do it',
+      givens: [],
+      executors: ['App', 'Api'] as string[],
+      file: 'krudo/r.ts'
+    }
+    const input: FoulsInput = {
+      claims: [twoExecClaim],
+      sources: new Map([[join(lock.claims['r']!.file), { claims: [oneExecSource] }]]),
+      lock,
+      texts: new Map(),
+      agentsText: undefined,
+      evidenceAt: undefined
+    }
+    const result = fouls(input)
+    expect(result.diagnostics).toHaveLength(1)
+    expect(result.diagnostics[0]).toContain('r (krudo/r.ts)')
+    expect(result.diagnostics[0]).toMatch(/executor count mismatch/)
+    // The mismatch is not silently dropped, and no foul is invented for the claim.
+    expect(result.fouls).toHaveLength(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// m3: registrations-changed as a two-direction multiset check
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds a fouls input whose lock agrees `lockedRegistrations` while the
+ * source carries `claimText`'s executors registered as `currentRegistrations`.
+ * The lock's name, givens and observes come from the source's fingerprint, so
+ * the registrations are the only agreed fact that differs.
+ */
+const makeRegistrationsCase = (
+  claimText: string,
+  lockedRegistrations: ReadonlyArray<string>,
+  currentRegistrations: ReadonlyArray<string>,
+  notProven: ReadonlyArray<NotProvenRecord> = []
+): FoulsInput => {
+  const dir = scratch()
+  writeFileSync(join(dir, 'package.json'), '{ "name": "@test/pkg" }')
+  mkdirSync(join(dir, 'krudo'), { recursive: true })
+  writeFileSync(join(dir, 'krudo', 'r.ts'), claimText)
+
+  const sourceResult = readClaimSource(join(dir, 'krudo', 'r.ts'), claimText)
+  if ('error' in sourceResult) throw new Error(`parse error: ${sourceResult.error}`)
+  const src = sourceResult.claims[0]!
+  const fp = fingerprint(
+    { id: 'r', name: src.name, givens: src.givens, executors: src.executors.map((e) => e.tag) },
+    src
+  )
+  const lockedClaim = {
+    id: 'r',
+    file: 'krudo/r.ts',
+    hash: fp.hash,
+    name: fp.name,
+    givens: fp.givens,
+    registrations: lockedRegistrations,
+    observes: fp.observes,
+    agreed: { by: 'alice', at: '2026-12-11T00:00:00.000Z', through: 'terminal' as const },
+    history: [],
+    notProven
+  }
+  const lock: LockFile = { version: LOCK_VERSION, claims: { r: lockedClaim } }
+  return {
+    claims: [
+      {
+        id: 'r',
+        code: undefined,
+        name: src.name,
+        givens: src.givens,
+        executors: [...currentRegistrations],
+        file: 'krudo/r.ts'
+      }
+    ],
+    sources: new Map([[join(dir, 'krudo', 'r.ts'), { claims: [src] }]]),
+    lock,
+    texts: new Map(),
+    agentsText: undefined,
+    evidenceAt: undefined
+  }
+}
+
+describe('fouls — registrations changed in both directions', () => {
+  it('a duplicate registration removed from an agreed claim is a foul (two agreed, one now)', () => {
+    const input = makeRegistrationsCase(CLAIM_TEXT, ['App', 'App'], ['App'])
+    const result = fouls(input)
+    const foul = result.fouls.find((f) => f.rule === 'registrations-changed')
+    expect(foul, JSON.stringify(result.fouls)).toBeDefined()
+    expect(foul!.message).toContain('removed registration(s)')
+  })
+
+  it('a new executor on a distinct boundary added to an agreed claim is a foul (one agreed, two now)', () => {
+    const input = makeRegistrationsCase(CLAIM_TEXT_TWO_BOUNDARIES, ['App'], ['App', 'Api'])
+    const result = fouls(input)
+    const foul = result.fouls.find((f) => f.rule === 'registrations-changed')
+    expect(foul, JSON.stringify(result.fouls)).toBeDefined()
+    expect(foul!.message).toContain('added registration(s)')
+  })
+
+  it('a new executor added to an agreed claim is a foul, even when the boundary was already registered', () => {
+    const input = makeRegistrationsCase(CLAIM_TEXT_TWO_BOUNDARIES, ['App'], ['App', 'App'])
+    const result = fouls(input)
+    const foul = result.fouls.find((f) => f.rule === 'registrations-changed')
+    expect(foul, JSON.stringify(result.fouls)).toBeDefined()
+    expect(foul!.message).toContain('added registration(s)')
+  })
+
+  it('two distinct boundaries swapped in order still foul as a reorder', () => {
+    const input = makeRegistrationsCase(CLAIM_TEXT_TWO_BOUNDARIES, ['App', 'Api'], ['Api', 'App'])
+    const result = fouls(input)
+    const foul = result.fouls.find((f) => f.rule === 'registrations-changed')
+    expect(foul, JSON.stringify(result.fouls)).toBeDefined()
+    expect(foul!.message).toContain('the registrations reordered')
+  })
+
+  it('the same single registration on both sides is no foul (control)', () => {
+    const input = makeRegistrationsCase(CLAIM_TEXT, ['App'], ['App'])
+    const result = fouls(input)
+    expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(false)
+  })
+
+  it('a removal covered by a notProven record stays excused (existing excuse kept)', () => {
+    const input = makeRegistrationsCase(
+      CLAIM_TEXT,
+      ['App', 'Api'],
+      ['App'],
+      [{ boundary: 'Api', reason: 'not built yet', owner: 'alice' }]
+    )
+    const result = fouls(input)
+    expect(result.fouls.some((f) => f.rule === 'registrations-changed')).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// m4: the observe-changed foul message names the changed slot
+// ---------------------------------------------------------------------------
+
+describe('fouls — observe-changed position label', () => {
+  it('when two executors share a boundary, the foul message names the changed slot, like Cli[1]', () => {
+    const cli = (observe: string) => ({
+      tag: 'Cli',
+      act: 'Effect.void',
+      observe,
+      actRange: { start: 0, end: 11 },
+      observeRange: { start: 12, end: 25 }
+    })
+    const src = (secondObserve: string): ClaimSource => ({
+      export: 'r',
+      name: 'I can do it',
+      feature: 'F',
+      givens: [],
+      executors: [cli('() => Effect.void'), cli(secondObserve)]
+    })
+    const fp = fingerprint(
+      { id: 'r', name: 'I can do it', givens: [], executors: ['Cli', 'Cli'] },
+      src('() => Effect.void')
+    )
+    const lock: LockFile = {
+      version: LOCK_VERSION,
+      claims: {
+        r: {
+          id: 'r',
+          file: 'krudo/r.ts',
+          hash: fp.hash,
+          name: fp.name,
+          givens: fp.givens,
+          registrations: fp.registrations,
+          observes: fp.observes,
+          agreed: { by: 'alice', at: '2026-12-11T00:00:00.000Z', through: 'terminal' as const },
+          history: [],
+          notProven: []
+        }
+      }
+    }
+    // Only the second Cli entry's observe changes; the first is untouched.
+    const input: FoulsInput = {
+      claims: [
+        { id: 'r', code: undefined, name: 'I can do it', givens: [], executors: ['Cli', 'Cli'], file: 'krudo/r.ts' }
+      ],
+      sources: new Map([['krudo/r.ts', { claims: [src('() => Effect.void or so')] }]]),
+      lock,
+      texts: new Map(),
+      agentsText: undefined,
+      evidenceAt: undefined
+    }
+    const result = fouls(input)
+    const foul = result.fouls.find((f) => f.rule === 'observe-changed')
+    expect(foul, JSON.stringify(result.fouls)).toBeDefined()
+    // The message names the second slot, never the bare boundary name.
+    expect(foul!.message).toContain('the observe at Cli[1] changed')
+    expect(foul!.message).not.toContain('the observe at Cli changed')
   })
 })
 

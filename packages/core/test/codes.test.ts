@@ -40,6 +40,7 @@ it.effect('a test and its evidence carry the code of their requirement', () =>
       id: 'doubles.doubles',
       code: 'X-R.doubles',
       boundary: 'doubler',
+      executorIndex: 0,
       vacuous: false,
       status: 'passed'
     })

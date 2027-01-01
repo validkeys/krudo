@@ -530,8 +530,8 @@ describe('claims with the verdict of the latest evidence', () => {
       root: workspace,
       known: {},
       records: [
-        { id: passed, boundary: 'api', vacuous: false, status: 'passed' },
-        { id: failed, boundary: 'api', vacuous: false, status: 'failed' }
+        { id: passed, boundary: 'api', executorIndex: 0, vacuous: false, status: 'passed' },
+        { id: failed, boundary: 'api', executorIndex: 0, vacuous: false, status: 'failed' }
       ]
     })
     const verdicts = new Map((await verdictsOf()).map((verdict) => [verdict.id, verdict.proven]))
