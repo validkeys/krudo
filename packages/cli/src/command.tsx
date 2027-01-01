@@ -2,7 +2,9 @@ import { parseArgs } from 'node:util'
 import React, { useState, useEffect } from 'react'
 import { render, Text } from 'ink'
 import { Data, Effect } from 'effect'
-import { bad, coloursOn } from './style.js'
+import type { ProgressPort } from './generate.js'
+import { bad, coloursOn, quiet } from './style.js'
+import { GenerateProgress, applyProgress, initialRows, type ProgressEvent, type ProgressRow } from './ui.js'
 
 /**
  * What a command is. `index.ts` routes to one; each command lives in its own file.
@@ -153,6 +155,110 @@ export const spin = (label: string): SpinHandle => {
     },
     stop: () => {
       unmount()
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The generate checklist — the live view and its plain fallback
+// ---------------------------------------------------------------------------
+
+/** The port used on non-TTY, async dispatch, and all test paths.
+ * log() fires err(quiet(...)) so non-TTY progress lines still reach
+ * stderr exactly as today; every other method is a no-op.
+ */
+export const noopPort: ProgressPort = {
+  log: (msg) => err(quiet(msg)),
+  onStageStart: () => undefined,
+  onStageDone: () => undefined,
+  onBatchDone: () => undefined,
+  onReviserAttempt: () => undefined,
+  onGateResult: () => undefined,
+  finish: () => undefined
+}
+
+/**
+ * True while a live checklist is mounted. One process shows one live view:
+ * a second startChecklist while one is up gets the plain port back.
+ */
+let checklistActive = false
+
+/**
+ * Clears the live-view guard. Production never calls this; tests use it for
+ * isolation between cases.
+ */
+export const resetChecklistForTesting = (): void => {
+  checklistActive = false
+}
+
+/**
+ * Starts the live generate checklist on stderr and returns the port the
+ * pipeline writes progress through. On a non-TTY stderr, when
+ * KRUDO_PLAIN_PROGRESS=1 or TERM=dumb, or when a live view is already up in
+ * this process, the plain port comes back instead.
+ */
+export const startChecklist = (briefId: string, resumeFrom?: 'gap-check' | undefined): ProgressPort => {
+  // The live view needs a terminal that can take it: without one, or when the
+  // caller asked for plain output, the quiet lines keep flowing as before.
+  const plain =
+    process.stderr.isTTY !== true || process.env['KRUDO_PLAIN_PROGRESS'] === '1' || process.env['TERM'] === 'dumb'
+  if (plain || checklistActive) return noopPort
+
+  checklistActive = true
+
+  // The rows live in this closure, not in React, so the port methods always
+  // fold into the latest rows instead of a stale render's value.
+  let current = initialRows(resumeFrom)
+  const startedAt = Date.now()
+  let ended = false
+
+  type ChecklistSnap = {
+    readonly rows: ReadonlyArray<ProgressRow>
+    readonly summary: ReadonlyArray<string> | undefined
+  }
+  let updateSnap: ((next: ChecklistSnap) => void) | undefined
+
+  const ChecklistView: React.FC = () => {
+    const [snap, setSnap] = useState<ChecklistSnap>({ rows: current, summary: undefined })
+
+    useEffect(() => {
+      updateSnap = setSnap
+      return () => {
+        updateSnap = undefined
+      }
+    }, [])
+
+    return <GenerateProgress briefId={briefId} startedAt={startedAt} rows={snap.rows} summary={snap.summary} />
+  }
+
+  const instance = render(<ChecklistView />, { stderr: process.stderr })
+
+  // Never setInterval-poll for state (unlike spin()): events push. `current`
+  // advances here even before the view's first effect has wired updateSnap,
+  // so no event is ever lost — the next push carries the full state.
+  const push = (event: ProgressEvent): void => {
+    if (ended) return
+    current = applyProgress(current, event)
+    updateSnap?.({ rows: current, summary: undefined })
+  }
+
+  return {
+    log: () => undefined, // The checklist IS the view on a TTY.
+    onStageStart: (stage) => push({ type: 'stage-start', stage }),
+    onStageDone: (stage, detail) => push({ type: 'stage-done', stage, ...(detail !== undefined && { detail }) }),
+    onBatchDone: (index, total, placedNames) => push({ type: 'batch-done', index, total, placedNames }),
+    onReviserAttempt: (attempt, max, claimName) => push({ type: 'reviser-attempt', claimName, attempt, max }),
+    onGateResult: (kind, passed, detail) =>
+      push({ type: 'gate-result', kind, passed, ...(detail !== undefined && { detail }) }),
+    finish: (summary) => {
+      if (ended) return
+      ended = true
+      // One final frame carrying the summary, then unmount: Ink prints the
+      // last frame as static output, so the tail stays on screen. No
+      // setTimeout — the beat is the unmount itself.
+      updateSnap?.({ rows: current, summary })
+      instance.unmount()
+      checklistActive = false
     }
   }
 }

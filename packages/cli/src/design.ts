@@ -52,7 +52,8 @@ import {
   type InterfaceCallers,
   type InvalidDesign,
   type PassOver,
-  type PhaseRow
+  type PhaseRow,
+  type RawItem
 } from './designstore.js'
 import { type ChangeRawItem, type ContractStatus } from './changestore.js'
 import { contractOf } from './changegates.js'
@@ -317,11 +318,12 @@ interface Run {
   readonly passedOver: ReadonlyArray<PassOver>
 }
 
-/** Runs the gates and numbers what they found, with every pass-over the design remembers. */
+/** Runs the gates and numbers what they found, with every pass-over the design remembers; `extra` items join the gates' own before numbering. */
 const runNumbered = async (
   design: Design,
   prepared: Prepared,
-  ask: AskFn
+  ask: AskFn,
+  extra?: ReadonlyArray<RawItem>
 ): Promise<Run | { readonly ok: false; readonly message: string }> => {
   // One table per run, over the same tree the gates read: the symbol check
   // sees what the layer gate sees, and no gate builds a table itself.
@@ -337,7 +339,50 @@ const runNumbered = async (
   if (!run.ok) return run
   const passedOver = readGateRun(prepared.root, design.id)?.passedOver ?? []
   const { items, ...rest } = run
-  return { ...rest, items: numberItems(items, passedOver), passedOver }
+  return { ...rest, items: numberItems([...items, ...(extra ?? [])], passedOver), passedOver }
+}
+
+/**
+ * The sizing warnings of a design's tasks: one per task whose estimated_minutes
+ * is absent or outside 30-150. Keys are stable across runs, so a pass-over is
+ * recognised the next time (decision 54). A design on which no task carries any
+ * of the rich fields is old-shape and gets none — that is how designs written
+ * before the fields stay unaffected without a schema version.
+ */
+export const sizingItems = (design: Design): ReadonlyArray<RawItem> => {
+  const tasks = design.phases.flatMap((phase) => phase.tasks)
+  const newShape = tasks.some(
+    (task) =>
+      task.estimated_minutes !== undefined ||
+      task.instructions !== undefined ||
+      task.style_anchors !== undefined ||
+      task.tdd_checklist !== undefined ||
+      task.acceptance_criteria !== undefined ||
+      task.drift_policy !== undefined
+  )
+  if (!newShape) return []
+  const items: Array<RawItem> = []
+  for (const task of tasks) {
+    const minutes = task.estimated_minutes
+    if (minutes === undefined) {
+      items.push({
+        kind: 'finding',
+        gate: 'plan-sizing',
+        key: `plan-sizing:${task.id}:missing`,
+        severity: 'warning',
+        text: `Task "${task.id}" carries no estimated_minutes (target 30-150).`
+      })
+    } else if (minutes < 30 || minutes > 150) {
+      items.push({
+        kind: 'finding',
+        gate: 'plan-sizing',
+        key: `plan-sizing:${task.id}:outside`,
+        severity: 'warning',
+        text: `Task "${task.id}" estimates ${minutes} minutes, outside the 30-150 target.`
+      })
+    }
+  }
+  return items
 }
 
 const gatesResult = (design: Design, run: Run, next: string, report: string): DesignGatesResult => ({
@@ -421,7 +466,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
     return [...seen.values()].slice(0, 8)
   }
 
-  /** The Planner's prompt (decision 48): the role with its skill, the project rules, the code map, the architecture and the lint, and the brief. */
+  /** The Planner's prompt (decision 48): the role with its skill, the project rules and their plan rules, the code map, the architecture and the lint, and the brief. */
   const plannerPrompt = async (
     prepared: Prepared,
     input: Parameters<typeof renderPlannerInput>[0],
@@ -432,7 +477,11 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   ): Promise<string> => {
     const { root, config } = prepared
     const agentsMd = join(root, 'krudo', 'AGENTS.md')
-    const projectRules = existsSync(agentsMd) ? readFileSync(agentsMd, 'utf8').trim() || undefined : undefined
+    // The `## Plan Rules` section is pulled out of the rules so the Planner reads it once,
+    // as its own file in `given`, instead of finding it again inside the project rules.
+    const agentsText = existsSync(agentsMd) ? readFileSync(agentsMd, 'utf8').trim() : ''
+    const { rules: strippedRules, planRules } = planRulesOf(agentsText)
+    const projectRules = strippedRules === '' ? undefined : strippedRules
     const skill = boundSkill(config?.skills, 'planner', root)
     let code: string | undefined
     if (config?.codeMap !== false) {
@@ -448,6 +497,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       { path: `krudo rule lint at ${short(input.lint.revision)}`, text: lintText },
       { path: `the source files of the krudo root (${files.length})`, text: files.join('\n') }
     ]
+    if (planRules !== undefined) given.push({ path: 'krudo/AGENTS.md ## Plan Rules', text: planRules })
     if (input.recall.length > 0) given.push({ path: 'what was decided before', text: input.recall.join('\n') })
     const layers: ContextLayers = {
       role: skill === undefined ? planner.instructions : withSkill(planner.instructions, skill),
@@ -732,7 +782,10 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         return design.state
       }
 
-      const run = await runNumbered(read.design, prepared, ask)
+      // The sizing question is asked with the tasks, not the shape: the plan's estimates are
+      // agreed when its tasks are, and the findings then block and pass over like any other.
+      const extra = part === 'tasks' ? sizingItems(read.design) : []
+      const run = await runNumbered(read.design, prepared, ask, extra)
       if (!run.ok) return usage(emptyAgree(), run.message)
       let items = run.items
       let passed: ReadonlyArray<{ n: number; reason: string }> | undefined
@@ -1363,7 +1416,34 @@ const interfacesOf = (designMd: string, root: string): ReadonlyArray<PlannerInte
   return interfaces
 }
 
-/** The tasks of a `tasks.md`: every checklist item under its heading; a cited path that is not in the tree is new. */
+/**
+ * Splits the project's agent file into its rules and its `## Plan Rules`
+ * section, so the Planner is told the section once, as its own file, instead
+ * of finding it twice inside the rules. The section runs from the first
+ * `## Plan Rules` heading to the next `## ` heading (exclusive) or to the end;
+ * a second occurrence is left in place — dedup is not this helper's job.
+ */
+export const planRulesOf = (projectRules: string): { rules: string; planRules: string | undefined } => {
+  const lines = projectRules.split('\n')
+  const start = lines.findIndex((line) => line.startsWith('## Plan Rules'))
+  if (start === -1) return { rules: projectRules, planRules: undefined }
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (lines[i]!.startsWith('## ')) {
+      end = i
+      break
+    }
+  }
+  // Only the ends are trimmed; the blank runs a file keeps inside itself stay as they are.
+  const planRules = lines.slice(start, end).join('\n').trim()
+  const rules = [...lines.slice(0, start), ...lines.slice(end)].join('\n').trim()
+  return { rules, planRules }
+}
+
+/**
+ * The tasks of a `tasks.md`: every checklist item under its heading; a cited path that is not in the tree is new.
+ * The OpenSpec import reads the body checklist only: none of the rich frontmatter fields is carried.
+ */
 const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => {
   type ImportedTask = Omit<PlannerPhase['tasks'][number], 'paths'> & {
     paths: Array<PlannerPhase['tasks'][number]['paths'][number]>

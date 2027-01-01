@@ -45,11 +45,34 @@ export const PlannerPath = Schema.Struct({
 })
 export type PlannerPath = typeof PlannerPath.Type
 
+/**
+ * One style anchor of a task: the file, the lines and the note. The anchor is
+ * copied from the user's plan rules, never invented by the model.
+ */
+export const PlannerStyleAnchor = Schema.Struct({
+  path: Schema.NonEmptyString,
+  lines: Schema.String,
+  note: Schema.String
+})
+export type PlannerStyleAnchor = typeof PlannerStyleAnchor.Type
+
 /** One task: what to do, and the paths it touches. */
 export const PlannerTask = Schema.Struct({
   id: Schema.NonEmptyString,
   title: Schema.NonEmptyString,
-  paths: Schema.Array(PlannerPath)
+  paths: Schema.Array(PlannerPath),
+  /** The minutes the task should take; the target is 30-150. */
+  estimated_minutes: Schema.optional(Schema.Number),
+  /** The style anchors the task follows, copied from the user's plan rules. */
+  style_anchors: Schema.optional(Schema.Array(PlannerStyleAnchor)),
+  /** The step-by-step directions for the task. */
+  instructions: Schema.optional(Schema.String),
+  /** How the task is driven test-first; at least one entry starts with "Run:". */
+  tdd_checklist: Schema.optional(Schema.Array(Schema.String)),
+  /** What is true when the task is done, each in one checkable sentence. */
+  acceptance_criteria: Schema.optional(Schema.Array(Schema.String)),
+  /** What to do when the work drifts outside the task's paths. */
+  drift_policy: Schema.optional(Schema.String)
 })
 export type PlannerTask = typeof PlannerTask.Type
 
@@ -57,7 +80,15 @@ export type PlannerTask = typeof PlannerTask.Type
 export const PlannerPhase = Schema.Struct({
   name: Schema.NonEmptyString,
   goal: Schema.NonEmptyString,
-  tasks: Schema.Array(PlannerTask)
+  tasks: Schema.Array(PlannerTask),
+  /** The milestone id of the phase, e.g. m0, m1. */
+  id: Schema.optional(Schema.String),
+  /** What the phase delivers, in business terms. */
+  deliverables: Schema.optional(Schema.Array(Schema.String)),
+  /** The ids of the phases this one waits for. */
+  dependencies: Schema.optional(Schema.Array(Schema.String)),
+  /** True on the one dedicated review/acceptance phase. */
+  acceptance: Schema.optional(Schema.Boolean)
 })
 export type PlannerPhase = typeof PlannerPhase.Type
 
@@ -151,6 +182,14 @@ Rules:
 - Divide the work into phases; each phase has a goal and tasks; each task
   lists every path it touches, relative to the krudo root. Mark a path that
   does not exist yet with new: true.
+- Every task also carries estimated_minutes (target 30-150), a tdd_checklist
+  with at least one step that starts with "Run:", acceptance_criteria, a
+  drift_policy, and its step-by-step instructions.
+- A task's style_anchors are copied only from the plan rules given in the
+  prompt's context, never invented.
+- Make the last phase the dedicated acceptance phase, marked acceptance:
+  true; its tasks verify the work, each with non-empty acceptance_criteria
+  and a "Run:" step in its tdd_checklist.
 - Every interface's file is touched by some task, and an interface that is
   not new says how many call sites it has at the head (callers).
 - List the decisions you need from the user: the question, the options, and
@@ -170,8 +209,21 @@ Respond with valid JSON:
   ],
   "phases": [
     { "name": "<phase>", "goal": "<business goal>", "tasks": [
-      { "id": "T1", "title": "<what to do>", "paths": [ { "path": "<file>", "new": false } ] }
-    ] }
+      { "id": "T1", "title": "<what to do>", "paths": [ { "path": "<file>", "new": false } ],
+        "estimated_minutes": 45,
+        "style_anchors": [ { "path": "<file>", "lines": "<lines>", "note": "<the style to follow>" } ],
+        "instructions": "<step-by-step directions>",
+        "tdd_checklist": ["Run: <command>", "Verify: <what is true>"],
+        "acceptance_criteria": ["<what is true when the task is done>"],
+        "drift_policy": "<what to do when the work drifts>" }
+    ] },
+    { "name": "Review & acceptance", "goal": "Verify the implementation is complete and clean",
+      "acceptance": true, "tasks": [{ "id": "TN", "title": "Run krudo feature review and pnpm check; fix all findings",
+      "paths": [ { "path": "<file>", "new": false } ],
+      "estimated_minutes": 60,
+      "tdd_checklist": ["Run: pnpm check", "Run: krudo feature review <id>", "Verify: exit 0, no findings"],
+      "acceptance_criteria": ["krudo feature review passes", "pnpm check clean"],
+      "drift_policy": "Stop immediately if files outside the design's paths are required." }] }
   ],
   "decisions": [
     { "question": "<question>", "options": ["<option>"], "recommendation": "<option>" }
@@ -194,6 +246,26 @@ Respond with valid JSON:
         if (task.paths.length === 0) reasons.push(`Task "${task.id}" lists no path.`)
         for (const { path } of task.paths) {
           if (!isRootPath(path)) reasons.push(`"${path}" in task "${task.id}" is not a path under the krudo root.`)
+        }
+      }
+    }
+
+    // The acceptance phase is the proof the work will be verified: one phase,
+    // the last, keyed off the acceptance flag and never off the phase's name.
+    const accepting = output.phases.filter((phase) => phase.acceptance === true)
+    if (accepting.length !== 1) {
+      reasons.push(`The proposal holds ${accepting.length} acceptance phases, and exactly one is required.`)
+    } else {
+      const acceptance = accepting[0]!
+      if (output.phases[output.phases.length - 1] !== acceptance) {
+        reasons.push('The acceptance phase is not the last phase.')
+      }
+      for (const task of acceptance.tasks) {
+        const criteria = task.acceptance_criteria ?? []
+        if (criteria.length === 0)
+          reasons.push(`Task "${task.id}" of the acceptance phase lists no acceptance criterion.`)
+        if (!(task.tdd_checklist ?? []).some((entry) => entry.includes('Run:'))) {
+          reasons.push(`Task "${task.id}" of the acceptance phase lists no tdd step with "Run:".`)
         }
       }
     }
@@ -357,6 +429,13 @@ export const renderDesignReviewInput = (input: DesignReviewInput): string => {
     lines.push(`### Phase ${phase.name}: ${phase.goal}`)
     for (const task of phase.tasks) {
       lines.push(`- ${task.id} ${task.title}: ${task.paths.map((p) => `${p.new ? 'new: ' : ''}${p.path}`).join(', ')}`)
+      if (task.estimated_minutes !== undefined) lines.push(`  est. ${task.estimated_minutes}m`)
+      if (task.acceptance_criteria !== undefined && task.acceptance_criteria.length > 0) {
+        lines.push(`  criteria: ${task.acceptance_criteria.join('; ')}`)
+      }
+      if (task.tdd_checklist !== undefined && task.tdd_checklist.length > 0) {
+        lines.push(`  tdd: ${task.tdd_checklist.join('; ')}`)
+      }
     }
     lines.push('')
   }

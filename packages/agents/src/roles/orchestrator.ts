@@ -227,7 +227,12 @@ export const renderOrchestratorInput = (input: OrchestratorInput): string => {
   for (const phase of input.phases) {
     lines.push(`### ${phase.name}: ${phase.goal}`)
     for (const task of phase.tasks) {
-      lines.push(`- ${task.id} ${task.title}: ${task.paths.map((p) => `${p.new ? 'new: ' : ''}${p.path}`).join(', ')}`)
+      // The estimate is the one rich field the assignment needs: it orders the
+      // tasks. The rest stay out on purpose; the stored design remains the spine.
+      const est = task.estimated_minutes !== undefined ? ` (est. ${task.estimated_minutes}m)` : ''
+      lines.push(
+        `- ${task.id} ${task.title}: ${task.paths.map((p) => `${p.new ? 'new: ' : ''}${p.path}`).join(', ')}${est}`
+      )
     }
     lines.push('')
   }

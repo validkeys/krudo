@@ -1,6 +1,6 @@
 import { Effect } from 'effect'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parseSync } from 'oxc-parser'
@@ -24,7 +24,7 @@ import {
   type GatekeeperInput,
   type GateFailure
 } from '@krudo/agents'
-import { type Command, err, spin, UsageError } from './command.js'
+import { type Command, err, noopPort, startChecklist, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace, claimFiles, type Workspace } from './workspace.js'
 import { index as indexWorkspace, type Index } from './claims.js'
@@ -44,6 +44,7 @@ import { applyFiles, undoFiles, type AppliedEntry } from './apply.js'
 import { head, quiet, caution, cmd as runCmd } from './style.js'
 import { lintLines, runTests } from './prove.js'
 import { dedupeGaps } from './gapdedupe.js'
+import { progressStages, batchStage, reviserStage } from './ui.js'
 
 // ---------------------------------------------------------------------------
 // GenerateDeps — the seam tests inject into
@@ -83,6 +84,29 @@ export interface GenerateDeps {
    * lies; this is what catches it. Absent: the stage is skipped.
    */
   readonly typecheckOf?: ((pkgPath: string) => Promise<LintReport>) | undefined
+}
+
+/**
+ * Progress commentary out of the generate pipeline. The pipeline calls these
+ * instead of writing to stderr directly: on a terminal the checklist renders
+ * them live, everywhere else they degrade to quiet log lines.
+ */
+export interface ProgressPort {
+  /** Quiet progress commentary — replaces err(quiet(...)). Hard diagnostic err() calls are NOT routed here. */
+  readonly log: (msg: string) => void
+  readonly onStageStart: (stage: string) => void
+  readonly onStageDone: (stage: string, detail?: string) => void
+  /** Called after applyFiles returns for a batch — placedNames are known post-placement only. */
+  readonly onBatchDone: (index: number, total: number, placedNames: ReadonlyArray<string>) => void
+  readonly onReviserAttempt: (attempt: number, max: number, claimName: string) => void
+  readonly onGateResult: (kind: 'lint' | 'typecheck' | 'tests', passed: boolean, detail?: string) => void
+  /**
+   * Renders the final summary lines and unmounts the live view, then makes
+   * every method a no-op. Replaces spin().stop(); the solution's interface
+   * is extended with it because the pipeline needs one shutdown hook that
+   * also carries the "what next" frame. (assumption: true, rationale above)
+   */
+  readonly finish: (summary: ReadonlyArray<string>) => void
 }
 
 // ---------------------------------------------------------------------------
@@ -165,24 +189,40 @@ const errResult = (exit: 1 | 2, message: string, briefId: string): VerbResult<Ge
 
 /**
  * The result when another live run holds the brief lock: say so, and ask for
- * a poll. Nothing was started here; the running run owns the brief.
+ * a poll. Nothing was started here; the running run owns the brief. When the
+ * holder left a stage sidecar, its stage is named — with the stage's own
+ * em-dashes flattened, since one em-dash already separates it from the rest.
  */
-const alreadyGenerating = (briefId: string, startedAt: string, report: string): VerbResult<GenerateResult> => ({
-  exit: 0,
-  result: {
-    brief: briefId,
-    state: 'generating',
-    proposals: [],
-    notes: [],
-    ruleOverrides: [],
-    report,
-    next: `Run \`krudo brief generate ${briefId}\` again to get the result.`
-  },
-  text: `Brief ${briefId} is already generating ${quiet(`(started ${startedAt})`)}. Run ${runCmd(
-    `\`krudo brief generate ${briefId}\``
-  )} again to get the result.`,
-  diagnostics: []
-})
+const alreadyGenerating = (
+  briefId: string,
+  startedAt: string,
+  report: string,
+  stage?: string | undefined
+): VerbResult<GenerateResult> => {
+  const stageText = stage === undefined ? '' : ` — ${stage.replace(/ — /g, ' ')}`
+  return {
+    exit: 0,
+    result: {
+      brief: briefId,
+      state: 'generating',
+      proposals: [],
+      notes: [],
+      ruleOverrides: [],
+      report,
+      next: `Run \`krudo brief generate ${briefId}\` again to get the result.`
+    },
+    text: `Brief ${briefId} is already generating${stageText} ${quiet(`(started ${startedAt})`)}. Run ${runCmd(
+      `\`krudo brief generate ${briefId}\``
+    )} again to get the result.`,
+    diagnostics: []
+  }
+}
+
+/** The checklist's final frame: the result's headline and its next command. */
+const summaryLinesOf = (result: VerbResult<GenerateResult>): ReadonlyArray<string> => {
+  const headline = result.text.split('\n')[0] ?? ''
+  return result.result.next === '' ? [headline] : [headline, result.result.next]
+}
 
 /**
  * The next-step line after a gap check: it names the gaps actually waiting on
@@ -356,7 +396,7 @@ const runAuthorPhase = async (
   _ctxResult: Awaited<ReturnType<typeof roleContext>>,
   deps: GenerateDeps,
   inScope: ReadonlyArray<Brief['requirements'][number]> = brief.requirements,
-  spinner: ReturnType<typeof spin> = { update: () => undefined, stop: () => undefined }
+  port: ProgressPort
 ): Promise<VerbResult<GenerateResult>> => {
   // A refusal an earlier attempt left on the brief: carried into the result
   // so a retry shows why the last one failed, even when that response was
@@ -382,7 +422,7 @@ const runAuthorPhase = async (
     reasons: ReadonlyArray<string>,
     message: string
   ): VerbResult<GenerateResult> => {
-    spinner.stop()
+    port.finish([message.split('\n')[0] ?? '', ...reasons.slice(0, 3)])
     const fresh = readBrief(pkgPath, brief.id) ?? brief
     const retryable = fresh.state === 'generating' || fresh.state === 'gap-check' || fresh.state === 'agreed'
     saveBrief(pkgPath, {
@@ -487,8 +527,8 @@ const runAuthorPhase = async (
   }
 
   // Build the Author's prompt via roleContext (uses the author role).
-  err(quiet(`krudo: preparing context…`))
-  spinner.update('preparing context…')
+  // Commentary only: the Critic branch owns the Prepare-context row.
+  port.log(`krudo: preparing context…`)
   let authorCtx: Awaited<ReturnType<typeof roleContext>>
   try {
     authorCtx = await roleContext(
@@ -540,14 +580,10 @@ const runAuthorPhase = async (
   const batches = chunk(inScope, AUTHOR_BATCH_SIZE)
 
   for (const [bi, batch] of batches.entries()) {
-    err(
-      quiet(
-        `krudo: writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`
-      )
+    port.log(
+      `krudo: writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`
     )
-    spinner.update(
-      `writing batch ${bi + 1} of ${batches.length} (${batch.length} requirement${batch.length === 1 ? '' : 's'})…`
-    )
+    port.onStageStart(batchStage(bi + 1, batches.length))
     // Build the Author input for this batch.
     const batchInput: AuthorInput = {
       requirements: batch.map((r) => ({
@@ -634,6 +670,12 @@ const runAuthorPhase = async (
     for (const entry of batchApplied) {
       written.add(entry.path)
     }
+    // Placed names are known post-placement only: the batch row's children.
+    port.onBatchDone(
+      bi + 1,
+      batches.length,
+      batchApplied.map((e) => e.path)
+    )
 
     authorFiles.push(...authorOutput.files)
     authorNotes.push(...authorOutput.notes)
@@ -643,10 +685,10 @@ const runAuthorPhase = async (
     // gate refusal on the next attempt rather than surfacing at the final gate
     // stage where only the Reviser is in scope (and it cannot fix imports).
     if (deps.typecheckOf !== undefined) {
-      err(quiet(`krudo: typechecking batch ${bi + 1}…`))
-      spinner.update(`typechecking batch ${bi + 1}…`)
+      port.log(`krudo: typechecking batch ${bi + 1}…`)
       const batchTypecheckReport = await deps.typecheckOf(pkgPath)
       if (batchTypecheckReport.errors.length > 0) {
+        port.onGateResult('typecheck', false, `batch ${bi + 1} — retrying with the Author`)
         // Undo this batch's placed files and re-run the Author with the
         // typecheck errors injected as a refusal note, up to 2 extra attempts.
         undoFiles(pkgPath, batchApplied)
@@ -699,6 +741,13 @@ const runAuthorPhase = async (
         )
         applied.push(...retryBatchApplied)
         for (const entry of retryBatchApplied) written.add(entry.path)
+        // The first attempt's files were undone: the batch row must show what
+        // is actually placed now, not what the failed attempt placed.
+        port.onBatchDone(
+          bi + 1,
+          batches.length,
+          retryBatchApplied.map((e) => e.path)
+        )
 
         authorFiles.push(...retryOutput.files)
         authorNotes.push(...retryOutput.notes)
@@ -726,8 +775,10 @@ const runAuthorPhase = async (
   // -------------------------------------------------------------------------
 
   // Lint: a lint error undoes the run and is refused.
+  port.onStageStart(progressStages.lint)
   const lintReport = await deps.lintOf(idx)
   if (lintReport.errors.length > 0) {
+    port.onGateResult('lint', false, lintReport.errors[0])
     // Undo everything placed.
     undoFiles(pkgPath, applied)
     return refused(
@@ -736,6 +787,13 @@ const runAuthorPhase = async (
       `krudo: lint errors after placing the tests:\n${lintReport.errors.map((e) => `  - ${e}`).join('\n')}`
     )
   }
+  port.onGateResult(
+    'lint',
+    true,
+    lintReport.warnings.length > 0
+      ? `${lintReport.warnings.length} warning${lintReport.warnings.length === 1 ? '' : 's'}`
+      : undefined
+  )
 
   // Run: check each new claim's evidence.
   // Derive the meta code from the file path basename (e.g. krudo/CART-R.foo.ts → CART-R.foo).
@@ -751,6 +809,8 @@ const runAuthorPhase = async (
   /**
    * Runs the typecheck and test-run gate on the placed files.
    * Returns the gate errors found and the raw evidence from the last run.
+   * The stage events live here, so the first gate and every Reviser re-run
+   * report the same way.
    */
   const runGate = async (): Promise<{
     typecheckErrors: ReadonlyArray<string>
@@ -758,14 +818,22 @@ const runAuthorPhase = async (
     lastEvidence: ReadonlyArray<ClaimEvidence>
   }> => {
     // Typecheck first.
+    port.log(`krudo: typechecking…`)
+    port.onStageStart(progressStages.typecheck)
     if (deps.typecheckOf !== undefined) {
       const typecheckReport = await deps.typecheckOf(pkgPath)
+      port.onGateResult('typecheck', typecheckReport.errors.length === 0, typecheckReport.errors[0])
       if (typecheckReport.errors.length > 0) {
         return { typecheckErrors: typecheckReport.errors, runErrors: [], lastEvidence: [] }
       }
+    } else {
+      // No typechecker wired: report the pass so the row does not hang running.
+      port.onGateResult('typecheck', true, undefined)
     }
 
     // Run.
+    port.log(`krudo: running tests…`)
+    port.onStageStart(progressStages.tests)
     const ev = await deps.runClaims(newClaimCodes, wsRoot)
     const runErrs: Array<string> = []
     const slugify = (s: string): string =>
@@ -824,6 +892,11 @@ const runAuthorPhase = async (
       }
     }
 
+    port.onGateResult(
+      'tests',
+      runErrs.length === 0,
+      `${newClaimCodes.length} claim${newClaimCodes.length === 1 ? '' : 's'} run`
+    )
     return { typecheckErrors: [], runErrors: runErrs, lastEvidence: ev }
   }
 
@@ -860,11 +933,8 @@ const runAuthorPhase = async (
     return undefined
   }
 
-  // Run the gate for the first time.
-  err(quiet(`krudo: typechecking…`))
-  spinner.update('typechecking…')
-  err(quiet(`krudo: running tests…`))
-  spinner.update('running tests…')
+  // Run the gate for the first time. Its stage announcements live inside
+  // runGate, so the first gate and every re-run report the same way.
   const firstGateResult = await runGate()
   let firstTypecheckErrors = firstGateResult.typecheckErrors
   let firstRunErrors = firstGateResult.runErrors
@@ -933,12 +1003,10 @@ const runAuthorPhase = async (
         const executor = claim.executors.find((ex) => ex.act && ex.observe && !ex.todo && !ex.skip)
         if (!executor) continue
 
-        err(
-          quiet(
-            `krudo: Tier 2 — Reviser attempt ${revAttempt}/${REVISER_MAX_ATTEMPTS} for claim "${req.name}" (${gateFailure.kind})…`
-          )
+        port.log(
+          `krudo: Tier 2 — Reviser attempt ${revAttempt}/${REVISER_MAX_ATTEMPTS} for claim "${req.name}" (${gateFailure.kind})…`
         )
-        spinner.update(`Reviser attempt ${revAttempt}/${REVISER_MAX_ATTEMPTS}…`)
+        port.onReviserAttempt(revAttempt, REVISER_MAX_ATTEMPTS, req.name)
 
         const reviserInput = {
           observe: executor.observe,
@@ -953,6 +1021,7 @@ const runAuthorPhase = async (
         if (reviserProposal.status === 'refused') {
           // Reviser itself was refused (schema/gate failure) — log and continue.
           err(quiet(`krudo: Tier 2 — Reviser refused for claim "${req.name}": ${reviserProposal.reasons.join('; ')}`))
+          port.onStageDone(reviserStage(req.name, revAttempt, REVISER_MAX_ATTEMPTS), 'refused')
           continue
         }
 
@@ -965,6 +1034,7 @@ const runAuthorPhase = async (
               `krudo: Tier 2 — Reviser cannot-fix for claim "${req.name}" (${gateFailure.kind}): ${revOutput.reason}`
             )
           )
+          port.onStageDone(reviserStage(req.name, revAttempt, REVISER_MAX_ATTEMPTS), 'cannot-fix')
           undoFiles(pkgPath, applied)
           return refused(
             'gate',
@@ -983,13 +1053,13 @@ const runAuthorPhase = async (
             `krudo: Tier 2 — Reviser changed act for claim "${req.name}" (${gateFailure.kind}): ${revOutput.reason}`
           )
         )
+        port.onStageDone(reviserStage(req.name, revAttempt, REVISER_MAX_ATTEMPTS), revOutput.reason)
       }
 
       if (!anyRepaired) break
 
       // Re-run the gate after repairs.
-      err(quiet(`krudo: re-running gate after Tier 2 repair…`))
-      spinner.update('re-running gate after repair…')
+      port.log(`krudo: re-running gate after repair…`)
       const { typecheckErrors: reTypecheckErrors, runErrors: reRunErrors, lastEvidence: reEvidence } = await runGate()
       firstTypecheckErrors = reTypecheckErrors
       firstRunErrors = reRunErrors
@@ -1016,6 +1086,7 @@ const runAuthorPhase = async (
   // Gate passed: record the brief run time. The proposal dir has served its
   // purpose: every file is placed, so the next brief starts clean.
   rmSync(propDir, { recursive: true, force: true })
+  port.onStageStart(progressStages.proposed)
   const gateNotesAll: Array<string> = [
     ...gateNotes,
     ...(batches.length > 1
@@ -1079,7 +1150,9 @@ const runAuthorPhase = async (
     ].join('\n'),
     diagnostics: []
   }
-  spinner.stop()
+  port.onStageDone(progressStages.proposed, `${appliedPaths.length} file${appliedPaths.length === 1 ? '' : 's'} placed`)
+  // No finish here: run() ends the view with the result's headline and next
+  // command, in the one place every exit flows through.
   return finalResult
 }
 
@@ -1111,6 +1184,45 @@ export interface BriefLock {
 
 /** The lock file for a brief, beside its brief JSON. */
 export const briefLockFile = (pkgPath: string, id: string): string => join(pkgPath, 'krudo', 'briefs', `${id}.lock`)
+
+/** What a stage sidecar holds: the stage a running generate is at. */
+export interface BriefStage {
+  readonly stage: string
+}
+
+/** The stage sidecar file for a brief, beside its lock file. */
+export const briefStageFile = (pkgPath: string, id: string): string => join(pkgPath, 'krudo', 'briefs', `${id}.stage`)
+
+/**
+ * Records the stage a running generate is at, beside its lock file. Best
+ * effort: a progress write never fails a run. Write-then-rename so a reader
+ * never sees a half-written file (macOS/Linux; the same assumption
+ * process.kill(pid, 0) in briefLockStale already makes).
+ */
+export const writeStageSidecar = (pkgPath: string, id: string, stage: string): void => {
+  try {
+    const file = briefStageFile(pkgPath, id)
+    writeFileSync(`${file}.tmp`, JSON.stringify({ stage } satisfies BriefStage))
+    renameSync(`${file}.tmp`, file)
+  } catch {
+    // Never fail a run for progress.
+  }
+}
+
+/**
+ * Reads the stage a running generate is at. The sidecar is valid only while
+ * the lock it belongs to is still held: no lock, no stage. Returns undefined
+ * when the file is absent, unreadable, or its stage is not a non-empty string.
+ */
+export const readStageSidecar = (pkgPath: string, id: string): string | undefined => {
+  if (readBriefLock(briefLockFile(pkgPath, id)) === undefined) return undefined
+  try {
+    const raw = JSON.parse(readFileSync(briefStageFile(pkgPath, id), 'utf8')) as Partial<BriefStage>
+    return typeof raw.stage === 'string' && raw.stage !== '' ? raw.stage : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** Reads a brief lock, or undefined when it is absent or unreadable. */
 export const readBriefLock = (file: string): BriefLock | undefined => {
@@ -1147,6 +1259,8 @@ export const acquireBriefLock = (pkgPath: string, id: string): BriefLock | undef
   if (existing !== undefined) {
     if (!briefLockStale(existing)) return undefined
     rmSync(file, { force: true })
+    // The stale holder's stage is as dead as its lock: take both over clean.
+    rmSync(briefStageFile(pkgPath, id), { force: true })
   }
   const lock: BriefLock = { pid: process.pid, at: new Date().toISOString() }
   try {
@@ -1164,6 +1278,8 @@ export const releaseBriefLock = (pkgPath: string, id: string): void => {
   const lock = readBriefLock(file)
   if (lock !== undefined && lock.pid !== process.pid) return
   rmSync(file, { force: true })
+  // The sidecar is valid only while the lock exists: remove both together.
+  rmSync(briefStageFile(pkgPath, id), { force: true })
 }
 
 export const makeGenerate = (
@@ -1250,10 +1366,11 @@ export const makeGenerate = (
     const briefFile = `${pkg.path}/krudo/briefs/${briefId}.json`
     const heldLock = readBriefLock(briefLockFile(pkg.path, briefId))
     if (heldLock !== undefined && !briefLockStale(heldLock)) {
-      return alreadyGenerating(briefId, heldLock.at, briefFile)
+      return alreadyGenerating(briefId, heldLock.at, briefFile, readStageSidecar(pkg.path, briefId))
     }
     if (acquireBriefLock(pkg.path, briefId) === undefined) {
-      // A racer took it between the read and the take.
+      // A racer took it between the read and the take: it started only
+      // moments ago, so no sidecar stage is worth reporting yet.
       return alreadyGenerating(briefId, 'just now', briefFile)
     }
 
@@ -1301,6 +1418,8 @@ export const makeGenerate = (
           if (!settled) {
             // Still running: return generating immediately. The lock check
             // above normally catches this first; this is the safety net.
+            // When the running work left a stage sidecar, say where it is.
+            const stage = readStageSidecar(pkg.path, briefId)
             return {
               exit: 0,
               result: {
@@ -1312,7 +1431,9 @@ export const makeGenerate = (
                 report: briefFile,
                 next: `Run \`krudo brief generate ${briefId}\` again to get the result.`
               },
-              text: `Brief ${briefId} is still generating. Run ${runCmd(`\`krudo brief generate ${briefId}\``)} again to get the result.`,
+              text: `Brief ${briefId} is still generating${
+                stage === undefined ? '' : ` — ${stage.replace(/ — /g, ' ')}`
+              }. Run ${runCmd(`\`krudo brief generate ${briefId}\``)} again to get the result.`,
               diagnostics: []
             }
           }
@@ -1323,7 +1444,9 @@ export const makeGenerate = (
           // Fall through to the state-specific handling below.
         } else {
           // Start work in background, record in inFlight and the module registry.
-          const workDone = runWork(briefId, pkg, workspace, deps)
+          // The detached work never gets a TTY port: the plain port keeps any
+          // progress it reports on stderr, exactly as before.
+          const workDone = runWork(briefId, pkg, workspace, deps, noopPort)
             .then(() => {
               inFlightRegistry.delete(briefId)
             })
@@ -1357,7 +1480,13 @@ export const makeGenerate = (
         }
       }
 
-      return runLocked(briefId, brief, pkg, workspace, deps)
+      // The blocking path owns the live view: the checklist renders on stderr
+      // at a terminal, the plain port runs everywhere else. The view ends
+      // here, on the result's headline and next command.
+      const port = startChecklist(briefId, brief.state === 'gap-check' ? 'gap-check' : undefined)
+      const result = await runLocked(briefId, brief, pkg, workspace, deps, port)
+      port.finish(summaryLinesOf(result))
+      return result
     } finally {
       if (!transferred) releaseBriefLock(pkg.path, briefId)
     }
@@ -1372,18 +1501,27 @@ export const makeGenerate = (
     brief: Brief,
     pkg: Workspace['packages'][number],
     workspace: Workspace,
-    deps: GenerateDeps
+    deps: GenerateDeps,
+    port: ProgressPort
   ): Promise<VerbResult<GenerateResult>> => {
-    // Start a live spinner for the whole run. It stops on every exit path.
-    const spinner = spin('preparing context…')
+    // The one wrapper every caller gets sidecar recording from: each stage
+    // start lands on disk beside the lock, so a second call can say where
+    // the running generate is.
+    const p: ProgressPort = {
+      ...port,
+      onStageStart: (stage) => {
+        writeStageSidecar(pkg.path, briefId, stage)
+        port.onStageStart(stage)
+      }
+    }
 
     // Build the claims index.
     let idx: Index
     try {
       idx = await Effect.runPromise(Effect.mapError(indexWorkspace(workspace), (e) => new Error(e.message)))
     } catch (e) {
-      spinner.stop()
       const msg = e instanceof Error ? e.message : String(e)
+      p.finish([`krudo: ${msg}`])
       return errResult(1, `krudo: ${msg}`, briefId)
     }
 
@@ -1415,8 +1553,8 @@ export const makeGenerate = (
 
       let ctxResult: Awaited<ReturnType<typeof roleContext>>
       try {
-        err(quiet(`krudo: preparing context…`))
-        spinner.update('preparing context…')
+        p.log(`krudo: preparing context…`)
+        p.onStageStart(progressStages.prepare)
         ctxResult = await roleContext(
           {
             index: idx,
@@ -1427,24 +1565,22 @@ export const makeGenerate = (
           critic
         )
       } catch (e) {
-        spinner.stop()
         const msg = e instanceof Error ? e.message : String(e)
+        p.finish([`krudo: ${msg}`])
         return errResult(1, `krudo: ${msg}`, briefId)
       }
+      p.onStageDone(progressStages.prepare, 'critic context ready')
 
-      err(quiet(`krudo: gap check…`))
-      spinner.update('gap check…')
+      p.log(`krudo: gap check…`)
+      p.onStageStart(progressStages.gapCheck)
       const proposal = await Effect.runPromise(
         runRole(critic, criticInput, `${ctxResult.context}\n\n${renderCriticInput(criticInput)}`, modelPort)
       )
 
       if (proposal.status === 'refused') {
-        spinner.stop()
-        return errResult(
-          1,
-          `krudo: the Critic refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${proposal.reasons.map((r) => `  - ${r}`).join('\n')}`,
-          briefId
-        )
+        const message = `krudo: the Critic refused (${proposal.attempts} attempt${proposal.attempts === 1 ? '' : 's'}):\n${proposal.reasons.map((r) => `  - ${r}`).join('\n')}`
+        p.finish([message.split('\n')[0] ?? ''])
+        return errResult(1, message, briefId)
       }
 
       const criticOutput = proposal.output!
@@ -1455,9 +1591,9 @@ export const makeGenerate = (
         ...inScope.map((r) => ({ kind: 'requirement' as const, n: r.n, sentence: r.name })),
         ...existingProposals.map((p) => ({ kind: 'proposal' as const, n: p.n, sentence: p.sentence }))
       ]
-      err(quiet(`krudo: reviewing gaps…`))
-      spinner.update('reviewing gaps…')
+      p.log(`krudo: reviewing gaps…`)
       const { kept, dropped } = await dedupeGaps(criticOutput.missingClaims, recorded)
+      p.onStageDone(progressStages.gapCheck, `${kept.length} gap${kept.length === 1 ? '' : 's'} found`)
 
       if (kept.length > 0) {
         // Number the new proposals after the ones the brief already has.
@@ -1492,8 +1628,8 @@ export const makeGenerate = (
             .filter((r) => r.question || r.answer)
         }
 
-        err(quiet(`krudo: settling ${proposals.length} gap${proposals.length === 1 ? '' : 's'}…`))
-        spinner.update(`settling ${proposals.length} gap${proposals.length === 1 ? '' : 's'}…`)
+        p.log(`krudo: settling ${proposals.length} gap${proposals.length === 1 ? '' : 's'}…`)
+        p.onStageStart(progressStages.settle)
         const gatekeeperProposal = await Effect.runPromise(
           runRole(gatekeeper, gatekeeperInput, renderGatekeeperInput(gatekeeperInput), modelPort)
         )
@@ -1522,6 +1658,7 @@ export const makeGenerate = (
           }
           pendingProposals = proposals.filter((p) => !autoSet.has(p.n))
         }
+        p.onStageDone(progressStages.settle, `${autoProposals.length} auto-agreed, ${pendingProposals.length} pending`)
 
         // Turn auto-approved proposals into agreed requirements immediately.
         let currentRequirements = [...brief.requirements]
@@ -1550,7 +1687,17 @@ export const makeGenerate = (
             proposals: [...existingProposals, ...allNewProposals]
           }
           saveBrief(pkg.path, autoApprovedBrief)
-          return runAuthorPhase(autoApprovedBrief, pkg.path, workspace.root, idx, dictionary, ctxResult, deps)
+          return runAuthorPhase(
+            autoApprovedBrief,
+            pkg.path,
+            workspace.root,
+            idx,
+            dictionary,
+            ctxResult,
+            deps,
+            autoApprovedBrief.requirements,
+            p
+          )
         }
 
         // Some gaps need the user's attention.
@@ -1584,7 +1731,7 @@ export const makeGenerate = (
       }
 
       // No gaps: move to the Author phase.
-      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult, deps, inScope, spinner)
+      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult, deps, inScope, p)
     }
 
     // -----------------------------------------------------------------------
@@ -1596,7 +1743,8 @@ export const makeGenerate = (
 
       if (pendingProposals.length > 0) {
         const briefFileRelative = relative(workspace.root, `${pkg.path}/krudo/briefs/${briefId}.json`)
-        spinner.stop()
+        const text = formatGapCheckText(briefId, pendingProposals, [])
+        p.finish([text.split('\n')[0] ?? ''])
         return {
           exit: 0,
           result: {
@@ -1608,7 +1756,7 @@ export const makeGenerate = (
             report: briefFileRelative,
             next: settleNext(briefId, pendingProposals)
           },
-          text: formatGapCheckText(briefId, pendingProposals, []),
+          text,
           diagnostics: []
         }
       }
@@ -1616,8 +1764,8 @@ export const makeGenerate = (
       // All proposals agreed or passed over: move to the Author phase.
       let ctxResult2: Awaited<ReturnType<typeof roleContext>>
       try {
-        err(quiet(`krudo: preparing context…`))
-        spinner.update('preparing context…')
+        p.log(`krudo: preparing context…`)
+        p.onStageStart(progressStages.prepare)
         ctxResult2 = await roleContext(
           {
             index: idx,
@@ -1628,12 +1776,13 @@ export const makeGenerate = (
           critic
         )
       } catch (e) {
-        spinner.stop()
         const msg = e instanceof Error ? e.message : String(e)
+        p.finish([`krudo: ${msg}`])
         return errResult(1, `krudo: ${msg}`, briefId)
       }
+      p.onStageDone(progressStages.prepare, 'author context ready')
 
-      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult2, deps, inScope, spinner)
+      return runAuthorPhase(brief, pkg.path, workspace.root, idx, dictionary, ctxResult2, deps, inScope, p)
     }
 
     // -----------------------------------------------------------------------
@@ -1641,7 +1790,7 @@ export const makeGenerate = (
     // -----------------------------------------------------------------------
     if (brief.state === 'proposed') {
       const briefFileRelative = relative(workspace.root, `${pkg.path}/krudo/briefs/${briefId}.json`)
-      spinner.stop()
+      p.finish([`Brief ${briefId} is in state proposed.`])
       return {
         exit: 0,
         result: {
@@ -1658,7 +1807,7 @@ export const makeGenerate = (
       }
     }
 
-    spinner.stop()
+    p.finish([`krudo: brief ${briefId} is in state "${brief.state}"`])
     return errResult(1, `krudo: brief ${briefId} is in state "${brief.state}"`, briefId)
   }
 
@@ -1671,12 +1820,13 @@ export const makeGenerate = (
     briefId: string,
     pkg: Workspace['packages'][number],
     workspace: Workspace,
-    deps: GenerateDeps
+    deps: GenerateDeps,
+    port: ProgressPort
   ): Promise<void> => {
     try {
       const brief = readBrief(pkg.path, briefId)
       if (brief === undefined) return
-      await runLocked(briefId, brief, pkg, workspace, deps)
+      await runLocked(briefId, brief, pkg, workspace, deps, port)
     } catch {
       // Errors are saved to the brief via runLocked.
     } finally {
@@ -1775,9 +1925,12 @@ The gate checks every test: lint must be clean, a new test must fail before
 the feature exists, and an existing one must pass and must not be vacuous.
 No test is shown to you until the gate says it is ready.
 
-Only one generate runs at a time for a brief. While one is running, another
-call — from a retry after a timeout, or another terminal — says so and asks
-you to run it again for the result, instead of starting a second run.
+Only one generate runs at a time for a brief. At a terminal the running
+generate shows a live progress checklist — one row per stage, ticking off
+as the run walks them. Another call — from a retry after a timeout, or
+another terminal — does not start a second run: it reports where the
+running generate is (the current stage) and asks you to run it again for
+the result.
 
 Freeze the tests with \`krudo brief agree <brief> tests\`. To start over, answer
 \`krudo brief answer <brief> "<what is wrong>"\`.
