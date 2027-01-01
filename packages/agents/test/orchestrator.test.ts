@@ -216,4 +216,19 @@ describe('the orchestrator role', () => {
     expect(text).toContain('src/cart/**')
     expect(text).toContain('r-1')
   })
+
+  it('renders the estimate of a rich task, and nothing new for a minimal one', () => {
+    const richTask = {
+      id: 'T1',
+      title: 'Remove the item from the model',
+      paths: paths('src/cart/model.ts'),
+      estimated_minutes: 45
+    }
+    const rich = renderOrchestratorInput(
+      input({ phases: [{ name: 'Ship it', goal: 'The cart ships.', tasks: [richTask] }] as unknown as PlannerPhase[] })
+    )
+    expect(rich).toContain('- T1 Remove the item from the model: src/cart/model.ts (est. 45m)')
+    const minimal = renderOrchestratorInput(input())
+    expect(minimal).not.toContain('est.')
+  })
 })
