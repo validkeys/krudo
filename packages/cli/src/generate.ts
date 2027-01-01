@@ -741,6 +741,13 @@ const runAuthorPhase = async (
         )
         applied.push(...retryBatchApplied)
         for (const entry of retryBatchApplied) written.add(entry.path)
+        // The first attempt's files were undone: the batch row must show what
+        // is actually placed now, not what the failed attempt placed.
+        port.onBatchDone(
+          bi + 1,
+          batches.length,
+          retryBatchApplied.map((e) => e.path)
+        )
 
         authorFiles.push(...retryOutput.files)
         authorNotes.push(...retryOutput.notes)
