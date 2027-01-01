@@ -1053,6 +1053,116 @@ describe('krudo agree <brief> tests (through agree.main)', () => {
     expect(entries[0]!.agreed.brief).toBe(briefId)
   })
 
+  it('agreeing tests with --amend --reason on a frozen brief exits 0, keeps the brief frozen, marks testsAmended, and records the re-agreement', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    const { readLock, fingerprint } = await import('../src/lock.js')
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+
+    // Freeze the tests first.
+    const freezeExit = await run([briefId, 'tests', '--json'], pkg)
+    expect(freezeExit, stderr + _stdout).toBe(0)
+
+    // The builder fixed the claim by hand after the freeze: the observe line
+    // changed, so the file no longer matches the fingerprint in the lock.
+    const claimFile = join(pkg, 'krudo', 'SHOP-R.add-item.ts')
+    const frozenText = readFileSync(claimFile, 'utf8')
+    writeFileSync(claimFile, frozenText.replace('assert.deepEqual(r, true)', 'assert.deepEqual(r, false)'))
+
+    // The pre-amend lock state: the hash and its agreed record must move into history.
+    const lockBefore = readLock(pkg)!
+    const entryBefore = Object.values(lockBefore.claims)[0]!
+    const oldHash = entryBefore.hash
+    const agreedBefore = entryBefore.agreed
+
+    const exit = await run([briefId, 'tests', '--amend', '--reason', 'fixed broken helpers', '--json'], pkg)
+    expect(exit, stderr + _stdout).toBe(0)
+
+    // The brief stays frozen and remembers the re-agree.
+    const updated = readBriefFn(pkg, briefId)!
+    expect(updated.state).toBe('frozen')
+    expect(updated.testsAmended).toBe(true)
+    const agreements = updated.agreements ?? []
+    const last = agreements[agreements.length - 1]!
+    expect(last.type).toBe('tests')
+    expect(last.amend).toBe(true)
+
+    // The lock entry carries the new fingerprint, with the old hash and its
+    // original agreed record moved into history.
+    const changedText = readFileSync(claimFile, 'utf8')
+    const { readClaimSource } = (await import('../src/source.js')) as typeof import('../src/source.js')
+    const src = readClaimSource(claimFile, changedText)
+    const claimSrc = 'claims' in src ? src.claims[0]! : undefined
+    expect(claimSrc).toBeDefined()
+    const newFp = fingerprint(
+      {
+        id: 'addItem',
+        name: 'A shopper can add an item',
+        givens: [],
+        executors: claimSrc!.executors.map((e) => e.tag)
+      },
+      claimSrc!
+    )
+    const lockAfter = readLock(pkg)!
+    const entryAfter = Object.values(lockAfter.claims)[0]!
+    expect(entryAfter.hash).toBe(newFp.hash)
+    expect(entryAfter.history).toHaveLength(1)
+    expect(entryAfter.history[0]!.hash).toBe(oldHash)
+    expect(entryAfter.history[0]!.agreed).toEqual(agreedBefore)
+  })
+
+  it('`--amend` without `--reason` exits 2 naming --reason is required with --amend', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    expect(await run([briefId, 'tests', '--json'], pkg)).toBe(0)
+
+    const exit = await run([briefId, 'tests', '--amend'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toContain('--reason is required with --amend')
+  })
+
+  it('`--amend` on a brief that is not frozen exits 1 naming the state', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    // The brief is proposed, not frozen: --amend has nothing to re-agree.
+    const { read: readBriefFn, save: saveBrief } = await import('../src/briefstore.js')
+    saveBrief(pkg, { ...readBriefFn(pkg, briefId)!, state: 'agreed' as const })
+
+    const exit = await run([briefId, 'tests', '--amend', '--reason', 'why'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('frozen')
+  })
+
+  it('a frozen brief refused without --amend names the --amend --reason escape hatch', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    expect(await run([briefId, 'tests', '--json'], pkg)).toBe(0)
+
+    const exit = await run([briefId, 'tests'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('--amend')
+    expect(stderr + _stdout).toContain('--reason')
+  })
+
+  it('missing applied files are all reported together in one diagnostic', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeProposedBrief(pkg)
+    const { read: readBriefFn, save: saveBrief } = await import('../src/briefstore.js')
+
+    // Freeze with the one placed file on disk.
+    expect(await run([briefId, 'tests', '--json'], pkg), stderr + _stdout).toBe(0)
+
+    // The brief now names two placed files; neither is on disk any more.
+    rmSync(join(pkg, 'krudo', 'SHOP-R.add-item.ts'))
+    const frozen = readBriefFn(pkg, briefId)!
+    saveBrief(pkg, { ...frozen, applied: ['krudo/SHOP-R.add-item.ts', 'krudo/SHOP-R.remove-item.ts'] })
+
+    const exit = await run([briefId, 'tests', '--amend', '--reason', 'why'], pkg)
+    expect(exit).toBe(1)
+    expect(stderr + _stdout).toContain('SHOP-R.add-item.ts')
+    expect(stderr + _stdout).toContain('SHOP-R.remove-item.ts')
+  })
+
   it('in any other state it exits 1 with the state', async () => {
     const pkg = makePackageForBrief()
     const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
@@ -2086,5 +2196,110 @@ class App {`
     const entry = readLock(dir)!.claims['r']!
     expect(entry).toBeDefined()
     expect(entry.observeApproved).toBeUndefined()
+  })
+})
+
+// Issue 117: extra positionals on the brief agree forms are a usage error
+// ---------------------------------------------------------------------------
+
+describe('brief agree: extra positionals are a usage error (issue 117)', () => {
+  const makePackageForBrief = (): string => {
+    const dir = scratch()
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@test/pkg', type: 'module' }))
+    mkdirSync(join(dir, 'krudo'), { recursive: true })
+    return dir
+  }
+
+  /** Creates a brief in gap-check state with three pending proposals. */
+  const makeGapCheckBrief = async (pkg: string): Promise<string> => {
+    const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+    let brief = openBrief(pkg, 'A brief', new Date())
+    brief = {
+      ...brief,
+      state: 'gap-check' as const,
+      requirements: [
+        {
+          n: 1,
+          name: 'A shopper can add an item',
+          outcome: 'Item appears in the cart',
+          givens: [],
+          placement: { feature: 'Shopping cart', existing: false, reason: 'New feature' },
+          behaviour: 'new' as const,
+          covers: [],
+          agreed: true
+        }
+      ],
+      proposals: [
+        { n: 1, sentence: 'Gap one', kind: 'other', feature: 'Shopping cart', why: 'Why one', status: 'pending' },
+        { n: 2, sentence: 'Gap two', kind: 'other', feature: 'Shopping cart', why: 'Why two', status: 'pending' },
+        { n: 3, sentence: 'Gap three', kind: 'other', feature: 'Shopping cart', why: 'Why three', status: 'pending' }
+      ]
+    }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  it('proposals 4 5 6 exits 2 with the comma-joined hint and leaves the brief unchanged', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+    const before = readBriefFn(pkg, briefId)
+
+    const exit = await run([briefId, 'proposals', '4', '5', '6'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/4,5,6/)
+    expect(readBriefFn(pkg, briefId)).toEqual(before)
+  })
+
+  it('proposal 1 2 exits 2 with the comma-joined hint and leaves the brief unchanged', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+    const before = readBriefFn(pkg, briefId)
+
+    const exit = await run([briefId, 'proposal', '1', '2'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/1,2/)
+    expect(readBriefFn(pkg, briefId)).toEqual(before)
+  })
+
+  it('pass 1 2 exits 2 with the comma-joined hint and leaves the brief unchanged', async () => {
+    const pkg = makePackageForBrief()
+    const briefId = await makeGapCheckBrief(pkg)
+    const { read: readBriefFn } = await import('../src/briefstore.js')
+    const before = readBriefFn(pkg, briefId)
+
+    const exit = await run([briefId, 'pass', '1', '2'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/1,2/)
+    expect(readBriefFn(pkg, briefId)).toEqual(before)
+  })
+
+  it('proposals 4 5 6 exits 2 even when no brief is on disk', async () => {
+    const pkg = makePackageForBrief()
+
+    const exit = await run(['b_000000000000', 'proposals', '4', '5', '6'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/4,5,6/)
+    // The guard must fire before any brief I/O: not the exit-1 "no brief here" answer.
+    expect(stderr + _stdout).not.toContain('no brief')
+  })
+
+  it('proposal 1 2 exits 2 even when no brief is on disk', async () => {
+    const pkg = makePackageForBrief()
+
+    const exit = await run(['b_000000000000', 'proposal', '1', '2'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/1,2/)
+    expect(stderr + _stdout).not.toContain('no brief')
+  })
+
+  it('pass 1 2 exits 2 even when no brief is on disk', async () => {
+    const pkg = makePackageForBrief()
+
+    const exit = await run(['b_000000000000', 'pass', '1', '2'], pkg)
+    expect(exit).toBe(2)
+    expect(stderr + _stdout).toMatch(/1,2/)
+    expect(stderr + _stdout).not.toContain('no brief')
   })
 })

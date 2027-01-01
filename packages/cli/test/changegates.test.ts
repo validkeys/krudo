@@ -1,16 +1,21 @@
 import { join } from 'node:path'
+import { rmSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import type { PlannerInterface } from '@krudo/agents'
+import type { PlannerInterface, RuleVerdict } from '@krudo/agents'
 import type { Evidence, Row } from '../src/evidencefacts.js'
 import { runEffect } from '../src/command.js'
-import { type ChangeRawItem, type Target } from '../src/changestore.js'
+import { type ChangeRawItem, type ChangeReview, type Target } from '../src/changestore.js'
 import { resolveTarget, runChangeGates, type ChangeGateFacts } from '../src/changegates.js'
+import { record as recordDesign, saveDesignRules } from '../src/designstore.js'
 import { doneVerb, toObject, verdictOf } from '../src/done.js'
 import { resolveWorkspace } from '../src/workspace.js'
 import {
   BRIEF,
+  CLAIM,
   CLAIM_NOTHING,
   CLEAN,
+  RULES,
+  SAVES,
   SKIPPED,
   STORAGE_IMPORT,
   change,
@@ -262,7 +267,8 @@ describe('the rules, guard and scope gates', () => {
     if (!run.ok) return
     expect(run.gates).toEqual([
       { gate: 'rules', status: 'finding' },
-      { gate: 'guard', status: 'clean' },
+      // scripts/alias.ts is a claim file, and no brief is linked: the guard answers unverified for it (B3).
+      { gate: 'guard', status: 'unverified' },
       { gate: 'scope', status: 'not-linked' },
       { gate: 'contract', status: 'not-linked' },
       { gate: 'claims', status: 'not-linked' }
@@ -284,6 +290,12 @@ describe('the rules, guard and scope gates', () => {
         key: 'rules:scripts/alias.ts:unverified',
         path: 'scripts/alias.ts',
         text: 'the imports of scripts/alias.ts could not all be placed (a tsconfig path alias), so the rules gate could not run on it'
+      }),
+      expect.objectContaining({
+        kind: 'unverified',
+        gate: 'guard',
+        key: 'guard:claims-without-brief',
+        text: 'claim files changed without a linked brief; observe-changed could not run'
       })
     ])
     expect(run.coverage.map((c) => [c.language, c.files])).toEqual([
@@ -308,15 +320,17 @@ describe('the rules, guard and scope gates', () => {
     expect(run.ok).toBe(true)
     if (!run.ok) return
     const guard = ofGate(run, 'guard')
-    // By file, then line: the same diff gives the same list.
+    // By file, then line: the same diff gives the same list. The claims-without-brief
+    // item names no file of its own, so it sorts first.
     expect(guard.map((item) => [item.rule, item.path, item.line, item.key])).toEqual([
+      [undefined, undefined, undefined, 'guard:claims-without-brief'],
       ['skipped-test', 'internal/domain/order_test.go', 6, 'guard:skipped-test:internal/domain/order_test.go:6'],
       ['observe-asserts-nothing', 'krudo/r2.ts', undefined, 'guard:observe-asserts-nothing:krudo/r2.ts:r2'],
       ['unagreed-claim', 'krudo/r2.ts', undefined, 'guard:unagreed-claim:krudo/r2.ts:r2'],
       ['sleep', 'krudo/sleep.test.ts', 3, 'guard:sleep:krudo/sleep.test.ts:3']
     ])
-    expect(guard[0]!.text).toBe('skipped-test: t.Skip("nope") — test is skipped')
-    expect(guard[2]!.text).toContain('claim was added but never agreed')
+    expect(guard[1]!.text).toBe('skipped-test: t.Skip("nope") — test is skipped')
+    expect(guard[3]!.text).toContain('claim was added but never agreed')
     // internal/app/app_test.go is skipped too, and untouched by the diff: not this change's business.
     expect(run.items.some((item) => item.path === 'internal/app/app_test.go')).toBe(false)
     expect(run.gates.find((g) => g.gate === 'guard')?.status).toBe('finding')
@@ -334,7 +348,9 @@ describe('the rules, guard and scope gates', () => {
     expect(run.ok).toBe(true)
     if (!run.ok) return
     // The fouls describe tests: in application code a timer, a retry setting and a query string are the code itself.
+    // The .ts application files are claim files with no brief linked: the claims-without-brief item sorts first.
     expect(ofGate(run, 'guard').map((item) => [item.rule, item.path, item.line])).toEqual([
+      [undefined, undefined, undefined],
       ['sleep', 'src/wait.test.ts', 4]
     ])
   })
@@ -345,7 +361,10 @@ describe('the rules, guard and scope gates', () => {
     const run = await gates({ root, target: await targetOf(root) })
     expect(run.ok).toBe(true)
     if (!run.ok) return
+    // The claim file outside krudo/ is still a claim file with no brief linked: the
+    // claims-without-brief item sorts first.
     expect(ofGate(run, 'guard').map((item) => [item.rule, item.path])).toEqual([
+      [undefined, undefined],
       ['observe-asserts-nothing', 'src/features/r9.ts'],
       ['unagreed-claim', 'src/features/r9.ts']
     ])
@@ -405,7 +424,11 @@ describe('the rules, guard and scope gates', () => {
     expect(whole.ok && whole.gates.find((g) => g.gate === 'contract')?.status).toBe('finding')
     expect(ofGate(whole, 'scope')).toEqual([])
     // A path a delivered task does not touch is drift, though another task of the design does touch it.
-    change(root, { 'internal/domain/t2.go': 'package domain\n\nvar _ = 1\n' })
+    // The commit stages t2.go alone: the design's records sit untracked, and a record file of the
+    // linked design in the diff is the tamper finding the scope gate names (B1), not this test's business.
+    write(root, 'internal/domain/t2.go', 'package domain\n\nvar _ = 1\n')
+    git(root, 'add', 'internal/domain/t2.go')
+    git(root, '-c', 'user.name=Kay', '-c', 'user.email=kay@x', 'commit', '-q', '-m', 'feat')
     const moved = await gates({ root, target: await targetOf(root), design, delivers: ['T1'] })
     expect(ofGate(moved, 'scope')).toEqual([
       expect.objectContaining({
@@ -416,6 +439,431 @@ describe('the rules, guard and scope gates', () => {
     ])
     const same = await gates({ root, target: await targetOf(root), design })
     expect(ofGate(same, 'scope')).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// B1, B2: the linked design's own record files, and the rules the diff deletes
+// ---------------------------------------------------------------------------
+
+describe('the tamper and removed-rule checks', () => {
+  const TWO = `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/storage"]
+        rationale: The domain depends only on its own ports.
+        remediation: Declare a port and wire it in internal/app
+      - targets: ["internal/app"]
+        rationale: The domain never calls the application.
+        remediation: Emit an event and let internal/app subscribe
+`
+
+  const WITHOUT_STORAGE = `version: v1alpha1
+layers:
+  - name: domain
+    include:
+      paths: ["internal/domain/**"]
+    forbid_import:
+      - targets: ["internal/app"]
+        rationale: The domain never calls the application.
+        remediation: Emit an event and let internal/app subscribe
+`
+
+  it('B1: a record file of the linked design in the diff is a tamper finding, agreed or not', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/designs/d_0123456789ab/tasks.md': '---\n---\n\n- [x] T1 widened by hand\n' })
+    const target = await targetOf(root)
+    saveTheDesign(root)
+    const run = await gates({ root, target, design: theDesign(root) })
+    expect(ofGate(run, 'scope')).toEqual([
+      expect.objectContaining({
+        kind: 'finding',
+        gate: 'scope',
+        key: 'scope:krudo/designs/d_0123456789ab/tasks.md:tampered',
+        path: 'krudo/designs/d_0123456789ab/tasks.md',
+        severity: 'error',
+        text: 'krudo/designs/d_0123456789ab/tasks.md is changed by the diff: the record files of design d_0123456789ab are exempt from the scope gate, and a change could widen them before it is checked'
+      })
+    ])
+    expect(run.ok && run.gates.find((g) => g.gate === 'scope')?.status).toBe('finding')
+    // Tampering is about the diff, not the design's state: a proposed design says it
+    // too, and the tamper finding comes before the not-agreed one.
+    saveTheDesign(root, { state: 'proposed' })
+    const proposed = await gates({ root, target, design: theDesign(root) })
+    expect(ofGate(proposed, 'scope').map((item) => item.key)).toEqual([
+      'scope:krudo/designs/d_0123456789ab/tasks.md:tampered',
+      'scope:d_0123456789ab:not-agreed'
+    ])
+  })
+
+  it('B1: no design linked, the same edit is nothing: the tamper check is the linked design alone', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/designs/d_0123456789ab/tasks.md': '---\n---\n' })
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(ofGate(run, 'scope')).toEqual([])
+    expect(run.ok && run.gates.find((g) => g.gate === 'scope')?.status).toBe('not-linked')
+  })
+
+  it("B1: another design's record files are not held: the linked design's alone are", async () => {
+    const { root } = repo()
+    change(root, { 'krudo/designs/d_other/tasks.md': '---\n---\n', 'internal/domain/other.go': CLEAN })
+    const target = await targetOf(root)
+    saveTheDesign(root)
+    const run = await gates({ root, target, design: theDesign(root) })
+    expect(ofGate(run, 'scope')).toEqual([
+      expect.objectContaining({
+        kind: 'finding',
+        key: 'scope:internal/domain/other.go:drift',
+        text: 'internal/domain/other.go is changed, and no task of design d_0123456789ab touches it'
+      })
+    ])
+  })
+
+  it('B2: a rule the diff deletes from the rules file is a finding with no path and no line', async () => {
+    const { root } = repo({ 'krudo/architecture/rules.yaml': TWO })
+    change(root, { 'krudo/architecture/rules.yaml': WITHOUT_STORAGE })
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(ofGate(run, 'rules')).toEqual([
+      {
+        kind: 'finding',
+        gate: 'rules',
+        key: 'rules:removed:domain/internal/storage',
+        severity: 'error',
+        text: 'rule domain/internal/storage is deleted from krudo/architecture/rules.yaml by this diff'
+      }
+    ])
+    expect(run.ok && run.gates.find((g) => g.gate === 'rules')?.status).toBe('finding')
+  })
+
+  it('B2: the whole rules file deleted is one finding per id the base held', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/architecture/rules.yaml': null })
+    // The rules file is read from the working tree: one that parses is restored
+    // uncommitted, while the head keeps the deletion the gates answer for.
+    write(root, 'krudo/architecture/rules.yaml', RULES)
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(ofGate(run, 'rules')).toEqual([
+      {
+        kind: 'finding',
+        gate: 'rules',
+        key: 'rules:removed:domain/internal/storage',
+        severity: 'error',
+        text: 'rule domain/internal/storage is deleted from krudo/architecture/rules.yaml by this diff'
+      }
+    ])
+  })
+
+  it('B2: a rule added and none deleted is no removed-rule item', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/architecture/rules.yaml': TWO })
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(ofGate(run, 'rules')).toEqual([])
+    expect(run.ok && run.gates.find((g) => g.gate === 'rules')?.status).toBe('clean')
+  })
+
+  it('B2: a rules file the head does not load is unverified: deleted rules could not be named', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/architecture/rules.yaml': 'version: v1alpha1\nlayers: []\n' })
+    write(root, 'krudo/architecture/rules.yaml', RULES)
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(ofGate(run, 'rules')).toEqual([
+      {
+        kind: 'unverified',
+        gate: 'rules',
+        key: 'rules:removed:unparsed',
+        severity: 'error',
+        text: 'the rules file at the head does not load, so deleted rules could not be named',
+        verifiedBy: 'a rules file that parses at both main and feat'
+      }
+    ])
+  })
+
+  it('B2: a base this repository does not hold is unverified, and the lint does not die with nothing-differs', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/architecture/rules.yaml': WITHOUT_STORAGE })
+    // A target resolved elsewhere, carried here: its base is not a commit this repository holds.
+    const target = await targetOf(root)
+    const run = await gates({ root, target: { ...target, base: 'f'.repeat(40) } })
+    expect(run.ok).toBe(true)
+    expect(ofGate(run, 'rules')).toEqual([
+      {
+        kind: 'unverified',
+        gate: 'rules',
+        key: 'rules:removed:unverified',
+        severity: 'error',
+        text: 'the base of the diff is not a commit this repository holds, so deleted rules could not be named',
+        verifiedBy: 'git fetch main into this repository, or check it out'
+      }
+    ])
+    expect(run.ok && run.gates.find((g) => g.gate === 'rules')?.status).toBe('unverified')
+  })
+
+  it('B1: each of design.md, interfaces.md, tasks.md and rules.yaml of the linked design is a tamper finding', async () => {
+    for (const file of ['design.md', 'interfaces.md', 'tasks.md', 'rules.yaml']) {
+      const { root } = repo()
+      change(root, { [`krudo/designs/d_0123456789ab/${file}`]: '---\n---\n' })
+      const target = await targetOf(root)
+      saveTheDesign(root)
+      const run = await gates({ root, target, design: theDesign(root) })
+      expect(ofGate(run, 'scope'), file).toEqual([
+        expect.objectContaining({
+          kind: 'finding',
+          gate: 'scope',
+          key: `scope:krudo/designs/d_0123456789ab/${file}:tampered`,
+          path: `krudo/designs/d_0123456789ab/${file}`,
+          severity: 'error'
+        })
+      ])
+      expect(run.ok && run.gates.find((g) => g.gate === 'scope')?.status, file).toBe('finding')
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// B3: claim files changed without a brief
+// ---------------------------------------------------------------------------
+
+describe('the guard answers when claim files changed without a brief', () => {
+  // A change the lock still agrees with: the note sits outside every promise the fingerprint keeps.
+  const commented = (): string => `${CLAIM}\n// a note the diff makes, outside every promise\n`
+
+  it('B3: a claim file changed with no brief is one unverified guard item, and the gate answers unverified', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/r.ts': commented() })
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(ofGate(run, 'guard')).toEqual([
+      {
+        kind: 'unverified',
+        gate: 'guard',
+        key: 'guard:claims-without-brief',
+        severity: 'error',
+        text: 'claim files changed without a linked brief; observe-changed could not run',
+        verifiedBy: 'link a brief with --brief <id> and re-run'
+      }
+    ])
+    expect(run.ok && run.gates.find((g) => g.gate === 'guard')?.status).toBe('unverified')
+  })
+
+  it('B3: the same diff with a brief linked is no such item: the brief answers instead', async () => {
+    const { root } = repo()
+    change(root, { 'krudo/r.ts': commented() })
+    const run = await gates({ root, target: await targetOf(root), brief: BRIEF as never })
+    expect(ofGate(run, 'guard')).toEqual([])
+  })
+
+  it('B3: a diff touching no claim file is no such item', async () => {
+    const { root } = repo()
+    change(root, { 'internal/domain/order_test.go': SKIPPED })
+    const run = await gates({ root, target: await targetOf(root) })
+    expect(ofGate(run, 'guard').map((item) => [item.kind, item.rule])).toEqual([['finding', 'skipped-test']])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A5: the rules-verdict gate
+// ---------------------------------------------------------------------------
+
+describe('the rules-verdict gate: the review answers every agreed rule', () => {
+  const RULES: ReadonlyArray<{ id: string; text: string }> = [
+    { id: 'R1', text: 'Save rejects an empty key.' },
+    { id: 'R2', text: 'Errors carry a code.' }
+  ]
+  const reviewAt = (revision: string, verdicts: ReadonlyArray<RuleVerdict>): ChangeReview => ({
+    at: '2026-12-23T10:05:00.000Z',
+    revision,
+    summary: 'Saves.',
+    digest: [],
+    findings: [],
+    ruleVerdicts: verdicts
+  })
+  const kept = (id: string, line: number): RuleVerdict => ({
+    id,
+    kept: true,
+    evidence: `internal/domain/order.go:${line} the change keeps the rule`
+  })
+  /** A diff that changes the order file. */
+  const saved = (): string => {
+    const { root } = repo({}, { claims: false })
+    change(root, { 'internal/domain/order.go': SAVES })
+    return root
+  }
+  const writeRules = (root: string, rules: ReadonlyArray<{ id: string; text: string }> = RULES): void => {
+    saveDesignRules(root, 'd_0123456789ab', rules)
+  }
+  const agreeRules = (root: string): void => {
+    recordDesign(root, 'd_0123456789ab', {
+      at: '2026-12-23T10:30:00.000Z',
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'rules agreed',
+      targets: []
+    })
+  }
+
+  it('a review at the head whose verdicts keep every rule with a changed-line citation is clean', async () => {
+    const root = saved()
+    const target = await targetOf(root)
+    const design = saveTheDesign(root)
+    writeRules(root)
+    agreeRules(root)
+    const run = await gates({
+      root,
+      target,
+      design,
+      withReview: true,
+      review: reviewAt(target.head, [kept('R1', 3), kept('R2', 4)])
+    })
+    expect(run.ok && run.gates.find((g) => g.gate === 'rules-verdict')).toEqual({
+      gate: 'rules-verdict',
+      status: 'clean'
+    })
+    expect(ofGate(run, 'rules-verdict')).toEqual([])
+  })
+
+  it('a kept:false verdict is a rules-verdict finding: the gate answers finding', async () => {
+    const root = saved()
+    const target = await targetOf(root)
+    const design = saveTheDesign(root)
+    writeRules(root)
+    agreeRules(root)
+    const run = await gates({
+      root,
+      target,
+      design,
+      withReview: true,
+      review: reviewAt(target.head, [
+        { id: 'R1', kept: false, evidence: 'internal/domain/order.go:3 the change drops the rule' },
+        { id: 'R2', kept: false, evidence: 'internal/domain/order.go:4 and this one too' }
+      ])
+    })
+    expect(ofGate(run, 'rules-verdict')).toEqual([
+      expect.objectContaining({
+        kind: 'finding',
+        gate: 'rules-verdict',
+        key: 'rules-verdict:R1',
+        severity: 'error',
+        text: 'rule R1 is not kept: Save rejects an empty key.'
+      }),
+      expect.objectContaining({
+        kind: 'finding',
+        gate: 'rules-verdict',
+        key: 'rules-verdict:R2',
+        severity: 'error',
+        text: 'rule R2 is not kept: Errors carry a code.'
+      })
+    ])
+    expect(run.ok && run.gates.find((g) => g.gate === 'rules-verdict')?.status).toBe('finding')
+  })
+
+  it('a kept:true verdict whose evidence cites no changed line of the diff is unverified', async () => {
+    const root = saved()
+    const target = await targetOf(root)
+    const design = saveTheDesign(root)
+    writeRules(root)
+    agreeRules(root)
+    const run = await gates({
+      root,
+      target,
+      design,
+      withReview: true,
+      review: reviewAt(target.head, [
+        { id: 'R1', kept: true, evidence: 'the change plainly keeps the rule' },
+        kept('R2', 4)
+      ])
+    })
+    expect(ofGate(run, 'rules-verdict')).toEqual([
+      expect.objectContaining({
+        kind: 'unverified',
+        gate: 'rules-verdict',
+        key: 'rules-verdict:R1:uncited',
+        severity: 'error',
+        text: 'the verdict for rule R1 cites no changed line of the diff',
+        verifiedBy: 'krudo change review c_0123456789ab'
+      })
+    ])
+    expect(run.ok && run.gates.find((g) => g.gate === 'rules-verdict')?.status).toBe('unverified')
+  })
+
+  it('a review at an older revision counts for nothing: every rule answers unverified at the head', async () => {
+    const root = saved()
+    const target = await targetOf(root)
+    const design = saveTheDesign(root)
+    writeRules(root)
+    agreeRules(root)
+    const run = await gates({
+      root,
+      target,
+      design,
+      withReview: true,
+      review: reviewAt('e'.repeat(40), [kept('R1', 3), kept('R2', 4)])
+    })
+    expect(ofGate(run, 'rules-verdict').map((item) => [item.kind, item.key])).toEqual([
+      ['unverified', 'rules-verdict:R1:none'],
+      ['unverified', 'rules-verdict:R2:none']
+    ])
+    expect(ofGate(run, 'rules-verdict')[0]).toMatchObject({
+      severity: 'error',
+      text: 'rule R1 has no verdict at the head: the review has not answered it',
+      verifiedBy: 'krudo change review c_0123456789ab'
+    })
+  })
+
+  it('no review at all: every rule answers unverified, and the item names what verifies it', async () => {
+    const root = saved()
+    const target = await targetOf(root)
+    const design = saveTheDesign(root)
+    writeRules(root)
+    agreeRules(root)
+    const run = await gates({ root, target, design, withReview: true })
+    expect(ofGate(run, 'rules-verdict').map((item) => [item.kind, item.key])).toEqual([
+      ['unverified', 'rules-verdict:R1:none'],
+      ['unverified', 'rules-verdict:R2:none']
+    ])
+    expect(ofGate(run, 'rules-verdict')[0]).toMatchObject({
+      text: 'rule R1 has no verdict at the head: the review has not answered it',
+      verifiedBy: 'krudo change review c_0123456789ab'
+    })
+  })
+
+  it('no design linked: the gate answers not-linked', async () => {
+    const root = saved()
+    const target = await targetOf(root)
+    const run = await gates({ root, target, withReview: true })
+    expect(run.ok && run.gates.find((g) => g.gate === 'rules-verdict')).toEqual({
+      gate: 'rules-verdict',
+      status: 'not-linked'
+    })
+    expect(ofGate(run, 'rules-verdict')).toEqual([])
+  })
+
+  it('a design linked but its rules never agreed is not-linked: an absent file holds no rules', async () => {
+    const root = saved()
+    const target = await targetOf(root)
+    const design = saveTheDesign(root)
+    const run = await gates({ root, target, design, withReview: true })
+    expect(run.ok && run.gates.find((g) => g.gate === 'rules-verdict')?.status).toBe('not-linked')
+    expect(ofGate(run, 'rules-verdict')).toEqual([])
+  })
+
+  it('rules agreed but rules.yaml deleted afterwards is still not-linked, and no verdicts are required (the ledger agreed, the file holds none)', async () => {
+    const root = saved()
+    const target = await targetOf(root)
+    const design = saveTheDesign(root)
+    writeRules(root)
+    agreeRules(root)
+    rmSync(join(root, 'krudo/designs/d_0123456789ab/rules.yaml'))
+    const run = await gates({
+      root,
+      target,
+      design,
+      withReview: true,
+      review: reviewAt(target.head, [kept('R1', 3), kept('R2', 4)])
+    })
+    expect(run.ok && run.gates.find((g) => g.gate === 'rules-verdict')?.status).toBe('not-linked')
+    expect(ofGate(run, 'rules-verdict')).toEqual([])
   })
 })
 
@@ -577,6 +1025,7 @@ describe('the contract and claims gates, and the review check', () => {
       ['guard', 'unverified'],
       ['scope', 'unverified'],
       ['contract', 'unverified'],
+      ['rules-verdict', 'not-linked'],
       ['claims', 'not-linked'],
       ['review', 'unverified']
     ])

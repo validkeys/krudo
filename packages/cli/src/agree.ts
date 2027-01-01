@@ -54,8 +54,13 @@ export const howSent = (context?: VerbContext): AgreeRecord['through'] => {
  * Whether the call is the user's own word (R9, decision 108): a human at the
  * terminal, or an elicitation the harness put to them. An agent's agree is
  * blocked: the orchestrator never approves, whatever it was asked to agree.
+ * An explicit --agent is the caller disqualifying itself: a CI runner with no
+ * host-marker env var can say so, and R9 blocks it as it blocks any agent.
+ * The flag can only block, never allow — no path makes an agent's call pass
+ * as the user's.
  */
-export const forTheUser = (context?: VerbContext): boolean => howSent(context) !== 'agent'
+export const forTheUser = (context?: VerbContext, agentFlag?: boolean): boolean =>
+  agentFlag === true ? false : howSent(context) !== 'agent'
 
 /**
  * The context the CLI sends the daemon for this process (F1): the daemon runs
@@ -87,7 +92,7 @@ const HOST_MARKERS: string = hosts.flatMap((host) => host.env).join(', ')
  * marker — and tells a person where their own word is heard.
  */
 export const AGENT_AGREE_NEXT =
-  `Only the user agrees. krudo took this call for an agent's: it came through the agent channel, or this shell carries an agent host's marker (${HOST_MARKERS}). ` +
+  `Only the user agrees. krudo took this call for an agent's: it came through the agent channel, this shell carries an agent host's marker (${HOST_MARKERS}), or the call passed --agent. ` +
   'Put the question to the user. A person agrees from their own terminal, outside the agent host, or by answering the question the MCP server puts to them.'
 
 /** What a blocked agree says on stderr at every door (F3): the text door is not silent either. */
@@ -214,7 +219,7 @@ const runBriefForm = async (
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
       diagnostics: [
-        `krudo: a brief id requires a state word\n\nForms:\n  krudo brief agree <brief> requirements\n  krudo brief agree <brief> rule "<rule>" --reason "<why>"`
+        `krudo: a brief id requires a state word\n\nForms:\n  krudo brief agree <brief> requirements\n  krudo brief agree <brief> rule "<rule>" --reason "<why>"\n  krudo brief agree <brief> tests [--amend --reason "<why>"]`
       ]
     }
   }
@@ -252,7 +257,7 @@ const runBriefForm = async (
     result: { agreed: [], files: [], through: 'terminal' },
     text: '',
     diagnostics: [
-      `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo brief agree <brief> requirements\n  krudo brief agree <brief> rule "<rule>" --reason "<why>"\n  krudo brief agree <brief> proposal <n>\n  krudo brief agree <brief> proposals [n,n] [--pass n,n] [--reason "<why>"]\n  krudo brief agree <brief> pass <n> [--reason "<why>"]\n  krudo brief agree <brief> tests\n  krudo brief agree <brief> change <n>`
+      `krudo: unknown state word "${stateWord}" for a brief\n\nForms:\n  krudo brief agree <brief> requirements\n  krudo brief agree <brief> rule "<rule>" --reason "<why>"\n  krudo brief agree <brief> proposal <n>\n  krudo brief agree <brief> proposals [n,n] [--pass n,n] [--reason "<why>"]\n  krudo brief agree <brief> pass <n> [--reason "<why>"]\n  krudo brief agree <brief> tests [--amend --reason "<why>"]\n  krudo brief agree <brief> change <n>`
     ]
   }
 }
@@ -495,13 +500,42 @@ const runBriefRule = async (
 // runBriefTests — `krudo brief agree <brief> tests`
 // ---------------------------------------------------------------------------
 
-/** Handles `krudo brief agree <brief> tests`. */
+/** Handles `krudo brief agree <brief> tests [--amend --reason "<why>"]`. */
 const runBriefTests = async (
   briefId: string,
-  _rest: ReadonlyArray<string>,
+  rest: ReadonlyArray<string>,
   cwd: string,
   context?: VerbContext
 ): Promise<VerbResult<AgreeResult>> => {
+  let parsed: { values: Record<string, string | boolean | undefined>; positionals: string[] }
+  try {
+    parsed = parseArgs({
+      args: [...rest],
+      allowPositionals: true,
+      options: {
+        amend: { type: 'boolean' },
+        reason: { type: 'string' },
+        json: { type: 'boolean' },
+        root: { type: 'string' }
+      }
+    }) as typeof parsed
+  } catch (e) {
+    throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+  }
+  const amend = parsed.values['amend'] === true
+  const reason = parsed.values['reason'] as string | undefined
+
+  if (amend && !reason) {
+    // A re-agree is a deliberate act on a frozen brief: without the reason on
+    // the record, the gate cannot tell it from an accident.
+    return {
+      exit: 2,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: '',
+      diagnostics: [`krudo: --reason is required with --amend`]
+    }
+  }
+
   // Find the package.
   let pkgPath: string | undefined
   let wsRoot: string | undefined
@@ -540,13 +574,26 @@ const runBriefTests = async (
     }
   }
 
-  if (brief.state !== 'proposed') {
+  if (!amend && brief.state !== 'proposed') {
     return {
       exit: 1,
       result: { agreed: [], files: [], through: 'terminal' },
       text: '',
       diagnostics: [
-        `krudo: brief ${briefId} is in state "${brief.state}", not "proposed"\n\nTo freeze tests, the brief must be in state proposed (after krudo generate).`
+        `krudo: brief ${briefId} is in state "${brief.state}", not "proposed"\n\nTo freeze tests, the brief must be in state proposed (after krudo generate).\n\nTo re-agree tests on a frozen brief — for example, if the generated claims contained broken helpers that you fixed — run: krudo brief agree ${briefId} tests --amend --reason '<why>'`
+      ]
+    }
+  }
+
+  // --amend is the escape hatch for a frozen brief whose tests changed after
+  // the freeze; on any other state there is nothing frozen to re-agree.
+  if (amend && brief.state !== 'frozen') {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: '',
+      diagnostics: [
+        `krudo: brief ${briefId} is in state "${brief.state}", not "frozen"\n\n--amend re-agrees the tests of a frozen brief.`
       ]
     }
   }
@@ -557,6 +604,28 @@ const runBriefTests = async (
 
   // For each placed claim file, write a lock entry.
   const appliedPaths = brief.applied as ReadonlyArray<string>
+
+  // Every missing placed file is named together, so a broken placement is
+  // fixed in one pass instead of one failure per run. Nothing is written
+  // while any applied file is missing.
+  const missing: Array<string> = []
+  for (const relPath of appliedPaths) {
+    const absPath = relPath.startsWith('/') ? relPath : `${pkgPath}/${relPath}`
+    try {
+      readFileSync(absPath, 'utf8')
+    } catch {
+      missing.push(relPath)
+    }
+  }
+  if (missing.length > 0) {
+    return {
+      exit: 1,
+      result: { agreed: [], files: [], through },
+      text: '',
+      diagnostics: [`krudo: placed files missing:\n${missing.map((p) => `  ${p}`).join('\n')}`]
+    }
+  }
+
   const entries: Array<{
     claim: { readonly id: string; readonly code: string | undefined }
     fp: ReturnType<typeof fingerprint>
@@ -608,15 +677,18 @@ const runBriefTests = async (
     }
   }
 
-  // Write the lock entries with the brief id.
+  // Write the lock entries with the brief id. agree() moves the old hash into
+  // history wherever the fingerprint changed, so the re-agree keeps the chain.
   const agreeRecord: AgreeRecord = { by, at, through, brief: briefId }
   await agreeEntries({ pkgPath, entries, agreed: agreeRecord })
 
-  // Update the brief to frozen.
-  const newAgreement: BriefAgreement = { type: 'tests', by, at, through }
+  // Update the brief: frozen, as before. A re-agree keeps it frozen and marks
+  // itself on the brief and on the agreement, so the record shows what happened.
+  const newAgreement: BriefAgreement = { type: 'tests', by, at, through, ...(amend ? { amend: true as const } : {}) }
   const frozenBrief: Brief = {
     ...brief,
     state: 'frozen' as const,
+    ...(amend ? { testsAmended: true } : {}),
     agreements: [...(brief.agreements ?? []), newAgreement]
   }
   const briefFilePath = saveBrief(pkgPath, frozenBrief)
@@ -636,7 +708,7 @@ const runBriefTests = async (
       next: 'krudo done'
     } as unknown as AgreeResult,
     text: [
-      head(`Brief ${briefId}: tests frozen.`),
+      amend ? head(`Brief ${briefId}: tests re-frozen.`) : head(`Brief ${briefId}: tests frozen.`),
       `  agreed: ${entries.length} claim${entries.length === 1 ? '' : 's'}`,
       ``,
       `${quiet('Next:')} ${cmd('krudo done')}`
@@ -923,8 +995,40 @@ const runBriefProposal = async (
   cwd: string,
   context?: VerbContext
 ): Promise<VerbResult<AgreeResult>> => {
+  const parsed = (() => {
+    try {
+      return parseArgs({
+        args: [...rest],
+        allowPositionals: true,
+        options: {
+          // Flags tolerated today stay tolerated; parse and ignore them.
+          reason: { type: 'string' },
+          json: { type: 'boolean' },
+          root: { type: 'string' }
+        }
+      })
+    } catch (e) {
+      throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
+    }
+  })()
+
+  // Space-separated numbers never reach any parser below; reject them here
+  // so nothing is agreed by accident.
+  if (parsed.positionals.length > 1) {
+    const allInts = parsed.positionals.every((p) => /^[1-9]\d*$/.test(p))
+    const hint = allInts
+      ? `proposal takes one number — to agree multiple at once: proposals ${parsed.positionals.join(',')}`
+      : `proposal takes one number`
+    return {
+      exit: 2,
+      result: { agreed: [], files: [], through: 'terminal' },
+      text: '',
+      diagnostics: [`krudo: ${hint}\n\nForm: krudo brief agree ${briefId} proposal 4`]
+    }
+  }
+
   // The first positional is the number.
-  const nStr = rest[0]
+  const nStr = parsed.positionals[0]
   const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
   if (isNaN(n) || n <= 0) {
     return {
@@ -1129,6 +1233,18 @@ const runBriefPass = async (
     }
   })()
 
+  // Space-separated numbers never reach any parser below; reject them
+  // here so nothing is passed over by accident.
+  if (parsed.positionals.length > 1) {
+    const allInts = parsed.positionals.every((p) => /^[1-9]\d*$/.test(p))
+    const hint = allInts
+      ? `pass takes one number — to pass multiple over at once: proposals --pass ${parsed.positionals.join(',')}`
+      : `pass takes one number`
+    throw new UsageError({
+      message: `${hint}\n\nForm: krudo brief agree ${briefId} pass 4`
+    })
+  }
+
   // The first positional is the number.
   const nStr = parsed.positionals[0]
   const n = nStr !== undefined ? parseInt(nStr, 10) : NaN
@@ -1298,6 +1414,18 @@ const runBriefProposals = async (
       throw new UsageError({ message: e instanceof Error ? e.message : String(e) })
     }
   })()
+
+  // Space-separated numbers never reach the comma-list parser; reject
+  // them here so the batch is never half-applied.
+  if (parsed.positionals.length > 1) {
+    const allInts = parsed.positionals.every((p) => /^[1-9]\d*$/.test(p))
+    const hint = allInts
+      ? `proposal numbers are comma-separated in one argument: proposals ${parsed.positionals.join(',')}`
+      : `proposals takes one comma-separated list of numbers`
+    throw new UsageError({
+      message: `${hint}\n\nForm: krudo brief agree ${briefId} proposals 4,5 --pass 2`
+    })
+  }
 
   const closeArg = parsed.positionals[0]
   const closeNamed = closeArg !== undefined ? parseNumberList(closeArg) : []

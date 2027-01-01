@@ -173,6 +173,13 @@ export interface BriefAgreement {
    * - 'elicitation': the harness put the question to the user.
    */
   readonly through: Through
+  /**
+   * True when this agreement re-freezes the tests of an already frozen
+   * brief (`krudo brief agree <id> tests --amend`). Distinguishes a
+   * re-agree from the initial freeze, for consumers that filter
+   * agreements by `type === 'tests'`.
+   */
+  readonly amend?: true | undefined
 }
 
 /**
@@ -285,6 +292,12 @@ export interface Brief {
    * on themselves, and the claims already frozen keep their lock entries.
    */
   readonly amendment?: boolean
+  /**
+   * True when the tests were re-agreed on this frozen brief with
+   * `krudo brief agree <id> tests --amend`. Separate from `amendment`,
+   * which generate.ts uses to scope the Author to amendment claims.
+   */
+  readonly testsAmended?: boolean | undefined
   /**
    * The agent host the brief was opened from, by its environment marker when
    * the command ran inside one, else the first host the project's own files

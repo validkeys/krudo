@@ -15,7 +15,8 @@ import { Effect } from 'effect'
 import { runRole, type ModelPort, type ModelRequest, type PlannerOutput } from '@krudo/agents'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Evidence, Row } from '../src/evidencefacts.js'
-import { makeDesign, designVerbs } from '../src/design.js'
+import { makeDesign, designVerbs, planRulesOf } from '../src/design.js'
+import { AGENT_AGREE_NEXT } from '../src/agree.js'
 import { briefOf } from '../src/prepared.js'
 import { commands, main, verbs as registry } from '../src/index.js'
 import { type AskFn } from '../src/designgates.js'
@@ -24,8 +25,13 @@ import {
   designDir,
   designDir as dirOf,
   readDesign,
+  readDesignRules,
   readGateRun,
+  record,
   renderTasksMd,
+  saveDesign,
+  saveGateRun,
+  saveDesignRules,
   tickTasks,
   type Design
 } from '../src/designstore.js'
@@ -107,8 +113,34 @@ const PROPOSAL: PlannerOutput = {
       name: 'Port',
       goal: 'The domain saves through a port.',
       tasks: [
-        { id: 'T1', title: 'Declare the port', paths: [{ path: 'internal/domain/order.go', new: false }] },
-        { id: 'T2', title: 'Write the test', paths: [{ path: 'internal/domain/port_test.go', new: true }] }
+        {
+          id: 'T1',
+          title: 'Declare the port',
+          paths: [{ path: 'internal/domain/order.go', new: false }],
+          estimated_minutes: 45
+        },
+        {
+          id: 'T2',
+          title: 'Write the test',
+          paths: [{ path: 'internal/domain/port_test.go', new: true }],
+          estimated_minutes: 45
+        }
+      ]
+    },
+    {
+      name: 'Review & acceptance',
+      goal: 'Verify the implementation is complete and clean.',
+      acceptance: true,
+      tasks: [
+        {
+          id: 'T3',
+          title: 'Run krudo rule lint and the tests; fix all findings',
+          paths: [{ path: 'internal/domain/port_test.go', new: true }],
+          estimated_minutes: 60,
+          tdd_checklist: ['Run: go test ./...', 'Verify: exit 0, no findings'],
+          acceptance_criteria: ['rule lint finds no new violation', 'the tests pass'],
+          drift_policy: 'Stop immediately if files outside the listed set are required.'
+        }
       ]
     }
   ],
@@ -188,6 +220,49 @@ const verbs = (answers: ReadonlyArray<unknown> = [PROPOSAL], ask = scriptedAsk()
   makeDesign({ runRole, modelPort: port(answers), ask })
 
 const idOf = (root: string): string => readdirSync(join(root, 'krudo', 'designs'))[0]!
+
+// ---------------------------------------------------------------------------
+// planRulesOf
+// ---------------------------------------------------------------------------
+
+describe('planRulesOf', () => {
+  it('a file with no ## Plan Rules heading: the rules come back unchanged and there is no section', () => {
+    const text = '# How we work\n\nKeep ports small.\n'
+    expect(planRulesOf(text)).toEqual({ rules: text, planRules: undefined })
+  })
+
+  it('a heading on the first line: everything after it is the section', () => {
+    expect(planRulesOf('## Plan Rules\n\nEvery task targets 30-150 minutes.\n')).toEqual({
+      rules: '',
+      planRules: '## Plan Rules\n\nEvery task targets 30-150 minutes.'
+    })
+  })
+
+  it('a heading mid-file: the rules keep the text before and after the section', () => {
+    const text =
+      '# How we work\n\nKeep ports small.\n\n## Plan Rules\n\n30-150 minutes per task.\n\n## After\n\nThe tail.\n'
+    expect(planRulesOf(text)).toEqual({
+      rules: '# How we work\n\nKeep ports small.\n\n## After\n\nThe tail.',
+      planRules: '## Plan Rules\n\n30-150 minutes per task.'
+    })
+  })
+
+  it('a ### sub-heading inside the section stays in the section', () => {
+    const text = '# How we work\n\n## Plan Rules\n\n### Sizing\n\n30-150 minutes per task.\n'
+    expect(planRulesOf(text)).toEqual({
+      rules: '# How we work',
+      planRules: '## Plan Rules\n\n### Sizing\n\n30-150 minutes per task.'
+    })
+  })
+
+  it('a later ## heading ends the section', () => {
+    const text = '## Plan Rules\n\n30-150 minutes per task.\n## Tail\n\nThe tail.\n'
+    expect(planRulesOf(text)).toEqual({
+      rules: '## Tail\n\nThe tail.',
+      planRules: '## Plan Rules\n\n30-150 minutes per task.'
+    })
+  })
+})
 
 // ---------------------------------------------------------------------------
 // design open
@@ -312,6 +387,30 @@ describe('krudo feature plan', () => {
       expect(prompt, word).toContain(word)
     }
     expect(model.prompts).toHaveLength(1)
+  })
+
+  it('a ## Plan Rules section of krudo/AGENTS.md reaches the prompt once, as its own file, and out of the project rules', async () => {
+    const root = repo({
+      'krudo/AGENTS.md':
+        '# How we work\n\nKeep ports small.\n\n## Plan Rules\n\nEvery task targets 30-150 minutes.\nPLAN_RULES_MARKER_7\n\n## After the rules\n\nThe tail of the file.\n'
+    })
+    const model = port([PROPOSAL])
+    const { open } = makeDesign({ runRole, modelPort: model, ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    const prompt = model.prompts[0]!
+    // The section reaches the prompt exactly once: no second copy inside the project rules.
+    expect(prompt.split('PLAN_RULES_MARKER_7')).toHaveLength(2)
+    // It arrives as its own named context file among the given files.
+    const files = prompt.slice(prompt.indexOf('<!-- DATA: files -->'), prompt.indexOf('<!-- /DATA: files -->'))
+    expect(files).toContain('krudo/AGENTS.md ## Plan Rules')
+    expect(files).toContain('PLAN_RULES_MARKER_7')
+    // The rest of the file is still the project rules, minus the section.
+    const rulesBlock = prompt.slice(prompt.indexOf('### Project rules'), prompt.indexOf('<!-- DATA: files -->'))
+    expect(rulesBlock).not.toContain('PLAN_RULES_MARKER_7')
+    expect(rulesBlock).not.toContain('## Plan Rules')
+    expect(rulesBlock).toContain('Keep ports small.')
+    expect(rulesBlock).toContain('The tail of the file.')
   })
 
   it('with no source the blast-radius gate is unverified, the exit is 1, and the design is still written', async () => {
@@ -488,12 +587,12 @@ describe('krudo feature lint and krudo feature list', () => {
   it('design list says how many tasks are done, next to the goal (D1)', async () => {
     const { root, id } = await opened()
     const { list } = verbs()
-    // The proposal of the fixture has two tasks, both open.
+    // The proposal of the fixture has three tasks, all open.
     const before = await list.run(['--root', root], root)
-    expect(before.text).toContain('(tasks 0/2)')
+    expect(before.text).toContain('(tasks 0/3)')
     expect(tickTasks(root, id, ['T1'])).toEqual({ ok: true, ticked: ['T1'] })
     const after = await list.run(['--root', root], root)
-    expect(after.text).toContain('(tasks 1/2)')
+    expect(after.text).toContain('(tasks 1/3)')
   })
 })
 
@@ -509,6 +608,33 @@ describe('krudo feature agree', () => {
     return { root, id: answer.result.design }
   }
   const agreeing = () => makeDesign({ runRole, modelPort: failing, ask: scriptedAsk() })
+
+  /** A design the designstore reads as it is written: no interfaces, so the code gates fire nothing. */
+  const seeded = (phases: Design['phases']): Design => ({
+    id: 'd_0123456789ab',
+    goal: 'Keep the domain clean',
+    openedAt: '2027-01-01T00:00:00.000Z',
+    baseCommit: 'abc123',
+    source: 'planner',
+    state: 'proposed',
+    summary: 'The domain stays clean.',
+    decisions: [],
+    interfaces: [],
+    phases
+  })
+  const seededRoot = (phases: Design['phases']): { root: string; id: string } => {
+    const root = repo()
+    const design = seeded(phases)
+    saveDesign(root, design)
+    record(root, design.id, {
+      at: design.openedAt,
+      actor: 'Kay',
+      channel: 'terminal',
+      decision: 'opened',
+      targets: [design.goal]
+    })
+    return { root, id: design.id }
+  }
 
   it('refused while an item is open, and the refusal is recorded; no model is called', async () => {
     const { root, id } = await opened()
@@ -555,6 +681,23 @@ describe('krudo feature agree', () => {
     ])
     const pass = decisionsOf(root, id)[1]!
     expect(pass).toMatchObject({ reason: 'No source on this machine', targets: ['blast-radius:Save:unverified'] })
+  })
+
+  it('a vacuous pass-over reason is refused as usage, and nothing is recorded', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    const said = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'ok'], root)
+    expect(said.exit).toBe(2)
+    expect(said.diagnostics.join('\n')).toContain('"ok" says nothing')
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toEqual([])
+    // A three-word reason is a sentence: the batch goes through, and the batch is all or nothing.
+    const sentence = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'No source here'],
+      root
+    )
+    expect(sentence.exit, JSON.stringify(sentence.diagnostics)).toBe(0)
+    expect(sentence.result.passed).toEqual([{ n: 1, reason: 'No source here' }])
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toHaveLength(1)
   })
 
   it('--pass with multiple items in one call: comma-separated, repeated flags, and range syntax', async () => {
@@ -631,7 +774,7 @@ describe('krudo feature agree', () => {
     const { agree } = agreeing()
     // Repeated flags: --pass 1 --pass 2.
     const shape = await agree.run(
-      ['--json', '--root', root, id, 'shape', '--pass', '1', '--pass', '2', '--reason', 'No source'],
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--pass', '2', '--reason', 'No source at all'],
       root
     )
     expect(shape.exit).toBe(0)
@@ -668,20 +811,20 @@ describe('krudo feature agree', () => {
     const { agree } = agreeing()
     // Two items are open; passing one leaves the other open, so the design is not agreed yet.
     const first = await agree.run(
-      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'First reason'],
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'First real reason'],
       root
     )
     expect(first.exit).toBe(1)
-    expect(first.result.passed).toEqual([{ n: 1, reason: 'First reason' }])
+    expect(first.result.passed).toEqual([{ n: 1, reason: 'First real reason' }])
     // A second call names 1 again plus 2: 1 is already satisfied, so only 2 is passed now.
     const second = await agree.run(
-      ['--json', '--root', root, id, 'shape', '--pass', '1,2', '--reason', 'Second reason'],
+      ['--json', '--root', root, id, 'shape', '--pass', '1,2', '--reason', 'Second real reason'],
       root
     )
     expect(second.exit, JSON.stringify(second.diagnostics)).toBe(0)
-    expect(second.result.passed).toEqual([{ n: 2, reason: 'Second reason' }])
-    expect(second.result.items[0]!.passed?.reason).toBe('First reason')
-    expect(second.result.items[1]!.passed?.reason).toBe('Second reason')
+    expect(second.result.passed).toEqual([{ n: 2, reason: 'Second real reason' }])
+    expect(second.result.items[0]!.passed?.reason).toBe('First real reason')
+    expect(second.result.items[1]!.passed?.reason).toBe('Second real reason')
     expect(decisionsOf(root, id).filter((d) => d.decision === 'passed over')).toHaveLength(2)
   })
 
@@ -790,7 +933,7 @@ describe('krudo feature agree', () => {
     expect(opened.result.items).toHaveLength(2)
 
     const reasonsPath = join(root, 'reasons.txt')
-    writeFileSync(reasonsPath, 'One\nTwo\n')
+    writeFileSync(reasonsPath, 'No source here\nNo source there\n')
 
     const { agree } = agreeing()
     const shape = await agree.run(
@@ -799,14 +942,14 @@ describe('krudo feature agree', () => {
     )
     expect(shape.exit, JSON.stringify(shape.diagnostics)).toBe(0)
     expect(shape.result.passed).toEqual([
-      { n: 1, reason: 'One' },
-      { n: 2, reason: 'Two' }
+      { n: 1, reason: 'No source here' },
+      { n: 2, reason: 'No source there' }
     ])
     expect(
       decisionsOf(root, id)
         .filter((d) => d.decision === 'passed over')
         .map((d) => d.reason)
-    ).toEqual(['One', 'Two'])
+    ).toEqual(['No source here', 'No source there'])
   })
 
   it('a reason count that matches no rule is a usage error naming the three forms', async () => {
@@ -971,16 +1114,37 @@ describe('krudo feature agree', () => {
     expect(agent.exit).toBe(1)
     expect(agent.result).toMatchObject({ blocked: true })
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
-    const answer = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'r'], root, {
-      channel: 'agent',
-      agreedBy: 'elicitation'
-    })
+    const answer = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'No source on this machine'],
+      root,
+      {
+        channel: 'agent',
+        agreedBy: 'elicitation'
+      }
+    )
     expect(answer.exit).toBe(0)
     expect(decisionsOf(root, id).map((d) => [d.decision, d.channel])).toEqual([
       ['opened', 'terminal'],
       ['passed over', 'elicitation'],
       ['shape agreed', 'elicitation']
     ])
+  })
+
+  it('--agent disqualifies the caller under R9 from a clean context, and nothing is recorded; without it the same call is only the usual refusal', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    const agent = await agree.run(['--json', '--root', root, id, 'shape', '--agent'], root)
+    expect(agent.exit).toBe(1)
+    expect(agent.result).toMatchObject({ blocked: true, next: AGENT_AGREE_NEXT })
+    expect(agent.result.next).toContain('--agent')
+    expect(agent.diagnostics.join('\n')).toContain('--agent')
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+    // The same target without --agent from the same clean context is not blocked: it is refused by the gates.
+    const user = await agree.run(['--json', '--root', root, id, 'shape'], root)
+    expect(user.exit).toBe(1)
+    expect(user.result).toMatchObject({ agreed: false, part: 'shape', state: 'proposed' })
+    expect(user.result.blocked).toBeUndefined()
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'agree refused'])
   })
 
   it('a part that is already agreed is answered before the gates run: no gate run is written, and the next step is named', async () => {
@@ -1008,17 +1172,269 @@ describe('krudo feature agree', () => {
     const noReason = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1'], root)
     expect(noReason.exit).toBe(2)
     expect(noReason.diagnostics.join('\n')).toContain('--reason')
-    const nothing = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '7', '--reason', 'r'], root)
+    const nothing = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '7', '--reason', 'No source on this machine'],
+      root
+    )
     expect(nothing.exit).toBe(2)
     expect(nothing.diagnostics.join('\n')).toContain('there is no item 7')
     expect((await agree.run(['--json', '--root', root, id, 'all'], root)).exit).toBe(2)
     expect((await agree.run(['--json', '--root', root, 'd_000000000000', 'shape'], root)).exit).toBe(2)
-    const first = await agree.run(['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'r'], root)
+    const first = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
     expect(first.exit).toBe(0)
     const again = await agree.run(['--json', '--root', root, id, 'shape'], root)
     expect(again.exit).toBe(2)
     expect(again.diagnostics.join('\\n')).toContain('already agreed')
     expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'passed over', 'shape agreed'])
+  })
+
+  // -------------------------------------------------------------------------
+  // the rules part: the user agrees what the Planner drafted
+  // -------------------------------------------------------------------------
+
+  const DRAFTED: PlannerOutput = {
+    ...PROPOSAL,
+    rules: [
+      { id: 'R1', text: 'The cart total is rounded half-up.' },
+      { id: 'R2', text: 'A removed item stays in the session for one retry.' }
+    ]
+  }
+
+  it('agreeing rules with rules.yaml present records rules agreed, keeps the state, and answers agreed', async () => {
+    const { root, id } = await opened()
+    saveDesignRules(root, id, DRAFTED.rules!)
+    const { agree } = agreeing()
+    const answer = await agree.run(
+      ['--json', '--root', root, id, 'rules', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
+    expect(answer.exit, JSON.stringify(answer.diagnostics)).toBe(0)
+    expect(answer.result).toMatchObject({ design: id, part: 'rules', agreed: true, state: 'proposed' })
+    expect(answer.result.next).toBe(`krudo feature agree ${id} shape`)
+    expect(decisionsOf(root, id).map((d) => [d.decision, d.targets])).toEqual([
+      ['opened', ['Keep the domain clean']],
+      ['passed over', ['blast-radius:Save:unverified']],
+      ['rules agreed', ['rules']]
+    ])
+    expect(readDesign(root, id)).toMatchObject({ ok: true, design: { state: 'proposed' } })
+  })
+
+  it('agreeing rules twice is refused with the already-agreed message', async () => {
+    const { root, id } = await opened()
+    saveDesignRules(root, id, DRAFTED.rules!)
+    const { agree } = agreeing()
+    const first = await agree.run(
+      ['--json', '--root', root, id, 'rules', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
+    expect(first.exit).toBe(0)
+    const second = await agree.run(['--json', '--root', root, id, 'rules'], root)
+    expect(second.exit).toBe(2)
+    expect(second.diagnostics.join('\n')).toContain(`the rules of design ${id} is already agreed`)
+    expect(decisionsOf(root, id).filter((d) => d.decision === 'rules agreed')).toHaveLength(1)
+  })
+
+  it('agreeing rules with no rules.yaml answers the clean usage error, and nothing is written', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    const answer = await agree.run(['--json', '--root', root, id, 'rules'], root)
+    expect(answer.exit).toBe(2)
+    expect(answer.diagnostics.join('\n')).toContain(
+      `design ${id} has no rules.yaml: nothing to agree (the Planner drafts it in krudo feature plan, or write krudo/designs/${id}/rules.yaml)`
+    )
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+    expect(existsSync(join(root, 'krudo', 'designs', id, 'rules.yaml'))).toBe(false)
+  })
+
+  it('agreeing rules with an empty rules list records rules agreed', async () => {
+    const { root, id } = await opened()
+    saveDesignRules(root, id, [])
+    const { agree } = agreeing()
+    const answer = await agree.run(
+      ['--json', '--root', root, id, 'rules', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
+    expect(answer.exit, JSON.stringify(answer.diagnostics)).toBe(0)
+    expect(answer.result).toMatchObject({ agreed: true, part: 'rules', state: 'proposed' })
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened', 'passed over', 'rules agreed'])
+  })
+
+  it('through an agent channel the rules agree is blocked like every part (R9)', async () => {
+    const { root, id } = await opened()
+    saveDesignRules(root, id, DRAFTED.rules!)
+    const { agree } = agreeing()
+    const agent = await agree.run(['--json', '--root', root, id, 'rules', '--pass', '1', '--reason', 'r'], root, {
+      channel: 'agent'
+    })
+    expect(agent.exit).toBe(1)
+    expect(agent.result).toMatchObject({ blocked: true })
+    expect(decisionsOf(root, id).map((d) => d.decision)).toEqual(['opened'])
+  })
+
+  it('the plan verb writes the rules the scripted planner drafted; a plan without rules writes none', async () => {
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([DRAFTED]), ask: serving() })
+    const answer = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    expect(answer.exit).toBe(0)
+    expect(readDesignRules(root, answer.result.design)).toEqual({ ok: true, rules: DRAFTED.rules })
+    const bareRoot = repo()
+    const bare = makeDesign({ runRole, modelPort: port([PROPOSAL]), ask: serving() })
+    const without = await bare.open.run(['--json', '--root', bareRoot, 'Keep the domain clean'], bareRoot)
+    expect(without.exit).toBe(0)
+    expect(existsSync(join(bareRoot, 'krudo', 'designs', without.result.design, 'rules.yaml'))).toBe(false)
+  })
+
+  it('agree tasks on an old-shape design: no sizing item anywhere, and the agreement goes through', async () => {
+    const { root, id } = seededRoot([
+      {
+        name: 'Port',
+        goal: 'The domain saves through a port.',
+        tasks: [
+          { id: 'T1', title: 'Declare the port', paths: [{ path: 'internal/domain/order.go', new: false }] },
+          { id: 'T2', title: 'Write the test', paths: [{ path: 'internal/domain/port_test.go', new: true }] }
+        ]
+      }
+    ])
+    const { agree } = agreeing()
+    const shape = await agree.run(['--json', '--root', root, id, 'shape'], root)
+    expect(shape.exit).toBe(0)
+    expect(shape.result.items.map((item) => item.gate)).not.toContain('plan-sizing')
+    const tasks = await agree.run(['--json', '--root', root, id, 'tasks'], root)
+    expect(tasks.exit, tasks.diagnostics.join('\n')).toBe(0)
+    expect(tasks.result).toMatchObject({ agreed: true, part: 'tasks' })
+    expect(tasks.result.items.map((item) => item.gate)).not.toContain('plan-sizing')
+  })
+
+  it('agree shape on a new-shape design: the sizing question is not asked yet', async () => {
+    const { root, id } = await opened()
+    const { agree } = agreeing()
+    const answer = await agree.run(['--json', '--root', root, id, 'shape'], root)
+    expect(answer.exit).toBe(1)
+    expect(answer.result.items.map((item) => item.gate)).toEqual(['blast-radius'])
+  })
+
+  it('agree tasks names the task with no estimated_minutes, and a pass-over agrees it', async () => {
+    const missing: PlannerOutput = {
+      ...PROPOSAL,
+      phases: [
+        {
+          name: 'Port',
+          goal: 'The domain saves through a port.',
+          tasks: [{ id: 'T1', title: 'Declare the port', paths: [{ path: 'internal/domain/order.go', new: false }] }]
+        },
+        PROPOSAL.phases[1]!
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([missing]), ask: scriptedAsk() })
+    const openedDesign = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = openedDesign.result.design
+    const { agree } = agreeing()
+    // The shape's unverified source check goes first, so only the sizing question is left for the tasks.
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'No source here'],
+      root
+    )
+    expect(shape.exit).toBe(0)
+    const refused = await agree.run(['--json', '--root', root, id, 'tasks'], root)
+    expect(refused.exit).toBe(1)
+    expect(refused.result).toMatchObject({ part: 'tasks', agreed: false })
+    const sizing = refused.result.items.find((item) => item.gate === 'plan-sizing')
+    expect(sizing).toMatchObject({ kind: 'finding', severity: 'warning', key: 'plan-sizing:T1:missing' })
+    expect(sizing?.text).toBe('Task "T1" carries no estimated_minutes (target 30-150).')
+    const agreed = await agree.run(
+      ['--json', '--root', root, id, 'tasks', '--pass', '1', '--reason', 'Small task: one file, one afternoon'],
+      root
+    )
+    expect(agreed.exit, agreed.diagnostics.join('\n')).toBe(0)
+    expect(agreed.result).toMatchObject({ agreed: true, part: 'tasks' })
+  })
+
+  it('agree tasks names the task estimated outside 30-150, and a pass-over agrees it', async () => {
+    const oversized: PlannerOutput = {
+      ...PROPOSAL,
+      phases: [
+        {
+          name: 'Port',
+          goal: 'The domain saves through a port.',
+          tasks: [
+            {
+              id: 'T1',
+              title: 'Declare the port',
+              paths: [{ path: 'internal/domain/order.go', new: false }],
+              estimated_minutes: 200
+            }
+          ]
+        },
+        PROPOSAL.phases[1]!
+      ]
+    }
+    const root = repo()
+    const { open } = makeDesign({ runRole, modelPort: port([oversized]), ask: scriptedAsk() })
+    const openedDesign = await open.run(['--json', '--root', root, 'Keep the domain clean'], root)
+    const id = openedDesign.result.design
+    const { agree } = agreeing()
+    const shape = await agree.run(
+      ['--json', '--root', root, id, 'shape', '--pass', '1', '--reason', 'No source here'],
+      root
+    )
+    expect(shape.exit).toBe(0)
+    const refused = await agree.run(['--json', '--root', root, id, 'tasks'], root)
+    expect(refused.exit).toBe(1)
+    const sizing = refused.result.items.find((item) => item.gate === 'plan-sizing')
+    expect(sizing).toMatchObject({ kind: 'finding', severity: 'warning', key: 'plan-sizing:T1:outside' })
+    expect(sizing?.text).toContain('200')
+    expect(sizing?.text).toContain('30-150')
+    const agreed = await agree.run(
+      ['--json', '--root', root, id, 'tasks', '--pass', '1', '--reason', 'big on purpose'],
+      root
+    )
+    expect(agreed.exit, agreed.diagnostics.join('\n')).toBe(0)
+    expect(agreed.result).toMatchObject({ agreed: true, part: 'tasks' })
+  })
+
+  it('a sizing pass-over recorded by key stays passed: the next agree tasks run passes with no new --pass', async () => {
+    const { root, id } = seededRoot([
+      {
+        name: 'Port',
+        goal: 'The domain saves through a port.',
+        tasks: [
+          {
+            id: 'T1',
+            title: 'Declare the port',
+            paths: [{ path: 'internal/domain/order.go', new: false }],
+            instructions: 'Keep it small.'
+          }
+        ]
+      }
+    ])
+    // An earlier agree tasks run passed the sizing item over and was refused for
+    // another reason; the pass-over by key is what its findings.json remembers.
+    saveGateRun(root, id, {
+      at: '2027-01-01T00:00:00.000Z',
+      revision: 'none',
+      gates: [
+        { gate: 'touched-paths', status: 'clean' },
+        { gate: 'layers', status: 'clean' },
+        { gate: 'blast-radius', status: 'clean' },
+        { gate: 'interfaces', status: 'clean' }
+      ],
+      items: [],
+      callers: [],
+      coverage: [],
+      sources: [],
+      passedOver: [{ key: 'plan-sizing:T1:missing', reason: 'small task', at: '2027-01-01T00:00:00.000Z', by: 'Kay' }]
+    })
+    const { agree } = agreeing()
+    const answer = await agree.run(['--json', '--root', root, id, 'tasks'], root)
+    expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
+    expect(answer.result).toMatchObject({ agreed: true, part: 'tasks' })
+    const sizing = answer.result.items.find((item) => item.gate === 'plan-sizing')
+    expect(sizing?.n).toBe(1)
+    expect(sizing?.passed).toMatchObject({ reason: 'small task', by: 'Kay' })
   })
 })
 
@@ -1179,7 +1595,10 @@ describe('krudo feature review', () => {
     expect(readGateRun(root, id)?.review).toBeUndefined()
     const none = makeDesign({ runRole, modelPort: port([PROPOSAL, REVIEW]), ask: scriptedAsk() })
     const id2 = (await none.open.run(['--json', '--root', root, 'Keep the domain clean'], root)).result.design
-    await none.agree.run(['--json', '--root', root, id2, 'shape', '--pass', '1', '--reason', 'r'], root)
+    await none.agree.run(
+      ['--json', '--root', root, id2, 'shape', '--pass', '1', '--reason', 'No source on this machine'],
+      root
+    )
     await none.agree.run(['--json', '--root', root, id2, 'tasks'], root)
     const unverified = await none.review.run(['--json', '--root', root, id2], root)
     expect(unverified.exit).toBe(1)
@@ -1631,6 +2050,18 @@ const ASSIGNMENT = {
           assignee: 'shipper'
         }
       ]
+    },
+    {
+      name: 'Review & acceptance',
+      goal: 'Verify the implementation is complete and clean.',
+      tasks: [
+        {
+          id: 'T3',
+          title: 'Run krudo rule lint and the tests; fix all findings',
+          paths: [{ path: 'internal/domain/port_test.go', new: true }],
+          assignee: 'shipper'
+        }
+      ]
     }
   ]
 }
@@ -1672,7 +2103,14 @@ describe('krudo feature assign', () => {
       tasksMd.split('\n').findIndex((line) => line.startsWith(`- [ ] ${taskId} `)) + 1
     expect(answer.result.tasks).toEqual([
       { phase: 'Port', name: 'T1 Declare the port', assignee: 'shipper', path: tasksPath, line: lineOf('T1') },
-      { phase: 'Port', name: 'T2 Write the test', assignee: 'shipper', path: tasksPath, line: lineOf('T2') }
+      { phase: 'Port', name: 'T2 Write the test', assignee: 'shipper', path: tasksPath, line: lineOf('T2') },
+      {
+        phase: 'Review & acceptance',
+        name: 'T3 Run krudo rule lint and the tests; fix all findings',
+        assignee: 'shipper',
+        path: tasksPath,
+        line: lineOf('T3')
+      }
     ])
     const read = readDesign(root, id)
     expect(read.ok).toBe(true)
@@ -1728,7 +2166,8 @@ describe('krudo feature assign', () => {
         .findIndex((line) => line.startsWith(`- [ ] ${taskId} `) || line.startsWith(`- [x] ${taskId} `)) + 1
     expect(answer.result.tasks.map((task) => [task.name, task.line])).toEqual([
       ['T1 Declare the port', lineOf('T1')],
-      ['T2 Write the test', lineOf('T2')]
+      ['T2 Write the test', lineOf('T2')],
+      ['T3 Run krudo rule lint and the tests; fix all findings', lineOf('T3')]
     ])
     expect(answer.result.tasks[0]!.line).toBeGreaterThan(1)
   })
@@ -1881,7 +2320,8 @@ describe('krudo feature assign', () => {
           goal: 'A goal the user never agreed.',
           tasks: [
             { ...ASSIGNMENT.phases[0]!.tasks[0]!, title: 'Do something else entirely' },
-            ASSIGNMENT.phases[0]!.tasks[1]!
+            ASSIGNMENT.phases[0]!.tasks[1]!,
+            ASSIGNMENT.phases[1]!.tasks[0]!
           ]
         }
       ]
@@ -1891,13 +2331,15 @@ describe('krudo feature assign', () => {
     expect(answer.exit, answer.diagnostics.join('\n')).toBe(0)
     expect(answer.result.tasks.map((task) => [task.phase, task.name, task.assignee])).toEqual([
       ['Port', 'T1 Declare the port', 'shipper'],
-      ['Port', 'T2 Write the test', 'shipper']
+      ['Port', 'T2 Write the test', 'shipper'],
+      ['Review & acceptance', 'T3 Run krudo rule lint and the tests; fix all findings', 'shipper']
     ])
     const read = readDesign(root, id)
     expect(read.ok).toBe(true)
     if (read.ok) {
       expect(read.design.phases.map((phase) => [phase.name, phase.goal])).toEqual([
-        ['Port', 'The domain saves through a port.']
+        ['Port', 'The domain saves through a port.'],
+        ['Review & acceptance', 'Verify the implementation is complete and clean.']
       ])
       expect(read.design.phases[0]!.tasks.map((task) => [task.id, task.title])).toEqual([
         ['T1', 'Declare the port'],

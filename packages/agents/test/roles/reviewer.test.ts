@@ -1,5 +1,11 @@
 import { expect, it } from '@effect/vitest'
-import { renderReviewerInput, reviewer, type ReviewerInput, type ReviewerOutput } from '../../src/roles/reviewer.js'
+import {
+  evidenceCited,
+  renderReviewerInput,
+  reviewer,
+  type ReviewerInput,
+  type ReviewerOutput
+} from '../../src/roles/reviewer.js'
 
 // ---------------------------------------------------------------------------
 // A change over two files, with the lines the diff changed
@@ -57,6 +63,21 @@ const review = (findings: ReviewerOutput['findings']): ReviewerOutput => ({
   findings: JSON.parse(JSON.stringify(findings)) as ReviewerOutput['findings']
 })
 
+/** The same change, with the two rules the user agreed for its design. */
+const rulesInput: ReviewerInput = {
+  ...input,
+  rules: [
+    { id: 'R1', text: 'The domain imports no storage.' },
+    { id: 'R2', text: 'Every new endpoint has a test.' }
+  ]
+}
+
+/** An answer with no findings, whose verdicts are given as asked. */
+const answered = (ruleVerdicts: NonNullable<ReviewerOutput['ruleVerdicts']>): ReviewerOutput => ({
+  findings: [],
+  ruleVerdicts: JSON.parse(JSON.stringify(ruleVerdicts)) as NonNullable<ReviewerOutput['ruleVerdicts']>
+})
+
 // ---------------------------------------------------------------------------
 // C7: the Reviewer's gate (pure)
 // ---------------------------------------------------------------------------
@@ -109,6 +130,119 @@ it('a finding that repeats a blocking one, by its path and line, is refused', ()
     input
   )
   expect(reasons.join('\n')).toContain('internal/domain/order_test.go:7 repeats a finding of the blocking checks')
+})
+
+// ---------------------------------------------------------------------------
+// The agreed rules: one verdict each, with evidence when a rule is dropped
+// ---------------------------------------------------------------------------
+
+it('a rules-bearing input whose every rule has a verdict passes the gate', () => {
+  expect(
+    reviewer.gate(
+      answered([
+        { id: 'R1', kept: true, evidence: 'internal/domain/order.go:11 keeps the domain free of storage.' },
+        { id: 'R2', kept: true, evidence: 'internal/domain/order_test.go:4 keeps the endpoint tested.' }
+      ]),
+      rulesInput
+    )
+  ).toEqual([])
+})
+
+it('a missing verdict for one rule is refused, and the reason names the rule id', () => {
+  const reasons = reviewer.gate(
+    answered([{ id: 'R1', kept: true, evidence: 'internal/domain/order.go:11 keeps the domain free of storage.' }]),
+    rulesInput
+  )
+  expect(reasons.join('\n')).toContain('no verdict for rule "R2"')
+})
+
+it('a verdict for an unknown rule is refused, and so is an id answered twice', () => {
+  const unknown = reviewer.gate(
+    answered([
+      { id: 'R1', kept: true, evidence: 'internal/domain/order.go:11' },
+      { id: 'R2', kept: true, evidence: 'internal/domain/order_test.go:4' },
+      { id: 'R9', kept: true, evidence: 'internal/domain/order.go:12' }
+    ]),
+    rulesInput
+  )
+  expect(unknown.join('\n')).toContain('verdict "R9" names no agreed rule')
+  const twice = reviewer.gate(
+    answered([
+      { id: 'R1', kept: true, evidence: 'internal/domain/order.go:11' },
+      { id: 'R1', kept: true, evidence: 'internal/domain/order_test.go:4' },
+      { id: 'R2', kept: true, evidence: 'internal/domain/order_test.go:5' }
+    ]),
+    rulesInput
+  )
+  expect(twice.join('\n')).toContain('rule "R1" is answered twice')
+})
+
+it('a kept:false verdict is refused with no citation, passes with one on a changed line, and is refused on an unchanged line', () => {
+  const uncited = reviewer.gate(
+    answered([
+      { id: 'R1', kept: false, evidence: 'the change rewrites the domain outright.' },
+      { id: 'R2', kept: true, evidence: 'internal/domain/order_test.go:4' }
+    ]),
+    rulesInput
+  )
+  expect(uncited.join('\n')).toContain(
+    'the verdict for rule "R1" keeps nothing and cites no changed line of the diff as evidence'
+  )
+  const cited = reviewer.gate(
+    answered([
+      { id: 'R1', kept: false, evidence: 'internal/domain/order.go:12 drops the port the rule names.' },
+      { id: 'R2', kept: true, evidence: 'internal/domain/order_test.go:4' }
+    ]),
+    rulesInput
+  )
+  expect(cited).toEqual([])
+  const unchanged = reviewer.gate(
+    answered([
+      { id: 'R1', kept: false, evidence: 'internal/domain/order.go:30 drops the port the rule names.' },
+      { id: 'R2', kept: true, evidence: 'internal/domain/order_test.go:4' }
+    ]),
+    rulesInput
+  )
+  expect(unchanged.join('\n')).toContain(
+    'the verdict for rule "R1" keeps nothing and cites no changed line of the diff as evidence'
+  )
+})
+
+it('a kept:true verdict is not refused for want of a citation', () => {
+  const reasons = reviewer.gate(
+    answered([
+      { id: 'R1', kept: true, evidence: 'the hunks touch nothing the rule holds.' },
+      { id: 'R2', kept: true, evidence: 'internal/domain/order_test.go:4' }
+    ]),
+    rulesInput
+  )
+  expect(reasons).toEqual([])
+})
+
+it('an answer with neither findings nor verdicts is refused only when rules were given', () => {
+  const empty = reviewer.gate({ findings: [] }, rulesInput)
+  expect(empty.join('\n')).toContain('the change has agreed rules to verify: answer every one, or name a finding.')
+  const nothing = reviewer.gate({ findings: [], ruleVerdicts: [] }, rulesInput)
+  expect(nothing.join('\n')).toContain('the change has agreed rules to verify: answer every one, or name a finding.')
+  expect(reviewer.gate({ findings: [] }, input)).toEqual([])
+})
+
+it('evidenceCited is true for a changed line of a diff file, false for another path or an unchanged line', () => {
+  expect(evidenceCited('internal/domain/order.go:11 saves through the port.', input.files, input.changedLines)).toBe(
+    true
+  )
+  expect(evidenceCited('internal/app/app.go:3 saves through the port.', input.files, input.changedLines)).toBe(false)
+  expect(evidenceCited('internal/domain/order.go:30 saves through the port.', input.files, input.changedLines)).toBe(
+    false
+  )
+})
+
+it('the render lists the rules to verify when they are given, and not otherwise', () => {
+  const text = renderReviewerInput(rulesInput)
+  expect(text).toContain('## Rules to verify')
+  expect(text).toContain('- R1: The domain imports no storage.')
+  expect(text).toContain('- R2: Every new endpoint has a test.')
+  expect(renderReviewerInput(input)).not.toContain('## Rules to verify')
 })
 
 it('the render names the target, the files with their hunks, the contract, the blocking checks and the changed lines', () => {

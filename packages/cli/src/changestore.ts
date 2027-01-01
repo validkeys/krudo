@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { RuleVerdict } from '@krudo/agents'
 import type { Coverage, Source } from './codefacts.js'
 import type { DecisionChannel, GateItem, PassOver, RawItem } from './designstore.js'
 
@@ -11,8 +12,8 @@ import type { DecisionChannel, GateItem, PassOver, RawItem } from './designstore
 /** Where a change is in its life. Slice 6: opened, then agreed or rejected by the user. */
 export type ChangeState = 'opened' | 'agreed' | 'rejected'
 
-/** The blocking checks of a change (C1–C5), and the review C9 asks for. */
-export type ChangeGateName = 'rules' | 'guard' | 'scope' | 'contract' | 'claims' | 'review'
+/** The blocking checks of a change (C1–C5), the review C9 asks for, and the review's answers to the agreed rules (A5). */
+export type ChangeGateName = 'rules' | 'guard' | 'scope' | 'contract' | 'rules-verdict' | 'claims' | 'review'
 
 /** The gates in the order every answer lists them. */
 export const changeGateNames: ReadonlyArray<ChangeGateName> = [
@@ -20,6 +21,7 @@ export const changeGateNames: ReadonlyArray<ChangeGateName> = [
   'guard',
   'scope',
   'contract',
+  'rules-verdict',
   'claims',
   'review'
 ]
@@ -118,6 +120,8 @@ export interface ChangeReview {
     readonly severity: 'error' | 'warning'
     readonly text: string
   }>
+  /** The Reviewer's answers to the linked design's agreed rules, when it answered any (A5). */
+  readonly ruleVerdicts?: ReadonlyArray<RuleVerdict> | undefined
   /** What each role took. Absent on a review written before it was recorded. */
   readonly effort?: RoleEfforts | undefined
 }

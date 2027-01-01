@@ -1,6 +1,8 @@
 import { join } from 'node:path'
 import { Effect } from 'effect'
+import { evidenceCited, type ChangedLines, type RuleVerdict } from '@krudo/agents'
 import type { Brief } from './briefstore.js'
+import { defaultRulesPath, parseRules } from './archrules.js'
 import {
   changeGateNames,
   type ChangeGateName,
@@ -12,11 +14,18 @@ import {
   type Target
 } from './changestore.js'
 import type { Coverage, Source } from './codefacts.js'
-import { type Design, nextOf as designNext, deliveredTasksOf } from './designstore.js'
-import { loadRules, type AskFn } from './designgates.js'
+import {
+  type Design,
+  type DesignRule,
+  nextOf as designNext,
+  deliveredTasksOf,
+  decisionsOf,
+  readDesignRules
+} from './designstore.js'
+import { loadRules, ruleIdsOf, type AskFn } from './designgates.js'
 import { verdictOf } from './done.js'
 import { fouls, type FoulsInput } from './guard.js'
-import { REVISION_PATTERN, defaultBranch, diffNames, headSha, mergeBaseOf, revParse } from './gitrev.js'
+import { REVISION_PATTERN, changedLines, defaultBranch, diffNames, headSha, mergeBaseOf, revParse } from './gitrev.js'
 import { gh, type GhPort } from './github.js'
 import { parseLock, type LockFile } from './lock.js'
 import { isKrudoOwn, isTestFile, lint, treeAt, type Tree } from './rulelint.js'
@@ -447,6 +456,19 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   // C1: the rules over the changed files, measured from the base.
   if (tree === undefined) {
     unreadable('rules')
+  } else if (revParse(root, target.base) === undefined) {
+    // B2: the diff is measured from the base, and this repository does not hold
+    // it: deleted rules cannot be named, and the lint below needs the same base.
+    // The rules gate answers unverified — never silence (A5), and never the
+    // lint's bare "nothing differs" over a range one end of which is missing.
+    items.push({
+      kind: 'unverified',
+      gate: 'rules',
+      key: 'rules:removed:unverified',
+      severity: 'error',
+      text: 'the base of the diff is not a commit this repository holds, so deleted rules could not be named',
+      verifiedBy: `git fetch ${target.baseLabel} into this repository, or check it out`
+    })
   } else {
     const linted = lint({
       root,
@@ -479,6 +501,41 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
     }
     coverage = linted.result.coverage
     push(...linted.result.sources)
+
+    // B2: the architecture rules this diff deletes, by id, the base against the
+    // head. The deletion is the file, not a line, so a finding carries no path;
+    // a rules file that does not load is unverified — never silence (A5). The
+    // base itself is checked before the lint: without it nothing can be measured.
+    const baseText = treeAt(root, target.base).read(defaultRulesPath)
+    // The rules file is new in this diff: nothing to lose, no items.
+    if (baseText !== undefined) {
+      const base = parseRules(baseText)
+      const headText = tree.read(defaultRulesPath)
+      const head = headText === undefined ? undefined : parseRules(headText)
+      if (!base.ok || (head !== undefined && !head.ok)) {
+        items.push({
+          kind: 'unverified',
+          gate: 'rules',
+          key: 'rules:removed:unparsed',
+          severity: 'error',
+          text: `the rules file at the ${base.ok ? 'head' : 'base'} does not load, so deleted rules could not be named`,
+          verifiedBy: `a rules file that parses at both ${target.baseLabel} and ${target.headLabel}`
+        })
+      } else {
+        // A head without the file deleted it whole: every id the base held is gone.
+        const headIds = head === undefined ? new Set<string>() : ruleIdsOf(head.rules)
+        for (const id of ruleIdsOf(base.rules)) {
+          if (headIds.has(id)) continue
+          items.push({
+            kind: 'finding',
+            gate: 'rules',
+            key: `rules:removed:${id}`,
+            severity: 'error',
+            text: `rule ${id} is deleted from ${defaultRulesPath} by this diff`
+          })
+        }
+      }
+    }
   }
 
   // C2: guard's fouls over the diff's tests: krudo's own wiring, the files a framework
@@ -553,6 +610,20 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
         text: `${foul.rule}: ${text}`
       })
     }
+    // B3: the claims of the diff are guard's business, and the claims gate answers
+    // only when a brief is linked. Without one, the claim files the diff holds are
+    // answered for by nothing: one unverified item, whatever their number — never
+    // silence (A5).
+    if (brief === undefined && present.some((path) => isClaimFile(path))) {
+      guard.push({
+        kind: 'unverified',
+        gate: 'guard',
+        key: 'guard:claims-without-brief',
+        severity: 'error',
+        text: 'claim files changed without a linked brief; observe-changed could not run',
+        verifiedBy: 'link a brief with --brief <id> and re-run'
+      })
+    }
     // By file, then line, then what was found: the same diff gives the same list.
     guard.sort(
       (a, b) =>
@@ -576,6 +647,27 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
     // The files of the diff are unknown, so whether each is in scope cannot be said.
     unreadable('scope')
   } else if (design !== undefined) {
+    // B1: the record files of the linked design are exempt from the scope loop
+    // below (isKrudoRecord), so a diff could widen one unchecked. The diff that
+    // touches one is named, agreed or not — tampering is about the diff, not
+    // the design's state.
+    const records = [
+      `krudo/designs/${design.id}/design.md`,
+      `krudo/designs/${design.id}/interfaces.md`,
+      `krudo/designs/${design.id}/tasks.md`,
+      `krudo/designs/${design.id}/rules.yaml`
+    ]
+    for (const path of records) {
+      if (!changed.has(path)) continue
+      items.push({
+        kind: 'finding',
+        gate: 'scope',
+        key: `scope:${path}:tampered`,
+        path,
+        severity: 'error',
+        text: `${path} is changed by the diff: the record files of design ${design.id} are exempt from the scope gate, and a change could widen them before it is checked`
+      })
+    }
     if (design.state !== 'agreed') {
       items.push({
         kind: 'finding',
@@ -677,10 +769,76 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
     })
   }
 
+  // A5: the agreed rules of the linked design. The ledger decides: only
+  // 'rules agreed' makes the design's rules file binding, and an absent or
+  // unreadable file holds none — no verdicts are ever required of a review
+  // without them.
+  const agreedRules: ReadonlyArray<DesignRule> = (() => {
+    if (design === undefined) return []
+    if (!decisionsOf(root, design.id).some((decision) => decision.decision === 'rules agreed')) return []
+    const read = readDesignRules(root, design.id)
+    return read.ok && 'rules' in read ? read.rules : []
+  })()
+  // The review's answers become gate items: a rule the review dropped is a
+  // finding (the breach is the rule, not a line), and one it kept without
+  // citing a changed line of the diff — or never answered at the head — is
+  // unverified. The verdicts of a review at another revision count for
+  // nothing: only a review at the head answers for it. The items run where
+  // the review check runs (lint and agree), so a review in progress never
+  // reads its own missing answers as what the blocking checks found.
+  if (facts.withReview && agreedRules.length > 0) {
+    const answered = new Map<string, RuleVerdict>(
+      facts.review !== undefined && facts.review.revision === target.head
+        ? (facts.review.ruleVerdicts ?? []).map((verdict) => [verdict.id, verdict] as const)
+        : []
+    )
+    // The changed lines cost a git diff, so they are read only when a kept:true
+    // verdict exists to check a citation against.
+    let changedOf: ReadonlyArray<ChangedLines> | undefined
+    const changedAt = (): ReadonlyArray<ChangedLines> => {
+      changedOf ??= [...changedLines(root, target.base, target.head).entries()].map(([path, ranges]) => ({
+        path,
+        ranges
+      }))
+      return changedOf
+    }
+    for (const rule of agreedRules) {
+      const verdict = answered.get(rule.id)
+      if (verdict === undefined) {
+        items.push({
+          kind: 'unverified',
+          gate: 'rules-verdict',
+          key: `rules-verdict:${rule.id}:none`,
+          severity: 'error',
+          text: `rule ${rule.id} has no verdict at the head: the review has not answered it`,
+          verifiedBy: `krudo change review ${facts.changeId}`
+        })
+      } else if (!verdict.kept) {
+        items.push({
+          kind: 'finding',
+          gate: 'rules-verdict',
+          key: `rules-verdict:${rule.id}`,
+          severity: 'error',
+          text: `rule ${rule.id} is not kept: ${rule.text}`
+        })
+      } else if (!evidenceCited(verdict.evidence, target.files, changedAt())) {
+        items.push({
+          kind: 'unverified',
+          gate: 'rules-verdict',
+          key: `rules-verdict:${rule.id}:uncited`,
+          severity: 'error',
+          text: `the verdict for rule ${rule.id} cites no changed line of the diff`,
+          verifiedBy: `krudo change review ${facts.changeId}`
+        })
+      }
+    }
+  }
+
   const statusOf = (gate: ChangeGateName): ChangeGateStatus => {
     // A gate whose link is absent did not run; that is not a pass, and it is nothing to fix either.
     if (gate === 'scope' || gate === 'contract') return design === undefined ? 'not-linked' : statusOfItems(gate)
     if (gate === 'claims') return brief === undefined ? 'not-linked' : statusOfItems(gate)
+    if (gate === 'rules-verdict') return agreedRules.length === 0 ? 'not-linked' : statusOfItems(gate)
     return statusOfItems(gate)
   }
   const statusOfItems = (gate: ChangeGateName): ChangeGateStatus => {
@@ -689,7 +847,7 @@ export const runChangeGates = async (facts: ChangeGateFacts): Promise<ChangeGate
   }
   const names: ReadonlyArray<ChangeGateName> = facts.withReview
     ? changeGateNames
-    : changeGateNames.filter((gate) => gate !== 'review')
+    : changeGateNames.filter((gate) => gate !== 'review' && gate !== 'rules-verdict')
   const gates = names.map((gate) => ({ gate, status: statusOf(gate) }))
 
   return { ok: true, revision: target.head, gates, items, contract, claims, coverage, sources }

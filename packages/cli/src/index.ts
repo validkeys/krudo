@@ -398,7 +398,7 @@ krudo brief — work in progress
   krudo brief from-code       extract requirements from existing code
   krudo brief list            list briefs, most recent first, with the next step for each
   krudo brief answer <id>     answer the Analyst's questions and get updated requirements
-  krudo brief agree <id>      agree requirements, proposals, or tests for a brief
+  krudo brief agree <id>      agree requirements, proposals, or tests (--amend re-freezes)
   krudo brief generate <id>   run the gap check and generate the claims
   krudo brief review [<id>]   answer "am I on course?"
 
@@ -498,7 +498,7 @@ const groupHelp: Readonly<Record<string, string>> = {
   krudo brief from-code       extract requirements from existing code
   krudo brief list            list briefs, most recent first
   krudo brief answer <id>     answer the Analyst's questions
-  krudo brief agree <id>      agree requirements, proposals, or tests
+  krudo brief agree <id>      agree requirements, proposals, or tests (--amend re-freezes)
   krudo brief generate <id>   run the gap check and generate the claims
   krudo brief review [<id>]   answer "am I on course?"`,
 

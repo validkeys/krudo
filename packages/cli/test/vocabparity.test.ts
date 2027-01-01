@@ -1016,6 +1016,22 @@ const PROPOSAL = {
       name: 'Port',
       goal: 'The domain saves through a port.',
       tasks: [{ id: 'T1', title: 'Declare the port', paths: [{ path: 'internal/domain/order.go', new: false }] }]
+    },
+    {
+      name: 'Review & acceptance',
+      goal: 'Verify the implementation is complete and clean.',
+      acceptance: true,
+      tasks: [
+        {
+          id: 'T2',
+          title: 'Run krudo rule lint and the tests; fix all findings',
+          paths: [{ path: 'internal/domain/order.go', new: false }],
+          estimated_minutes: 60,
+          tdd_checklist: ['Run: go test ./...', 'Verify: exit 0, no findings'],
+          acceptance_criteria: ['rule lint finds no new violation', 'the tests pass'],
+          drift_policy: 'Stop immediately if files outside the listed set are required.'
+        }
+      ]
     }
   ],
   decisions: []

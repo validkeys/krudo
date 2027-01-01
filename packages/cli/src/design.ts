@@ -36,9 +36,11 @@ import {
   newDesignId,
   nextOf,
   readDesign,
+  readDesignRules,
   readGateRun,
   record,
   saveDesign,
+  saveDesignRules,
   saveGateRun,
   type Design,
   type DesignDecision,
@@ -50,14 +52,15 @@ import {
   type InterfaceCallers,
   type InvalidDesign,
   type PassOver,
-  type PhaseRow
+  type PhaseRow,
+  type RawItem
 } from './designstore.js'
 import { type ChangeRawItem, type ContractStatus } from './changestore.js'
 import { contractOf } from './changegates.js'
 import { loadRules, numberItems, openItems, runGates, type AskFn } from './designgates.js'
 import { ask as askEvidence } from './evidencefacts.js'
 import { canonical } from './gitrev.js'
-import { pairPass, readReasonFile } from './pass.js'
+import { pairPass, readReasonFile, vacuousReason } from './pass.js'
 import { actorOf, briefOf, prepareRoot, type Prepared } from './prepared.js'
 import { artifactDocuments, memoryDocuments, searchDocuments, type RecallDocument } from './recallindex.js'
 import { memoryFilePath } from './repoid.js'
@@ -83,8 +86,8 @@ export interface DesignDeps {
   readonly ask: AskFn
 }
 
-/** The part of a design a `design agree` agrees. */
-export type DesignPart = 'shape' | 'tasks'
+/** The part of a design a `design agree` agrees. `rules` is the optional rules file: agreeing it moves no state. */
+export type DesignPart = 'shape' | 'tasks' | 'rules'
 
 /** What `design open`, `design lint` and `design import` answer: the design and what the gates said. */
 export interface DesignGatesResult {
@@ -260,6 +263,8 @@ interface Parsed {
   readonly reason: ReadonlyArray<string>
   /** The file whose lines replace the command line's reasons, when given. */
   readonly reasonFile: string | undefined
+  /** An explicit --agent: the caller disqualifying itself under R9. */
+  readonly agent: boolean
   readonly positionals: ReadonlyArray<string>
   readonly help: boolean
 }
@@ -276,6 +281,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
         pass: { type: 'string', multiple: true },
         reason: { type: 'string', multiple: true },
         'reason-file': { type: 'string' },
+        agent: { type: 'boolean' },
         json: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' }
       }
@@ -286,6 +292,7 @@ const parse = (args: ReadonlyArray<string>): Parsed => {
       pass: values.pass ?? [],
       reason: values.reason ?? [],
       reasonFile: values['reason-file'],
+      agent: values.agent ?? false,
       positionals,
       help: values.help ?? false
     }
@@ -311,11 +318,12 @@ interface Run {
   readonly passedOver: ReadonlyArray<PassOver>
 }
 
-/** Runs the gates and numbers what they found, with every pass-over the design remembers. */
+/** Runs the gates and numbers what they found, with every pass-over the design remembers; `extra` items join the gates' own before numbering. */
 const runNumbered = async (
   design: Design,
   prepared: Prepared,
-  ask: AskFn
+  ask: AskFn,
+  extra?: ReadonlyArray<RawItem>
 ): Promise<Run | { readonly ok: false; readonly message: string }> => {
   // One table per run, over the same tree the gates read: the symbol check
   // sees what the layer gate sees, and no gate builds a table itself.
@@ -331,7 +339,50 @@ const runNumbered = async (
   if (!run.ok) return run
   const passedOver = readGateRun(prepared.root, design.id)?.passedOver ?? []
   const { items, ...rest } = run
-  return { ...rest, items: numberItems(items, passedOver), passedOver }
+  return { ...rest, items: numberItems([...items, ...(extra ?? [])], passedOver), passedOver }
+}
+
+/**
+ * The sizing warnings of a design's tasks: one per task whose estimated_minutes
+ * is absent or outside 30-150. Keys are stable across runs, so a pass-over is
+ * recognised the next time (decision 54). A design on which no task carries any
+ * of the rich fields is old-shape and gets none — that is how designs written
+ * before the fields stay unaffected without a schema version.
+ */
+export const sizingItems = (design: Design): ReadonlyArray<RawItem> => {
+  const tasks = design.phases.flatMap((phase) => phase.tasks)
+  const newShape = tasks.some(
+    (task) =>
+      task.estimated_minutes !== undefined ||
+      task.instructions !== undefined ||
+      task.style_anchors !== undefined ||
+      task.tdd_checklist !== undefined ||
+      task.acceptance_criteria !== undefined ||
+      task.drift_policy !== undefined
+  )
+  if (!newShape) return []
+  const items: Array<RawItem> = []
+  for (const task of tasks) {
+    const minutes = task.estimated_minutes
+    if (minutes === undefined) {
+      items.push({
+        kind: 'finding',
+        gate: 'plan-sizing',
+        key: `plan-sizing:${task.id}:missing`,
+        severity: 'warning',
+        text: `Task "${task.id}" carries no estimated_minutes (target 30-150).`
+      })
+    } else if (minutes < 30 || minutes > 150) {
+      items.push({
+        kind: 'finding',
+        gate: 'plan-sizing',
+        key: `plan-sizing:${task.id}:outside`,
+        severity: 'warning',
+        text: `Task "${task.id}" estimates ${minutes} minutes, outside the 30-150 target.`
+      })
+    }
+  }
+  return items
 }
 
 const gatesResult = (design: Design, run: Run, next: string, report: string): DesignGatesResult => ({
@@ -415,7 +466,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
     return [...seen.values()].slice(0, 8)
   }
 
-  /** The Planner's prompt (decision 48): the role with its skill, the project rules, the code map, the architecture and the lint, and the brief. */
+  /** The Planner's prompt (decision 48): the role with its skill, the project rules and their plan rules, the code map, the architecture and the lint, and the brief. */
   const plannerPrompt = async (
     prepared: Prepared,
     input: Parameters<typeof renderPlannerInput>[0],
@@ -426,7 +477,11 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
   ): Promise<string> => {
     const { root, config } = prepared
     const agentsMd = join(root, 'krudo', 'AGENTS.md')
-    const projectRules = existsSync(agentsMd) ? readFileSync(agentsMd, 'utf8').trim() || undefined : undefined
+    // The `## Plan Rules` section is pulled out of the rules so the Planner reads it once,
+    // as its own file in `given`, instead of finding it again inside the project rules.
+    const agentsText = existsSync(agentsMd) ? readFileSync(agentsMd, 'utf8').trim() : ''
+    const { rules: strippedRules, planRules } = planRulesOf(agentsText)
+    const projectRules = strippedRules === '' ? undefined : strippedRules
     const skill = boundSkill(config?.skills, 'planner', root)
     let code: string | undefined
     if (config?.codeMap !== false) {
@@ -442,6 +497,7 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       { path: `krudo rule lint at ${short(input.lint.revision)}`, text: lintText },
       { path: `the source files of the krudo root (${files.length})`, text: files.join('\n') }
     ]
+    if (planRules !== undefined) given.push({ path: 'krudo/AGENTS.md ## Plan Rules', text: planRules })
     if (input.recall.length > 0) given.push({ path: 'what was decided before', text: input.recall.join('\n') })
     const layers: ContextLayers = {
       role: skill === undefined ? planner.instructions : withSkill(planner.instructions, skill),
@@ -582,7 +638,12 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         interfaces: proposal.output!.interfaces,
         phases: proposal.output!.phases
       }
-      return establish(design, prepared, 'opened', howSent(context))
+      const opened = await establish(design, prepared, 'opened', howSent(context))
+      // The Planner's drafted rules ride along: saved when the draft names any.
+      if (proposal.output!.rules !== undefined && proposal.output!.rules.length > 0) {
+        saveDesignRules(prepared.root, design.id, proposal.output!.rules)
+      }
+      return opened
     }
   }
 
@@ -664,9 +725,9 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (parsed.help) return { exit: 0, result: emptyAgree(), text: agreeHelp, diagnostics: [] }
       const [id, part, ...rest] = parsed.positionals
       if (id === undefined || part === undefined || rest.length > 0)
-        return usage(emptyAgree(), 'design agree takes a design id and a part: shape or tasks')
-      if (part !== 'shape' && part !== 'tasks')
-        return usage(emptyAgree(), `"${part}" is not a part of a design: shape or tasks`)
+        return usage(emptyAgree(), 'design agree takes a design id and a part: shape, tasks, or rules')
+      if (part !== 'shape' && part !== 'tasks' && part !== 'rules')
+        return usage(emptyAgree(), `"${part}" is not a part of a design: shape, tasks, or rules`)
       if (parsed.pass.length > 0 && parsed.reason.length === 0 && parsed.reasonFile === undefined) {
         return usage(emptyAgree(), '--pass <n>[,<n>...] and a --reason go together')
       }
@@ -682,6 +743,18 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       if (!read.ok) return usage(emptyAgree(), read.message)
       const rules = loadRules(prepared.root)
       if (!rules.ok) return usage(emptyAgree(), rules.message)
+      // The rules part has one precondition of its own: the file must be there
+      // to be agreed. A file that does not read is its message; an absent one is
+      // a clean nothing-to-agree. Either way nothing is written.
+      if (part === 'rules') {
+        const drafted = readDesignRules(prepared.root, read.design.id)
+        if (!drafted.ok) return usage(emptyAgree(), drafted.message)
+        if (!('rules' in drafted))
+          return usage(
+            emptyAgree(),
+            `design ${read.design.id} has no rules.yaml: nothing to agree (the Planner drafts it in krudo feature plan, or write krudo/designs/${read.design.id}/rules.yaml)`
+          )
+      }
       // The ledger is read before the gates: agreeing a part that is already agreed
       // is a read and an answer, not a gate run, and the door must not put a
       // question to the user about it.
@@ -692,7 +765,8 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
       }
       // R9: only the user agrees. An agent's call is refused once its arguments and its record are
       // checked, and before anything is written: an id that is not there is a usage error to anyone.
-      if (!forTheUser(context)) {
+      // An explicit --agent is the caller disqualifying itself, host marker or not.
+      if (!forTheUser(context, parsed.agent)) {
         return {
           exit: 1,
           result: { ...emptyAgree(), blocked: true, next: AGENT_AGREE_NEXT, report: '' },
@@ -708,7 +782,10 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         return design.state
       }
 
-      const run = await runNumbered(read.design, prepared, ask)
+      // The sizing question is asked with the tasks, not the shape: the plan's estimates are
+      // agreed when its tasks are, and the findings then block and pass over like any other.
+      const extra = part === 'tasks' ? sizingItems(read.design) : []
+      const run = await runNumbered(read.design, prepared, ask, extra)
       if (!run.ok) return usage(emptyAgree(), run.message)
       let items = run.items
       let passed: ReadonlyArray<{ n: number; reason: string }> | undefined
@@ -726,6 +803,11 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         if (pairing.items.length === 0) return usage(emptyAgree(), `--pass requires at least one item number`)
         const batchPassed: Array<{ n: number; reason: string }> = []
         for (const { n, reason } of pairing.items) {
+          if (vacuousReason(reason))
+            return usage(
+              emptyAgree(),
+              `"${reason}" says nothing: give a full sentence for why item ${n} may be passed over`
+            )
           const item = items.find((i) => i.n === n)
           if (item === undefined || !Number.isInteger(n))
             return usage(emptyAgree(), `there is no item ${n} in this gate run`)
@@ -783,14 +865,18 @@ export const makeDesign = (deps: DesignDeps): DesignVerbs => {
         return { exit: 1, result, text: agreeText(result), diagnostics: [] }
       }
 
+      // Rules are optional: agreeing them records the ledger line and moves no
+      // state, so a design without rules reaches agreed exactly as before.
       const next: DesignState =
-        part === 'shape'
-          ? agreedAlready('tasks')
-            ? 'agreed'
-            : 'shape-agreed'
-          : agreedAlready('shape')
-            ? 'agreed'
-            : 'tasks-agreed'
+        part === 'rules'
+          ? read.design.state
+          : part === 'shape'
+            ? agreedAlready('tasks')
+              ? 'agreed'
+              : 'shape-agreed'
+            : agreedAlready('shape')
+              ? 'agreed'
+              : 'tasks-agreed'
       const updated: Design = { ...read.design, state: next }
       saveDesign(prepared.root, updated)
       agree(updated, `${part} agreed`)
@@ -1330,7 +1416,34 @@ const interfacesOf = (designMd: string, root: string): ReadonlyArray<PlannerInte
   return interfaces
 }
 
-/** The tasks of a `tasks.md`: every checklist item under its heading; a cited path that is not in the tree is new. */
+/**
+ * Splits the project's agent file into its rules and its `## Plan Rules`
+ * section, so the Planner is told the section once, as its own file, instead
+ * of finding it twice inside the rules. The section runs from the first
+ * `## Plan Rules` heading to the next `## ` heading (exclusive) or to the end;
+ * a second occurrence is left in place — dedup is not this helper's job.
+ */
+export const planRulesOf = (projectRules: string): { rules: string; planRules: string | undefined } => {
+  const lines = projectRules.split('\n')
+  const start = lines.findIndex((line) => line.startsWith('## Plan Rules'))
+  if (start === -1) return { rules: projectRules, planRules: undefined }
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (lines[i]!.startsWith('## ')) {
+      end = i
+      break
+    }
+  }
+  // Only the ends are trimmed; the blank runs a file keeps inside itself stay as they are.
+  const planRules = lines.slice(start, end).join('\n').trim()
+  const rules = [...lines.slice(0, start), ...lines.slice(end)].join('\n').trim()
+  return { rules, planRules }
+}
+
+/**
+ * The tasks of a `tasks.md`: every checklist item under its heading; a cited path that is not in the tree is new.
+ * The OpenSpec import reads the body checklist only: none of the rich frontmatter fields is carried.
+ */
 const tasksOf = (tasksMd: string, root: string): ReadonlyArray<PlannerPhase> => {
   type ImportedTask = Omit<PlannerPhase['tasks'][number], 'paths'> & {
     paths: Array<PlannerPhase['tasks'][number]['paths'][number]>
@@ -1629,26 +1742,29 @@ Example:
 
   next: krudo feature agree d_1a2b3c4d5e6f shape`
 
-const agreeHelp = `krudo feature agree: the user agrees the shape, or the tasks
+const agreeHelp = `krudo feature agree: the user agrees the shape, the tasks, or the rules
 
 Only the user agrees. The code gates run first (no model is called), and the
 agreement is refused, and recorded as refused, while any item is open or any
 check could not run, unless you pass it over with --pass <n> --reason "<why>".
 Agreeing the shape accepts the summary, the interfaces and the phases;
 agreeing the tasks accepts the task list. A design is agreed when both are.
+Agreeing the rules accepts the non-deterministic rules the Planner drafted;
+the design's state does not move, because rules are optional.
 Every decision is appended to krudo/designs/<id>/decisions.jsonl with the
 time, who, through which channel, and why. Never run it for the user.
 
 ${ROOT_LINE}
 
 Usage:
-  krudo feature agree <design> shape|tasks [--pass <n>[,<n>...] --reason "<why>"] [--root <dir>] [--json]
+  krudo feature agree <design> shape|tasks|rules [--pass <n>[,<n>...] --reason "<why>"] [--root <dir>] [--json]
   krudo feature agree --help
 
 Arguments:
   design   The design's id
-  part     What to agree: shape (the summary, the interfaces, the phases)
-           or tasks
+  part     What to agree: shape (the summary, the interfaces, the phases),
+           tasks (the phases and tasks), or rules (the non-deterministic
+           rules the Planner drafted)
 
 Options:
   --pass <n>[,<n>...]  Pass one or more items over, as krudo feature lint
@@ -1661,6 +1777,7 @@ Options:
                        --reason-file with one line per item.
   --reason-file <file> One reason per line, paired with the items of --pass
                        in order; replaces --reason
+  --agent              Take the call for an agent's (R9 blocks it)
   --root <dir>         The krudo root
   --json               Print JSON instead of text
   -h, --help           Show what this command does
