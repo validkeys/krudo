@@ -647,10 +647,7 @@ const makeMultiPackage = (
   for (const id of lockedIds) {
     const src = sourceResult.claims.find((c) => c.export === id)
     if (src === undefined) throw new Error(`no source for ${id}`)
-    const fp = fingerprint(
-      { id, name: src.name, givens: src.givens, executors: src.executors.map((e) => e.tag) },
-      src
-    )
+    const fp = fingerprint({ id, name: src.name, givens: src.givens, executors: src.executors.map((e) => e.tag) }, src)
     claims[id] = {
       id,
       file: 'krudo/r.ts',

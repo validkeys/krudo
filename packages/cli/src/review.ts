@@ -6,7 +6,14 @@ import { runRole, referee, type RefereeInput, renderRefereeInput } from '@krudo/
 import { type Command, err, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace } from './workspace.js'
-import { read as readBrief, save as saveBrief, list as listBriefs, mostRecentAgreed, hasAgreedGoalposts, archivedNote } from './briefstore.js'
+import {
+  read as readBrief,
+  save as saveBrief,
+  list as listBriefs,
+  mostRecentAgreed,
+  hasAgreedGoalposts,
+  archivedNote
+} from './briefstore.js'
 import type { Brief } from './briefstore.js'
 import { readLatest } from './evidence.js'
 import { fouls as computeFouls, type FoulsInput, type Foul } from './guard.js'
@@ -185,7 +192,9 @@ Example:
       // The caller named this brief deliberately, so a draft is warned
       // about, not refused.
       if (!hasAgreedGoalposts(brief)) {
-        diagnostics.push(`krudo: brief ${brief.id} has no agreed goalposts (state ${brief.state}) — reviewing it anyway`)
+        diagnostics.push(
+          `krudo: brief ${brief.id} has no agreed goalposts (state ${brief.state}) — reviewing it anyway`
+        )
       }
     } else {
       const picked = mostRecentAgreed(pkgPath)
@@ -421,9 +430,7 @@ Example:
           // confabulated rail naming an agreed file is dropped here instead.
           // Placed rails never pass through this filter.
           rails.push(
-            ...refereeRails.filter(
-              (r) => !protectedFiles.some((p) => r.advice.includes(p) || r.reason.includes(p))
-            )
+            ...refereeRails.filter((r) => !protectedFiles.some((p) => r.advice.includes(p) || r.reason.includes(p)))
           )
 
           // Approval requests become pending change requests.

@@ -768,7 +768,7 @@ describe('krudo review', () => {
     expect(refusal).toContain('name one, or agree a brief first')
   })
 
-  it('with no briefs at all, the json-mode refusal keeps today\'s no-open-brief message', async () => {
+  it("with no briefs at all, the json-mode refusal keeps today's no-open-brief message", async () => {
     const pkg = makePackage()
 
     const exit = await run(['--json'], pkg)
@@ -785,9 +785,7 @@ describe('krudo review', () => {
     await run([draft.id, '--json'], pkg)
 
     // The warning names the brief and its state.
-    expect(stderr).toBe(
-      `krudo: brief ${draft.id} has no agreed goalposts (state requirements) — reviewing it anyway\n`
-    )
+    expect(stderr).toBe(`krudo: brief ${draft.id} has no agreed goalposts (state requirements) — reviewing it anyway\n`)
     // The run went ahead against the named draft.
     const result = JSON.parse(stdout) as ReviewResult
     expect(result.brief).toBe(draft.id)
