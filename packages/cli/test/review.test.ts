@@ -133,6 +133,14 @@ const makeFrozenBrief = (pkg: string): Brief => {
   return brief
 }
 
+/** A frozen brief that also placed claim files (brief.applied), saved. */
+const makeFrozenBriefWithApplied = (pkg: string, applied: ReadonlyArray<string>): Brief => {
+  const brief = makeFrozenBrief(pkg)
+  const withApplied = { ...brief, applied }
+  saveBrief(pkg, withApplied)
+  return withApplied
+}
+
 /** Evidence showing the claim passed, so review has no drift fact to ask about. */
 const makePassedEvidence = (pkg: string): void => {
   const evidenceDir = join(pkg, 'krudo', 'evidence')
@@ -477,5 +485,110 @@ describe('krudo review', () => {
     const outside = result.facts.filter((f) => f.kind === 'outside')
     expect(outside).toHaveLength(1)
     expect(outside[0]!.sentence).toContain('krudo/r.ts')
+  })
+
+  it('an applied but unagreed claim file rails deterministically with no model on a clean tree', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBriefWithApplied(pkg, ['krudo/r.ts'])
+    // Passed evidence keeps the agreed claim from raising an untouched fact,
+    // so the placed fact is the only one and no model is woken.
+    makePassedEvidence(pkg)
+
+    // A scripted runner that fails the test if the Referee is ever called:
+    // placed facts alone must never wake the model.
+    const deps = {
+      gitChanged: () => [] as ReadonlyArray<string>,
+      runRole: ((_role: unknown, _input: unknown, _prompt: string) => {
+        throw new Error('the Referee must not be called for placed facts alone')
+      }) as unknown as typeof runRole
+    }
+
+    const exit = await run([brief.id, '--json'], pkg, deps)
+    expect(exit).toBe(1)
+
+    const result = JSON.parse(stdout) as ReviewResult
+    expect(result.onCourse).toBe(false)
+    const placed = result.facts.filter((f) => f.kind === 'placed')
+    expect(placed).toHaveLength(1)
+    // Exactly one rail, carrying the placed fact's own sentence unchanged.
+    expect(result.rails).toHaveLength(1)
+    expect(result.rails[0]!.fact).toBe(placed[0]!.id)
+    expect(result.rails[0]!.advice).toBe(placed[0]!.sentence)
+    expect(result.rails[0]!.advice).toContain('krudo brief agree')
+    expect(result.rails[0]!.reason).toContain('no model decides this')
+    // The Referee was skipped by need, not by accident.
+    expect(result.refereeSkipped).toBeUndefined()
+
+    // The text section prints the rail under 'Guard rails:'.
+    await run([brief.id], pkg, deps)
+    expect(stdout).toContain('Guard rails:')
+    expect(stdout).toContain('krudo brief agree')
+  })
+
+  it('an applied file gone from the claim files rails naming generate, archive and delete', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBriefWithApplied(pkg, ['krudo/GONE-R.removed.ts'])
+    makePassedEvidence(pkg)
+
+    const exit = await run([brief.id, '--json'], pkg)
+    expect(exit).toBe(1)
+
+    const result = JSON.parse(stdout) as ReviewResult
+    const placed = result.facts.filter((f) => f.kind === 'placed')
+    expect(placed).toHaveLength(1)
+    expect(result.rails).toHaveLength(1)
+    expect(result.rails[0]!.fact).toBe(placed[0]!.id)
+    expect(result.rails[0]!.advice).toContain('krudo brief generate')
+    expect(result.rails[0]!.advice).toContain('archive')
+    expect(result.rails[0]!.advice).toContain('delete')
+  })
+
+  it('an applied and locked claim file raises no placed fact and stays on course', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBriefWithApplied(pkg, ['krudo/r.ts'])
+    agreeClaimFile(pkg)
+    makePassedEvidence(pkg)
+
+    const exit = await run([brief.id, '--json'], pkg)
+    expect(exit).toBe(0)
+
+    const result = JSON.parse(stdout) as ReviewResult
+    expect(result.onCourse).toBe(true)
+    expect(result.facts.some((f) => f.kind === 'placed')).toBe(false)
+    expect(result.rails).toHaveLength(0)
+  })
+
+  it('with other changes present, the Referee still runs beside the placed rails', async () => {
+    const pkg = makePackage()
+    const brief = makeFrozenBriefWithApplied(pkg, ['krudo/r.ts'])
+    makePassedEvidence(pkg)
+
+    const scriptedRunRole: typeof runRole = (_role, _input, _prompt) =>
+      Effect.succeed({
+        status: 'proposed' as const,
+        output: {
+          onCourse: true,
+          rails: [{ factId: 'd2', advice: 'the src change is routine', reason: 'no agreed claim touched' }],
+          outsideWork: [],
+          approvalRequest: undefined
+        },
+        reasons: [],
+        attempts: 1
+      } as any)
+
+    const exit = await run([brief.id, '--json'], pkg, {
+      runRole: scriptedRunRole,
+      gitChanged: () => ['src/app.ts'] as ReadonlyArray<string>
+    })
+    // The Referee says on course, but a placed rail keeps the work off course.
+    expect(exit).toBe(1)
+
+    const result = JSON.parse(stdout) as ReviewResult
+    const placed = result.facts.filter((f) => f.kind === 'placed')
+    expect(placed).toHaveLength(1)
+    // Both the placed rail and the Referee's rail are kept.
+    expect(result.rails).toHaveLength(2)
+    expect(result.rails.map((r) => r.fact)).toContain(placed[0]!.id)
+    expect(result.rails.some((r) => r.advice === 'the src change is routine')).toBe(true)
   })
 })

@@ -320,10 +320,21 @@ Example:
       /* no config */
     }
 
-    // Ask the Referee when something changed or there are facts.
-    let rails: Array<ReviewRail> = []
+    // Placed facts become rails directly, with no model call: the kernel
+    // decides, a role proposes (role.ts). The count is kept separately so
+    // isOnCourse reads plainly.
+    const placedRails: Array<ReviewRail> = driftFacts
+      .filter((f) => f.kind === 'placed')
+      .map((f) => ({
+        fact: f.id,
+        advice: f.sentence,
+        reason: 'kernel rule: the brief placed this file (brief.applied) — no model decides this'
+      }))
+    const rails: Array<ReviewRail> = [...placedRails]
     let refereeSkipped: string | undefined
-    const needsReferee = changedFiles.length > 0 || driftFacts.length > 0
+    // Placed facts alone never wake the model: the rail above is the whole
+    // answer, so a clean tree with only placed facts still skips the Referee.
+    const needsReferee = changedFiles.length > 0 || driftFacts.some((f) => f.kind !== 'placed')
     let onCourse = foulsResult.fouls.length === 0
 
     if (needsReferee) {
@@ -355,7 +366,11 @@ Example:
           'no model configured for the Referee — run `krudo setup config ai:register <provider>` to enable guard rails'
       } else {
         const refereeInput: RefereeInput = {
-          driftFacts: driftFacts.map((f) => ({ id: f.id, kind: f.kind, sentence: f.sentence })),
+          // Placed facts never reach the model: needsReferee already
+          // excludes them, and this filter asserts that defensively.
+          driftFacts: driftFacts
+            .filter((f) => f.kind !== 'placed')
+            .map((f) => ({ id: f.id, kind: f.kind, sentence: f.sentence })),
           agreedRequirements: brief.requirements.filter((r) => r.agreed).map((r) => r.name),
           changedFiles: [...changedFiles],
           foulsAsText: foulsResult.fouls.map((f) => f.message),
@@ -448,7 +463,9 @@ Example:
       }
     }
 
-    const isOnCourse = onCourse && foulsResult.fouls.length === 0
+    // A placed rail keeps the work off course even when the fouls and the
+    // Referee are clean: the brief's own placement still asks for agreement.
+    const isOnCourse = onCourse && foulsResult.fouls.length === 0 && placedRails.length === 0
     const textLines: Array<string> = [`Brief ${brief.id}: ${isOnCourse ? 'on course' : 'off course'}`, '']
     if (foulsResult.fouls.length > 0) {
       textLines.push('Fouls:')
