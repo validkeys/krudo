@@ -333,7 +333,7 @@ describe('the MCP server', () => {
       const result = await client.callTool({ name: 'krudo_ai_setup_rules', arguments: {} })
       expect(result.isError).toBeFalsy()
       expect(result.structuredContent).toEqual({
-        next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+        next: 'krudo_brief_answer with brief "b_a1b2c3d4e5f6" and the user\'s words',
         report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json',
         brief: 'b_a1b2c3d4e5f6',
         state: 'requirements',

@@ -100,6 +100,32 @@ const stringFrom = (result: unknown, key: string): string => {
 const fieldOf = (record: unknown, key: string): unknown =>
   record !== null && typeof record === 'object' ? (record as Record<string, unknown>)[key] : undefined
 
+/**
+ * A next the verb returned, rewritten so every command it names is a tool the
+ * server serves. The verbs spell their nexts as terminal commands — they are
+ * the same strings the CLI prints — so an answer that carries one through
+ * unchanged would hand a host two names for one command. Each known form is
+ * substituted with the tool and its arguments, backticks dropped, surrounding
+ * prose kept. A string the table does not know passes through unchanged
+ * (fail-open): the sweep in answers.test.ts pins every template the verbs
+ * emit today, so a new one surfaces as a test failure, not silently.
+ */
+export const servedNext = (next: string): string =>
+  next
+    .replace(/\`?krudo brief generate (b_[0-9a-f]{12})\`?/g, 'krudo_brief_generate with brief "$1"')
+    .replace(
+      /\`?krudo brief agree (b_[0-9a-f]{12}) (requirements|tests|proposal [1-9]\d*|proposals [1-9]\d*(?:,[1-9]\d*)*|pass [1-9]\d*|change [1-9]\d*)\`?/g,
+      'krudo_brief_agree with brief "$1" and what "$2"'
+    )
+    .replace(
+      /\`?krudo brief answer (b_[0-9a-f]{12})(?: "[^"]*")?\`?/g,
+      'krudo_brief_answer with brief "$1" and the user\'s words'
+    )
+    .replace(/\`?krudo brief "[^"]*"\`?/g, 'krudo_brief_open')
+    .replace(/\`?krudo brief from-code\`?/g, 'krudo_brief_from_code')
+    .replace(/\`?krudo claim heal (\S+) (\S+)\`?/g, 'krudo_heal with brief "$1" and claim "$2"')
+    .replace(/\bkrudo done\b/g, 'krudo_done')
+
 /** The string at `key` of one record, or empty. */
 const stringField = (record: unknown, key: string): string => {
   const value = fieldOf(record, key)
@@ -401,7 +427,7 @@ export const agreeAnswer = (answer: VerbAnswer): AgreeAnswer | ToolError => {
   const err = failureOf(answer, 'krudo_brief_agree')
   if (err) return err
   const briefId = stringFrom(answer.result, 'brief')
-  const nextStep = stringFrom(answer.result, 'next') || (briefId ? 'krudo_generate' : 'krudo_done')
+  const nextStep = servedNext(stringFrom(answer.result, 'next')) || (briefId ? 'krudo_generate' : 'krudo_done')
   const result: AgreeAnswer = {
     next: nextStep,
     report: reportFrom(answer.result)
@@ -445,9 +471,10 @@ export const generateAnswer = (answer: VerbAnswer): GenerateAnswer | ToolError =
           ? 'krudo_brief_generate'
           : 'krudo_done'
   } else if (state !== 'proposed') {
-    // Not waiting on the user: keep the verb's own next, when it said one.
+    // Not waiting on the user: keep the verb's own next, rewritten so the
+    // commands it names are served tools.
     const fromVerb = stringFrom(answer.result, 'next')
-    if (fromVerb) result.next = fromVerb
+    if (fromVerb) result.next = servedNext(fromVerb)
   }
   return result
 }
@@ -524,7 +551,9 @@ export const briefsAnswer = (answer: VerbAnswer): BriefsAnswer | ToolError => {
       state: stringField(brief, 'state'),
       text: stringField(brief, 'text'),
       pendingGaps: numberField(brief, 'pendingGaps'),
-      next: stringField(brief, 'next')
+      // Each brief's own next comes from the verb as a terminal command; the
+      // served rewrite keeps the answer to one name per command.
+      next: servedNext(stringField(brief, 'next'))
     }
     return typeof brief === 'object' && brief !== null && (brief as { archived?: unknown }).archived === true
       ? { ...listed, archived: true }
@@ -533,7 +562,7 @@ export const briefsAnswer = (answer: VerbAnswer): BriefsAnswer | ToolError => {
   const first = briefs[0]
   // The verb's own next is the step to take: a newest brief that is closed or archived has only a dash for its own.
   return {
-    next: stringFrom(answer.result, 'next') || (first !== undefined ? first.next : 'krudo_brief_open'),
+    next: servedNext(stringFrom(answer.result, 'next')) || (first !== undefined ? first.next : 'krudo_brief_open'),
     report: reportFrom(answer.result),
     briefs
   }
@@ -561,7 +590,7 @@ export const gapsAnswer = (answer: VerbAnswer): GapsAnswer | ToolError => {
       ? gaps.length > 0
         ? `krudo_brief_agree with brief "${briefId}" and what "proposals ${numbers}"`
         : 'krudo_brief_generate'
-      : stringFrom(answer.result, 'next') || 'krudo_brief_open',
+      : servedNext(stringFrom(answer.result, 'next')) || 'krudo_brief_open',
     report: reportFrom(answer.result),
     gaps
   }
@@ -754,8 +783,9 @@ export const aiSetupRulesAnswer = (answer: VerbAnswer): AiSetupRulesAnswer | Too
   const err = failureOf(answer, 'krudo setup ai setup-rules')
   if (err) return err
   const result: AiSetupRulesAnswer = {
-    // The verb always sets a next on its result.
-    next: stringFrom(answer.result, 'next') || 'krudo setup ai check',
+    // The verb always sets a next on its result; the rewrite keeps the
+    // commands it names to served tools.
+    next: servedNext(stringFrom(answer.result, 'next')) || 'krudo setup ai check',
     report: reportFrom(answer.result)
   }
   const briefId = stringFrom(answer.result, 'brief')
