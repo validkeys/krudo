@@ -729,15 +729,18 @@ groups:
           update), the brief returns to `agreed`, and the answer text is kept as a round
           available to the next `krudo generate` call. The keyword "decline" has no special
           meaning — any text triggers the rollback.
-          NOTE: Calling `krudo answer` in `gap-check` or `generating` states is an error
-          or no-op; QA should verify the behaviour (expected: informative error, no rollback).
+          NOTE: Calling `krudo answer` in `generating` state is an error or no-op; QA
+          should verify the behaviour (expected: informative error, no rollback). Since
+          issue #145, a `gap-check` brief takes the words as a correction for the Author:
+          answer exits 0, appends the round, and leaves the state untouched.
         assertions:
           - Placed files removed
           - Barrel reverted
           - Brief state returns to agreed
           - Answer text stored as a round (not discarded)
           - Any text triggers rollback, not only the word "decline"
-          - 'Calling krudo answer in gap-check or generating state: verify error or no-op'
+          - 'Calling krudo answer in generating state: verify error or no-op'
+          - 'Calling krudo answer in gap-check state: verify exit 0, the round kept, the state unchanged (issue #145)'
 
       - id: QA-8.6
         title: (OPEN ITEM) Gate fails for claims without meta code
