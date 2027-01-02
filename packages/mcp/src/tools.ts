@@ -22,8 +22,9 @@ import { annotationsFor, contract, describeVerb, parseToolName, verbs, type Verb
  * annotations derive from its verb, and the first line of its description is
  * its title followed by what the verb costs; `checkTool` refuses one that
  * disagrees, and `answer` turns its verb's result into the
- * tool's output. The fifteen legacy tools set none of these and keep the
- * door's own switch.
+ * tool's output. The fourteen legacy tools set none of these and keep the
+ * door's own switch; the three first-hour brief verbs — answer, generate,
+ * from_code — joined the eighteen-verb vocabulary with issue 158.
  */
 export interface Tool {
   /** The tool name, snake_case, prefixed with krudo_. */
@@ -1399,7 +1400,7 @@ export const checkTool = (tool: Tool): ReadonlyArray<string> => {
   const reasons: string[] = []
   const parsed = parseToolName(tool.name)
   if (parsed === undefined) {
-    const name = /^krudo_[a-z][a-z0-9]*_[a-z]+$/.test(tool.name)
+    const name = /^krudo_[a-z][a-z0-9]*_[a-z_]+$/.test(tool.name)
       ? `${tool.name}: the verb is outside the vocabulary (${verbs.join(', ')})`
       : `${tool.name}: the name is not krudo_<noun>_<verb>`
     reasons.push(name)

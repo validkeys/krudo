@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { annotationsFor, contract, describeVerb, parseToolName, verbs, type Verb } from '../src/vocab.js'
 
 describe('the verb vocabulary (P7)', () => {
-  it('is closed: the fifteen verbs of the spec, in its order', () => {
+  it('is closed: the eighteen verbs of the spec, in its order', () => {
     expect(verbs).toEqual([
       'open',
       'plan',
@@ -18,7 +18,10 @@ describe('the verb vocabulary (P7)', () => {
       'search',
       'callers',
       'implementations',
-      'imports'
+      'imports',
+      'answer',
+      'generate',
+      'from_code'
     ])
   })
 
@@ -40,9 +43,12 @@ describe('the verb vocabulary (P7)', () => {
     expect(contract('ask')).toMatchObject({ readOnly: true, callsModel: 'always', userGate: false })
   })
 
-  it('review and assign always call a model and write', () => {
+  it('review, assign, answer, generate and from_code always call a model and write', () => {
     expect(contract('review')).toMatchObject({ readOnly: false, callsModel: 'always', userGate: false })
     expect(contract('assign')).toMatchObject({ readOnly: false, callsModel: 'always', userGate: false })
+    expect(contract('answer')).toMatchObject({ readOnly: false, callsModel: 'always', userGate: false })
+    expect(contract('generate')).toMatchObject({ readOnly: false, callsModel: 'always', userGate: false })
+    expect(contract('from_code')).toMatchObject({ readOnly: false, callsModel: 'always', userGate: false })
   })
 
   it('open and plan call a model only when the artifact is a proposal', () => {
@@ -111,6 +117,18 @@ describe('the description derived from the verb (P8)', () => {
     expect(describeVerb('agree', 'The user agrees the design')).toContain('Only the user')
   })
 
+  it('the first-hour verbs say which model they call', () => {
+    expect(describeVerb('answer', "Answer the Analyst's questions")).toBe(
+      "Answer the Analyst's questions. Calls the model to re-run the Analyst."
+    )
+    expect(describeVerb('generate', 'Write tests from agreed requirements')).toBe(
+      'Write tests from agreed requirements. Calls the model to write the claims.'
+    )
+    expect(describeVerb('from_code', 'Extract requirements from existing code')).toBe(
+      'Extract requirements from existing code. Calls the model to extract the requirements.'
+    )
+  })
+
   it('every derived description is one line that states the question and says whether a model is called', () => {
     for (const verb of verbs) {
       for (const proposal of verb === 'open' ? [true, false] : [true]) {
@@ -128,10 +146,13 @@ describe('parseToolName (P6)', () => {
   it('reads the noun and the verb from a vocabulary tool name', () => {
     expect(parseToolName('krudo_rule_lint')).toEqual({ noun: 'rule', verb: 'lint' satisfies Verb })
     expect(parseToolName('krudo_evidence_implementations')).toEqual({ noun: 'evidence', verb: 'implementations' })
+    // A verb may carry an underscore: from_code is one verb of the brief noun.
+    expect(parseToolName('krudo_brief_from_code')).toEqual({ noun: 'brief', verb: 'from_code' satisfies Verb })
   })
 
   it('refuses a verb outside the vocabulary, a missing verb, and a foreign prefix', () => {
     expect(parseToolName('krudo_ai_check')).toBeUndefined()
+    expect(parseToolName('krudo_ai_setup_rules')).toBeUndefined()
     expect(parseToolName('krudo_claims')).toBeUndefined()
     expect(parseToolName('rule_lint')).toBeUndefined()
     expect(parseToolName('krudo_Rule_lint')).toBeUndefined()
