@@ -376,7 +376,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
     }
     const expected = {
-      next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+      next: 'krudo_brief_answer',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'requirements',
@@ -415,7 +415,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo brief agree b_a1b2c3d4e5f6 proposals 1',
+      next: 'krudo_brief_agree with brief "b_a1b2c3d4e5f6" and what "proposals 1"',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       gaps: [{ n: 1, sentence: 'A shopper cannot add more than the stock allows', feature: 'Cart' }]
@@ -472,7 +472,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo claim heal <brief> <claim>',
+      next: 'krudo_heal with brief "b_a1b2c3d4e5f6" and claim "<the failing claim>"',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       onCourse: false,
       findings: ['it.skip on line 3 — test is skipped', '[outside-work] Remove the file — Not in the brief'],
@@ -542,7 +542,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo brief agree b_a1b2c3d4e5f6 proposals 3',
+      next: 'krudo_brief_agree with brief "b_a1b2c3d4e5f6" and what "proposals 3"',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'gap-check',
@@ -556,7 +556,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       ok({ brief: 'b_a1b2c3d4e5f6', state: 'proposed', report: 'krudo/briefs/b_a1b2c3d4e5f6.json' })
     )
     expect(answer).toEqual({
-      next: 'krudo brief agree b_a1b2c3d4e5f6 tests',
+      next: 'krudo_brief_agree',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'proposed'
@@ -823,7 +823,7 @@ describe('briefFromCodeAnswer', () => {
     )
     expect(isError(answer)).toBe(false)
     expect(answer).toEqual({
-      next: 'krudo brief agree b_a1b2c3d4e5f6 requirements',
+      next: 'krudo_brief_agree',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'requirements',
@@ -833,7 +833,7 @@ describe('briefFromCodeAnswer', () => {
     expectDeclaredShapeOnly('brief_from_code', answer)
   })
 
-  it('a failed verb (exit 1 with diagnostics and an empty report) becomes a ToolError naming krudo brief from-code', () => {
+  it('a failed verb (exit 1 with diagnostics and an empty report) becomes a ToolError naming krudo_brief_from_code', () => {
     const answer = briefFromCodeAnswer({
       exit: 1,
       result: {},
@@ -842,7 +842,7 @@ describe('briefFromCodeAnswer', () => {
     })
     expect(isError(answer)).toBe(true)
     expect((answer as ToolError).message).toContain('no package found')
-    expect((answer as ToolError).next).toBe('krudo brief from-code')
+    expect((answer as ToolError).next).toBe('krudo_brief_from_code')
   })
 })
 
@@ -875,9 +875,9 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
     return shaped
   }
 
-  it('krudo_brief_open: the first round, and the command that answers its questions or agrees its requirements', () => {
+  it('krudo_brief_open: the first round, and the tool that answers its questions or agrees its requirements', () => {
     expect(declared('krudo_brief_open', round)).toEqual({
-      next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+      next: 'krudo_brief_answer',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'requirements',
@@ -912,7 +912,7 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
     // No briefs and no next from the verb: the fallback names the served open tool.
     expect(declared('krudo_brief_list', { briefs: [], at: '.' })).toMatchObject({ next: 'krudo_brief_open' })
     // A call that cannot be made says where the command is described, as a failed krudo claim list does.
-    expect(briefsAnswer(usage('x is not a directory')).next).toBe('krudo brief list --help')
+    expect(briefsAnswer(usage('x is not a directory')).next).toBe('krudo_brief_list')
     // The newest brief closed or archived: its own next is a dash, so the verb's next is the step to take.
     const closed = { ...brief, state: 'closed', next: '— closed', archived: true }
     expect(declared('krudo_brief_list', { briefs: [closed], at: '.', next: 'krudo brief "<what you want>"' })).toEqual({
@@ -954,7 +954,7 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
         reportCard: {}
       })
     ).toEqual({
-      next: 'krudo claim heal <brief> <claim>',
+      next: 'krudo_heal with brief "b_a1b2c3d4e5f6" and claim "<the failing claim>"',
       report: '',
       onCourse: false,
       findings: ['A test is skipped.', '[one observe changed] Ask the user — The promise may have moved'],

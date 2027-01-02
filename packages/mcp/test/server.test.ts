@@ -264,7 +264,7 @@ describe('the MCP server', () => {
       const result = await client.callTool({ name: 'krudo_brief', arguments: { text: 'Let a shopper remove an item' } })
       expect(result.isError).toBeFalsy()
       expect(result.structuredContent).toEqual({
-        next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+        next: 'krudo_brief_answer',
         report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json',
         brief: 'b_a1b2c3d4e5f6',
         state: 'requirements',
@@ -437,7 +437,7 @@ describe('the MCP server', () => {
       const result = await client.callTool({ name: 'krudo_brief_from_code', arguments: { files: ['src/cart.ts'] } })
       expect(result.isError).toBeFalsy()
       expect(result.structuredContent).toEqual({
-        next: 'krudo brief agree b_a1b2c3d4e5f6 requirements',
+        next: 'krudo_brief_agree',
         report: 'examples/cart/krudo/briefs/b_a1b2c3d4e5f6.json',
         brief: 'b_a1b2c3d4e5f6',
         state: 'requirements',
