@@ -991,11 +991,17 @@ describe('servedNext: a next the verb returned names a served tool, never a term
     ['krudo brief generate b_a1b2c3d4e5f6', 'krudo_brief_generate with brief "b_a1b2c3d4e5f6"'],
     ['krudo claim heal <brief> <claim>', 'krudo_heal with brief "<brief>" and claim "<claim>"'],
     // briefs.ts nextFor: the command that resumes each brief, and the frozen state.
-    ['krudo brief answer b_a1b2c3d4e5f6 "<your words>"', 'krudo_brief_answer with brief "b_a1b2c3d4e5f6" and the user\'s words'],
+    [
+      'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+      'krudo_brief_answer with brief "b_a1b2c3d4e5f6" and the user\'s words'
+    ],
     ['krudo brief "<what you want>"', 'krudo_brief_open'],
     ['krudo done', 'krudo_done'],
     // ai.ts: the rules interview answers through the brief.
-    ['krudo brief answer b_a1b2c3d4e5f6 "<your words>"', 'krudo_brief_answer with brief "b_a1b2c3d4e5f6" and the user\'s words'],
+    [
+      'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+      'krudo_brief_answer with brief "b_a1b2c3d4e5f6" and the user\'s words'
+    ],
     // gaps.ts: take one up by opening a brief.
     [
       'Nothing was saved: there is no brief to save to. To take one up: krudo brief "A shopper cannot add more than the stock allows"',
@@ -1075,8 +1081,7 @@ describe('the answers source names served tools only, enforced', () => {
    * lose a token; there is none, and a lost token only weakens the sweep
    * toward silence, which the planted-string probe below catches.
    */
-  const stripRegexLiterals = (source: string): string =>
-    source.replace(/\/(?:[^/\\\n]|\\.)+\/[gimsuy]*/g, ' ')
+  const stripRegexLiterals = (source: string): string => source.replace(/\/(?:[^/\\\n]|\\.)+\/[gimsuy]*/g, ' ')
 
   /** The strings the answers module hands to a host, comments excluded. */
   const literals = stringsOf(stripRegexLiterals(answersSource))

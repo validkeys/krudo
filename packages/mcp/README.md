@@ -14,22 +14,22 @@ depends on any other krudo package. Transport and schemas only.
 
 ## The tools
 
-| Tool                    | What it does                                    | Reads only |
-| ----------------------- | ----------------------------------------------- | ---------- |
-| `krudo_claim_next`      | What should I implement next?                   | ✓          |
-| `krudo_claims`          | List what the product claims                    | ✓          |
-| `krudo_brief`           | Open a brief from the user's words              |            |
-| `krudo_briefs`          | Where were we?                                  | ✓          |
-| `krudo_answer`          | Send the user's words back to the Analyst       |            |
-| `krudo_agree`           | The user agrees requirements, tests or a change |            |
-| `krudo_generate`        | Write tests from the agreed requirements        |            |
-| `krudo_heal`            | Change act in one failing test                  |            |
-| `krudo_review`          | Am I on course?                                 |            |
-| `krudo_gaps`            | Any gaps?                                       |            |
-| `krudo_done`            | Am I done?                                      | ✓          |
-| `krudo_ai_check`        | Are the testing rules complete?                 | ✓          |
-| `krudo_ai_setup_rules`  | Write the testing rules with the user           |            |
-| `krudo_examples`        | Example claims                                  | ✓          |
+| Tool                   | What it does                                    | Reads only |
+| ---------------------- | ----------------------------------------------- | ---------- |
+| `krudo_claim_next`     | What should I implement next?                   | ✓          |
+| `krudo_claims`         | List what the product claims                    | ✓          |
+| `krudo_brief`          | Open a brief from the user's words              |            |
+| `krudo_briefs`         | Where were we?                                  | ✓          |
+| `krudo_answer`         | Send the user's words back to the Analyst       |            |
+| `krudo_agree`          | The user agrees requirements, tests or a change |            |
+| `krudo_generate`       | Write tests from the agreed requirements        |            |
+| `krudo_heal`           | Change act in one failing test                  |            |
+| `krudo_review`         | Am I on course?                                 |            |
+| `krudo_gaps`           | Any gaps?                                       |            |
+| `krudo_done`           | Am I done?                                      | ✓          |
+| `krudo_ai_check`       | Are the testing rules complete?                 | ✓          |
+| `krudo_ai_setup_rules` | Write the testing rules with the user           |            |
+| `krudo_examples`       | Example claims                                  | ✓          |
 
 Tools that only read carry `readOnlyHint: true`; the others say
 `readOnlyHint: false`. `krudo_gaps` is not read-only: on a brief whose
@@ -112,9 +112,9 @@ a listing what a tool answers and what a call costs:
 | `krudo_brief_list`               | Which briefs are there? Every brief with its state and the command that resumes it                                           | ✓          |
 | `krudo_brief_agree`              | The user agrees the brief: requirements, tests, a proposal, a batch of gaps, a pass-over, a change; gated like `krudo_agree` |            |
 | `krudo_brief_review`             | Is the work on course? The Referee's fouls, guard rails and report card; calls the model; saves what it finds                |            |
-| `krudo_brief_answer`             | Answer the Analyst's questions? The user's words as written; calls the model                                                  |            |
-| `krudo_brief_generate`           | Write tests from agreed requirements? The gap check first, then the Author writes the claims                                  |            |
-| `krudo_brief_from_code`          | Extract requirements from existing code? The Archaeologist reads the sources and opens a brief                                |            |
+| `krudo_brief_answer`             | Answer the Analyst's questions? The user's words as written; calls the model                                                 |            |
+| `krudo_brief_generate`           | Write tests from agreed requirements? The gap check first, then the Author writes the claims                                 |            |
+| `krudo_brief_from_code`          | Extract requirements from existing code? The Archaeologist reads the sources and opens a brief                               |            |
 
 `krudo_brief_from_code` replaced the legacy tool of the same name in
 place: its input is strict now (fields the schema does not know are

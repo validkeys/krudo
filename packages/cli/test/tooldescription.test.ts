@@ -228,8 +228,7 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
     'each foul is remembered'
   ],
   krudo_brief_answer: ['re-run the analyst', 'cannot determine from the brief alone', 'as written'],
-  krudo_brief_generate: ['gap check', 'claims'],
-  krudo_brief_from_code: ['existing source files', 'archaeologist']
+  krudo_brief_generate: ['gap check', 'claims']
 }
 
 /** A vocabulary tool whose command is spelled otherwise on the command line: `krudo brief` opens a brief. */

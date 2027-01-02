@@ -112,18 +112,18 @@ const fieldOf = (record: unknown, key: string): unknown =>
  */
 export const servedNext = (next: string): string =>
   next
-    .replace(/\`?krudo brief generate (b_[0-9a-f]{12})\`?/g, 'krudo_brief_generate with brief "$1"')
+    .replace(/`?krudo brief generate (b_[0-9a-f]{12})`?/g, 'krudo_brief_generate with brief "$1"')
     .replace(
-      /\`?krudo brief agree (b_[0-9a-f]{12}) (requirements|tests|proposal [1-9]\d*|proposals [1-9]\d*(?:,[1-9]\d*)*|pass [1-9]\d*|change [1-9]\d*)\`?/g,
+      /`?krudo brief agree (b_[0-9a-f]{12}) (requirements|tests|proposal [1-9]\d*|proposals [1-9]\d*(?:,[1-9]\d*)*|pass [1-9]\d*|change [1-9]\d*)`?/g,
       'krudo_brief_agree with brief "$1" and what "$2"'
     )
     .replace(
-      /\`?krudo brief answer (b_[0-9a-f]{12})(?: "[^"]*")?\`?/g,
+      /`?krudo brief answer (b_[0-9a-f]{12})(?: "[^"]*")?`?/g,
       'krudo_brief_answer with brief "$1" and the user\'s words'
     )
-    .replace(/\`?krudo brief "[^"]*"\`?/g, 'krudo_brief_open')
-    .replace(/\`?krudo brief from-code\`?/g, 'krudo_brief_from_code')
-    .replace(/\`?krudo claim heal (\S+) (\S+)\`?/g, 'krudo_heal with brief "$1" and claim "$2"')
+    .replace(/`?krudo brief "[^"]*"`?/g, 'krudo_brief_open')
+    .replace(/`?krudo brief from-code`?/g, 'krudo_brief_from_code')
+    .replace(/`?krudo claim heal (\S+) (\S+)`?/g, 'krudo_heal with brief "$1" and claim "$2"')
     .replace(/\bkrudo done\b/g, 'krudo_done')
 
 /** The string at `key` of one record, or empty. */
@@ -378,11 +378,7 @@ export const briefAnswer = (answer: VerbAnswer): BriefAnswer | ToolError => {
   const openQuestions = questionsFrom(answer.result)
   const result: BriefAnswer = {
     // Questions open: the user's words answer them. None: the user agrees the requirements.
-    next: briefId
-      ? openQuestions.length > 0
-        ? 'krudo_brief_answer'
-        : 'krudo_brief_agree'
-      : 'krudo_brief_open',
+    next: briefId ? (openQuestions.length > 0 ? 'krudo_brief_answer' : 'krudo_brief_agree') : 'krudo_brief_open',
     report: reportFrom(answer.result)
   }
   if (briefId) result.brief = briefId

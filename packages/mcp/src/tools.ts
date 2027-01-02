@@ -2532,7 +2532,9 @@ const krudo_brief_from_code: Tool = shaped(
       files: z
         .array(commandText(z.string()))
         .optional()
-        .describe('File paths or substrings to match against the code map. When omitted, the whole source tree is used.'),
+        .describe(
+          'File paths or substrings to match against the code map. When omitted, the whole source tree is used.'
+        ),
       feature: commandText(z.string())
         .optional()
         .describe('A hint naming the feature the extracted requirements belong to.'),

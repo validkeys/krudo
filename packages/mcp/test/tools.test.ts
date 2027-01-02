@@ -622,9 +622,7 @@ describe('the vocabulary tools (P6–P9)', () => {
     for (const name of ['krudo_brief_open', 'krudo_brief', 'krudo_answer', 'krudo_brief_answer']) {
       const schema = tools.find((candidate) => candidate.name === name)!.inputSchema
       const call = (text: string): Record<string, unknown> =>
-        name === 'krudo_answer' || name === 'krudo_brief_answer'
-          ? { brief: 'b_0123456789ab', text }
-          : { text }
+        name === 'krudo_answer' || name === 'krudo_brief_answer' ? { brief: 'b_0123456789ab', text } : { text }
       expect(schema.safeParse(call('-')).success, name).toBe(false)
       expect(schema.safeParse(call('--file=/etc/passwd')).success, name).toBe(false)
       expect(schema.safeParse(call('- add a cart')).success, name).toBe(false)
