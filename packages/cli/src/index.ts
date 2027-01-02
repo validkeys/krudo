@@ -135,14 +135,19 @@ export const verbs: Readonly<Record<string, Verb<unknown>>> = {
 /**
  * A name of the tool vocabulary for a verb the registry holds under another
  * name: `krudo brief` opens a brief and `krudo brief list` lists them, and
- * their verbs are `brief` and `briefs`. The older names keep working beside the four
- * tools.
+ * their verbs are `brief` and `briefs`. The brief first hour is in the
+ * vocabulary too: brief answer, generate and from-code route to their verbs
+ * `answer`, `generate` and `from-code` (issue 158). The older names keep
+ * working beside the seven vocabulary names.
  */
 const vocabularyNames: Readonly<Record<string, string>> = {
   brief_open: 'brief',
   brief_list: 'briefs',
   brief_agree: 'agree',
-  brief_review: 'review'
+  brief_review: 'review',
+  brief_answer: 'answer',
+  brief_generate: 'generate',
+  brief_from_code: 'from-code'
 }
 
 /** The name a verb is registered under, for a name of the tool vocabulary or of the registry. */

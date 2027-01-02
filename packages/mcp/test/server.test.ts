@@ -142,7 +142,6 @@ describe('the MCP server', () => {
         'krudo_claim_next',
         'krudo_claims',
         'krudo_brief',
-        'krudo_brief_from_code',
         'krudo_briefs',
         'krudo_answer',
         'krudo_agree',
@@ -183,7 +182,10 @@ describe('the MCP server', () => {
         'krudo_brief_open',
         'krudo_brief_list',
         'krudo_brief_agree',
-        'krudo_brief_review'
+        'krudo_brief_review',
+        'krudo_brief_answer',
+        'krudo_brief_generate',
+        'krudo_brief_from_code'
       ])
     } finally {
       await stop()

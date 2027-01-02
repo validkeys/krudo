@@ -174,7 +174,15 @@ describe('the vocabulary parity suite covers the whole registry beside parity.te
       'ai_setup_rules'
     ]
     expect([...new Set([...vocab, ...legacy])].sort()).toEqual(Object.keys(verbs).sort())
-    expect(vocab.filter((name) => legacy.includes(name)).sort()).toEqual(['agree', 'brief', 'briefs', 'review'])
+    expect(vocab.filter((name) => legacy.includes(name)).sort()).toEqual([
+      'agree',
+      'answer',
+      'brief',
+      'briefs',
+      'from-code',
+      'generate',
+      'review'
+    ])
   })
 })
 
@@ -745,8 +753,8 @@ describe('one verb, three doors (P1): krudo rule lint over five languages', () =
     await client.connect(transport)
     try {
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(45)
-      expect(tools.slice(15, 26).map((t) => t.name)).toEqual([
+      expect(tools).toHaveLength(47)
+      expect(tools.slice(14, 25).map((t) => t.name)).toEqual([
         'krudo_rule_lint',
         'krudo_skill_list',
         'krudo_skill_show',
@@ -1211,8 +1219,8 @@ describe('one verb, three doors (P1): krudo feature plan, list, lint, agree, rev
         expect(answer.structuredContent, tool).toEqual(reference.result)
       }
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(45)
-      expect(tools.slice(26, 33).map((t) => t.name)).toEqual([
+      expect(tools).toHaveLength(47)
+      expect(tools.slice(25, 32).map((t) => t.name)).toEqual([
         'krudo_feature_plan',
         'krudo_feature_list',
         'krudo_feature_lint',
@@ -1419,8 +1427,8 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
         moduloChange(JSON.stringify(verb.result, null, 2))
       )
       const listed = (await client.listTools()).tools
-      expect(listed).toHaveLength(45)
-      expect(listed.slice(33, 40).map((t) => t.name)).toEqual([
+      expect(listed).toHaveLength(47)
+      expect(listed.slice(32, 39).map((t) => t.name)).toEqual([
         'krudo_change_open',
         'krudo_change_list',
         'krudo_change_lint',
