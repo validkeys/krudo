@@ -2,8 +2,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { type ModelPort, type ModelRequest } from '@krudo/agents'
+import { Effect } from 'effect'
 import {
   makeGenerate,
+  correctionNoteOf,
   inFlightRegistry,
   acquireBriefLock,
   briefLockFile,
@@ -14,7 +17,7 @@ import {
   type GenerateResult
 } from '../src/generate.js'
 import { progressStages, batchStage } from '../src/ui.js'
-import { open as openBrief, save as saveBrief, read as readBrief } from '../src/briefstore.js'
+import { open as openBrief, save as saveBrief, read as readBrief, type Brief } from '../src/briefstore.js'
 
 // ---------------------------------------------------------------------------
 // Environment
@@ -147,6 +150,29 @@ const makeFakeDeps = () => {
       ])
     },
     lintOf: async () => ({ errors: [] as string[], warnings: [] as string[] })
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Recording port
+// ---------------------------------------------------------------------------
+
+/** A port that answers in order, and records every prompt it was asked. */
+const port = (answers: ReadonlyArray<unknown>): ModelPort & { readonly prompts: ReadonlyArray<string> } => {
+  const prompts: string[] = []
+  let index = 0
+  const ask = (request: ModelRequest): Effect.Effect<unknown, unknown> =>
+    Effect.sync(() => {
+      prompts.push(request.prompt)
+      const answer = answers[index++]
+      if (answer instanceof Error) throw answer
+      return answer
+    })
+  return {
+    ask,
+    get prompts() {
+      return [...prompts]
+    }
   }
 }
 
@@ -495,6 +521,64 @@ describe('krudo generate — gap check', () => {
 })
 
 // ---------------------------------------------------------------------------
+// correctionNoteOf — the user's post-refusal words as one note
+// ---------------------------------------------------------------------------
+
+describe('correctionNoteOf', () => {
+  const T = '2027-01-01T00:10:00.000Z'
+
+  const round = (at: string, by: 'user' | 'agent', text: string) => ({ at, by, text, afterMs: 0 })
+
+  /** Opens a brief at a fixed moment and applies state surgery to it. */
+  const briefAt = (surgery: (base: Brief) => Brief): Brief => {
+    const pkg = makePackage()
+    return surgery(openBrief(pkg, 'Let a shopper manage their cart', new Date('2027-01-01T00:00:00.000Z')))
+  }
+
+  it('a brief with no refusal has no correction note', () => {
+    expect(correctionNoteOf(briefAt((b) => b))).toBe('')
+  })
+
+  it('only user rounds newer than the refusal count: a user round from before it and an agent round after it are ignored', () => {
+    const brief = briefAt((b) => ({
+      ...b,
+      lastRefusal: { stage: 'author' as const, reasons: ['no executor'], at: T },
+      rounds: [
+        round('2027-01-01T00:09:59.000Z', 'user', 'Use the existing feature file'),
+        round('2027-01-01T00:10:01.000Z', 'agent', 'Which feature holds the claim?')
+      ]
+    }))
+    expect(correctionNoteOf(brief)).toBe('')
+  })
+
+  it('one user round after the refusal becomes the note with the words verbatim, the heading and the closing imperative', () => {
+    const brief = briefAt((b) => ({
+      ...b,
+      lastRefusal: { stage: 'author' as const, reasons: ['no executor'], at: T },
+      rounds: [round('2027-01-01T00:10:01.000Z', 'user', 'Use the existing feature file')]
+    }))
+    expect(correctionNoteOf(brief)).toBe(
+      '\n\nThe user says the plan itself is wrong:\n- Use the existing feature file\nRevise toward this in this attempt.'
+    )
+  })
+
+  it('two user rounds after the refusal become two bullets in order, and a user round from before it is excluded', () => {
+    const brief = briefAt((b) => ({
+      ...b,
+      lastRefusal: { stage: 'author' as const, reasons: ['no executor'], at: T },
+      rounds: [
+        round('2027-01-01T00:09:59.000Z', 'user', 'From before the refusal'),
+        round('2027-01-01T00:10:01.000Z', 'user', 'First correction'),
+        round('2027-01-01T00:10:02.000Z', 'user', 'Second correction')
+      ]
+    }))
+    expect(correctionNoteOf(brief)).toBe(
+      '\n\nThe user says the plan itself is wrong:\n- First correction\n- Second correction\nRevise toward this in this attempt.'
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
 // m8-007: Author writes files and places them
 // ---------------------------------------------------------------------------
 
@@ -649,6 +733,62 @@ describe('krudo generate — Author phase', () => {
     expect(done!.state).toBe('proposed')
     expect(done!.lastRefusal).toBeUndefined()
     expect(done!.proposals).toEqual([])
+  })
+
+  it('a user correction recorded after the refusal reaches the Author prompt on the retry', async () => {
+    const pkg = makePackage()
+    const badAuthorOutput = {
+      files: [
+        {
+          path: 'krudo/SHOP-R.add-item.ts',
+          exportName: 'addItem',
+          what: 'requirement',
+          requirementNumber: 1,
+          source: `import { requirement } from '@krudo/core'\nexport const addItem = requirement('A shopper can add an item')\n`
+        }
+      ],
+      notes: []
+    }
+    const correctionWords = 'Use the existing Shopping cart feature file, do not invent a new one'
+
+    // First run: the Author refuses every attempt, the brief lands in
+    // gap-check with the refusal on the record.
+    const firstPort = port([criticNoGaps, badAuthorOutput, badAuthorOutput, badAuthorOutput])
+    const briefId = makeAgreedBrief(pkg)
+    capture()
+    const first = makeGenerate({ ...makeFakeDeps(), modelPort: firstPort })
+    expect(await first.cmd.main([briefId, '--json'], pkg)).toBe(1)
+
+    const refused = readBrief(pkg, briefId)
+    expect(refused!.state).toBe('gap-check')
+    expect(refused!.lastRefusal).toBeDefined()
+
+    // The refused run's own prompts carry no correction: the round did not
+    // exist yet.
+    for (const prompt of firstPort.prompts) {
+      expect(prompt).not.toContain(correctionWords)
+    }
+
+    // The user answers the refusal on the brief. State stays gap-check: the
+    // words ride along as a round, they do not reopen the narrowing.
+    saveBrief(pkg, {
+      ...refused!,
+      rounds: [...refused!.rounds, { at: new Date().toISOString(), by: 'user', text: correctionWords, afterMs: 0 }]
+    })
+    expect(readBrief(pkg, briefId)!.state).toBe('gap-check')
+
+    // The retry goes straight to the Author, and the Author is asked with
+    // the user's words.
+    const secondPort = port([authorTwoFiles])
+    capture()
+    const second = makeGenerate({ ...makeFakeDeps(), modelPort: secondPort })
+    expect(await second.cmd.main([briefId, '--json'], pkg)).toBe(0)
+
+    expect(readBrief(pkg, briefId)!.state).toBe('proposed')
+    expect(secondPort.prompts.length).toBeGreaterThan(0)
+    expect(secondPort.prompts[0]).toContain('The user says the plan itself is wrong')
+    expect(secondPort.prompts[0]).toContain(correctionWords)
+    expect(secondPort.prompts[0]).toContain('Revise toward this in this attempt')
   })
 
   it('a run interrupted during the Author phase is recovered into the Author phase, not the gap check', async () => {

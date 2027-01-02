@@ -22,7 +22,8 @@ import {
   type AuthorInput,
   type AuthorFile,
   type GatekeeperInput,
-  type GateFailure
+  type GateFailure,
+  type ModelPort
 } from '@krudo/agents'
 import { type Command, err, noopPort, startChecklist, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
@@ -84,6 +85,12 @@ export interface GenerateDeps {
    * lies; this is what catches it. Absent: the stage is skipped.
    */
   readonly typecheckOf?: ((pkgPath: string) => Promise<LintReport>) | undefined
+  /**
+   * The port a role's question is asked through. Absent: the real modelPort
+   * from ./roleport.js. Tests inject a recording port to assert what a role
+   * was asked.
+   */
+  readonly modelPort?: ModelPort | undefined
 }
 
 /**
@@ -374,6 +381,27 @@ const resolveConflicts = (
 }
 
 /**
+ * The correction note for the Author: the user's words recorded after the
+ * refusal, or '' when there is nothing to correct with. `answer` keeps a
+ * gap-check brief's words as user rounds without running the Analyst, so
+ * rounds newer than lastRefusal.at are the user saying the plan itself is
+ * wrong.
+ */
+export const correctionNoteOf = (brief: Brief): string => {
+  const refusal = brief.lastRefusal
+  if (refusal === undefined) return ''
+  const corrections = (brief.rounds ?? []).filter(
+    (r) => r.by === 'user' && new Date(r.at).getTime() > new Date(refusal.at).getTime()
+  )
+  if (corrections.length === 0) return ''
+  return (
+    '\n\nThe user says the plan itself is wrong:\n' +
+    corrections.map((r) => `- ${r.text}`).join('\n') +
+    '\nRevise toward this in this attempt.'
+  )
+}
+
+/**
  * Runs the Author phase after the gap check passes.
  * Writes files to proposals dir, places them, records applied, moves to proposed.
  * If the Author is refused or the gate rejects the tests, any placed files are
@@ -402,6 +430,10 @@ const runAuthorPhase = async (
   // so a retry shows why the last one failed, even when that response was
   // lost (a timed-out call).
   const priorRefusal = brief.lastRefusal
+
+  // The port every role in this phase is asked through: the one a test
+  // injected, else the real port.
+  const rolePort = deps.modelPort ?? modelPort
 
   // Set state to generating before the Author runs, so an interrupted generate
   // is visible as unfinished (not as done). generatingFrom records the state
@@ -619,12 +651,17 @@ const runAuthorPhase = async (
             .map((r) => `- ${r}`)
             .join('\n')}\nFix every named reason in this attempt.`
         : ''
+    // The user's correction words, when `answer` recorded any after the
+    // refusal. The brief layer already passes those rounds through to the
+    // roles as a backstop (rolecontext.ts); the note gives them the Author's
+    // attention on the same imperative channel refusals use.
+    const correctionNote = correctionNoteOf(brief)
     const authorProposal = await Effect.runPromise(
       runRole(
         author,
         batchInput,
-        `${authorCtx.context}\n\n${renderAuthorInput(batchInput, featureExportsRender)}${refusalNote}`,
-        modelPort,
+        `${authorCtx.context}\n\n${renderAuthorInput(batchInput, featureExportsRender)}${refusalNote}${correctionNote}`,
+        rolePort,
         {
           attempts: 4
         }
@@ -706,8 +743,8 @@ const runAuthorPhase = async (
           runRole(
             author,
             batchInput,
-            `${authorCtx.context}\n\n${renderAuthorInput(batchInput, featureExportsRender)}${refusalNote}${typecheckNote}`,
-            modelPort,
+            `${authorCtx.context}\n\n${renderAuthorInput(batchInput, featureExportsRender)}${refusalNote}${correctionNote}${typecheckNote}`,
+            rolePort,
             { attempts: 3 }
           )
         )
@@ -1015,7 +1052,7 @@ const runAuthorPhase = async (
         }
 
         const reviserProposal = await Effect.runPromise(
-          runRole(reviser, reviserInput, renderReviserInput(reviserInput), modelPort)
+          runRole(reviser, reviserInput, renderReviserInput(reviserInput), rolePort)
         )
 
         if (reviserProposal.status === 'refused') {
@@ -1504,6 +1541,10 @@ export const makeGenerate = (
     deps: GenerateDeps,
     port: ProgressPort
   ): Promise<VerbResult<GenerateResult>> => {
+    // The port every role in a run is asked through: the one a test injected,
+    // else the real port.
+    const rolePort = deps.modelPort ?? modelPort
+
     // The one wrapper every caller gets sidecar recording from: each stage
     // start lands on disk beside the lock, so a second call can say where
     // the running generate is.
@@ -1574,7 +1615,7 @@ export const makeGenerate = (
       p.log(`krudo: gap check…`)
       p.onStageStart(progressStages.gapCheck)
       const proposal = await Effect.runPromise(
-        runRole(critic, criticInput, `${ctxResult.context}\n\n${renderCriticInput(criticInput)}`, modelPort)
+        runRole(critic, criticInput, `${ctxResult.context}\n\n${renderCriticInput(criticInput)}`, rolePort)
       )
 
       if (proposal.status === 'refused') {
@@ -1631,7 +1672,7 @@ export const makeGenerate = (
         p.log(`krudo: settling ${proposals.length} gap${proposals.length === 1 ? '' : 's'}…`)
         p.onStageStart(progressStages.settle)
         const gatekeeperProposal = await Effect.runPromise(
-          runRole(gatekeeper, gatekeeperInput, renderGatekeeperInput(gatekeeperInput), modelPort)
+          runRole(gatekeeper, gatekeeperInput, renderGatekeeperInput(gatekeeperInput), rolePort)
         )
 
         // Split proposals into auto-approved and needs-review.
