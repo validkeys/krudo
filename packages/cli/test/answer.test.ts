@@ -587,3 +587,134 @@ it('answering a brief that is past requirements is refused: the state stays and 
   expect(proposals.find((p) => p.n === 1)?.status).toBe('pending')
   expect(proposals.find((p) => p.n === 2)?.status).toBe('agreed')
 })
+
+// ---------------------------------------------------------------------------
+// issue #145: answering a gap-check brief keeps the words as a correction
+// ---------------------------------------------------------------------------
+
+/**
+ * Opens a gap-check brief with one agreed requirement, one open question and
+ * the Author's refusal on record, as after a failed gap check.
+ */
+const makeGapCheckBrief = async (pkg: string): Promise<string> => {
+  const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+  let brief = openBrief(pkg, 'Remove an item', new Date())
+  brief = {
+    ...brief,
+    state: 'gap-check' as const,
+    requirements: [
+      {
+        n: 1,
+        name: 'A shopper can remove an item',
+        outcome: 'The item is no longer in the cart',
+        givens: ['a signed-in shopper'],
+        placement: { feature: 'Shopping cart', existing: false, reason: 'The core of the brief' },
+        behaviour: 'new' as const,
+        covers: [],
+        agreed: true
+      }
+    ],
+    questions: [
+      {
+        id: 'q1',
+        text: 'May a guest remove items?',
+        why: 'The brief did not say',
+        askedAt: new Date().toISOString()
+      }
+    ],
+    lastRefusal: { stage: 'author' as const, reasons: ['x'], at: new Date().toISOString() }
+  }
+  saveBrief(pkg, brief)
+  return brief.id
+}
+
+it('a gap-check brief keeps the words as a correction: exit 0, the round is appended, the state stays gap-check, and requirements and questions are intact', async () => {
+  const pkg = makePackage()
+  const briefId = await makeGapCheckBrief(pkg)
+  const before = readBrief(pkg, briefId)!
+
+  const exit = await runAnswer([briefId, 'Use the existing feature file, do not invent a new one', '--json'], pkg)
+  expect(exit, stderr + stdout).toBe(0)
+
+  const result = JSON.parse(stdout) as BriefResult
+  expect(result.state).toBe('gap-check')
+
+  const saved = readBrief(pkg, briefId)!
+  expect(saved.state).toBe('gap-check')
+  // Exactly one more round, by user, with the words verbatim.
+  expect(saved.rounds).toHaveLength(before.rounds.length + 1)
+  const userRounds = saved.rounds.filter((r) => r.by === 'user')
+  expect(userRounds).toHaveLength(1)
+  expect(userRounds[0]?.text).toBe('Use the existing feature file, do not invent a new one')
+  // The requirements, questions and refusal are untouched: no Analyst ran.
+  expect(saved.requirements).toEqual(before.requirements)
+  expect(saved.requirements[0]?.agreed).toBe(true)
+  expect(saved.questions).toEqual(before.questions)
+  expect(saved.lastRefusal).toEqual(before.lastRefusal)
+
+  // The text names the correction and the next command.
+  const textExit = await answerCmd.main([briefId, 'Use the existing feature file, do not invent a new one'], pkg)
+  expect(textExit).toBe(0)
+  expect(stdout).toContain('your correction was kept')
+  expect(stdout).toContain(`krudo brief generate ${briefId}`)
+})
+
+it('a gap-check correction sent with channel agent is by user with relayedBy agent', async () => {
+  const pkg = makePackage()
+  const briefId = await makeGapCheckBrief(pkg)
+
+  // Run answerVerb.run with channel 'agent'.
+  const result = await answerVerb.run([briefId, 'Use the existing feature file'], pkg, { channel: 'agent' })
+  expect(result.exit).toBe(0)
+
+  const brief = readBrief(pkg, briefId)
+  const userRounds = brief!.rounds.filter((r) => r.by === 'user')
+  expect(userRounds[0]?.relayedBy).toBe('agent')
+  expect(userRounds[0]?.by).toBe('user')
+})
+
+it('a gap-check correction with no channel is by user with no relayedBy', async () => {
+  const pkg = makePackage()
+  const briefId = await makeGapCheckBrief(pkg)
+
+  // Run answerVerb.run without a context.
+  const result = await answerVerb.run([briefId, 'Use the existing feature file'], pkg)
+  expect(result.exit).toBe(0)
+
+  const brief = readBrief(pkg, briefId)
+  const userRounds = brief!.rounds.filter((r) => r.by === 'user')
+  expect(userRounds[0]?.relayedBy).toBeUndefined()
+  expect(userRounds[0]?.by).toBe('user')
+})
+
+it('answer still refuses in generating and closed with the same next-hints', async () => {
+  const pkg = makePackage()
+  const { open: openBrief, save: saveBrief } = await import('../src/briefstore.js')
+
+  const openInState = (state: 'generating' | 'closed'): string => {
+    let brief = openBrief(pkg, `A ${state} brief`, new Date())
+    brief = { ...brief, state }
+    saveBrief(pkg, brief)
+    return brief.id
+  }
+
+  const generatingId = openInState('generating')
+  const generatingExit = await runAnswer([generatingId, 'Some words'], pkg)
+  expect(generatingExit).toBe(1)
+  expect(stderr).toContain('"generating" state')
+  expect(stderr).toContain('answer is only for the requirements stage')
+  expect(stderr).toContain(`Next: krudo brief generate ${generatingId}`)
+  const generating = readBrief(pkg, generatingId)!
+  expect(generating.state).toBe('generating')
+  expect(generating.rounds).toHaveLength(0)
+
+  const closedId = openInState('closed')
+  const closedExit = await runAnswer([closedId, 'Some words'], pkg)
+  expect(closedExit).toBe(1)
+  expect(stderr).toContain('"closed" state')
+  expect(stderr).toContain('answer is only for the requirements stage')
+  expect(stderr).toContain('Next: krudo brief list')
+  const closed = readBrief(pkg, closedId)!
+  expect(closed.state).toBe('closed')
+  expect(closed.rounds).toHaveLength(0)
+})

@@ -36,6 +36,10 @@ import type { BriefResult } from './brief.js'
  * Reads the brief, appends a user round, re-runs the Analyst with all rounds
  * so far, and saves the updated requirements and questions.
  *
+ * On a gap-check brief (an Author refusal landed there) the words are kept as
+ * a correction for the Author: the Analyst is not run, and the next generate
+ * carries them.
+ *
  * Not registered until m7-009; until then tests call `answerCmd.main` directly.
  */
 export const answerVerb: Verb<BriefResult> = {
@@ -129,13 +133,53 @@ export const answerVerb: Verb<BriefResult> = {
       return { exit: 1, result: emptyResult(), text: '', diagnostics: [`krudo: ${archived}`] }
     }
 
+    // A gap-check brief holds the Author's refusal. Running the Analyst here
+    // would wipe the agreed requirements and restart the interview (the
+    // guard's reason below), so the words are only kept as a round: the next
+    // generate carries the correction to the Author.
+    if (brief.state === 'gap-check') {
+      const lastQuestionAt =
+        brief.questions.length > 0
+          ? new Date(brief.questions[brief.questions.length - 1]!.askedAt).getTime()
+          : new Date(brief.openedAt).getTime()
+      const now = new Date()
+      const afterMs = Math.max(0, now.getTime() - lastQuestionAt)
+      // A round sent with channel 'agent' is the main agent relaying the
+      // user's words: it is recorded as by 'user' with relayedBy 'agent'.
+      const userRound: Round = {
+        at: now.toISOString(),
+        by: 'user',
+        text: answerText,
+        afterMs,
+        ...(context?.channel === 'agent' ? { relayedBy: 'agent' } : {})
+      }
+      const correctedBrief: Brief = { ...brief, rounds: [...brief.rounds, userRound] }
+      const briefFilePath = saveBrief(pkg.path, correctedBrief)
+      const briefFileRelative = relative(workspace.root, briefFilePath)
+
+      return {
+        exit: 0,
+        result: {
+          ...emptyResult(),
+          brief: briefId,
+          state: 'gap-check',
+          report: briefFileRelative
+        } as unknown as BriefResult,
+        text: [
+          `Brief ${briefId}: your correction was kept.`,
+          ``,
+          `Run \`krudo brief generate ${briefId}\` — the Author follows it.`
+        ].join('\n'),
+        diagnostics: []
+      }
+    }
+
     // Guard: answer is only meaningful in the requirements stage.
     // Other states have their own next commands; running the Analyst on them
     // would wipe agreed requirements and restart the interview.
     if (brief.state !== 'requirements' && brief.state !== 'proposed' && brief.state !== 'frozen') {
       const nextHint: Record<string, string> = {
         agreed: `krudo brief generate ${briefId}`,
-        'gap-check': `krudo brief generate ${briefId}`,
         generating: `krudo brief generate ${briefId}`,
         closed: `krudo brief list`
       }
@@ -651,6 +695,10 @@ and your next answer goes on from there.
 
 A brief in the state "proposed" means you are deciding about the generated
 tests (m8): use krudo brief agree to accept or krudo brief answer to revise.
+
+A brief in the state "gap-check" (an Author refusal landed there) takes your
+words as a correction: they are kept for the next krudo brief generate, and
+no requirements change.
 
 The brief is read at the krudo root: the repository is one unit, and krudo
 keeps one folder, krudo/, at its root. --root names it, as a path
