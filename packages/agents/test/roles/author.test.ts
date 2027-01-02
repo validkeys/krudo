@@ -59,7 +59,8 @@ const makeInput = (overrides?: Partial<AuthorInput>): AuthorInput => ({
     handles: 'export class Api ...',
     factories: undefined,
     exampleClaim: undefined,
-    config: undefined
+    config: undefined,
+    compilerOptions: undefined
   },
   existingClaimFiles: [],
   featureFileExports: new Map(),
@@ -210,6 +211,111 @@ it('a path that is an existing claim file is accepted when it was given to rewri
   expect(reasons).toHaveLength(0)
 })
 
+it('a path this run wrote is refused with the this-run wording, not the already-exists one', () => {
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-R.add-item.ts'],
+    runWrittenFiles: ['krudo/SHOP-R.add-item.ts']
+  })
+  const output: AuthorOutput = {
+    files: [goodOutput.files[1]!],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toMatch(/written by an earlier attempt/)
+  expect(reasons.join(' ')).toContain('leave it out')
+  expect(reasons.join(' ')).not.toContain('already exists as a claim file')
+})
+
+it("a path left by a previous refused call gets the previous-attempt wording, not this-run's", () => {
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-R.add-item.ts'],
+    runWrittenFiles: [],
+    previousFiles: [{ path: 'krudo/SHOP-R.add-item.ts', source: 'export const addItem = requirement("x")' }]
+  })
+  const output: AuthorOutput = {
+    files: [goodOutput.files[1]!],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toMatch(/previous attempt's output/)
+  expect(reasons.join(' ')).toContain('leave it out')
+  expect(reasons.join(' ')).not.toMatch(/written by an earlier attempt/)
+  expect(reasons.join(' ')).not.toContain('already exists as a claim file')
+})
+
+it("a path from before the run keeps today's already-exists wording", () => {
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-R.add-item.ts'],
+    runWrittenFiles: ['krudo/SHOP-R.some-other-file.ts']
+  })
+  const output: AuthorOutput = {
+    files: [goodOutput.files[1]!],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('already exists as a claim file')
+  expect(reasons.join(' ')).toContain('The Author may not create it unless it was given to rewrite')
+})
+
+it('runWrittenFiles absent behaves exactly as today', () => {
+  const input = makeInput({
+    existingClaimFiles: ['krudo/SHOP-R.add-item.ts'],
+    runWrittenFiles: undefined
+  })
+  const output: AuthorOutput = {
+    files: [goodOutput.files[1]!],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('already exists as a claim file')
+})
+
+it('a requirement file at a path owned by another requirement is refused with the owner named', () => {
+  const input = makeInput({
+    pathOwner: new Map([['krudo/SHOP-R.add-item-6.ts', 6]])
+  })
+  const output: AuthorOutput = {
+    files: [{ ...goodOutput.files[1]!, path: 'krudo/SHOP-R.add-item-6.ts' }],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.length).toBeGreaterThan(0)
+  expect(reasons.join(' ')).toContain('belongs to requirement 6')
+})
+
+it('a requirement file at a path its own number owns is not ownership-refused', () => {
+  const input = makeInput({
+    pathOwner: new Map([['krudo/SHOP-R.add-item-6.ts', 6]])
+  })
+  const output: AuthorOutput = {
+    files: [{ ...goodOutput.files[1]!, path: 'krudo/SHOP-R.add-item-6.ts', requirementNumber: 6 }],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.join(' ')).not.toMatch(/belongs to requirement/)
+})
+
+it('a feature file at a mapped path is never ownership-checked', () => {
+  const input = makeInput({
+    pathOwner: new Map([['krudo/SHOP-F.shopping-cart.feature.ts', 6]])
+  })
+  const output: AuthorOutput = {
+    files: [goodOutput.files[0]!],
+    notes: []
+  }
+  const reasons = author.gate(output, input)
+  expect(reasons.join(' ')).not.toMatch(/belongs to requirement/)
+})
+
+it('pathOwner absent means no ownership refusals', () => {
+  const reasons = author.gate(goodOutput, makeInput())
+  expect(reasons.join(' ')).not.toMatch(/belongs to requirement/)
+})
+
 // ---------------------------------------------------------------------------
 // renderAuthorInput — the patterns must reach the prompt
 // ---------------------------------------------------------------------------
@@ -220,7 +326,8 @@ it('every pattern the input carries is rendered into the prompt', () => {
       handles: 'export class Api extends Context.Service',
       factories: 'export const createUser = (name: string)',
       exampleClaim: 'export const addItem = requirement(...).pipe(executor(Api, ...))',
-      config: 'defineConfig({ runners: [...] })'
+      config: 'defineConfig({ runners: [...] })',
+      compilerOptions: undefined
     }
   })
   const rendered = renderAuthorInput(input, new Map())
@@ -234,13 +341,48 @@ it('every pattern the input carries is rendered into the prompt', () => {
 
 it('pattern parts that are undefined are left out of the prompt', () => {
   const input = makeInput({
-    patterns: { handles: 'export class Api', factories: undefined, exampleClaim: undefined, config: undefined }
+    patterns: {
+      handles: 'export class Api',
+      factories: undefined,
+      exampleClaim: undefined,
+      config: undefined,
+      compilerOptions: undefined
+    }
   })
   const rendered = renderAuthorInput(input, new Map())
   expect(rendered).toContain('export class Api')
   expect(rendered).not.toContain('Factories')
   expect(rendered).not.toContain('Example claim')
   expect(rendered).not.toContain('Runner config')
+})
+
+it('the compiler strictness text is rendered when the package sets a tracked strictness flag', () => {
+  const input = makeInput({
+    patterns: {
+      handles: undefined,
+      factories: undefined,
+      exampleClaim: undefined,
+      config: undefined,
+      compilerOptions: '"strict": true, "noUncheckedIndexedAccess": true'
+    }
+  })
+  const rendered = renderAuthorInput(input, new Map())
+  expect(rendered).toContain("## Compiler strictness (from the package's tsconfig)")
+  expect(rendered).toContain('"strict": true, "noUncheckedIndexedAccess": true')
+})
+
+it('the compiler strictness section is left out when the package sets no tracked strictness flag', () => {
+  const input = makeInput({
+    patterns: {
+      handles: 'export class Api',
+      factories: undefined,
+      exampleClaim: undefined,
+      config: undefined,
+      compilerOptions: undefined
+    }
+  })
+  const rendered = renderAuthorInput(input, new Map())
+  expect(rendered).not.toContain('Compiler strictness')
 })
 
 // ---------------------------------------------------------------------------

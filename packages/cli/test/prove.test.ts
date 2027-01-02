@@ -84,6 +84,7 @@ describe('runTests', () => {
     const record = (id: string, status: 'passed' | 'failed', vacuous: boolean) => ({
       id,
       boundary: 'Api',
+      executorIndex: 0,
       vacuous,
       status
     })
@@ -94,9 +95,33 @@ describe('runTests', () => {
       known: {}
     })
     expect(shown).toEqual([
-      { id: 'cart.a', code: 'cart.a', boundary: 'Api', passed: true, vacuous: false },
-      { id: 'cart.a', code: 'cart.a', boundary: 'Api', passed: false, vacuous: true },
-      { id: 'cart.b', code: 'cart.b', boundary: 'Api', passed: false, vacuous: false }
+      {
+        id: 'cart.a',
+        code: 'cart.a',
+        boundary: 'Api',
+        executorIndex: 0,
+        passed: true,
+        vacuous: false,
+        status: 'passed'
+      },
+      {
+        id: 'cart.a',
+        code: 'cart.a',
+        boundary: 'Api',
+        executorIndex: 0,
+        passed: false,
+        vacuous: true,
+        status: 'failed'
+      },
+      {
+        id: 'cart.b',
+        code: 'cart.b',
+        boundary: 'Api',
+        executorIndex: 0,
+        passed: false,
+        vacuous: false,
+        status: 'failed'
+      }
     ])
   })
 })

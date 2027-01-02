@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { encode, decode, type Response } from '../src/daemon-protocol.js'
-import { serve, projectKrudo } from '../src/daemon.js'
+import { serve, projectKrudo, type PingResult } from '../src/daemon.js'
 
 const here = import.meta.dirname
 const workspace = join(here, 'fixtures/workspace')
@@ -62,6 +62,7 @@ describe('daemon serve()', () => {
       })
 
       let pongReceived = false
+      let pongResponse: Response | undefined
       let buf = ''
       const pong = new Promise<void>((resolve) => {
         client.on('data', (chunk: Buffer) => {
@@ -74,6 +75,7 @@ describe('daemon serve()', () => {
               const r = msg as Response
               if ((r.result as any)?.pong === true) {
                 pongReceived = true
+                pongResponse = r
                 resolve()
               }
             }
@@ -86,6 +88,13 @@ describe('daemon serve()', () => {
       client.end()
 
       expect(pongReceived).toBe(true)
+      // The pong reveals the daemon's identity: which process and when it started.
+      const result = pongResponse?.result as PingResult | undefined
+      expect(result?.pid).toBeTypeOf('number')
+      expect(result?.pid).toBeGreaterThan(0)
+      expect(result?.startedAt).toBeTypeOf('number')
+      expect(Number.isFinite(result?.startedAt)).toBe(true)
+      expect(result?.startedAt).toBeLessThanOrEqual(Date.now())
       expect(sessions()).toHaveLength(0)
     } finally {
       await close()
@@ -283,6 +292,27 @@ describe('daemon lifecycle', () => {
     await close()
     resolved = true
     expect(resolved).toBe(true)
+  }, 10_000)
+
+  it('a shutdown request is answered exit 0, closes the daemon and removes the socket file', async () => {
+    const { existsSync } = await import('node:fs')
+    const socketPath = join(scratch(), 'daemon.sock')
+    const handle = await serve({
+      socket: socketPath,
+      krudoBin,
+      sessionIdleMs: 60_000,
+      idleMs: 60_000
+    })
+
+    try {
+      const response = await ask(socketPath, 'shutdown', [], workspace)
+      expect(response.exit).toBe(0)
+      // The daemon has fully closed: in-flight work done, socket file gone.
+      await handle.done
+      expect(existsSync(socketPath)).toBe(false)
+    } finally {
+      await handle.close()
+    }
   }, 10_000)
 
   it('a plain file left on the socket path is removed and serve binds', async () => {

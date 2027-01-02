@@ -35,6 +35,8 @@ export interface AuthorPatterns {
   readonly exampleClaim: string | undefined
   /** The text of krudo.config.ts. */
   readonly config: string | undefined
+  /** The rendered compiler-strictness text (the CLI owns the wording), undefined when the package sets no tracked strictness flag. */
+  readonly compilerOptions: string | undefined
 }
 
 /**
@@ -62,6 +64,20 @@ export interface AuthorInput {
   readonly patterns: AuthorPatterns
   /** The claim files that already exist in the package. */
   readonly existingClaimFiles: ReadonlyArray<string>
+  /**
+   * Paths this generate call has already placed. The gate uses it to tell a
+   * this-run path apart from a pre-existing one or one a previous refused
+   * call left behind (see previousFiles): each provenance gets its own
+   * refusal, and every wording is satisfiable by leaving the file out
+   * (issue #142).
+   */
+  readonly runWrittenFiles?: ReadonlyArray<string> | undefined
+  /**
+   * Requirement file path → the 1-based requirement number that owns it.
+   * Requirement files only: the gate refuses one batch's requirement file at
+   * a path another requirement owns, so the owning batch can write it there.
+   */
+  readonly pathOwner?: ReadonlyMap<string, number> | undefined
   /**
    * The previous attempt's output, when a refused run left it behind. The
    * Author revises it: every file not named by the refusal stays as it was.
@@ -343,11 +359,40 @@ Respond with valid JSON matching the AuthorOutput schema:
         visitNode(parsed.program)
       }
 
+      // A requirement file at a path another requirement owns would be
+      // overwritten by that requirement's own batch. Refused here, the
+      // earlier batch drops the file instead of livelocking the owner's
+      // batch; re-emitting the owning number's own path is fine.
+      if (file.what === 'requirement' && file.requirementNumber !== undefined) {
+        const owner = input.pathOwner?.get(file.path)
+        if (owner !== undefined && owner !== file.requirementNumber) {
+          reasons.push(`Path "${file.path}" belongs to requirement ${owner} — leave it out; its own batch writes it.`)
+        }
+      }
+
       // An existing claim file (not in rewriteFiles) must not be proposed.
+      // The refusal names the provenance, and every wording is satisfiable by
+      // leaving the file out: pre-existing on disk is the Author's to leave
+      // alone; a path this run wrote belongs to the batch that wrote it; a
+      // path a previous refused call left behind belongs to that attempt's
+      // owner. "Yours to rewrite" would re-trigger the same refusal inside a
+      // frozen-input retry — the livelock this gate exists to prevent
+      // (issue #142).
+      const isPrevious = input.previousFiles?.some((f) => f.path === file.path) ?? false
       if (input.existingClaimFiles.includes(file.path) && !input.rewriteFiles.includes(file.path)) {
-        reasons.push(
-          `File "${file.path}" already exists as a claim file. The Author may not create it unless it was given to rewrite.`
-        )
+        if (input.runWrittenFiles?.includes(file.path)) {
+          reasons.push(
+            `File "${file.path}" was written by an earlier attempt of this run and was not given to this batch to rewrite — leave it out; the batch that wrote it revises it.`
+          )
+        } else if (isPrevious) {
+          reasons.push(
+            `File "${file.path}" is a previous attempt's output for this brief and was not given to this batch to rewrite — leave it out; its own requirement's batch rewrites it.`
+          )
+        } else {
+          reasons.push(
+            `File "${file.path}" already exists as a claim file. The Author may not create it unless it was given to rewrite.`
+          )
+        }
       }
     }
 
@@ -424,7 +469,8 @@ export const renderAuthorInput = (input: AuthorInput, exportAnnotations: Readonl
     ['Handles (the executors a claim may pipe)', input.patterns.handles],
     ['Factories (krudo/env.ts)', input.patterns.factories],
     ['Example claim (follow this shape exactly)', input.patterns.exampleClaim],
-    ['Runner config (which executors each runner runs)', input.patterns.config]
+    ['Runner config (which executors each runner runs)', input.patterns.config],
+    ["Compiler strictness (from the package's tsconfig)", input.patterns.compilerOptions]
   ]
   for (const [label, text] of patterns) {
     if (text === undefined) continue

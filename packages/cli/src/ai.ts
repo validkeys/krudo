@@ -6,7 +6,7 @@ import { type Command, err, runEffect, UsageError } from './command.js'
 import { emit, type Verb, type VerbResult } from './verb.js'
 import { resolveWorkspace, type Workspace } from './workspace.js'
 import { list as listBriefs, open as openBrief, save as saveBrief, type Brief } from './briefstore.js'
-import { patternsOf } from './patterns.js'
+import { patternsOf, strictnessOf } from './patterns.js'
 import { PROJECT_RULES_SECTIONS } from './projectrules.js'
 import { modelPort as realModelPort } from './roleport.js'
 import type { VerbContext } from './verb.js'
@@ -269,6 +269,15 @@ export const makeAiCheckVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
     if ('diagnostics' in resolved) return resolved
     const sections = assessRulesPage(resolved.pageText)
     const gaps = sections.filter((s) => s.status !== 'ok')
+    // The Author reads the House rules too: when the package's tsconfig turns
+    // on the strictness flag that most often bites generated claims, point at
+    // the section where the project's indexing pattern belongs. Text only —
+    // the RulesResult shape stays as it is.
+    const strictness = strictnessOf(resolved.pkgPath)
+    const indexingHint =
+      strictness !== undefined && strictness.includes('noUncheckedIndexedAccess')
+        ? `Your tsconfig sets noUncheckedIndexedAccess: record the project's indexing pattern (length assertion, then a non-null assertion like parsed.errors[0]!) in the House rules section of ${resolved.pageRelative} so the Author follows it.`
+        : undefined
     if (gaps.length === 0) {
       return {
         exit: 0,
@@ -279,7 +288,9 @@ export const makeAiCheckVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
           next: 'Nothing to do: every section of the rules page holds content.',
           report: ''
         },
-        text: `krudo setup ai check: the rules page is complete — all ${sections.length} sections hold content.`,
+        text:
+          `krudo setup ai check: the rules page is complete — all ${sections.length} sections hold content.` +
+          (indexingHint === undefined ? '' : `\n\n${indexingHint}`),
         diagnostics: []
       }
     }
@@ -298,7 +309,8 @@ export const makeAiCheckVerb = (deps: AiDeps = {}): Verb<RulesResult> => ({
         '',
         list,
         '',
-        `The Author reads this page before writing claims; empty sections are why it guesses. Run krudo setup ai setup-rules to fill them through a guided interview.`
+        `The Author reads this page before writing claims; empty sections are why it guesses. Run krudo setup ai setup-rules to fill them through a guided interview.`,
+        ...(indexingHint === undefined ? [] : ['', indexingHint])
       ].join('\n'),
       diagnostics: []
     }

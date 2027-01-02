@@ -36,6 +36,8 @@ export interface BriefSummary {
   readonly requirementsTotal: number
   /** How many gap proposals are still pending. */
   readonly pendingGaps: number
+  /** The brief's kind, when it has one: requirements is the default; rules and refactor are named. */
+  readonly kind: Brief['kind']
   /** True when the brief is archived: kept for the record, never used. */
   readonly archived: boolean
   /** The command that resumes this brief. */
@@ -83,7 +85,10 @@ export const nextFor = (brief: Brief, pendingGaps: number): string => {
 
 /** The state tag: yellow when the brief waits on the user, green when its tests are ready to agree. */
 const stateTag = (b: BriefSummary): string => {
-  const tag = `[${b.state}${b.archived ? ', archived' : ''}]`
+  // A kind other than the default joins the state, so a mis-kinded brief is
+  // visible at a glance; the colour stays the state's alone.
+  const kind = b.kind !== undefined && b.kind !== 'requirements' ? `, ${b.kind}` : ''
+  const tag = `[${b.state}${kind}${b.archived ? ', archived' : ''}]`
   if (b.pendingGaps > 0 || b.state === 'requirements') return caution(tag)
   if (b.state === 'proposed') return good(tag)
   return quiet(tag)
@@ -212,6 +217,7 @@ Example:
         requirementsAgreed: brief.requirements.filter((r) => r.agreed).length,
         requirementsTotal: brief.requirements.length,
         pendingGaps,
+        kind: brief.kind,
         archived: brief.archived === true,
         next: brief.archived === true ? '— archived' : nextFor(brief, pendingGaps)
       }

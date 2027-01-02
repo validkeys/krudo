@@ -204,9 +204,12 @@ export interface Brief {
   /**
    * What the brief drives. `requirements` (the default) runs the Analyst and
    * the Author; `rules` interviews the user about the testing-rules page and
-   * is answered by the rulesmith, never by the Analyst.
+   * is answered by the rulesmith, never by the Analyst. `refactor` is work
+   * that changes no behaviour — a move-only restructure, a rename, a pure
+   * refactor. Its gate is the existing suite staying green plus typecheck and
+   * lint; no claims are written for it.
    */
-  readonly kind?: 'requirements' | 'rules' | undefined
+  readonly kind?: 'requirements' | 'rules' | 'refactor' | undefined
   /** Every round of the conversation, in order. */
   readonly rounds: ReadonlyArray<Round>
   /** The open questions the Analyst raised. Updated on each answer. */
@@ -517,6 +520,48 @@ export const list = (pkgPath: string, options?: { readonly all?: boolean }): Rea
  * which krudo never uses — or `undefined` when there is none.
  */
 export const latest = (pkgPath: string): Brief | undefined => list(pkgPath).find((b) => b.state !== 'closed')
+
+// ---------------------------------------------------------------------------
+// Agreed baseline
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether a brief holds an agreed baseline a review can judge the work
+ * against: the goalposts were frozen (state `frozen`), or any formal
+ * agreement was recorded on the brief. Briefs saved before the `agreements`
+ * field existed count only through their frozen state.
+ */
+export const hasAgreedGoalposts = (brief: Brief): boolean =>
+  brief.state === 'frozen' || (brief.agreements?.length ?? 0) > 0
+
+/**
+ * The brief's last activity: the newest agreement timestamp, else closure,
+ * else the opening. ISO timestamps compare lexicographically, the way
+ * `list()` sorts openedAt.
+ */
+const lastActivity = (brief: Brief): string => {
+  const agreements = brief.agreements ?? []
+  const latestAgreement =
+    agreements.length > 0 ? agreements.map((a) => a.at).reduce((a, b) => (a > b ? a : b)) : undefined
+  return latestAgreement ?? brief.closedAt ?? brief.openedAt
+}
+
+/**
+ * The brief a review judges when none is named: the most recently active
+ * brief that has agreed goalposts, with non-closed briefs preferred as a
+ * group — a closed brief qualifies only when nothing non-closed does.
+ * Activity is the newest agreement timestamp, else closure, else the
+ * opening. `list()` already sorts by openedAt, so ranking by activity must
+ * be explicit here, or a long-closed brief that opened later would beat a
+ * frozen one. Archived briefs never qualify: `list()` leaves them out
+ * unless asked for.
+ */
+export const mostRecentAgreed = (pkgPath: string): Brief | undefined => {
+  const candidates = list(pkgPath).filter(hasAgreedGoalposts)
+  const open = candidates.filter((b) => b.state !== 'closed')
+  const group = open.length > 0 ? open : candidates
+  return group.sort((a, b) => (lastActivity(a) < lastActivity(b) ? 1 : lastActivity(a) > lastActivity(b) ? -1 : 0))[0]
+}
 
 // ---------------------------------------------------------------------------
 // archived

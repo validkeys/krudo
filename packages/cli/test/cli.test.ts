@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { commands, main } from '../src/index.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { commands, main, showDaemonNotice } from '../src/index.js'
 
 const here = import.meta.dirname
 const workspace = join(here, 'fixtures/workspace')
@@ -110,6 +110,56 @@ describe('dispatch', () => {
     const helpNope = await run(['help', 'nope'], workspace)
     expect(helpNope).toBe(2)
     expect(stderr).toContain('unknown command "nope"')
+  })
+})
+
+describe('showDaemonNotice', () => {
+  let saved: string | undefined
+
+  beforeEach(() => {
+    saved = process.env['KRUDO_DAEMON_SHOWN']
+    delete process.env['KRUDO_DAEMON_SHOWN']
+  })
+
+  afterEach(() => {
+    if (saved === undefined) delete process.env['KRUDO_DAEMON_SHOWN']
+    else process.env['KRUDO_DAEMON_SHOWN'] = saved
+  })
+
+  /** A fake stderr collecting what it was written, TTY or not. */
+  const fakeErr = (isTTY: boolean | undefined) => {
+    const writes: Array<string> = []
+    return { writes, stream: { isTTY, write: (s: string): void => void writes.push(s) } }
+  }
+
+  it('writes one line on a TTY and sets the guard', () => {
+    const { writes, stream } = fakeErr(true)
+    expect(showDaemonNotice(stream)).toBe(true)
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toContain('daemon')
+    expect(writes[0]).toContain('KRUDO_DAEMON=off')
+    expect(process.env['KRUDO_DAEMON_SHOWN']).toBe('1')
+  })
+
+  it('stays silent on the second call in the same process', () => {
+    const { writes, stream } = fakeErr(true)
+    expect(showDaemonNotice(stream)).toBe(true)
+    expect(showDaemonNotice(stream)).toBe(false)
+    expect(writes).toHaveLength(1)
+  })
+
+  it('writes nothing on a non-TTY stream and leaves the guard unset', () => {
+    const { writes, stream } = fakeErr(undefined)
+    expect(showDaemonNotice(stream)).toBe(false)
+    expect(writes).toHaveLength(0)
+    expect(process.env['KRUDO_DAEMON_SHOWN']).toBeUndefined()
+  })
+
+  it('stays silent when the guard is already set', () => {
+    process.env['KRUDO_DAEMON_SHOWN'] = '1'
+    const { writes, stream } = fakeErr(true)
+    expect(showDaemonNotice(stream)).toBe(false)
+    expect(writes).toHaveLength(0)
   })
 })
 
