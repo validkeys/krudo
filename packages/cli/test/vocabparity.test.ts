@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { vocabTools } from '@krudo/mcp'
+import { servedNext, vocabTools } from '@krudo/mcp'
 import { call, serve } from '../src/daemon.js'
 import { main, runVerbByName, verbNameOf, verbs } from '../src/index.js'
 import type { StaleSource } from '../src/evidencefacts.js'
@@ -174,7 +174,15 @@ describe('the vocabulary parity suite covers the whole registry beside parity.te
       'ai_setup_rules'
     ]
     expect([...new Set([...vocab, ...legacy])].sort()).toEqual(Object.keys(verbs).sort())
-    expect(vocab.filter((name) => legacy.includes(name)).sort()).toEqual(['agree', 'brief', 'briefs', 'review'])
+    expect(vocab.filter((name) => legacy.includes(name)).sort()).toEqual([
+      'agree',
+      'answer',
+      'brief',
+      'briefs',
+      'from-code',
+      'generate',
+      'review'
+    ])
   })
 })
 
@@ -745,8 +753,8 @@ describe('one verb, three doors (P1): krudo rule lint over five languages', () =
     await client.connect(transport)
     try {
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(45)
-      expect(tools.slice(15, 26).map((t) => t.name)).toEqual([
+      expect(tools).toHaveLength(47)
+      expect(tools.slice(14, 25).map((t) => t.name)).toEqual([
         'krudo_rule_lint',
         'krudo_skill_list',
         'krudo_skill_show',
@@ -1211,8 +1219,8 @@ describe('one verb, three doors (P1): krudo feature plan, list, lint, agree, rev
         expect(answer.structuredContent, tool).toEqual(reference.result)
       }
       const tools = (await client.listTools()).tools
-      expect(tools).toHaveLength(45)
-      expect(tools.slice(26, 33).map((t) => t.name)).toEqual([
+      expect(tools).toHaveLength(47)
+      expect(tools.slice(25, 32).map((t) => t.name)).toEqual([
         'krudo_feature_plan',
         'krudo_feature_list',
         'krudo_feature_lint',
@@ -1419,8 +1427,8 @@ describe('one verb, three doors (P1): krudo change open, list, lint, review, ask
         moduloChange(JSON.stringify(verb.result, null, 2))
       )
       const listed = (await client.listTools()).tools
-      expect(listed).toHaveLength(45)
-      expect(listed.slice(33, 40).map((t) => t.name)).toEqual([
+      expect(listed).toHaveLength(47)
+      expect(listed.slice(32, 39).map((t) => t.name)).toEqual([
         'krudo_change_open',
         'krudo_change_list',
         'krudo_change_lint',
@@ -1878,10 +1886,11 @@ describe('one verb, three doors (P1): krudo brief list, and the brief names in t
     try {
       const answer = await client.callTool({ name: 'krudo_brief_list', arguments: { root } })
       expect(answer.isError).toBeFalsy()
-      // The door adds the always-there fields; the briefs and the next step are the verb's own.
+      // The door adds the always-there fields; the briefs and the next step are
+      // the verb's own, rewritten to the served names.
       expect(answer.structuredContent).toMatchObject({
         briefs: [{ id }],
-        next: (reference.result as { next: string }).next
+        next: servedNext((reference.result as { next: string }).next)
       })
       // The agreement is the user's: a client that cannot be asked is told so, and nothing is agreed.
       const gated = await client.callTool({
@@ -1946,7 +1955,8 @@ describe('one verb, three doors (P1): krudo brief list, and the brief names in t
       expect(answer.structuredContent).toMatchObject({
         brief: brief.id,
         state: 'agreed',
-        next: `krudo brief generate ${brief.id}`
+        // The verb returns `krudo brief generate <id>`; the served rewrite names the tool.
+        next: `krudo_brief_generate with brief "${brief.id}"`
       })
     } finally {
       await client.close().catch(() => {})

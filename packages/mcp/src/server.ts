@@ -5,7 +5,6 @@ import type { Tool } from './tools.js'
 import {
   claimsAnswer,
   briefAnswer,
-  briefFromCodeAnswer,
   briefsAnswer,
   answerAnswer,
   agreeAnswer,
@@ -107,8 +106,6 @@ const legacyAnswerFor = (name: string, verbAnswer: VerbAnswer): unknown => {
       return claimsAnswer(verbAnswer)
     case 'krudo_brief':
       return briefAnswer(verbAnswer)
-    case 'krudo_brief_from_code':
-      return briefFromCodeAnswer(verbAnswer)
     case 'krudo_briefs':
       return briefsAnswer(verbAnswer)
     case 'krudo_answer':

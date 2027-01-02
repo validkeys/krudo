@@ -22,7 +22,6 @@ const legacyCommands: Readonly<Record<string, string>> = {
   krudo_claims: 'claim list',
   krudo_claim_next: 'claim next',
   krudo_brief: 'brief',
-  krudo_brief_from_code: 'brief from-code',
   krudo_briefs: 'brief list',
   krudo_answer: 'brief answer',
   krudo_agree: 'brief agree',
@@ -227,12 +226,15 @@ const anchors: Readonly<Record<string, ReadonlyArray<string>>> = {
     'the model is called',
     'saved on the brief',
     'each foul is remembered'
-  ]
+  ],
+  krudo_brief_answer: ['re-run the analyst', 'cannot determine from the brief alone', 'as written'],
+  krudo_brief_generate: ['gap check', 'claims']
 }
 
 /** A vocabulary tool whose command is spelled otherwise on the command line: `krudo brief` opens a brief. */
 const otherCommands: Readonly<Record<string, string>> = {
   krudo_brief_open: 'brief',
+  krudo_brief_from_code: 'brief from-code',
   krudo_agents_list: 'agents list',
   krudo_agents_lint: 'agents lint'
 }

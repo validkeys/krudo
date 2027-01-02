@@ -1,9 +1,12 @@
 import { z } from 'zod/v4'
 import {
   agreeAnswer,
+  answerAnswer,
   briefAnswer,
+  briefFromCodeAnswer,
   briefsAnswer,
   failureOf,
+  generateAnswer,
   reviewAnswer,
   type ToolError,
   type VerbAnswer
@@ -22,8 +25,9 @@ import { annotationsFor, contract, describeVerb, parseToolName, verbs, type Verb
  * annotations derive from its verb, and the first line of its description is
  * its title followed by what the verb costs; `checkTool` refuses one that
  * disagrees, and `answer` turns its verb's result into the
- * tool's output. The fifteen legacy tools set none of these and keep the
- * door's own switch.
+ * tool's output. The fourteen legacy tools set none of these and keep the
+ * door's own switch; the three first-hour brief verbs — answer, generate,
+ * from_code — joined the eighteen-verb vocabulary with issue 158.
  */
 export interface Tool {
   /** The tool name, snake_case, prefixed with krudo_. */
@@ -608,7 +612,7 @@ const krudo_ai_setup_rules: Tool = {
   name: 'krudo_ai_setup_rules',
   title: 'Write the testing rules with the user',
   description:
-    'Run a guided interview about the sections the testing-rules page is missing, then write them. Questions reach the user through krudo_answer on the brief it opens.',
+    'Run a guided interview about the sections the testing-rules page is missing, then write them. Questions reach the user through krudo_brief_answer on the brief it opens.',
   inputSchema: z.object({}),
   outputSchema: z.object({
     ...baseOutput,
@@ -617,7 +621,7 @@ const krudo_ai_setup_rules: Tool = {
     questions: z
       .array(z.object({ section: z.string(), text: z.string() }))
       .optional()
-      .describe('The questions waiting for the user. Relay them; the user answers through krudo_answer.'),
+      .describe('The questions waiting for the user. Relay them; the user answers through krudo_brief_answer.'),
     written: z.array(z.string()).optional().describe('The sections written this call.'),
     gaps: z.number().optional().describe('How many sections still need writing.')
   }),
@@ -1403,7 +1407,7 @@ export const checkTool = (tool: Tool): ReadonlyArray<string> => {
   const reasons: string[] = []
   const parsed = parseToolName(tool.name)
   if (parsed === undefined) {
-    const name = /^krudo_[a-z][a-z0-9]*_[a-z]+$/.test(tool.name)
+    const name = /^krudo_[a-z][a-z0-9]*_[a-z_]+$/.test(tool.name)
       ? `${tool.name}: the verb is outside the vocabulary (${verbs.join(', ')})`
       : `${tool.name}: the name is not krudo_<noun>_<verb>`
     reasons.push(name)
@@ -2377,7 +2381,7 @@ const krudo_brief_open: Tool = shaped(
       'and open questions. Before the Analyst runs, krudo decides whether it knows enough to write requirements: if only the user ' +
       'can supply what is missing, it asks for that instead of inventing requirements. Each call opens a new brief. A brief lives ' +
       'in krudo/briefs/ at the krudo root and is never committed to git. Put the questions to the user as written, and return ' +
-      'their words with krudo_answer; the user agrees the list with krudo_brief_agree.',
+      'their words with krudo_brief_answer; the user agrees the list with krudo_brief_agree.',
     inputSchema: z.strictObject({
       text: briefText('The brief text, as the user gave it.'),
       root: briefRoot
@@ -2461,7 +2465,113 @@ const krudo_brief_review: Tool = shaped(
   reviewAnswer
 )
 
-/** The vocabulary tools, one per verb of a noun. Grows by slice; 30 in total. */
+const krudo_brief_answer: Tool = shaped(
+  vocabTool({
+    noun: 'brief',
+    verb: 'answer',
+    title: "Answer the Analyst's questions",
+    more:
+      "Send the user's words back and re-run the Analyst: you get updated requirements and open questions, or the next question " +
+      'about what it cannot determine from the brief alone. The words go as written; never answer for the user. When no user is ' +
+      'reachable — a non-interactive or autonomous run — relay the questions and stop; leave the brief pending for the user.',
+    inputSchema: z.strictObject({
+      root: briefRoot,
+      brief: briefId,
+      text: briefText("The user's answer text.")
+    }),
+    outputSchema: briefOutput,
+    toArgs: (args) => [
+      ...(typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : []),
+      ...(typeof args['brief'] === 'string' ? [args['brief']] : []),
+      ...(typeof args['text'] === 'string' ? [args['text']] : [])
+    ]
+  }),
+  answerAnswer
+)
+
+const krudo_brief_generate: Tool = shaped(
+  vocabTool({
+    noun: 'brief',
+    verb: 'generate',
+    title: 'Write tests from agreed requirements',
+    more:
+      'Run the gap check and then write the claims and their executors from the agreed requirements. In gap-check the answer ' +
+      'carries the pending gaps and the next step is settling them in one batch; only when every gap is settled does the Author write.',
+    inputSchema: z.strictObject({
+      root: briefRoot,
+      brief: briefId,
+      wait: z
+        .boolean()
+        .optional()
+        .describe('When true, wait for the generation to complete before returning. Default: false.')
+    }),
+    outputSchema: z.object({
+      ...baseOutput,
+      brief: z.string().optional().describe('The brief id.'),
+      state: z.string().optional().describe('The brief lifecycle state.'),
+      gaps: z
+        .array(z.object({ n: z.number(), sentence: z.string(), feature: z.string() }))
+        .optional()
+        .describe('The pending gaps, when the brief is in gap-check.')
+    }),
+    toArgs: (args) => [
+      ...(typeof args['root'] === 'string' && args['root'] ? ['--root', args['root']] : []),
+      ...(typeof args['brief'] === 'string' ? [args['brief']] : []),
+      ...(args['wait'] === true ? ['--wait'] : [])
+    ]
+  }),
+  generateAnswer
+)
+
+const krudo_brief_from_code: Tool = shaped(
+  vocabTool({
+    noun: 'brief',
+    verb: 'from_code',
+    title: 'Extract requirements from existing code',
+    more:
+      'Read existing source files, run the Archaeologist to extract what they already do as requirements, and open a brief in ' +
+      'the requirements state ready for agreement and generation.',
+    inputSchema: z.strictObject({
+      root: briefRoot,
+      files: z
+        .array(commandText(z.string()))
+        .optional()
+        .describe(
+          'File paths or substrings to match against the code map. When omitted, the whole source tree is used.'
+        ),
+      feature: commandText(z.string())
+        .optional()
+        .describe('A hint naming the feature the extracted requirements belong to.'),
+      hint: commandText(z.string()).optional().describe('Additional context to pass to the Archaeologist.'),
+      package: packageArg('A package name or a path relative to the working directory.')
+    }),
+    outputSchema: z.object({
+      ...baseOutput,
+      brief: z.string().optional().describe('The brief id (e.g. b_a1b2c3d4e5f6).'),
+      state: z.string().optional().describe('The brief lifecycle state.'),
+      requirements: z
+        .array(z.object({ n: z.number(), name: z.string() }))
+        .optional()
+        .describe('Requirements extracted from the code.'),
+      overlapping: z.array(z.string()).optional().describe('Claim ids the Archaeologist found already cover this area.')
+    }),
+    toArgs: (args) => {
+      const a: string[] = []
+      if (typeof args['root'] === 'string' && args['root']) a.push('--root', args['root'])
+      const files = Array.isArray(args['files']) ? (args['files'] as string[]) : []
+      for (const f of files) {
+        a.push('--files', f)
+      }
+      if (typeof args['feature'] === 'string' && args['feature']) a.push('--feature', args['feature'])
+      if (typeof args['hint'] === 'string' && args['hint']) a.push('--hint', args['hint'])
+      if (typeof args['package'] === 'string' && args['package']) a.push(args['package'])
+      return a
+    }
+  }),
+  briefFromCodeAnswer
+)
+
+/** The vocabulary tools, one per verb of a noun. Grows by slice; 33 in total. */
 export const vocabTools: ReadonlyArray<Tool> = [
   krudo_rule_lint,
   krudo_skill_list,
@@ -2492,50 +2602,11 @@ export const vocabTools: ReadonlyArray<Tool> = [
   krudo_brief_open,
   krudo_brief_list,
   krudo_brief_agree,
-  krudo_brief_review
+  krudo_brief_review,
+  krudo_brief_answer,
+  krudo_brief_generate,
+  krudo_brief_from_code
 ]
-
-/** Extracts requirements from existing code and opens a brief. */
-const krudo_brief_from_code: Tool = {
-  name: 'krudo_brief_from_code',
-  title: 'Extract requirements from existing code',
-  description:
-    'Read existing source files, run the Archaeologist to extract what they already do as requirements, and open a brief in the requirements state ready for agreement and generation.',
-  inputSchema: z.object({
-    files: z
-      .array(commandText(z.string()))
-      .optional()
-      .describe('File paths or substrings to match against the code map. When omitted, the whole source tree is used.'),
-    feature: commandText(z.string())
-      .optional()
-      .describe('A hint naming the feature the extracted requirements belong to.'),
-    hint: commandText(z.string()).optional().describe('Additional context to pass to the Archaeologist.'),
-    package: packageArg('A package name or a path relative to the working directory.')
-  }),
-  outputSchema: z.object({
-    ...baseOutput,
-    brief: z.string().optional().describe('The brief id (e.g. b_a1b2c3d4e5f6).'),
-    state: z.string().optional().describe('The brief lifecycle state.'),
-    requirements: z
-      .array(z.object({ n: z.number(), name: z.string() }))
-      .optional()
-      .describe('Requirements extracted from the code.'),
-    overlapping: z.array(z.string()).optional().describe('Claim ids the Archaeologist found already cover this area.')
-  }),
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
-  readsOnly: false,
-  toArgs: (args) => {
-    const a: string[] = []
-    const files = Array.isArray(args['files']) ? (args['files'] as string[]) : []
-    for (const f of files) {
-      a.push('--files', f)
-    }
-    if (typeof args['feature'] === 'string' && args['feature']) a.push('--feature', args['feature'])
-    if (typeof args['hint'] === 'string' && args['hint']) a.push('--hint', args['hint'])
-    if (typeof args['package'] === 'string' && args['package']) a.push(args['package'])
-    return a
-  }
-}
 
 /**
  * Finds the highest-priority uncovered claim and returns its full brief.
@@ -2591,12 +2662,11 @@ const krudo_claim_next: Tool = {
   }
 }
 
-/** The tools that predate the vocabulary. They keep their names for now. */
+/** The tools that predate the vocabulary. They keep their names for now; the brief from-code tool moved into the vocabulary under its own name (issue 158). */
 export const legacyTools: ReadonlyArray<Tool> = [
   krudo_claim_next,
   krudo_claims,
   krudo_brief,
-  krudo_brief_from_code,
   krudo_briefs,
   krudo_answer,
   krudo_agree,

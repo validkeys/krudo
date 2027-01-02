@@ -23,8 +23,11 @@ export type Verb =
   | 'callers'
   | 'implementations'
   | 'imports'
+  | 'answer'
+  | 'generate'
+  | 'from_code'
 
-/** The fifteen verbs, in the order of the spec. */
+/** The eighteen verbs, in the order of the spec. */
 export const verbs: ReadonlyArray<Verb> = [
   'open',
   'plan',
@@ -40,7 +43,10 @@ export const verbs: ReadonlyArray<Verb> = [
   'search',
   'callers',
   'implementations',
-  'imports'
+  'imports',
+  'answer',
+  'generate',
+  'from_code'
 ]
 
 /**
@@ -85,7 +91,10 @@ const contracts: Readonly<Record<Verb, VerbContract>> = {
   search: read('search'),
   callers: read('callers'),
   implementations: read('implementations'),
-  imports: read('imports')
+  imports: read('imports'),
+  answer: write('answer', 'always'),
+  generate: write('generate', 'always'),
+  from_code: write('from_code', 'always')
 }
 
 /** The contract of one verb. */
@@ -110,12 +119,19 @@ export const annotationsFor = (
 const costOf = (verb: Verb, proposal: boolean): string => {
   const c = contract(verb)
   switch (c.callsModel) {
-    case 'always':
-      return verb === 'ask'
-        ? 'Calls the model for a grounded answer with citations.'
-        : verb === 'review'
-          ? 'Calls the model: advisory roles say what it does and where the risks are.'
-          : 'Calls the model to build the task tree.'
+    case 'always': {
+      // One clause per model-calling verb: a host listing tools by their first
+      // line must be able to tell them apart, and "builds the task tree" would
+      // be wrong for the brief verbs that call a model for other reasons.
+      const clause: Partial<Record<Verb, string>> = {
+        ask: 'Calls the model for a grounded answer with citations.',
+        review: 'Calls the model: advisory roles say what it does and where the risks are.',
+        answer: 'Calls the model to re-run the Analyst.',
+        generate: 'Calls the model to write the claims.',
+        from_code: 'Calls the model to extract the requirements.'
+      }
+      return clause[verb] ?? 'Calls the model to build the task tree.'
+    }
     case 'proposal-only':
       return proposal ? 'Calls the model to propose the artifact.' : 'Never calls a model.'
     case 'never':
@@ -148,11 +164,13 @@ export interface ToolName {
   readonly verb: Verb
 }
 
-const TOOL_NAME = /^krudo_([a-z][a-z0-9]*)_([a-z]+)$/
+const TOOL_NAME = /^krudo_([a-z][a-z0-9]*)_([a-z_]+)$/
 
 /**
  * Reads a `krudo_<noun>_<verb>` name. Undefined when the prefix is missing,
  * the noun is not a lower-case word, or the verb is outside the vocabulary.
+ * The noun never carries an underscore, so a verb with one — `from_code` —
+ * still reads as one verb of its noun.
  */
 export const parseToolName = (name: string): ToolName | undefined => {
   const match = TOOL_NAME.exec(name)

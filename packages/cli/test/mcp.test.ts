@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { servedNext } from '@krudo/mcp'
 import { decisionsOf, readDesign, saveDesign } from '../src/designstore.js'
 import { open as openBrief, save as saveBrief } from '../src/briefstore.js'
 
@@ -167,7 +168,7 @@ const startMcpServerWithElicitation = async (
 // ---------------------------------------------------------------------------
 
 describe('krudo mcp through the real binary', () => {
-  it('listTools gives the fifteen legacy names, then the thirty vocabulary tools', async () => {
+  it('listTools gives the fourteen legacy names, then the thirty-three vocabulary tools', async () => {
     const pkg = makePackage()
     const { client, stop } = await startMcpServer(pkg)
     try {
@@ -176,7 +177,6 @@ describe('krudo mcp through the real binary', () => {
         'krudo_claim_next',
         'krudo_claims',
         'krudo_brief',
-        'krudo_brief_from_code',
         'krudo_briefs',
         'krudo_answer',
         'krudo_agree',
@@ -217,7 +217,10 @@ describe('krudo mcp through the real binary', () => {
         'krudo_brief_open',
         'krudo_brief_list',
         'krudo_brief_agree',
-        'krudo_brief_review'
+        'krudo_brief_review',
+        'krudo_brief_answer',
+        'krudo_brief_generate',
+        'krudo_brief_from_code'
       ])
     } finally {
       await stop()
@@ -279,7 +282,7 @@ describe('krudo mcp through the real binary', () => {
     })
     try {
       expect(client.getServerCapabilities()?.prompts).toBeUndefined()
-      expect((await client.listTools()).tools).toHaveLength(45)
+      expect((await client.listTools()).tools).toHaveLength(47)
       // The note was written before the connection; give the pipe a moment to drain.
       await new Promise((resolve) => setTimeout(resolve, 300))
       expect(stderr).toContain('krudo daemon mcp: no prompts')
@@ -444,7 +447,9 @@ describe('krudo mcp through the real binary', () => {
       expect(structured.briefs?.map((brief) => brief.id)).toEqual([ids['b']])
 
       // The same answer the command line gives for the same package: every
-      // field the tool declares, not only the ids.
+      // field the tool declares, not only the ids. The per-brief next the CLI
+      // prints is a terminal command; through the door the served rewrite
+      // names the tool (servedNext).
       const cli = spawnSync('node', [krudoBin, 'brief', 'list', '@test/b', '--json'], { cwd: a, encoding: 'utf8' })
       expect(cli.status).toBe(0)
       const listed = JSON.parse(cli.stdout) as {
@@ -457,10 +462,10 @@ describe('krudo mcp through the real binary', () => {
           state: brief.state,
           text: brief.text,
           pendingGaps: brief.pendingGaps,
-          next: brief.next
+          next: servedNext(brief.next)
         }))
       )
-      expect(listed.next).toBe(structured.next)
+      expect(servedNext(listed.next)).toBe(structured.next)
 
       // A name that is no package is refused through the door too.
       const unknown = await client.callTool({ name: 'krudo_briefs', arguments: { package: 'no-such-package' } })
@@ -498,7 +503,7 @@ describe('krudo mcp through the real binary', () => {
       expect(structured['gaps']).toEqual([
         { n: 1, sentence: 'A shopper can keep a product for another day', feature: 'Wishlist' }
       ])
-      expect(String(structured['next'])).toContain('krudo brief')
+      expect(String(structured['next'])).toContain('krudo_brief_open')
       expect(existsSync(join(pkg, 'krudo', 'briefs'))).toBe(false)
 
       const unknown = await client.callTool({ name: 'krudo_gaps', arguments: { feature: 'Nope' } })
@@ -569,8 +574,34 @@ describe('krudo mcp through the real binary', () => {
 
       // After the error, the server should still be running
       const { tools } = await client.listTools()
-      expect(tools).toHaveLength(45)
+      expect(tools).toHaveLength(47)
     } finally {
+      await stop()
+    }
+  }, 30_000)
+
+  it('krudo_brief_from_code routes to its verb: with no model configured it answers the verb refusal, never unknown verb', async () => {
+    // The vocabulary name used to strip to brief_from_code, which was no verb
+    // name: through the real door the tool answered `unknown verb` instead of
+    // running. The mapping in vocabularyNames routes it to from-code; with no
+    // model configured (an empty config home), the Archaeologist refuses, and
+    // that refusal is the verb's own envelope (issue 158).
+    const configHome = scratch()
+    process.env['KRUDO_CONFIG_HOME'] = configHome
+    const pkg = makePackage()
+    mkdirSync(join(pkg, 'src'), { recursive: true })
+    writeFileSync(join(pkg, 'src', 'cart.ts'), 'export const total = (items: number[]) => items.length\n')
+    const { client, stop } = await startMcpServer(pkg)
+    try {
+      const answer = await client.callTool({ name: 'krudo_brief_from_code', arguments: {} })
+      expect(answer.isError).toBe(true)
+      const content = answer.content as Array<{ text?: string }>
+      const told = JSON.parse(content[0]!.text!) as { message?: string }
+      expect(told.message ?? '', told.message).not.toContain('unknown verb "brief_from_code"')
+      expect(told.message ?? '').toContain('Archaeologist')
+    } finally {
+      delete process.env['KRUDO_CONFIG_HOME']
+      await client.close().catch(() => {})
       await stop()
     }
   }, 30_000)

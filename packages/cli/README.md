@@ -1294,12 +1294,13 @@ mcp` finds the project's own krudo without a global install.
 - **The skills**: `krudo_skill_list`, `krudo_skill_show` and `krudo_skill_lint`
   are the [skill](#krudo-skill) verbs on this door, and the server serves one
   prompt per skill: `prompts/get` with a skill's name returns its body.
-- **The briefs**: `krudo_brief_open`, `krudo_brief_list`, `krudo_brief_agree`
-  and `krudo_brief_review` are the brief commands in the vocabulary, beside
-  the older `krudo_brief`, `krudo_briefs`, `krudo_agree` and `krudo_review`,
-  which keep working. `krudo brief answer`, `krudo brief generate` and
-  `krudo brief from-code` have no verb in the closed list that says what they
-  do, so they stay on this door under their older names only.
+- **The briefs**: the whole first hour is in the vocabulary — `krudo_brief_open`,
+  `krudo_brief_list`, `krudo_brief_agree`, `krudo_brief_review`,
+  `krudo_brief_answer`, `krudo_brief_generate` and `krudo_brief_from_code` —
+  beside the older `krudo_brief`, `krudo_briefs`, `krudo_answer` and
+  `krudo_generate`, which keep working. `krudo_brief_from_code` carries the
+  name the older from-code tool had: the tool is the same, its input is strict
+  now and takes an optional `root`.
 
 The server's instructions open with two lines on what krudo is and where to
 start (begin with a brief, and wait for the user to agree), then two on the

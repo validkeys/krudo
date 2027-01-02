@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { tools, type Tool } from '../src/tools.js'
 import {
   claimsAnswer,
@@ -18,6 +20,7 @@ import {
   unknownBrief,
   needsTheUser,
   notReady,
+  servedNext,
   type VerbAnswer,
   type ToolError,
   type DoneAnswer
@@ -376,7 +379,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
     }
     const expected = {
-      next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+      next: 'krudo_brief_answer',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'requirements',
@@ -415,7 +418,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo brief agree b_a1b2c3d4e5f6 proposals 1',
+      next: 'krudo_brief_agree with brief "b_a1b2c3d4e5f6" and what "proposals 1"',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       gaps: [{ n: 1, sentence: 'A shopper cannot add more than the stock allows', feature: 'Cart' }]
@@ -423,9 +426,7 @@ describe('every answer has exactly the shape its tool declares', () => {
     expectDeclaredShapeOnly('gaps', answer)
   })
 
-  it('krudo_gaps for a feature or the whole product keeps the gaps and says what the verb says to do next', () => {
-    const next =
-      'Nothing was saved: there is no brief to save to. To take one up: krudo brief "A shopper cannot add more than the stock allows"'
+  it('krudo_gaps for a feature or the whole product keeps the gaps, and the verb prose names the served tools', () => {
     const answer = gapsAnswer(
       ok({
         scope: 'feature',
@@ -444,11 +445,11 @@ describe('every answer has exactly the shape its tool declares', () => {
         ruleOverrides: [],
         report: '',
         saved: false,
-        next
+        next: 'Nothing was saved: there is no brief to save to. To take one up: krudo brief "A shopper cannot add more than the stock allows"'
       })
     )
     expect(answer).toEqual({
-      next,
+      next: 'Nothing was saved: there is no brief to save to. To take one up: krudo_brief_open',
       report: '',
       gaps: [{ n: 1, sentence: 'A shopper cannot add more than the stock allows', feature: 'Cart' }]
     })
@@ -472,7 +473,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo claim heal <brief> <claim>',
+      next: 'krudo_heal with brief "b_a1b2c3d4e5f6" and claim "<the failing claim>"',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       onCourse: false,
       findings: ['it.skip on line 3 — test is skipped', '[outside-work] Remove the file — Not in the brief'],
@@ -542,7 +543,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       })
     )
     expect(answer).toEqual({
-      next: 'krudo brief agree b_a1b2c3d4e5f6 proposals 3',
+      next: 'krudo_brief_agree with brief "b_a1b2c3d4e5f6" and what "proposals 3"',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'gap-check',
@@ -556,7 +557,7 @@ describe('every answer has exactly the shape its tool declares', () => {
       ok({ brief: 'b_a1b2c3d4e5f6', state: 'proposed', report: 'krudo/briefs/b_a1b2c3d4e5f6.json' })
     )
     expect(answer).toEqual({
-      next: 'krudo brief agree b_a1b2c3d4e5f6 tests',
+      next: 'krudo_brief_agree',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'proposed'
@@ -678,7 +679,7 @@ describe('aiSetupRulesAnswer', () => {
     )
     expect(isError(answer)).toBe(false)
     expect(answer).toEqual({
-      next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+      next: 'krudo_brief_answer with brief "b_a1b2c3d4e5f6" and the user\'s words',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'requirements',
@@ -823,7 +824,7 @@ describe('briefFromCodeAnswer', () => {
     )
     expect(isError(answer)).toBe(false)
     expect(answer).toEqual({
-      next: 'krudo brief agree b_a1b2c3d4e5f6 requirements',
+      next: 'krudo_brief_agree',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'requirements',
@@ -833,7 +834,7 @@ describe('briefFromCodeAnswer', () => {
     expectDeclaredShapeOnly('brief_from_code', answer)
   })
 
-  it('a failed verb (exit 1 with diagnostics and an empty report) becomes a ToolError naming krudo brief from-code', () => {
+  it('a failed verb (exit 1 with diagnostics and an empty report) becomes a ToolError naming krudo_brief_from_code', () => {
     const answer = briefFromCodeAnswer({
       exit: 1,
       result: {},
@@ -842,7 +843,7 @@ describe('briefFromCodeAnswer', () => {
     })
     expect(isError(answer)).toBe(true)
     expect((answer as ToolError).message).toContain('no package found')
-    expect((answer as ToolError).next).toBe('krudo brief from-code')
+    expect((answer as ToolError).next).toBe('krudo_brief_from_code')
   })
 })
 
@@ -875,9 +876,9 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
     return shaped
   }
 
-  it('krudo_brief_open: the first round, and the command that answers its questions or agrees its requirements', () => {
+  it('krudo_brief_open: the first round, and the tool that answers its questions or agrees its requirements', () => {
     expect(declared('krudo_brief_open', round)).toEqual({
-      next: 'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+      next: 'krudo_brief_answer',
       report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
       brief: 'b_a1b2c3d4e5f6',
       state: 'requirements',
@@ -902,21 +903,29 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
       archived: false
     }
     expect(declared('krudo_brief_list', { briefs: [brief], at: '.', next: brief.next })).toEqual({
-      next: brief.next,
+      next: 'krudo_brief_answer with brief "b_a1b2c3d4e5f6" and the user\'s words',
       report: '',
-      briefs: [{ id: brief.id, state: brief.state, text: brief.text, pendingGaps: 0, next: brief.next }]
+      briefs: [
+        {
+          id: brief.id,
+          state: brief.state,
+          text: brief.text,
+          pendingGaps: 0,
+          next: 'krudo_brief_answer with brief "b_a1b2c3d4e5f6" and the user\'s words'
+        }
+      ]
     })
     expect(declared('krudo_brief_list', { briefs: [], at: '.', next: 'krudo brief "<what you want>"' })).toMatchObject({
-      next: 'krudo brief "<what you want>"'
+      next: 'krudo_brief_open'
     })
     // No briefs and no next from the verb: the fallback names the served open tool.
     expect(declared('krudo_brief_list', { briefs: [], at: '.' })).toMatchObject({ next: 'krudo_brief_open' })
     // A call that cannot be made says where the command is described, as a failed krudo claim list does.
-    expect(briefsAnswer(usage('x is not a directory')).next).toBe('krudo brief list --help')
+    expect(briefsAnswer(usage('x is not a directory')).next).toBe('krudo_brief_list')
     // The newest brief closed or archived: its own next is a dash, so the verb's next is the step to take.
     const closed = { ...brief, state: 'closed', next: '— closed', archived: true }
     expect(declared('krudo_brief_list', { briefs: [closed], at: '.', next: 'krudo brief "<what you want>"' })).toEqual({
-      next: 'krudo brief "<what you want>"',
+      next: 'krudo_brief_open',
       report: '',
       briefs: [
         {
@@ -939,7 +948,7 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
         next: 'krudo brief generate b_a1b2c3d4e5f6'
       })
     ).toEqual({
-      next: 'krudo brief generate b_a1b2c3d4e5f6',
+      next: 'krudo_brief_generate with brief "b_a1b2c3d4e5f6"',
       report: '',
       brief: 'b_a1b2c3d4e5f6',
       state: 'agreed'
@@ -954,11 +963,149 @@ describe('the four brief tools of the vocabulary answer in the shape they declar
         reportCard: {}
       })
     ).toEqual({
-      next: 'krudo claim heal <brief> <claim>',
+      next: 'krudo_heal with brief "b_a1b2c3d4e5f6" and claim "<the failing claim>"',
       report: '',
       onCourse: false,
       findings: ['A test is skipped.', '[one observe changed] Ask the user — The promise may have moved'],
       brief: 'b_a1b2c3d4e5f6'
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// servedNext — the verb-returned passthrough rewrite
+// ---------------------------------------------------------------------------
+
+describe('servedNext: a next the verb returned names a served tool, never a terminal command', () => {
+  // The verb-side templates the CLI verbs emit today. When a verb grows a new
+  // CLI-form next, it is added here: the sweep below then pins its rewrite.
+  const verbTemplates: ReadonlyArray<readonly [string, string]> = [
+    // generate.ts: the generating states tell the caller to ask again.
+    [
+      'Run `krudo brief generate b_a1b2c3d4e5f6` again to get the result.',
+      'Run krudo_brief_generate with brief "b_a1b2c3d4e5f6" again to get the result.'
+    ],
+    // generate.ts: the proposed state points at agreeing the tests (constructed in answers, but the verb may say it too).
+    ['krudo brief agree b_a1b2c3d4e5f6 tests', 'krudo_brief_agree with brief "b_a1b2c3d4e5f6" and what "tests"'],
+    // agree.ts: after agreeing requirements, generation is next; after a change request, the heal.
+    ['krudo brief generate b_a1b2c3d4e5f6', 'krudo_brief_generate with brief "b_a1b2c3d4e5f6"'],
+    ['krudo claim heal <brief> <claim>', 'krudo_heal with brief "<brief>" and claim "<claim>"'],
+    // briefs.ts nextFor: the command that resumes each brief, and the frozen state.
+    [
+      'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+      'krudo_brief_answer with brief "b_a1b2c3d4e5f6" and the user\'s words'
+    ],
+    ['krudo brief "<what you want>"', 'krudo_brief_open'],
+    ['krudo done', 'krudo_done'],
+    // ai.ts: the rules interview answers through the brief.
+    [
+      'krudo brief answer b_a1b2c3d4e5f6 "<your words>"',
+      'krudo_brief_answer with brief "b_a1b2c3d4e5f6" and the user\'s words'
+    ],
+    // gaps.ts: take one up by opening a brief.
+    [
+      'Nothing was saved: there is no brief to save to. To take one up: krudo brief "A shopper cannot add more than the stock allows"',
+      'Nothing was saved: there is no brief to save to. To take one up: krudo_brief_open'
+    ],
+    // Batch agreements, bare and sentence-embedded.
+    [
+      'Agree them in one batch: krudo brief agree b_a1b2c3d4e5f6 proposals 1,2',
+      'Agree them in one batch: krudo_brief_agree with brief "b_a1b2c3d4e5f6" and what "proposals 1,2"'
+    ],
+    // from-code.
+    ['krudo brief from-code', 'krudo_brief_from_code']
+  ]
+
+  it('every known verb-side template comes back naming a served tool, with its arguments kept', () => {
+    for (const [given, want] of verbTemplates) {
+      expect(servedNext(given), given).toBe(want)
+    }
+  })
+
+  it('no known verb-side template carries a terminal command through', () => {
+    for (const [given] of verbTemplates) {
+      expect(servedNext(given), given).not.toMatch(/krudo (brief|claim|done|generate|heal|review)\b/)
+    }
+  })
+
+  it('free text the helper does not know passes through unchanged', () => {
+    const free = 'Nothing was saved: there is no brief to save to.'
+    expect(servedNext(free)).toBe(free)
+    const decided = 'The design is agreed: krudo feature agree d_0123456789ab tasks is the step the verb named.'
+    expect(servedNext(decided)).toBe(decided)
+  })
+
+  it('generateAnswer rewrites the generating-state sentence the verb returns', () => {
+    const answer = generateAnswer(
+      ok({
+        brief: 'b_a1b2c3d4e5f6',
+        state: 'generating',
+        next: 'Run `krudo brief generate b_a1b2c3d4e5f6` again to get the result.',
+        report: 'krudo/briefs/b_a1b2c3d4e5f6.json'
+      })
+    )
+    expect(answer).toEqual({
+      next: 'Run krudo_brief_generate with brief "b_a1b2c3d4e5f6" again to get the result.',
+      report: 'krudo/briefs/b_a1b2c3d4e5f6.json',
+      brief: 'b_a1b2c3d4e5f6',
+      state: 'generating'
+    })
+    expectDeclaredShapeOnly('generate', answer)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The sweeps: the answers source names served tools only
+// ---------------------------------------------------------------------------
+
+describe('the answers source names served tools only, enforced', () => {
+  // The source of answers.ts without its comment lines: a comment may quote a
+  // terminal command to explain what the verb prints, and that is not an
+  // instruction to an agent.
+  const answersSource = readFileSync(join(import.meta.dirname, '../src/answers.ts'), 'utf8')
+    .split('\n')
+    .filter((line) => {
+      const trimmed = line.trim()
+      return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
+    })
+    .join('\n')
+
+  /** Every quoted string in the source: single, double or template. */
+  const stringsOf = (source: string): ReadonlyArray<string> =>
+    [...source.matchAll(/'([^'\n]*)'|"([^"\n]*)"|`([^`\n]*)`/g)].map((match) => match[1] ?? match[2] ?? match[3] ?? '')
+
+  /**
+   * Removes regex literals, so the substitution patterns of servedNext —
+   * which quote the very command forms the rewrite exists to remove — are
+   * not mistaken for strings. Division in answers.ts would read as one and
+   * lose a token; there is none, and a lost token only weakens the sweep
+   * toward silence, which the planted-string probe below catches.
+   */
+  const stripRegexLiterals = (source: string): string => source.replace(/\/(?:[^/\\\n]|\\.)+\/[gimsuy]*/g, ' ')
+
+  /** The strings the answers module hands to a host, comments excluded. */
+  const literals = stringsOf(stripRegexLiterals(answersSource))
+
+  it('sweep A: every krudo_ tool token a string names is a tool the server serves', () => {
+    const served = new Set(tools.map((tool) => tool.name))
+    const named = literals.flatMap((literal) => literal.match(/krudo_[a-z_]+/g) ?? [])
+    expect(named.length).toBeGreaterThan(0)
+    for (const token of named) expect(served.has(token), token).toBe(true)
+  })
+
+  it('sweep B: no string instructs a terminal command, unless it is one only the user can run', () => {
+    // The user-run commands stay commands: the agent surfaces them, it never
+    // runs them, and there is no tool for them. Anything else that names
+    // `krudo <command>` in a string is a leak.
+    const userRun = /^(krudo setup|krudo claim agree)/
+    const named: Array<{ literal: string; phrase: string }> = []
+    for (const literal of literals) {
+      for (const match of literal.matchAll(
+        /(?:^|[^_\w])(krudo (?:brief|claim|done|generate|heal|review|setup)(?: [a-z][a-z-]+)*)/g
+      )) {
+        if (!userRun.test(match[1]!)) named.push({ literal, phrase: match[1]! })
+      }
+    }
+    expect(named).toEqual([])
   })
 })
