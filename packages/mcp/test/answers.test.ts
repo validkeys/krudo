@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { tools, type Tool } from '../src/tools.js'
 import {
   claimsAnswer,
@@ -1043,5 +1045,62 @@ describe('servedNext: a next the verb returned names a served tool, never a term
       state: 'generating'
     })
     expectDeclaredShapeOnly('generate', answer)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The sweeps: the answers source names served tools only
+// ---------------------------------------------------------------------------
+
+describe('the answers source names served tools only, enforced', () => {
+  // The source of answers.ts without its comment lines: a comment may quote a
+  // terminal command to explain what the verb prints, and that is not an
+  // instruction to an agent.
+  const answersSource = readFileSync(join(import.meta.dirname, '../src/answers.ts'), 'utf8')
+    .split('\n')
+    .filter((line) => {
+      const trimmed = line.trim()
+      return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
+    })
+    .join('\n')
+
+  /** Every quoted string in the source: single, double or template. */
+  const stringsOf = (source: string): ReadonlyArray<string> =>
+    [...source.matchAll(/'([^'\n]*)'|"([^"\n]*)"|`([^`\n]*)`/g)].map((match) => match[1] ?? match[2] ?? match[3] ?? '')
+
+  /**
+   * Removes regex literals, so the substitution patterns of servedNext —
+   * which quote the very command forms the rewrite exists to remove — are
+   * not mistaken for strings. Division in answers.ts would read as one and
+   * lose a token; there is none, and a lost token only weakens the sweep
+   * toward silence, which the planted-string probe below catches.
+   */
+  const stripRegexLiterals = (source: string): string =>
+    source.replace(/\/(?:[^/\\\n]|\\.)+\/[gimsuy]*/g, ' ')
+
+  /** The strings the answers module hands to a host, comments excluded. */
+  const literals = stringsOf(stripRegexLiterals(answersSource))
+
+  it('sweep A: every krudo_ tool token a string names is a tool the server serves', () => {
+    const served = new Set(tools.map((tool) => tool.name))
+    const named = literals.flatMap((literal) => literal.match(/krudo_[a-z_]+/g) ?? [])
+    expect(named.length).toBeGreaterThan(0)
+    for (const token of named) expect(served.has(token), token).toBe(true)
+  })
+
+  it('sweep B: no string instructs a terminal command, unless it is one only the user can run', () => {
+    // The user-run commands stay commands: the agent surfaces them, it never
+    // runs them, and there is no tool for them. Anything else that names
+    // `krudo <command>` in a string is a leak.
+    const userRun = /^(krudo setup|krudo claim agree)/
+    const named: Array<{ literal: string; phrase: string }> = []
+    for (const literal of literals) {
+      for (const match of literal.matchAll(
+        /(?:^|[^_\w])(krudo (?:brief|claim|done|generate|heal|review|setup)(?: [a-z][a-z-]+)*)/g
+      )) {
+        if (!userRun.test(match[1]!)) named.push({ literal, phrase: match[1]! })
+      }
+    }
+    expect(named).toEqual([])
   })
 })
