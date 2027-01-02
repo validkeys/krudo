@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { servedNext } from '@krudo/mcp'
 import { decisionsOf, readDesign, saveDesign } from '../src/designstore.js'
 import { open as openBrief, save as saveBrief } from '../src/briefstore.js'
 
@@ -446,7 +447,9 @@ describe('krudo mcp through the real binary', () => {
       expect(structured.briefs?.map((brief) => brief.id)).toEqual([ids['b']])
 
       // The same answer the command line gives for the same package: every
-      // field the tool declares, not only the ids.
+      // field the tool declares, not only the ids. The per-brief next the CLI
+      // prints is a terminal command; through the door the served rewrite
+      // names the tool (servedNext).
       const cli = spawnSync('node', [krudoBin, 'brief', 'list', '@test/b', '--json'], { cwd: a, encoding: 'utf8' })
       expect(cli.status).toBe(0)
       const listed = JSON.parse(cli.stdout) as {
@@ -459,10 +462,10 @@ describe('krudo mcp through the real binary', () => {
           state: brief.state,
           text: brief.text,
           pendingGaps: brief.pendingGaps,
-          next: brief.next
+          next: servedNext(brief.next)
         }))
       )
-      expect(listed.next).toBe(structured.next)
+      expect(servedNext(listed.next)).toBe(structured.next)
 
       // A name that is no package is refused through the door too.
       const unknown = await client.callTool({ name: 'krudo_briefs', arguments: { package: 'no-such-package' } })
@@ -500,7 +503,7 @@ describe('krudo mcp through the real binary', () => {
       expect(structured['gaps']).toEqual([
         { n: 1, sentence: 'A shopper can keep a product for another day', feature: 'Wishlist' }
       ])
-      expect(String(structured['next'])).toContain('krudo brief')
+      expect(String(structured['next'])).toContain('krudo_brief_open')
       expect(existsSync(join(pkg, 'krudo', 'briefs'))).toBe(false)
 
       const unknown = await client.callTool({ name: 'krudo_gaps', arguments: { feature: 'Nope' } })
