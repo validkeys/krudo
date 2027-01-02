@@ -16,7 +16,6 @@ const EXPECTED_NAMES = [
   'krudo_claim_next',
   'krudo_claims',
   'krudo_brief',
-  'krudo_brief_from_code',
   'krudo_briefs',
   'krudo_answer',
   'krudo_agree',
@@ -183,7 +182,10 @@ describe('the tools', () => {
       krudo_heal: { brief: 'b_a1b2c3d4e5f6', claim: 'shop.r' },
       krudo_review: { brief: 'b_a1b2c3d4e5f6' },
       krudo_gaps: { brief: 'b_a1b2c3d4e5f6' },
-      krudo_done: { package: 'examples/cart' }
+      krudo_done: { package: 'examples/cart' },
+      krudo_brief_answer: { brief: 'b_a1b2c3d4e5f6', text: 'Yes, only signed-in shoppers' },
+      krudo_brief_generate: { brief: 'b_a1b2c3d4e5f6' },
+      krudo_brief_from_code: { files: ['src/cart.ts'], package: 'examples/cart' }
     }
     for (const tool of tools) {
       const args = tool.toArgs(testInputs[tool.name] ?? {})
@@ -202,9 +204,6 @@ describe('the tools', () => {
       krudo_claim_next: [{ package: 'examples/cart' }],
       krudo_claims: [{ package: 'examples/cart' }],
       krudo_brief: [{ text: 'A cart keeps its items', package: 'examples/cart' }],
-      krudo_brief_from_code: [
-        { files: ['src/cart.ts'], feature: 'Cart', hint: 'The cart page', package: 'examples/cart' }
-      ],
       krudo_briefs: [{ package: 'examples/cart', all: true }],
       krudo_answer: [{ brief: 'b_a1b2c3d4e5f6', text: 'Only signed-in shoppers' }],
       krudo_agree: [
@@ -261,7 +260,18 @@ describe('the tools', () => {
       krudo_brief_open: [{ text: 'A cart keeps its items', root: 'examples/cart' }],
       krudo_brief_list: [{ root: 'examples/cart', all: true }],
       krudo_brief_agree: [{ brief: 'b_a1b2c3d4e5f6', what: 'proposals', pass: '2', reason: 'Not now' }],
-      krudo_brief_review: [{ brief: 'b_a1b2c3d4e5f6', root: 'examples/cart' }]
+      krudo_brief_review: [{ brief: 'b_a1b2c3d4e5f6', root: 'examples/cart' }],
+      krudo_brief_answer: [{ brief: 'b_a1b2c3d4e5f6', text: 'Only signed-in shoppers', root: 'examples/cart' }],
+      krudo_brief_generate: [{ brief: 'b_a1b2c3d4e5f6', wait: true, root: 'examples/cart' }],
+      krudo_brief_from_code: [
+        {
+          files: ['src/cart.ts'],
+          feature: 'Cart',
+          hint: 'The cart page',
+          package: 'examples/cart',
+          root: 'examples/cart'
+        }
+      ]
     }
     for (const tool of tools) {
       const bases = validCalls[tool.name] ?? []
@@ -349,9 +359,12 @@ describe('the vocabulary tools (P6–P9)', () => {
       'krudo_brief_open',
       'krudo_brief_list',
       'krudo_brief_agree',
-      'krudo_brief_review'
+      'krudo_brief_review',
+      'krudo_brief_answer',
+      'krudo_brief_generate',
+      'krudo_brief_from_code'
     ])
-    expect(vocabTools).toHaveLength(30)
+    expect(vocabTools).toHaveLength(33)
   })
 
   it('a host that lists tools by description can tell what the record tools answer: recall search covers designs and changes and says an id is a query, and the inbox points behind its rows', () => {
@@ -482,30 +495,36 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(reasons.join('\n')).toContain('the noun in the name is not the noun it carries')
   })
 
-  it('the 30 vocabulary tools have 30 titles and 30 first lines: a host listing tools can tell them apart', () => {
+  it('the 33 vocabulary tools have 33 titles and 33 first lines: a host listing tools can tell them apart', () => {
     const titles = vocabTools.map((tool) => tool.title)
     const firstLines = vocabTools.map((tool) => tool.description.split('\n')[0]!)
-    expect(vocabTools).toHaveLength(30)
-    expect(new Set(titles).size).toBe(30)
-    expect(new Set(firstLines).size).toBe(30)
+    expect(vocabTools).toHaveLength(33)
+    expect(new Set(titles).size).toBe(33)
+    expect(new Set(firstLines).size).toBe(33)
     for (const [at, tool] of vocabTools.entries()) {
       expect(firstLines[at]!.startsWith(titles[at]!), tool.name).toBe(true)
     }
   })
 
-  it("the brief commands are in the vocabulary: open, list, agree and review, each with its own first line; only agree is the user's", () => {
+  it("the brief commands are in the vocabulary: open, list, agree, review, answer, generate and from-code, each with its own first line; only agree is the user's", () => {
     const briefs = vocabTools.filter((tool) => tool.noun === 'brief')
     expect(briefs.map((tool) => [tool.name, tool.verb])).toEqual([
       ['krudo_brief_open', 'open'],
       ['krudo_brief_list', 'list'],
       ['krudo_brief_agree', 'agree'],
-      ['krudo_brief_review', 'review']
+      ['krudo_brief_review', 'review'],
+      ['krudo_brief_answer', 'answer'],
+      ['krudo_brief_generate', 'generate'],
+      ['krudo_brief_from_code', 'from_code']
     ])
     expect(briefs.map((tool) => tool.description.split('\n')[0])).toEqual([
       'What should be built, and what does the Analyst still need to know? Calls the model to propose the artifact.',
       'Which briefs are there? Never calls a model.',
       'The user agrees the brief. Only the user can run it. Never calls a model.',
-      'Is the work on course? Calls the model: advisory roles say what it does and where the risks are.'
+      'Is the work on course? Calls the model: advisory roles say what it does and where the risks are.',
+      "Answer the Analyst's questions. Calls the model to re-run the Analyst.",
+      'Write tests from agreed requirements. Calls the model to write the claims.',
+      'Extract requirements from existing code. Calls the model to extract the requirements.'
     ])
     for (const tool of briefs) expect(checkTool(tool), tool.name).toEqual([])
     expect(briefs.filter((tool) => tool.userGate === true).map((tool) => tool.name)).toEqual(['krudo_brief_agree'])
@@ -537,6 +556,39 @@ describe('the vocabulary tools (P6–P9)', () => {
       'r',
       'b_0123456789ab'
     ])
+    expect(tool('krudo_brief_answer').toArgs({ brief: 'b_0123456789ab', text: 'Card only', root: 'r' })).toEqual([
+      '--root',
+      'r',
+      'b_0123456789ab',
+      'Card only'
+    ])
+    expect(tool('krudo_brief_generate').toArgs({ brief: 'b_0123456789ab', wait: true, root: 'r' })).toEqual([
+      '--root',
+      'r',
+      'b_0123456789ab',
+      '--wait'
+    ])
+    expect(
+      tool('krudo_brief_from_code').toArgs({
+        files: ['src/cart.ts', 'src/pages.ts'],
+        feature: 'Cart',
+        hint: 'The cart page',
+        package: 'examples/cart',
+        root: 'r'
+      })
+    ).toEqual([
+      '--root',
+      'r',
+      '--files',
+      'src/cart.ts',
+      '--files',
+      'src/pages.ts',
+      '--feature',
+      'Cart',
+      '--hint',
+      'The cart page',
+      'examples/cart'
+    ])
   })
 
   it('krudo_brief_agree takes no root, since the brief forms of krudo brief agree read the working directory only', () => {
@@ -545,10 +597,11 @@ describe('the vocabulary tools (P6–P9)', () => {
     expect(schema.safeParse({ brief: 'b_0123456789ab', what: 'requirements' }).success).toBe(true)
   })
 
-  it("krudo_brief_open's description names the tools a host calls, krudo_answer and krudo_brief_agree, not the CLI commands", () => {
+  it("krudo_brief_open's description names the tools a host calls, krudo_brief_answer and krudo_brief_agree, not the CLI commands", () => {
     const tool = vocabTools.find((t) => t.name === 'krudo_brief_open')!
-    expect(tool.description).toContain('krudo_answer')
+    expect(tool.description).toContain('krudo_brief_answer')
     expect(tool.description).toContain('krudo_brief_agree')
+    expect(tool.description).not.toContain('krudo_answer')
     expect(tool.description).not.toContain('krudo brief answer')
     expect(tool.description).not.toContain('krudo brief agree')
   })
@@ -566,10 +619,12 @@ describe('the vocabulary tools (P6–P9)', () => {
       expect(schema.safeParse({ brief, what: 'pass 0', reason: 'Not now' }).success, name).toBe(false)
     }
     // The tools that hand the user's words to a brief: a text of - would read the server, and one opening with - is read as an option.
-    for (const name of ['krudo_brief_open', 'krudo_brief', 'krudo_answer']) {
+    for (const name of ['krudo_brief_open', 'krudo_brief', 'krudo_answer', 'krudo_brief_answer']) {
       const schema = tools.find((candidate) => candidate.name === name)!.inputSchema
       const call = (text: string): Record<string, unknown> =>
-        name === 'krudo_answer' ? { brief: 'b_0123456789ab', text } : { text }
+        name === 'krudo_answer' || name === 'krudo_brief_answer'
+          ? { brief: 'b_0123456789ab', text }
+          : { text }
       expect(schema.safeParse(call('-')).success, name).toBe(false)
       expect(schema.safeParse(call('--file=/etc/passwd')).success, name).toBe(false)
       expect(schema.safeParse(call('- add a cart')).success, name).toBe(false)
